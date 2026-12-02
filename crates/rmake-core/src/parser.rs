@@ -4728,6 +4728,9 @@ impl Database {
                     .iter()
                     .rev()
                     .find_map(|bindings| bindings.get(name));
+                let included_file = physical_source && self.include_depth != 0;
+                let direct_eval =
+                    !physical_source && self.include_depth == 0 && self.evaluation_depth == 1;
                 // A reader without a target or lexical scope uses the global table,
                 // whether it is reading a source file or evaluating a buffer.
                 let variable = if let Some(binding) = lexical {
@@ -4738,8 +4741,7 @@ impl Database {
                 {
                     self.variables.database_lookup(name)
                 } else if (self.evaluation_bindings.is_empty()
-                    || (physical_source
-                        && self.include_depth != 0
+                    || ((included_file || direct_eval)
                         && !context.preparing_shell_environment
                         && context
                             .target_reads
