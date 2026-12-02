@@ -1040,6 +1040,20 @@ file. A later executable that matches a dependency entry observed before Cargo
 ran supports relinking to an existing artifact. The writer and the sequence of
 operations require separate evidence.
 
+Both hosted builds for PR #1095 passed all 21 developer flows. Each retained
+54 successful and 24 expected status-2 phase observations. Two retry flows
+contributed 18 filesystem witness groups per build. These witnesses cover
+metadata and relative clocks. Three selected self-host flow reports kept
+their existing schema.
+[Development job](https://github.com/jeffdasilva/rmake/actions/runs/46897757735/job/143518691776) ·
+[Optimized job](https://github.com/jeffdasilva/rmake/actions/runs/46897757735/job/143518691891)
+
+The same candidate digests and sizes observed in #1093 recurred in the #1095
+development job. Both opening snapshots recorded inode `4800398`. After the
+catalog build, the same path and device had inode `4799228`. These snapshots
+confirm another replacement during the build. Its writer remains undetermined.
+[Development job](https://github.com/jeffdasilva/rmake/actions/runs/46897757735/job/143518691776)
+
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
 profiles, covering pipe and FIFO jobservers and recovery of a removed executable
