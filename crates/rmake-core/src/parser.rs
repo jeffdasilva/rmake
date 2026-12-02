@@ -3571,26 +3571,14 @@ impl Database {
                     assignment.spec.value.to_vec()
                 };
                 // The origin check follows the caller's scope after the immediate RHS.
-                let caller = self
-                    .evaluation_scope
-                    .as_ref()
-                    .filter(|scope| {
-                        self.rules_frozen
-                            && assignment.spec.kind == Assignment::Simple
-                            && assignment.origin == Origin::File
-                            && self.target_read.is_none()
-                            && self.evaluation_bindings.is_empty()
-                            && scope
-                                .ordinary_file_locals_identity()
-                                .is_some_and(|identity| {
-                                    !self.detached_history_owners.contains_key(&identity)
-                                })
-                            && context
-                                .target_reads
-                                .as_deref()
-                                .is_some_and(|reads| !reads.has_file_aliases())
-                    })
-                    .unwrap_or(&self.variables);
+                let caller = if assignment.spec.kind == Assignment::Simple
+                    && assignment.origin == Origin::File
+                {
+                    self.ordinary_eval_file_scope(context)
+                        .unwrap_or(&self.variables)
+                } else {
+                    &self.variables
+                };
                 let variable = PatternVariable::prepare_read_value(
                     caller,
                     &name,
@@ -4654,6 +4642,21 @@ impl Database {
         result
     }
 
+    fn ordinary_eval_file_scope(&self, context: &ExpansionContext<'_>) -> Option<&VariableStore> {
+        self.evaluation_scope.as_ref().filter(|scope| {
+            self.rules_frozen
+                && self.target_read.is_none()
+                && self.evaluation_bindings.is_empty()
+                && scope
+                    .ordinary_file_locals_identity()
+                    .is_some_and(|identity| !self.detached_history_owners.contains_key(&identity))
+                && context
+                    .target_reads
+                    .as_deref()
+                    .is_some_and(|reads| !reads.has_file_aliases())
+        })
+    }
+
     fn condition(
         &mut self,
         bytes: &[u8],
@@ -4685,6 +4688,9 @@ impl Database {
                     && self.target_read.is_none()
                 {
                     self.variables.database_lookup(name)
+                } else if let Some(scope) = self.ordinary_eval_file_scope(context) {
+                    // This chain already includes the inherited global table.
+                    scope.database_lookup(name)
                 } else {
                     self.evaluation_bindings
                         .iter()
