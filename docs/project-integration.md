@@ -96,6 +96,9 @@ build outputs. A reinstall must restore the staged payload and pass the shared
 library round trip again. Retained regular files must keep their identity and
 timestamps through both steps.
 
+The native AArch64 glibc job runs the staged shared zlib profile with the
+optimized rmake build and uploads the comparison report.
+
 ### bzip2
 
 The [bzip2 1.0.8 release](https://www.sourceware.org/bzip2/downloads.html)

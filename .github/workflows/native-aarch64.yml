@@ -174,13 +174,16 @@ jobs:
               --locale-root .tools/locale-data-arm64 \
               --report "artifacts/locales/aarch64-stdin-file-size-$kind.json"
           done
-      - name: Check the pinned xxHash and Lua projects
+      - name: Check the pinned xxHash, Lua and staged zlib projects
         timeout-minutes: 5
         run: |
           python3 tools/integration.py --case xxhash-0.8.3 --candidate target/release/rmake \
             --report artifacts/integration/aarch64-xxhash-optimized.json
           python3 tools/integration.py --case lua-5.4.9 --case lua-5.4.9-parallel-fifo \
             --candidate target/release/rmake --report artifacts/integration/aarch64-lua-optimized.json
+          python3 tools/integration.py --case zlib-1.3.2-staged-shared \
+            --candidate target/release/rmake \
+            --report artifacts/integration/aarch64-zlib-staged-shared-optimized.json
       - name: Check the Guile-enabled application
         timeout-minutes: 15
         shell: bash
