@@ -2494,18 +2494,20 @@ def prepare(model: Model, directory: Path, compiler: str) -> tuple[h.Case, list[
 
 
 def run_campaign(selected: list[Model], oracle: Path, candidate: Path | None,
-                 compiler: str, root: Path, *, stop_on_unexpected_gnu: bool = False) -> dict[str, Any]:
+                 compiler: str, root: Path, *, stop_on_unexpected_gnu: bool = False,
+                 guarded_gnu_model_ids: tuple[str, ...] = ()) -> dict[str, Any]:
     inputs = root / 'inputs'
     inputs.mkdir()
     runtime = root / 'runtime'
     runtime.mkdir()
     records = []
     for model in selected:
+        guard_gnu = stop_on_unexpected_gnu or model.id in guarded_gnu_model_ids
         case, compilation = prepare(model, inputs / model.id, compiler)
         observations = []
         for index, binary in enumerate([oracle, oracle] if candidate is None else [oracle, oracle, candidate]):
             observed = h.execute(case, runtime, binary, close_stdout=model.close_stdout)
-            if stop_on_unexpected_gnu and index < 2:
+            if guard_gnu and index < 2:
                 errors = h.expectation_errors(case, observed, root=runtime)
                 if not seen_matches(model, observed):
                     errors.append('ordered marker differs')

@@ -77,6 +77,7 @@ ORDINARY_CASES = (
 )
 NATIVE_CASES = {'native-setup-result-negative-one',
                 'native-setup-result-negative-one-optional-explicit-and-repeat'}
+NATIVE_RAW_BYTE_CASE = 'native-raw-byte-result'
 # The pinned musl loader keeps images mapped after dlclose. A reload can
 # repeat setup, while constructors and finalizers run once per mapped image.
 MUSL_PRUNED_RELOAD_SEEN = dict.fromkeys(
@@ -269,12 +270,13 @@ def parser_diagnostic_cases(root, reference, candidate, compiler):
 
 
 def native_smoke_models():
-    selected = NATIVE_CASES | MUSL_PRUNED_RELOAD_SEEN.keys()
+    selected = NATIVE_CASES | MUSL_PRUNED_RELOAD_SEEN.keys() | {NATIVE_RAW_BYTE_CASE}
     models = {model.id: model for model in native_modules.models() if model.id in selected}
     if models.keys() != selected:
         raise oracle.OracleError('a selected musl smoke model is unavailable')
     ordinary = [model for model in models.values() if model.id in NATIVE_CASES]
-    return ordinary + [replace(models[name], seen=seen) for name, seen in MUSL_PRUNED_RELOAD_SEEN.items()]
+    pruned = [replace(models[name], seen=seen) for name, seen in MUSL_PRUNED_RELOAD_SEEN.items()]
+    return [*ordinary, *pruned, models[NATIVE_RAW_BYTE_CASE]]
 
 
 def cases(root, reference, candidate, compiler):
@@ -298,7 +300,10 @@ def cases(root, reference, candidate, compiler):
         raise oracle.OracleError('a selected musl smoke model is unavailable')
     native_root = root / 'native'
     native_root.mkdir()
-    native_report = native_modules.run_campaign(native, reference, candidate, str(compiler), native_root)
+    native_report = native_modules.run_campaign(
+        native, reference, candidate, str(compiler), native_root,
+        guarded_gnu_model_ids=(NATIVE_RAW_BYTE_CASE,),
+    )
     restart_root = root / 'restart'
     restart_root.mkdir()
     restart_report = process_restarts.run(restarts, reference, candidate, None, restart_root)

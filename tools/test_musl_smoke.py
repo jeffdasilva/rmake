@@ -40,13 +40,14 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         second = replace(first, stdout=b'second\x80')
         trial = replace(first, stderr=b'candidate\xff', returncode=2, limit='timeout',
                         leftover_processes=True, filesystem={})
+        native_report = {'passed': True}
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(smoke, 'ORDINARY_CASES', case_names),
             patch.object(smoke.conformance, 'execute', side_effect=(first, second, trial) * len(case_names)) as execute,
             patch.object(smoke, 'utf8_wildcard_case', return_value={'passed': True}),
             patch.object(smoke, 'parser_diagnostic_cases', return_value={'passed': True}),
-            patch.object(smoke.native_modules, 'run_campaign', return_value={'passed': True}),
+            patch.object(smoke.native_modules, 'run_campaign', return_value=native_report) as native,
             patch.object(smoke.process_restarts, 'run', return_value={'passed': True}),
             patch.object(smoke.restart_pipe, 'run', return_value={'passed': True}),
             redirect_stdout(io.StringIO()),
@@ -54,6 +55,9 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             root = Path(folder)
             reference, candidate = root / 'make', root / 'rmake'
             report = smoke.cases(root, reference, candidate, root / 'cc')
+        native.assert_called_once_with(smoke.native_smoke_models(), reference, candidate, str(root / 'cc'),
+                                       root / 'native', guarded_gnu_model_ids=('native-raw-byte-result',))
+        self.assertIs(report['native'], native_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
         rows = {row['id']: row for row in json.loads(json.dumps(report))['ordinary']}
@@ -127,10 +131,15 @@ class MuslNativeModelsTests(unittest.TestCase):
         )
         pruned = ('phony', 'double-colon', 'admitted-control', 'mixed')
         models = smoke.native_smoke_models()
-        self.assertEqual([model.id for model in models],
-                         [*previous, *('native-pruned-remake-reload-' + name for name in pruned)])
+        self.assertEqual([model.id for model in models], [
+            *previous, *('native-pruned-remake-reload-' + name for name in pruned), 'native-raw-byte-result',
+        ])
         shared = {model.id: model for model in smoke.native_modules.models()}
-        for model in models:
+        self.assertEqual(models[-1], shared['native-raw-byte-result'])
+        self.assertIn(b'raw\xff,tail', models[-1].files['Makefile'])
+        self.assertEqual(bytes.fromhex(models[-1].expected['stdout_hex']),
+                         b'RESULT=[argc=2[raw\xff][tail]]\nLOADED=[probe_api.so]\n')
+        for model in models[:-1]:
             with self.subTest(model=model.id):
                 original = shared[model.id]
                 if model.id in previous:

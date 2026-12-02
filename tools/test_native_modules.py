@@ -47,6 +47,29 @@ class NativeModuleTests(unittest.TestCase):
                                    stop_on_unexpected_gnu=True)
                 self.assertEqual([call.args[2] for call in execute.call_args_list], [oracle] * len(observations))
 
+    def test_model_guard_stops_either_unexpected_gnu_run_after_legacy_model(self):
+        guarded = replace(self.model, id='native-guarded')
+        later = replace(self.model, id='native-later')
+        abnormal = replace(self.good, stdout=b'\xff', limit='timeout', returncode=-9)
+        reference = Path('/oracle')
+        candidate = Path('/candidate')
+        for observations in ((abnormal,), (self.good, abnormal)):
+            with (
+                self.subTest(gnu_run=len(observations)),
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(n, 'prepare', side_effect=lambda model, *_: (replace(self.case, id=model.id), [])) as prepare,
+                patch.object(h, 'execute', side_effect=(abnormal, self.good, self.good, *observations)) as execute,
+            ):
+                with self.assertRaisesRegex(h.HarnessError,
+                                            f'{guarded.id}: unexpected GNU run {len(observations)}:.*stdout_hex=ff'):
+                    n.run_campaign([self.model, guarded, later], reference, candidate, '/compiler', Path(directory),
+                                   guarded_gnu_model_ids=(guarded.id,))
+                self.assertEqual([call.args[0].id for call in prepare.call_args_list], [self.model.id, guarded.id])
+                self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list], [
+                    (self.model.id, reference), (self.model.id, reference), (self.model.id, candidate),
+                    *([(guarded.id, reference)] * len(observations)),
+                ])
+
     def test_ordered_effects_fail_even_when_every_engine_agrees(self):
         model = replace(self.model, seen=b'first\nsecond\nthird\n')
         for wrong in (b'first\nthird\nsecond\n', b'first\nsecond\n', b'first\nsecond\nsecond\nthird\n'):
