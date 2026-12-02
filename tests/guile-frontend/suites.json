@@ -61,9 +61,9 @@
     {
       "name": "module",
       "plan": "module-interface.json",
-      "plan_sha256": "43dff43f834341528a8ebafd11662a6703497b276f243e7f5b6ba98f5ca96338",
+      "plan_sha256": "ee91b34819a0192789e0e29bd33401cb27107eb7786b6db906c0a159fe69f745",
       "schema": "files",
-      "count": 45
+      "count": 49
     },
     {
       "name": "module-callback",

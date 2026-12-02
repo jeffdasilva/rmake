@@ -15,9 +15,10 @@ make bootstrap
 make test-integration INTEGRATION_CASE=xxhash-0.8.3
 ```
 
-To refresh the pinned archives after setup, run `make bootstrap-integration`.
-The test target builds the development
-candidate and verifies the GNU reference before running the selected profile.
+Run `make bootstrap-integration` to verify cached source archives and download
+any missing ones. It rejects a cached archive whose digest differs from the
+pin. The test target builds the development candidate and verifies the GNU
+reference before running the selected profile.
 
 Run `make test-integration` without a selector for all profiles. Use `CANDIDATE`
 and `ORACLE` to select other executable paths. The full optimized gate runs

@@ -1,0 +1,12 @@
+id = "pattern-immediate-recursive-recipe-caller-global-control"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "A visible command-line binding replaces the pattern immediate-recursive value."
+provenance = "Original exact fixture from two bounded pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "VALUE=command"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "before-goal=[]\nvalue=[command] origin=command line flavor=recursive\nafter-goal=[]\n"
+stderr = ""

@@ -3605,16 +3605,25 @@ impl Database {
                 } else {
                     assignment.spec.value.to_vec()
                 };
-                // The origin check follows the caller's scope after the immediate RHS.
+                // Select the caller after preparing the assignment's RHS.
                 let caller = if assignment.origin == Origin::File
-                    && (assignment.spec.kind == Assignment::Simple
-                        || (assignment.spec.kind == Assignment::Recursive
-                            && self.is_direct_ordinary_recipe_eval(physical_source, context)))
+                    && self.evaluation_depth != 0
+                    && self.is_ordinary_recipe_eval(physical_source, context)
+                    && let Some(scope) = self.active_eval_file_scope(context)
                 {
-                    self.ordinary_eval_file_scope(context)
-                        .unwrap_or(&self.variables)
+                    // A lexical binding masks the file and global tables.
+                    self.evaluation_lexical_binding(&name)
+                        .is_none()
+                        .then_some(scope)
+                } else if assignment.origin == Origin::File
+                    && assignment.spec.kind == Assignment::Simple
+                {
+                    Some(
+                        self.ordinary_eval_file_scope(context)
+                            .unwrap_or(&self.variables),
+                    )
                 } else {
-                    &self.variables
+                    Some(&self.variables)
                 };
                 let variable = PatternVariable::prepare_read_value(
                     caller,
@@ -4679,6 +4688,13 @@ impl Database {
         result
     }
 
+    fn evaluation_lexical_binding(&self, name: &[u8]) -> Option<&Variable> {
+        self.evaluation_bindings
+            .iter()
+            .rev()
+            .find_map(|frame| frame.get(name))
+    }
+
     fn ordinary_eval_file_scope(&self, context: &ExpansionContext<'_>) -> Option<&VariableStore> {
         if !self.evaluation_bindings.is_empty() {
             return None;
@@ -4705,9 +4721,16 @@ impl Database {
         physical_source: bool,
         context: &ExpansionContext<'_>,
     ) -> bool {
+        self.evaluation_depth == 1 && self.is_ordinary_recipe_eval(physical_source, context)
+    }
+
+    fn is_ordinary_recipe_eval(
+        &self,
+        physical_source: bool,
+        context: &ExpansionContext<'_>,
+    ) -> bool {
         !physical_source
             && self.include_depth == 0
-            && self.evaluation_depth == 1
             && !context.preparing_shell_environment
             && context
                 .target_reads
@@ -4740,11 +4763,7 @@ impl Database {
                     return Err(invalid(self, context));
                 }
                 let name = &name[..end];
-                let lexical = self
-                    .evaluation_bindings
-                    .iter()
-                    .rev()
-                    .find_map(|bindings| bindings.get(name));
+                let lexical = self.evaluation_lexical_binding(name);
                 let included_file = physical_source && self.include_depth != 0;
                 // A reader without a target or lexical scope uses the global table,
                 // whether it is reading a source file or evaluating a buffer.

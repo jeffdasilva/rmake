@@ -3191,15 +3191,23 @@ impl PatternVariable {
             value.to_vec()
         };
         Self::prepare_read_value(
-            globals, name, value, assignment, origin, private, export, definition,
+            Some(globals),
+            name,
+            value,
+            assignment,
+            origin,
+            private,
+            export,
+            definition,
         )
     }
 
     /// Retain the RHS prepared by the active reader, then check the
-    /// caller's origin before storing its metadata.
+    /// caller's origin before storing its metadata. A selected lexical
+    /// binding needs no lookup in the caller's file or global tables.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_read_value(
-        caller: &VariableStore,
+        caller: Option<&VariableStore>,
         name: &[u8],
         mut value: Vec<u8>,
         assignment: Assignment,
@@ -3213,6 +3221,7 @@ impl PatternVariable {
         }
         let mut database_flavor = Flavor::Simple;
         if origin != Origin::Override
+            && let Some(caller) = caller
             && let Some(command) = caller.target_command_value(name)?
         {
             value = command.value;
