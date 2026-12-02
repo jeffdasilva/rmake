@@ -43,7 +43,7 @@ jobs:
               observed = oracle.probe_variables(candidate)["MAKE_HOST"]
               assert observed == expected, (kind, observed, expected)
           PY
-      - name: Check target-local prerequisite effects across restart
+      - name: Check prerequisite and preload effects across restart
         timeout-minutes: 2
         env:
           PYTHONPATH: tools
@@ -58,7 +58,10 @@ jobs:
           import integration
           import oracle
 
-          case = conformance.load_case(Path("tests/cases/extra-prereqs-local-restart"))
+          cases = (
+              ("extra-prereqs-local-restart", "local-prereqs"),
+              ("startup-makefiles-vertical-tab-restart", "makefiles-vertical-tab"),
+          )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
           reports = Path("artifacts/process-restarts")
@@ -66,20 +69,22 @@ jobs:
           failed = []
           with tempfile.TemporaryDirectory(prefix="rmake-aarch64-language-restart-") as directory:
               workspace = Path(directory)
-              for kind in ("debug", "release"):
-                  candidate = conformance.executable_identity(Path("target") / kind / "rmake")
-                  row = integration.compare_ordinary_case(
-                      case, workspace, reference, Path(candidate["path"]), retain_observations=True)
-                  report = {"source_commit": os.environ["GITHUB_SHA"], "reference": profile,
-                            "candidate": candidate, "case": row}
-                  (reports / f"local-prereqs-aarch64-{kind}.json").write_text(
-                      json.dumps(report, indent=2) + "\n", encoding="utf-8")
-                  if row["mismatches"]:
-                      failed.append(f"{kind}: {', '.join(row['mismatches'])}")
-                  else:
-                      print(f"PASS {kind} {case.id}", flush=True)
+              for name, report_prefix in cases:
+                  case = conformance.load_case(Path("tests/cases") / name)
+                  for kind in ("debug", "release"):
+                      candidate = conformance.executable_identity(Path("target") / kind / "rmake")
+                      row = integration.compare_ordinary_case(
+                          case, workspace, reference, Path(candidate["path"]), retain_observations=True)
+                      report = {"source_commit": os.environ["GITHUB_SHA"], "reference": profile,
+                                "candidate": candidate, "case": row}
+                      (reports / f"{report_prefix}-aarch64-{kind}.json").write_text(
+                          json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                      if row["mismatches"]:
+                          failed.append(f"{kind} {case.id}: {', '.join(row['mismatches'])}")
+                      else:
+                          print(f"PASS {kind} {case.id}", flush=True)
           if failed:
-              raise SystemExit(f"{case.id}: " + "; ".join(failed))
+              raise SystemExit("\n".join(failed))
           PY
       - name: Check subprocesses, restarts, and jobservers
         run: >-
