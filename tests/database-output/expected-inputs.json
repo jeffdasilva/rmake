@@ -91394,6 +91394,348 @@
         }
       ],
       "trusted_trace_sha256": "954660ade562d365c16473bd0536e846302bc4df2c443fd19132efa7bc33837a"
+    },
+    "database-phase-vpath-escaped-pattern-display-and-cache": {
+      "template_sha256": "c10c5b8d6e17f253b403ba9f7ebedb0d05e12a59fec3e4520e156b08e44b04ef",
+      "capture_paths": [
+        ".",
+        "search",
+        "fallback"
+      ],
+      "dumps": [
+        {
+          "steps": [
+            [
+              "defaults"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ],
+            [
+              "add",
+              "2e44454641554c54"
+            ],
+            [
+              "add",
+              "2e"
+            ],
+            [
+              "open",
+              "d0",
+              ".",
+              "before",
+              true
+            ],
+            [
+              "alias",
+              "d0",
+              "."
+            ],
+            [
+              "probe",
+              "d0",
+              "474e556d616b6566696c65",
+              false
+            ],
+            [
+              "probe",
+              "d0",
+              "6d616b6566696c65",
+              false
+            ],
+            [
+              "probe",
+              "d0",
+              "4d616b6566696c65",
+              true
+            ],
+            [
+              "add",
+              "4d616b6566696c65"
+            ],
+            [
+              "add",
+              "736561726368"
+            ],
+            [
+              "add",
+              "736561726368"
+            ],
+            [
+              "open",
+              "d1",
+              "search",
+              "before",
+              true
+            ],
+            [
+              "alias",
+              "d1",
+              "search"
+            ],
+            [
+              "add",
+              "66616c6c6261636b"
+            ],
+            [
+              "add",
+              "66616c6c6261636b"
+            ],
+            [
+              "open",
+              "d2",
+              "fallback",
+              "before",
+              true
+            ],
+            [
+              "alias",
+              "d2",
+              "fallback"
+            ],
+            [
+              "add",
+              "252e63"
+            ],
+            [
+              "add",
+              "66616c6c6261636b"
+            ],
+            [
+              "add",
+              "66696c65252e737263"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "736561726368"
+            ],
+            [
+              "add",
+              "66616c6c6261636b"
+            ],
+            [
+              "add",
+              "25"
+            ],
+            [
+              "probe",
+              "d1",
+              "616c6c",
+              false
+            ],
+            [
+              "probe",
+              "d2",
+              "616c6c",
+              false
+            ],
+            [
+              "probe",
+              "d1",
+              "616c6c",
+              false
+            ],
+            [
+              "probe",
+              "d2",
+              "616c6c",
+              false
+            ]
+          ],
+          "directory_roles": {
+            "fallback": "d2",
+            ".": "d0",
+            "search": "d1"
+          },
+          "include_line": {
+            "original_hex": "2e494e434c5544455f44495253203a3d202f686f6d652f6a646173696c76612f6769746875622f726d616b652f2e746f6f6c732f6f7261636c652f696e636c756465202f7573722f6c6f63616c2f696e636c756465202f7573722f696e636c756465",
+            "prefix_hex": "2e494e434c5544455f44495253203a3d20",
+            "suffix_hex": ""
+          },
+          "rounding": "nearest"
+        }
+      ],
+      "trusted_trace_sha256": "8b1216426b2887490a570834ea5be52c78d287caf5223a2effcb6638de4b2aab"
+    },
+    "database-phase-vpath-unescaped-pattern-display-and-cache-control": {
+      "template_sha256": "c10c5b8d6e17f253b403ba9f7ebedb0d05e12a59fec3e4520e156b08e44b04ef",
+      "capture_paths": [
+        ".",
+        "search",
+        "fallback"
+      ],
+      "dumps": [
+        {
+          "steps": [
+            [
+              "defaults"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ],
+            [
+              "add",
+              "2e44454641554c54"
+            ],
+            [
+              "add",
+              "2e"
+            ],
+            [
+              "open",
+              "d0",
+              ".",
+              "before",
+              true
+            ],
+            [
+              "alias",
+              "d0",
+              "."
+            ],
+            [
+              "probe",
+              "d0",
+              "474e556d616b6566696c65",
+              false
+            ],
+            [
+              "probe",
+              "d0",
+              "6d616b6566696c65",
+              false
+            ],
+            [
+              "probe",
+              "d0",
+              "4d616b6566696c65",
+              true
+            ],
+            [
+              "add",
+              "4d616b6566696c65"
+            ],
+            [
+              "add",
+              "736561726368"
+            ],
+            [
+              "add",
+              "736561726368"
+            ],
+            [
+              "open",
+              "d1",
+              "search",
+              "before",
+              true
+            ],
+            [
+              "alias",
+              "d1",
+              "search"
+            ],
+            [
+              "add",
+              "66616c6c6261636b"
+            ],
+            [
+              "add",
+              "66616c6c6261636b"
+            ],
+            [
+              "open",
+              "d2",
+              "fallback",
+              "before",
+              true
+            ],
+            [
+              "alias",
+              "d2",
+              "fallback"
+            ],
+            [
+              "add",
+              "252e63"
+            ],
+            [
+              "add",
+              "66616c6c6261636b"
+            ],
+            [
+              "add",
+              "66696c65252e737263"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "736561726368"
+            ],
+            [
+              "add",
+              "66616c6c6261636b"
+            ],
+            [
+              "add",
+              "25"
+            ],
+            [
+              "probe",
+              "d1",
+              "616c6c",
+              false
+            ],
+            [
+              "probe",
+              "d2",
+              "616c6c",
+              false
+            ],
+            [
+              "probe",
+              "d1",
+              "616c6c",
+              false
+            ],
+            [
+              "probe",
+              "d2",
+              "616c6c",
+              false
+            ]
+          ],
+          "directory_roles": {
+            "fallback": "d2",
+            ".": "d0",
+            "search": "d1"
+          },
+          "include_line": {
+            "original_hex": "2e494e434c5544455f44495253203a3d202f686f6d652f6a646173696c76612f6769746875622f726d616b652f2e746f6f6c732f6f7261636c652f696e636c756465202f7573722f6c6f63616c2f696e636c756465202f7573722f696e636c756465",
+            "prefix_hex": "2e494e434c5544455f44495253203a3d20",
+            "suffix_hex": ""
+          },
+          "rounding": "nearest"
+        }
+      ],
+      "trusted_trace_sha256": "8b1216426b2887490a570834ea5be52c78d287caf5223a2effcb6638de4b2aab"
     }
   }
 }
