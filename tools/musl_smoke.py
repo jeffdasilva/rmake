@@ -271,8 +271,9 @@ def cases(root, reference, candidate, compiler):
     workspace.mkdir()
     for name in ORDINARY_CASES:
         case = conformance.load_case(oracle.ROOT / 'tests/cases' / name)
+        retain_observations = name in LIVE_EXPORT_CASES
         first = conformance.execute(case, workspace, reference)
-        if name in LIVE_EXPORT_CASES and (
+        if retain_observations and (
             first.returncode != case.expected['exit_code']
             or first.limit is not None
             or first.leftover_processes
@@ -291,7 +292,14 @@ def cases(root, reference, candidate, compiler):
         )
         if any(run.limit or run.leftover_processes for run in (first, second, trial)):
             mismatches.append('process limit')
-        ordinary.append({'id': name, 'mismatches': mismatches})
+        row = {'id': name, 'mismatches': mismatches}
+        if retain_observations:
+            row['observations'] = {
+                'gnu-1': integration.raw_observation(first),
+                'gnu-2': integration.raw_observation(second),
+                'candidate': integration.raw_observation(trial),
+            }
+        ordinary.append(row)
         print('FAIL' if mismatches else 'PASS', name, ', '.join(mismatches), flush=True)
 
     utf8_wildcard = utf8_wildcard_case(root / 'utf8-wildcard', reference, candidate)
