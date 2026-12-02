@@ -209,10 +209,10 @@ id = "includes.read"
 title = "Include reading and ordering"
 status = "fixture-ready"
 candidate_status = "partial"
-candidate_required = 28
+candidate_required = 31
 reference = "https://www.gnu.org/software/make/manual/html_node/Include.html"
-fixture_count = 28
-cases = ["include-required", "include-optional-missing", "include-ordered-files", "include-expanded-name", "include-makefile-list", "dynamic-include-nested-order", "dynamic-include-conditional-isolated", "dynamic-include-conditional-unclosed", "dynamic-include-conditional-inactive", "dynamic-include-optional-nested-required", "dynamic-include-optional-syntax-fatal", "dynamic-include-missing-empty-rule", "dynamic-include-list-absent-excluded", "dynamic-include-glob-sorted", "dynamic-include-glob-unmatched-optional", "dynamic-include-glob-unmatched-required", "dynamic-include-escaped-space", "dynamic-include-empty-expanded", "dynamic-include-duplicate-read", "dynamic-include-parent-recipe-boundary", "dynamic-include-included-default-goal", "include-late-phony-current-file", "include-late-phony-lost-file", "include-late-phony-stale-prerequisite", "include-late-phony-vpath-current", "include-late-phony-selective-vpath-current", "include-late-phony-vpath-lost-file", "include-late-phony-vpath-missing-open"]
+fixture_count = 31
+cases = ["include-required", "include-optional-missing", "include-ordered-files", "include-expanded-name", "include-makefile-list", "dynamic-include-nested-order", "dynamic-include-conditional-isolated", "dynamic-include-conditional-unclosed", "dynamic-include-conditional-inactive", "dynamic-include-optional-nested-required", "dynamic-include-optional-syntax-fatal", "dynamic-include-missing-empty-rule", "dynamic-include-list-absent-excluded", "dynamic-include-glob-sorted", "dynamic-include-glob-unmatched-optional", "dynamic-include-glob-unmatched-required", "dynamic-include-escaped-space", "dynamic-include-empty-expanded", "dynamic-include-duplicate-read", "dynamic-include-parent-recipe-boundary", "dynamic-include-included-default-goal", "include-late-phony-current-file", "include-late-phony-lost-file", "include-late-phony-stale-prerequisite", "include-late-phony-vpath-current", "include-late-phony-selective-vpath-current", "include-late-phony-vpath-lost-file", "include-late-phony-vpath-missing-open", "include-late-phony-gpath-nonmatching-local", "include-late-phony-gpath-permanent-replacement", "include-late-phony-gpath-never-opened"]
 
 [[requirements]]
 id = "includes.literal-glob"

@@ -2694,8 +2694,7 @@ impl Engine {
             // Phony classification supplies a missing time without a stat.
             // A successful late open resets that time for the next file visit.
             let reopened_phony = recorded_time.is_none_or(|time| time.is_none())
-                && ((self.vpath_dirs.is_empty() && !self.database.has_vpaths())
-                    || (!self.remaking && self.gpath_dirs.is_empty()))
+                && ((self.vpath_dirs.is_empty() && !self.database.has_vpaths()) || !self.remaking)
                 && !name.starts_with(b"-l")
                 && !self.parallel_graph()
                 && !MakefileModes::from_options(&self.options).active()
@@ -8302,7 +8301,7 @@ impl Engine {
                         }
                         branches.iter().any(|branch| branch.recipes.is_some())
                     })
-            }) && !self.special(b".PHONY", goal, false);
+            }) && !self.special(b".PHONY", identity, false);
             let goal = reported_goal;
             let message = if has_recipe {
                 rmake_core::messages::Message::UpToDate(goal)
@@ -10176,13 +10175,16 @@ impl Engine {
             || self.pending(target)
             || self.ordinary_queries.deferred_tails.contains_key(target)
             || self.visiting.contains(target)
-            || (self.special(b".PHONY", target, false)
-                && !(self.reopened_include_times.contains(target)
-                    && !self.remaking
-                    && self.gpath_dirs.is_empty()
-                    && !self.parallel_graph()
-                    && !MakefileModes::from_options(&self.options).active()))
         {
+            return Ok(None);
+        }
+        let phony = self.special(b".PHONY", target, false);
+        let reopened_phony = phony
+            && self.reopened_include_times.contains(target)
+            && !self.remaking
+            && !self.parallel_graph()
+            && !MakefileModes::from_options(&self.options).active();
+        if phony && !reopened_phony {
             return Ok(None);
         }
         if let Some((archive, member)) = rmake_core::filenames::archive_parts(target) {
@@ -10305,8 +10307,21 @@ impl Engine {
             .map_err(|error| self.expansion_error(None, &error))?
         {
             Some((Some(name), time)) => {
-                if self.gpath_match(target, &name) || self.other_file_record(&name, target) {
+                let permanent = self.gpath_match(target, &name);
+                if permanent || self.other_file_record(&name, target) {
                     self.rename_search_record(target, &name)?;
+                    if permanent && reopened_phony && self.reopened_include_times.remove(target) {
+                        // The canonical name now owns the pending observation.
+                        self.reopened_include_times.insert(name.clone());
+                        if self
+                            .database_times
+                            .get_mut()
+                            .get(&name)
+                            .is_none_or(Option::is_none)
+                        {
+                            self.retain_database_time(&name, time);
+                        }
+                    }
                     self.path_observations
                         .insert(name.clone(), Some((None, time)));
                     return Ok(Some(name));
