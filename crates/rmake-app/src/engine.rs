@@ -10992,15 +10992,19 @@ impl Engine {
         if !self.vpath_searchable(target) {
             return Ok(None);
         }
-        if let Some(history) = self.database.database_history() {
-            history.record_file_lookup(target);
-        }
-        for directory in self
+        let mut directories = self
             .database
             .vpath_directories(target)
             .chain(self.vpath_dirs.iter().map(Vec::as_slice))
             .filter(|directory| *directory != b".")
+            .peekable();
+        // The target lookup starts when a search group is applicable.
+        if let Some(history) = self.database.database_history()
+            && directories.peek().is_some()
         {
+            history.record_file_lookup(target);
+        }
+        for directory in directories {
             let mut name = searched_name(directory, target);
             let (lookup, membership) = search_probe_names(directory, target, &name);
             let declared = self.search_record_matches(target, &lookup);
