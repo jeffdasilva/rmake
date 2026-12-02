@@ -63433,6 +63433,104 @@
       ],
       "trusted_trace_sha256": "f8cc002dd413f94430ceafd321e6cc33cf924233662ee25e80c9a41de177e3b0"
     },
+    "database-phase-malformed-recipe-include-search-parallel": {
+      "template_sha256": "7595571c3d92dd4c4c3145834bd84f5657f507a6a62f4034e2ec9dfbc8fcab0b",
+      "capture_paths": [
+        "."
+      ],
+      "dumps": [
+        {
+          "steps": [
+            [
+              "add",
+              "2d"
+            ],
+            [
+              "add",
+              "696e63"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "696e63"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ],
+            [
+              "add",
+              "2e44454641554c54"
+            ],
+            [
+              "add",
+              "2e"
+            ],
+            [
+              "open",
+              "d0",
+              ".",
+              "before",
+              true
+            ],
+            [
+              "probe",
+              "d0",
+              "474e556d616b6566696c65",
+              false
+            ],
+            [
+              "probe",
+              "d0",
+              "6d616b6566696c65",
+              false
+            ],
+            [
+              "probe",
+              "d0",
+              "4d616b6566696c65",
+              true
+            ],
+            [
+              "add",
+              "4d616b6566696c65"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ],
+            [
+              "add",
+              "616273656e742e6d6b"
+            ],
+            [
+              "add",
+              "696e632f616273656e742e6d6b"
+            ]
+          ],
+          "directory_roles": {
+            ".": "d0"
+          },
+          "rounding": "nearest"
+        }
+      ],
+      "trusted_trace_sha256": "66c32f239d11ec806f4e4cb8d67e5eb2a6afd50e290381d02fd9552f6ece1e1b"
+    },
     "database-phase-malformed-recipe-include-serial-control": {
       "template_sha256": "fb7b72a35cb3d442e1e0c5cb7d4d7bf95ce3b2475e89d0c7d512cac026fb5c95",
       "capture_paths": [

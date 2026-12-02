@@ -1108,6 +1108,7 @@ mod tests {
             optional: true,
             missing: true,
             location: None,
+            interrupted_source_spelling: None,
             read_error: None,
         });
         assert!(

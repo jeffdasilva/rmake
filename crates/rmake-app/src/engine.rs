@@ -2630,11 +2630,24 @@ impl Engine {
         }
     }
 
-    fn failed_new_required_include(&self, first: usize, error: &ExpandError) -> bool {
-        error.location().is_some_and(|at| {
-            self.database.makefiles.iter().skip(first).any(|file| {
-                !file.optional && !file.missing && Some(file.name.as_slice()) == at.file.as_option()
-            })
+    fn failed_new_required_include(
+        &self,
+        first: usize,
+        error: &ExpandError,
+        match_interrupted_source: bool,
+    ) -> bool {
+        let Some(name) = error.location().and_then(|at| at.file.as_option()) else {
+            return false;
+        };
+        self.database.makefiles.iter().skip(first).any(|file| {
+            !file.optional
+                && !file.missing
+                && (file.name == name
+                    || (match_interrupted_source
+                        && file
+                            .interrupted_source_spelling
+                            .as_deref()
+                            .is_some_and(|source| std::ptr::eq(source, name))))
         })
     }
 
@@ -3336,6 +3349,7 @@ impl Engine {
                         optional: true,
                         missing: true,
                         location: None,
+                        interrupted_source_spelling: None,
                         read_error: Some(detail),
                     });
                     continue;
@@ -3351,6 +3365,7 @@ impl Engine {
                 optional: true,
                 missing: false,
                 location: None,
+                interrupted_source_spelling: None,
                 read_error: None,
             });
             if let Err(error) = self.database.variables.append_literal_at(
@@ -3738,6 +3753,7 @@ impl Engine {
                             optional: true,
                             missing: true,
                             location: None,
+                            interrupted_source_spelling: None,
                             read_error: None,
                         });
                     }
@@ -3798,6 +3814,7 @@ impl Engine {
                             optional: false,
                             missing: true,
                             location: None,
+                            interrupted_source_spelling: None,
                             read_error: None,
                         });
                         continue;
@@ -3809,6 +3826,7 @@ impl Engine {
                         optional: false,
                         missing: false,
                         location: None,
+                        interrupted_source_spelling: None,
                         read_error: None,
                     });
                 }
@@ -18984,8 +19002,18 @@ impl Engine {
                 Err(err) => {
                     self.expansion_error(Some(&recipe.location), &err);
                     let mut execution = Execution::fatal(false);
-                    let failed_required_include = include_interruption
-                        .filter(|_| self.failed_new_required_include(first_include, &err));
+                    let failed_required_include = include_interruption.filter(|interruption| {
+                        // A searched read diagnoses its requested spelling. The idle recipe dump
+                        // keeps using the resolved file record for the opened include.
+                        let match_interrupted_source = *interruption
+                            == RecipeExpansionInterruption::Unfinished
+                            && self.idle_recipe_expansion_dump(parallel);
+                        self.failed_new_required_include(
+                            first_include,
+                            &err,
+                            match_interrupted_source,
+                        )
+                    });
                     if record_expansion_failure
                         && !self.remaking
                         && (!parallel || failed_required_include.is_some())
@@ -19265,7 +19293,8 @@ impl Engine {
     ) -> Execution {
         let mut execution = Execution::fatal(ran).with_recursion(!flow.has_ordinary());
         if self.output.database_requested()
-            && first_include.is_some_and(|first| self.failed_new_required_include(first, error))
+            && first_include
+                .is_some_and(|first| self.failed_new_required_include(first, error, false))
         {
             execution.expansion_interruption = Some(RecipeExpansionInterruption::Unfinished);
         }
@@ -21539,6 +21568,7 @@ mod tests {
                 optional: false,
                 missing: true,
                 location: None,
+                interrupted_source_spelling: None,
                 read_error: None,
             },
             false,
@@ -21621,6 +21651,7 @@ mod tests {
                         optional: false,
                         missing: false,
                         location: None,
+                        interrupted_source_spelling: None,
                         read_error: None,
                     },
                     false,
@@ -21663,6 +21694,7 @@ mod tests {
             optional: false,
             missing: false,
             location: None,
+            interrupted_source_spelling: None,
             read_error: None,
         };
         let mut reads = [(leaf(b"././Makefile"), false), (leaf(b"left.gen"), false)];
@@ -21720,6 +21752,7 @@ mod tests {
             optional: true,
             missing: true,
             location: None,
+            interrupted_source_spelling: None,
             read_error: None,
         };
         let mut reads = vec![(source.clone(), false)];
