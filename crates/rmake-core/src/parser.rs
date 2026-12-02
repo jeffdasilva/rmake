@@ -3570,8 +3570,29 @@ impl Database {
                 } else {
                     assignment.spec.value.to_vec()
                 };
+                // The origin check follows the caller's scope after the immediate RHS.
+                let caller = self
+                    .evaluation_scope
+                    .as_ref()
+                    .filter(|scope| {
+                        self.rules_frozen
+                            && assignment.spec.kind == Assignment::Simple
+                            && assignment.origin == Origin::File
+                            && self.target_read.is_none()
+                            && self.evaluation_bindings.is_empty()
+                            && scope
+                                .ordinary_file_locals_identity()
+                                .is_some_and(|identity| {
+                                    !self.detached_history_owners.contains_key(&identity)
+                                })
+                            && context
+                                .target_reads
+                                .as_deref()
+                                .is_some_and(|reads| !reads.has_file_aliases())
+                    })
+                    .unwrap_or(&self.variables);
                 let variable = PatternVariable::prepare_read_value(
-                    &self.variables,
+                    caller,
                     &name,
                     value,
                     assignment.spec.kind,

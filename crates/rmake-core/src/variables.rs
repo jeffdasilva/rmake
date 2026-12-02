@@ -3187,11 +3187,11 @@ impl PatternVariable {
         )
     }
 
-    /// Retain the RHS prepared by the active reader and then apply the
-    /// existing origin and metadata rules without expanding it again.
+    /// Retain the RHS prepared by the active reader, then check the
+    /// caller's origin before storing its metadata.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_read_value(
-        globals: &VariableStore,
+        caller: &VariableStore,
         name: &[u8],
         mut value: Vec<u8>,
         assignment: Assignment,
@@ -3205,11 +3205,11 @@ impl PatternVariable {
         }
         let mut database_flavor = Flavor::Simple;
         if origin != Origin::Override
-            && let Some(global) = globals.target_command_value(name)?
+            && let Some(command) = caller.target_command_value(name)?
         {
-            value = global.value;
-            origin = global.origin;
-            database_flavor = global.flavor;
+            value = command.value;
+            origin = command.origin;
+            database_flavor = command.flavor;
         }
         Ok(Self {
             name: name.to_vec(),
