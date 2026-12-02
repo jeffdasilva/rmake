@@ -862,6 +862,10 @@ The [developer-flow gate](../tests/developer-flows/README.md) exercises the actu
 top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,
 cleanup modes, benchmark failures and positive untimed reports. Cold/warm
 bootstrap checks use verified inputs and disposable installation prefixes.
+At `51d813d32`, all 21 maintained developer flows matched two GNU runs
+in each default build. The reports retain 156 observations, including
+the five failure-and-retry cases and the positive untimed benchmarks.
+[Exact developer-flow comparison](https://github.com/jeffdasilva/rmake/pull/1036)
 
 Performance evidence includes [startup retention](startup-retention.md),
 [automatic variable snapshots](automatic-snapshots.md) and
