@@ -320,6 +320,11 @@ literal delimiter bytes in the child's received flags.
   [native standard-stream restarts](../tests/native-restart-stdio/README.md).
   An inherited closed stdin stays closed across reader, recipe, and restart
   execs. An explicitly selected child input can occupy that descriptor.
+- The hosted AArch64 glibc debug and release builds matched both GNU
+  observations when a target-local `.EXTRA_PREREQS` became active after a
+  generated include restarted the process. All six observations retained the
+  exact automatic-variable output and the generated include bytes.
+  [AArch64 target-local prerequisite restart run](https://github.com/jeffdasilva/rmake/actions/runs/46872950186/job/143431625014)
 
 ## Rules and target state
 
@@ -818,6 +823,11 @@ for PR #1009 matched four marker-only reload models and two setup controls in
 the optimized build.
 [AArch64 glibc run](https://github.com/jeffdasilva/rmake/actions/runs/46014378962/job/140557643523) ·
 [Dynamic musl run](https://github.com/jeffdasilva/rmake/actions/runs/46017304171/job/140567601576)
+
+The hosted dynamic musl build also matched both GNU observations when a
+native callback returned byte `FF` in the C locale. The retained observations
+include the callback output, `.LOADED`, and the ordered marker file.
+[Dynamic musl raw callback run](https://github.com/jeffdasilva/rmake/actions/runs/46872949841/job/143431624549)
 
 The optional Guile application needs broader asynchronous entry points, value
 conversions, error backtraces and resource acceptance. The reference-variable
