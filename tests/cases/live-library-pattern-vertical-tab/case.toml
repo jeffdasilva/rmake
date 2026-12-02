@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "live-library-pattern-vertical-tab"
+requirement = "rules.libraries"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "setup", "all"]
+timeout_seconds = 5
+description = "A vertical tab separates library patterns assigned during a recipe."
+provenance = "Original late recipe assignment fixture verified with two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout_hex = "7075626c69636174696f6e3d6c6174650a73656c65637465643d5b7072656665727265642d726d616b655f6d335f746f6b656e2e615d5b7072656665727265642d726d616b655f6d335f746f6b656e2e615d0a"
+stderr_hex = ""

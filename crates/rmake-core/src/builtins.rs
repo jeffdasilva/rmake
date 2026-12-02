@@ -146,6 +146,7 @@ impl Database {
                 name: [b"%".as_slice(), source].concat(),
                 order_only: false,
                 hidden: false,
+                literal_wait: false,
             }]
         };
         converted.secondary = None;
@@ -212,6 +213,7 @@ impl Database {
                             name: [b"%".as_slice(), source].concat(),
                             order_only: false,
                             hidden: false,
+                            literal_wait: false,
                         }];
                         archive.secondary = None;
                         archive.double_colon = None;

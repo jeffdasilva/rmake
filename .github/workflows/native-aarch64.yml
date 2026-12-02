@@ -160,7 +160,10 @@ jobs:
             --case nls-load-numeric-native-separator \
             --case nls-load-numeric-native-integer \
             --case nls-load-numeric-native-ascii \
-            --case nls-load-numeric-c-control
+            --case nls-load-numeric-c-control \
+            --case nls-debug-option-startup-turkish-uppercase-i \
+            --case nls-debug-option-startup-turkish-lowercase-i \
+            --case nls-debug-option-startup-c-uppercase-i
           for kind in debug release; do
             python3 tools/nls_diagnostics.py "$@" --stop-on-unexpected-gnu --candidate "target/$kind/rmake" \
               --locale-root .tools/locale-data-arm64 \

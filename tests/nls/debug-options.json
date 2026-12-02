@@ -166,6 +166,114 @@
         "seen": "anchor\nbefore\n",
         "stderr_hex": "6d616b653a202a2a2a20756e6b6e6f776e206465627567206c6576656c2073706563696669636174696f6e20277aff2c70272e202053746f702e0a"
       }
+    },
+    {
+      "id": "nls-debug-option-startup-turkish-uppercase-i",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "--debug=I,n",
+        "all"
+      ],
+      "environment": {
+        "LANG": "C",
+        "LC_ALL": "",
+        "LC_CTYPE": "tr_TR.UTF-8",
+        "LC_MESSAGES": "C"
+      },
+      "files": {
+        "Makefile": "2428696e666f2072656164290a616c6c3a3b20403a202428696e666f20726563697065290a",
+        "seen": "616e63686f720a"
+      },
+      "modules": [],
+      "mtimes_ns": {
+        "Makefile": 1700000000000000000,
+        "seen": 1700000000000000000
+      },
+      "expected_mtimes_ns": {
+        "Makefile": 1700000000000000000,
+        "seen": 1700000000000000000
+      },
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "seen": "anchor\n",
+        "stderr": "make: *** unknown debug level specification 'I,n'.  Stop.\n"
+      },
+      "debug_turkish_locale": true
+    },
+    {
+      "id": "nls-debug-option-startup-turkish-lowercase-i",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "--debug=i,n",
+        "all"
+      ],
+      "environment": {
+        "LANG": "C",
+        "LC_ALL": "",
+        "LC_CTYPE": "tr_TR.UTF-8",
+        "LC_MESSAGES": "C"
+      },
+      "files": {
+        "Makefile": "2428696e666f2072656164290a616c6c3a3b20403a202428696e666f20726563697065290a",
+        "seen": "616e63686f720a"
+      },
+      "modules": [],
+      "mtimes_ns": {
+        "Makefile": 1700000000000000000,
+        "seen": 1700000000000000000
+      },
+      "expected_mtimes_ns": {
+        "Makefile": 1700000000000000000,
+        "seen": 1700000000000000000
+      },
+      "expected": {
+        "exit_code": 0,
+        "stdout": "read\nrecipe\n",
+        "seen": "anchor\n",
+        "stderr": ""
+      },
+      "debug_turkish_locale": true
+    },
+    {
+      "id": "nls-debug-option-startup-c-uppercase-i",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "--debug=I,n",
+        "all"
+      ],
+      "environment": {
+        "LANG": "C",
+        "LC_ALL": "",
+        "LC_CTYPE": "C",
+        "LC_MESSAGES": "C"
+      },
+      "files": {
+        "Makefile": "2428696e666f2072656164290a616c6c3a3b20403a202428696e666f20726563697065290a",
+        "seen": "616e63686f720a"
+      },
+      "modules": [],
+      "mtimes_ns": {
+        "Makefile": 1700000000000000000,
+        "seen": 1700000000000000000
+      },
+      "expected_mtimes_ns": {
+        "Makefile": 1700000000000000000,
+        "seen": 1700000000000000000
+      },
+      "expected": {
+        "exit_code": 0,
+        "stdout": "read\nrecipe\n",
+        "seen": "anchor\n",
+        "stderr": ""
+      },
+      "debug_turkish_locale": true
     }
   ]
 }

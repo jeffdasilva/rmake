@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "wait-dot-prefixed-prerequisite-warning"
+requirement = "parallel.execution"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+description = "A dot-prefixed .WAIT is an ordinary prerequisite for the special target warning."
+provenance = "Original fixture observed twice on pinned GNU Make 4.4.1 with an unchanged filesystem."
+
+[expected]
+exit_code = 0
+stdout_hex = "726561642d6265666f72650a726561642d61667465720a7265636970650a"
+stderr_hex = "4d616b6566696c653a323a202e574149542073686f756c64206e6f74206861766520707265726571756973697465730a"

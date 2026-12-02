@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "wait-dot-prefixed-prerequisite-automatic"
+requirement = "parallel.execution"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+description = "A physical dot-prefixed .WAIT prerequisite participates in ordinary recipe automatic variables."
+provenance = "Original fixture observed twice on pinned GNU Make 4.4.1 with an unchanged filesystem."
+
+[expected]
+exit_code = 0
+stdout_hex = "6175746f6d617469633d5b2e574149545d5b2e574149545d5b2e574149545d5b2e574149545d5b5d0a"
+stderr_hex = ""

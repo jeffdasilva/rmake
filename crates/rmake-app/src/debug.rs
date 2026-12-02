@@ -73,7 +73,7 @@ impl Requests {
             let mut cursor = 0;
             while cursor < request.len() {
                 let remaining = &request[cursor..];
-                match remaining[0].to_ascii_lowercase() {
+                match rmake_linux::locale::lowercase_ascii_letter(remaining[0]) {
                     b'a' => mask = Mask::ALL,
                     b'b' => mask.add(Mask::BASIC),
                     b'v' => {
