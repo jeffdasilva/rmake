@@ -1,0 +1,12 @@
+id = "vpath-policy-directory-space-colon"
+requirement = "resolution.vpath-policy"
+candidate = "required"
+description = "Spaces and colons delimit selective directory names in declared order."
+provenance = "Original selective VPATH reader fixture with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout_hex = "73656c65637465643d5b696e707574732f706172742e7372635d0a"
+stderr = ""

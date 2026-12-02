@@ -1055,9 +1055,9 @@ title = "Compiled VPATH policy keeps ordering, clearing, timing and bytes"
 status = "fixture-ready"
 candidate_status = "partial"
 reference = "https://www.gnu.org/software/make/manual/html_node/Selective-Search.html"
-candidate_required = 9
-fixture_count = 9
-cases = ["vpath-policy-literal-percent", "vpath-policy-repeated-order", "vpath-policy-clear-all-same-key", "vpath-policy-clear-other-key", "vpath-policy-clear-quoted-key", "vpath-policy-eval-declaration", "vpath-policy-included-declaration", "vpath-policy-variable-frozen-at-declaration", "vpath-policy-byte-filename"]
+candidate_required = 11
+fixture_count = 11
+cases = ["vpath-policy-literal-percent", "vpath-policy-repeated-order", "vpath-policy-clear-all-same-key", "vpath-policy-clear-other-key", "vpath-policy-clear-quoted-key", "vpath-policy-eval-declaration", "vpath-policy-included-declaration", "vpath-policy-variable-frozen-at-declaration", "vpath-policy-byte-filename", "vpath-policy-directory-form-feed", "vpath-policy-directory-space-colon"]
 
 [[requirements]]
 id = "resolution.secondary-clauses"

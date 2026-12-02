@@ -6212,16 +6212,17 @@ impl Database {
             if keyword == b"vpath" {
                 self.finish_declaration(declaration, &location, context)?;
                 let value = self.expand(directive(text, b"vpath").unwrap(), &location, context)?;
-                let mut names = words(&value);
-                if let Some(pattern) = names.next() {
-                    let operands = names.collect::<Vec<_>>();
+                let mut fields = value.trim_ascii_start().splitn(2, u8::is_ascii_whitespace);
+                if let Some(pattern) = fields.next().filter(|word| !word.is_empty()) {
+                    let operands = fields.next().unwrap_or_default().trim_ascii_start();
                     if operands.is_empty() {
                         self.vpaths.retain(|path| path.key != pattern);
                     } else {
                         let mut directories = Vec::new();
+                        // After the first directory starts, keep other
+                        // whitespace within directory names.
                         for directory in operands
-                            .iter()
-                            .flat_map(|name| name.split(|byte| *byte == b':'))
+                            .split(|byte| matches!(byte, b' ' | b'\t' | b':'))
                             .filter(|path| !path.is_empty())
                         {
                             let original_directory = directory;
