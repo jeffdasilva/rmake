@@ -4697,6 +4697,21 @@ impl Database {
         })
     }
 
+    fn is_direct_ordinary_recipe_eval(
+        &self,
+        physical_source: bool,
+        context: &ExpansionContext<'_>,
+    ) -> bool {
+        !physical_source
+            && self.include_depth == 0
+            && self.evaluation_depth == 1
+            && !context.preparing_shell_environment
+            && context
+                .target_reads
+                .as_deref()
+                .is_some_and(|reads| reads.is_ordinary_recipe_body())
+    }
+
     fn condition(
         &mut self,
         bytes: &[u8],
@@ -4728,8 +4743,6 @@ impl Database {
                     .rev()
                     .find_map(|bindings| bindings.get(name));
                 let included_file = physical_source && self.include_depth != 0;
-                let direct_eval =
-                    !physical_source && self.include_depth == 0 && self.evaluation_depth == 1;
                 // A reader without a target or lexical scope uses the global table,
                 // whether it is reading a source file or evaluating a buffer.
                 let variable = if let Some(binding) = lexical {
@@ -4740,12 +4753,13 @@ impl Database {
                 {
                     self.variables.database_lookup(name)
                 } else if (self.evaluation_bindings.is_empty()
-                    || ((included_file || direct_eval)
+                    || (included_file
                         && !context.preparing_shell_environment
                         && context
                             .target_reads
                             .as_deref()
-                            .is_some_and(|reads| reads.is_ordinary_recipe_body())))
+                            .is_some_and(|reads| reads.is_ordinary_recipe_body()))
+                    || self.is_direct_ordinary_recipe_eval(physical_source, context))
                     && let Some(scope) = self.active_eval_file_scope(context)
                 {
                     // This chain already includes the inherited global table.
@@ -6203,11 +6217,13 @@ impl Database {
                     }
                     let global = self.variables.get(name);
                     // A private global can still occupy the definition slot
-                    // when the scoped include's lookup misses.
+                    // when the scoped lookup misses.
                     let hidden_global = !visible
-                        && self.include_depth != 0
                         && global.is_some_and(|binding| binding.is_private())
-                        && self.ordinary_eval_file_scope(context).is_some();
+                        && self.ordinary_eval_file_scope(context).is_some()
+                        && (self.include_depth != 0
+                            || self
+                                .is_direct_ordinary_recipe_eval(evaluated_at.is_none(), context));
                     if global.is_none() || hidden_global {
                         self.variables
                             .define_at(name, b"", Assignment::Simple, Origin::File, &location)
@@ -6888,9 +6904,6 @@ impl Database {
                     Diagnostic::system(Message::DeprecatedMixedRuleSyntax),
                 );
             }
-            if target == b".DEFAULT" && empty_dependencies {
-                declaration.cancel_default = true;
-            }
             let mut unmatched = false;
             let stem = if let Some(pattern) = &static_pattern {
                 if pattern.matches(target).is_none() {
@@ -6906,6 +6919,11 @@ impl Database {
             } else {
                 None
             };
+            // An unmatched static declaration contributes no prerequisites.
+            let unmatched_reset = unmatched && !secondary && !double_colon && !grouped;
+            if target == b".DEFAULT" && (empty_dependencies || unmatched_reset) {
+                declaration.cancel_default = true;
+            }
             let mut group_ordinal = 0;
             let (rule, record_start) = if let Some(pattern) = declaration.patterns.get(target) {
                 self.invalidate_implicit_rule_indexes();
@@ -6976,7 +6994,9 @@ impl Database {
                 }
                 rule.stem = Some(stem.clone());
             }
-            if !unmatched && !secondary && target == b".SUFFIXES" && empty_dependencies {
+            if target == b".SUFFIXES"
+                && ((!unmatched && !secondary && empty_dependencies) || unmatched_reset)
+            {
                 // Clearing suffix metadata retains its recipe and location.
                 rule.dependencies.clear();
                 rule.secondary = None;

@@ -162,6 +162,98 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(errors(legacy, exact_stdout, (b'', b'', warning, b'', b'')),
                          ['noop: independent stream bytes'])
 
+    def test_guarded_project_stops_before_next_phase_engine_or_project_and_retains_raw(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        project, source = i.project_profiles(plan)['gzip-1.14-parallel-fifo']
+        phases = ('fresh', 'fresh-smoke', 'noop', 'rebuild', 'smoke')
+        build_output = bytes.fromhex(project['expected_build_stdout_hex'])
+        stdout = dict.fromkeys(phases, build_output)
+        stdout['fresh-smoke'] = bytes.fromhex(project['header_rebuild']['fresh_smoke_stdout_hex'])
+        stdout['smoke'] = bytes.fromhex(project['smoke_stdout_hex'])
+        failures = (
+            (1, 'fresh', (b'partial\xff', b'signal\n', -15, None, False)),
+            (2, 'noop', (b'partial\n', b'', -9, 'wall', True)),
+            (1, 'fresh-smoke', (b'wrong OS byte\n', b'', 0, None, False)),
+        )
+        for number, phase, failure in failures:
+            with self.subTest(gnu_run=number, phase=phase), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                oracle, candidate = root / 'oracle', root / 'candidate'
+                report = root / 'report.json'
+                scheduled = list(phases) * (number - 1) + list(phases[:phases.index(phase) + 1])
+                captured = iter(enumerate(scheduled))
+                cases = {project['id']: (project, source), 'later': (dict(project, id='later'), source)}
+
+                def extract(_source, _archive, destination):
+                    destination.mkdir()
+                    (destination / project['header']).write_bytes(
+                        bytes.fromhex(project['header_rebuild']['before_hex']))
+                    return destination
+
+                def capture(command, cwd, _environment, _timeout):
+                    if command == project['configure']:
+                        return b'configured\n', b'', 0, None, False
+                    self.assertEqual((cwd.parent / 'bin' / 'make').resolve(), oracle)
+                    slot, observed_phase = next(captured)
+                    if observed_phase in ('fresh', 'rebuild'):
+                        stamp = 10 if observed_phase == 'fresh' else 20
+                        for name in project['watched']:
+                            output = cwd / name
+                            output.write_bytes(b'\x7fELF' + observed_phase.encode())
+                            os.utime(output, ns=(stamp, stamp))
+                    if slot == len(scheduled) - 1:
+                        return failure
+                    return stdout[observed_phase], b'', 0, None, False
+
+                with (
+                    patch.object(i, 'project_profiles', return_value=cases),
+                    patch.object(i, 'archive_for', return_value=root / 'source.tar.gz'),
+                    patch.object(i, 'extract', side_effect=extract) as extracted,
+                    patch.object(h, 'executable_identity', return_value={}),
+                    patch.object(h, 'capture', side_effect=capture) as executed,
+                ):
+                    status = i.main(['--oracle', str(oracle), '--candidate', str(candidate),
+                                     '--report', str(report), '--stop-on-unexpected-gnu'],
+                                    verify_reference=lambda _path: {'profile_id': 'test'})
+
+                self.assertEqual(status, 1)
+                self.assertEqual(executed.call_count, 1 + len(scheduled))
+                extracted.assert_called_once()
+                retained = json.loads(report.read_bytes())
+                self.assertFalse(retained['passed'])
+                self.assertFalse(Path(retained['runtime_root']).exists())
+                [row] = retained['projects']
+                self.assertEqual(row['unexpected_gnu'], {'run': number, 'phase': phase})
+                self.assertEqual([len(run['parts']) for run in row['runs']],
+                                 [len(phases)] * (number - 1) + [phases.index(phase) + 1])
+                part = row['runs'][-1]['parts'][-1]
+                raw = json.loads(records.restore(part, base=report.parent))
+                self.assertEqual((raw['stdout_hex'], raw['stderr_hex'], raw['returncode'], raw['limit'],
+                                  raw['leftover_processes']), (failure[0].hex(), failure[1].hex(), *failure[2:]))
+                self.assertEqual(raw.get('filesystem_complete', True), failure[2] == 0)
+
+    def test_configuration_stop_is_opt_in(self):
+        project, _source = i.project_profiles(json.loads(i.MANIFEST.read_text()))['busybox-1.37.0']
+        failure = (b'partial\n', b'configure error\n', 2, None, False)
+        for guarded, runs in ((False, 3), (True, 1)):
+            with self.subTest(guarded=guarded), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                fixture, runtime, parts = (root / name for name in ('fixture', 'runtime', 'parts'))
+                for directory in (fixture, runtime, parts):
+                    directory.mkdir()
+                oracle, candidate = root / 'oracle', root / 'candidate'
+                with patch.object(h, 'capture', return_value=failure) as capture:
+                    row = i.configuration_campaign(project, fixture, runtime, [oracle, oracle, candidate], parts,
+                                                   stop_on_unexpected_gnu=guarded)
+                self.assertEqual(capture.call_count, runs)
+                self.assertFalse(row['passed'])
+                self.assertEqual(row.get('unexpected_gnu'),
+                                 {'run': 1, 'phase': 'configuration'} if guarded else None)
+                part = row['runs'][0]['parts'][0]
+                raw = json.loads(records.restore(part, base=root))
+                self.assertEqual(raw['returncode'], failure[2])
+                self.assertEqual(raw.get('filesystem_complete', True), not guarded)
+
     def test_missing_output_recovery_is_opt_in_for_the_lua_pipe_profile(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))
         enabled = {name: profile['missing_output_recovery']

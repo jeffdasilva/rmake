@@ -131,13 +131,18 @@ def project_profiles(plan):
     return cases
 
 
-def raw_observation(value):
-    return {**h.observation_json(value), 'stdout_hex': value.stdout.hex(), 'stderr_hex': value.stderr.hex()}
+def raw_observation(value, *, filesystem_complete=True):
+    raw = {**h.observation_json(value), 'stdout_hex': value.stdout.hex(), 'stderr_hex': value.stderr.hex()}
+    if not filesystem_complete:
+        raw['filesystem_complete'] = False
+    return raw
 
 
-def observe(command, runtime, environment, timeout=120, **snapshot_limits):
+def observe(command, runtime, environment, timeout=120, *, snapshot_failed_run=True, **snapshot_limits):
     out, err, status, limit, leftovers = h.capture(command, runtime / 'work', environment, timeout)
-    files = h.snapshot({name: runtime / name for name in ('work', 'home', 'tmp')}, **snapshot_limits)
+    files = {}
+    if snapshot_failed_run or (status, limit, leftovers) == (0, None, False):
+        files = h.snapshot({name: runtime / name for name in ('work', 'home', 'tmp')}, **snapshot_limits)
     return h.Observation(out, err, status, limit, files, leftovers)
 
 
@@ -265,7 +270,7 @@ def edit_configuration(work, build):
     path.write_bytes(updated)
 
 
-def campaign(project, fixture, runtime, binaries, plan, parts):
+def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpected_gnu=False):
     configuration = project.get('configuration')
     environment_plan = configuration['environment'] if configuration is not None else plan['environment']
     snapshot_limits = build_snapshot_limits(project)
@@ -317,6 +322,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts):
             expected_stdout['uninstall'] = bytes.fromhex(uninstall['stdout_hex'])
             expected_stdout['reinstall'] = expected_stdout['install']
     for index, binary in enumerate(binaries):
+        guard_gnu = stop_on_unexpected_gnu and index < 2
+        observation_options = dict(snapshot_limits, snapshot_failed_run=False) if guard_gnu else snapshot_limits
         h.reset_workspace(case, runtime, binary)
         environment = h.clean_environment(runtime, environment_plan)
         command = [str(runtime / 'bin/make'), *project.get('args', plan['args']), project['target']]
@@ -329,24 +336,40 @@ def campaign(project, fixture, runtime, binaries, plan, parts):
         row['runs'].append(run)
         steps = []
         comparisons.append(steps)
+        phase = 'setup'
+
+        def check(errors):
+            if guard_gnu and errors:
+                raise h.HarnessError(errors[0])
+            run['errors'].extend(errors)
+
         def step(label, arguments, timeout=120):
-            value = observe(arguments, runtime, environment, timeout, **snapshot_limits)
+            nonlocal phase
+            phase = label
+            value = observe(arguments, runtime, environment, timeout, **observation_options)
             steps.append(value)
-            run['parts'].append(persist_part(parts, f"{project['id']}-{index}-{label}", raw_observation(value)))
+            raw = raw_observation(value, filesystem_complete=not guard_gnu or successful(value))
+            run['parts'].append(persist_part(parts, f"{project['id']}-{index}-{label}", raw))
             if not successful(value):
                 raise h.HarnessError(label + ': status/process bounds')
             stdout = expected_stdout.get(label)
             stderr = expected_stderr.get(label, b'' if stdout is not None else None)
             if ((stdout is not None and value.stdout != stdout)
                     or (stderr is not None and value.stderr != stderr)):
-                run['errors'].append(label + ': independent stream bytes')
+                check([label + ': independent stream bytes'])
+            if guard_gnu and index == 1:
+                if len(steps) > len(comparisons[0]):
+                    raise h.HarnessError(label + ': unexpected extra GNU phase')
+                differing = h.differences(comparisons[0][len(steps) - 1], value)
+                if differing:
+                    raise h.HarnessError(label + ': GNU repeat differs in ' + ', '.join(differing))
             return value
         try:
             if configuration is not None:
                 configured = step('configuration', row['configuration_command'], 90)
                 errors = configuration_errors(configuration, configured)
                 if errors:
-                    run['errors'].extend(errors)
+                    check(errors)
                     continue
                 edit_configuration(runtime / 'work', configuration['build'])
             fresh_observation = step('fresh', command)
@@ -364,14 +387,17 @@ def campaign(project, fixture, runtime, binaries, plan, parts):
             if change is not None:
                 fresh_smoke = step('fresh-smoke', smoke_command, 10)
                 if not validate_smoke(fresh_smoke, bytes.fromhex(change['fresh_smoke_stdout_hex'])):
-                    run['errors'].append('independent fresh executable smoke bytes')
+                    check(['independent fresh executable smoke bytes'])
             noop_observation = step('noop', command)
             if (install_command is not None and fresh_smoke is not None
                     and fresh_smoke.filesystem != noop_observation.filesystem):
-                run['errors'].append('no-op changed the build or staged installation')
+                check(['no-op changed the build or staged installation'])
             if configuration is not None and fresh_observation.filesystem != noop_observation.filesystem:
-                run['errors'].append('no-op changed the configured build')
+                check(['no-op changed the configured build'])
             noop = {name: (runtime / 'work' / name).stat().st_mtime_ns for name in project['watched']}
+            if guard_gnu and fresh != noop:
+                run['mtime_witness'] = {'fresh': fresh, 'noop': noop}
+                raise h.HarnessError('no-op changed watched output timestamps')
             header_name = safe_name(project['header'])
             header = runtime / 'work' / header_name
             header.write_bytes(rebuilt_header(project, header.read_bytes()))
@@ -386,19 +412,19 @@ def campaign(project, fixture, runtime, binaries, plan, parts):
             step('rebuild', command)
             rebuilt = {name: (runtime / 'work' / name).stat().st_mtime_ns for name in project['watched']}
             run['mtime_witness'] = {'fresh': fresh, 'noop': noop, 'header': stamp, 'rebuilt': rebuilt}
-            run['errors'].extend(freshness_errors(fresh, noop, rebuilt))
+            check(freshness_errors(fresh, noop, rebuilt))
             if install_command is not None:
                 step('install', install_command)
             smoke = step('smoke', smoke_command, 10)
             expected_smoke = bytes.fromhex(project['smoke_stdout_hex'])
             if not validate_smoke(smoke, expected_smoke):
-                run['errors'].append('independent executable smoke bytes')
+                check(['independent executable smoke bytes'])
             elif uninstall is not None:
                 run['staged_reinstall_witness'] = staged_reinstall(
                     step, runtime / 'work', smoke.filesystem, uninstall['removed'], install_command)
                 reinstall_smoke = step('reinstall-smoke', smoke_command, 10)
                 if not validate_smoke(reinstall_smoke, expected_smoke):
-                    run['errors'].append('independent reinstalled shared library smoke bytes')
+                    check(['independent reinstalled shared library smoke bytes'])
             if recovery is not None:
                 work = runtime / 'work'
                 output = work / recovery_name
@@ -425,10 +451,10 @@ def campaign(project, fixture, runtime, binaries, plan, parts):
                 after = retained_file_metadata(work, preserved)
                 witness['preserved_after'] = after
                 if recovered.filesystem != smoke.filesystem or before != after:
-                    run['errors'].append('missing-output recovery changed output bytes, modes or retained files')
+                    check(['missing-output recovery changed output bytes, modes or retained files'])
                 recovered_smoke = step('recovered-smoke', smoke_command, 10)
                 if not validate_smoke(recovered_smoke, expected_smoke):
-                    run['errors'].append('independent recovered executable smoke bytes')
+                    check(['independent recovered executable smoke bytes'])
             if clean_input is not None:
                 cleaned = step('clean', [*command[:-1], 'clean'])
                 absent = {name: not os.path.lexists(runtime / 'work' / safe_name(name))
@@ -437,16 +463,19 @@ def campaign(project, fixture, runtime, binaries, plan, parts):
                            'watched_outputs_absent': absent}
                 run['clean_rebuild_witness'] = witness
                 if not witness['matches_edited_input'] or not all(absent.values()):
-                    run['errors'].append('clean did not restore the edited source tree')
+                    check(['clean did not restore the edited source tree'])
                 rebuilt_clean = step('rebuild-after-clean', command)
                 witness['matches_pre_clean_build'] = rebuilt_clean.filesystem == smoke.filesystem
                 if not witness['matches_pre_clean_build']:
-                    run['errors'].append('clean rebuild changed the complete build filesystem')
+                    check(['clean rebuild changed the complete build filesystem'])
                 clean_smoke = step('clean-rebuild-smoke', smoke_command, 10)
                 if not validate_smoke(clean_smoke, expected_smoke):
-                    run['errors'].append('independent clean rebuild executable smoke bytes')
+                    check(['independent clean rebuild executable smoke bytes'])
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
+            if guard_gnu:
+                row['unexpected_gnu'] = {'run': index + 1, 'phase': phase}
+                break
     row['differences'] = []
     for index in range(1, len(comparisons)):
         pair = comparisons[index]
@@ -458,7 +487,7 @@ def campaign(project, fixture, runtime, binaries, plan, parts):
     return row
 
 
-def configuration_campaign(project, fixture, runtime, binaries, parts):
+def configuration_campaign(project, fixture, runtime, binaries, parts, *, stop_on_unexpected_gnu=False):
     profile = project['configuration']
     case = h.Case(fixture, project['id'], 'integration.real-projects', 'required', (), 90, profile['environment'], {})
     command = [str(runtime / 'bin/make'), project['target']]
@@ -466,6 +495,7 @@ def configuration_campaign(project, fixture, runtime, binaries, parts):
     row = {'id': project['id'], 'runs': [], 'differences': []}
     expected_input = expected_observation = None
     for index, binary in enumerate(binaries):
+        guard_gnu = stop_on_unexpected_gnu and index < 2
         h.reset_workspace(case, runtime, binary)
         before = h.snapshot(roots)
         if expected_input is None:
@@ -474,21 +504,31 @@ def configuration_campaign(project, fixture, runtime, binaries, parts):
         elif before != expected_input:
             raise h.HarnessError('configuration inputs changed between engines')
         environment = h.clean_environment(runtime, case.environment)
-        value = observe(command, runtime, environment, case.timeout)
-        after = value.filesystem
-        effects = {name: after.get(name) for name in sorted(before.keys() | after.keys())
-                   if before.get(name) != after.get(name)}
-        value = dataclasses.replace(value, filesystem=effects)
+        options = {'snapshot_failed_run': False} if guard_gnu else {}
+        value = observe(command, runtime, environment, case.timeout, **options)
+        filesystem_complete = not guard_gnu or successful(value)
+        if filesystem_complete:
+            after = value.filesystem
+            effects = {name: after.get(name) for name in sorted(before.keys() | after.keys())
+                       if before.get(name) != after.get(name)}
+            value = dataclasses.replace(value, filesystem=effects)
         errors = []
         if not successful(value):
             errors.append('configuration status/process bounds')
-        errors.extend(configuration_errors(profile, value))
-        part = persist_part(parts, f"{project['id']}-{index}-configuration", raw_observation(value))
+        if filesystem_complete:
+            errors.extend(configuration_errors(profile, value))
+        raw = raw_observation(value, filesystem_complete=filesystem_complete)
+        part = persist_part(parts, f"{project['id']}-{index}-configuration", raw)
         row['runs'].append({'binary': str(binary), 'command': command, 'parts': [part], 'errors': errors})
+        differing = []
         if expected_observation is None:
             expected_observation = value
         else:
-            row['differences'].append([h.differences(expected_observation, value)])
+            differing = h.differences(expected_observation, value)
+            row['differences'].append([differing])
+        if guard_gnu and (errors or differing):
+            row['unexpected_gnu'] = {'run': index + 1, 'phase': 'configuration'}
+            break
     row['passed'] = not any(run['errors'] for run in row['runs']) and not any(
         fields for pair in row['differences'] for fields in pair)
     return row
@@ -503,6 +543,8 @@ def main(argv=None, *, verify_reference=None):
     parser.add_argument('--report', type=Path, default=ROOT / 'artifacts/integration/report.json')
     parser.add_argument('--bootstrap-only', action='store_true')
     parser.add_argument('--case', action='append')
+    parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
+                        help='retain the first unexpected GNU phase and stop before any further project execution')
     args = parser.parse_args(argv)
     plan = json.loads(MANIFEST.read_text())
     if plan.get('schema_version') != 1:
@@ -562,6 +604,9 @@ def main(argv=None, *, verify_reference=None):
                                                {'stdout_hex': out.hex(), 'stderr_hex': err.hex(), 'status': status,
                                                 'limit': limit, 'leftovers': leftovers})
                     if (status, limit, leftovers) != (0, None, False):
+                        if args.stop_on_unexpected_gnu:
+                            report['projects'].append({'id': project['id'], 'preparation': preparation,
+                                                       'runs': [], 'differences': [], 'passed': False})
                         raise h.HarnessError('common configure preparation failed')
                 configuration = project.get('configuration')
                 if configuration is None:
@@ -570,13 +615,17 @@ def main(argv=None, *, verify_reference=None):
                         if path.is_file() and not path.is_symlink(): os.utime(path, ns=(SOURCE_TIME, SOURCE_TIME))
                     h.validate_fixture(fixture)
                 if configuration is not None and 'build' not in configuration:
-                    row = configuration_campaign(project, fixture, runtime, binaries, parts)
+                    row = configuration_campaign(project, fixture, runtime, binaries, parts,
+                                                 stop_on_unexpected_gnu=args.stop_on_unexpected_gnu)
                 else:
-                    row = campaign(project, fixture, runtime, binaries, plan, parts)
+                    row = campaign(project, fixture, runtime, binaries, plan, parts,
+                                   stop_on_unexpected_gnu=args.stop_on_unexpected_gnu)
                 row['preparation'] = preparation
                 report['projects'].append(row)
                 print(('PASS ' if row['passed'] else 'FAIL ') + project['id'], flush=True)
                 args.report.write_text(json.dumps(report, indent=2) + '\n')
+                if 'unexpected_gnu' in row:
+                    break
         report['passed'] = all(row['passed'] for row in report['projects'])
     except (h.HarnessError, OSError, ValueError, tarfile.TarError) as error:
         report['passed'] = False

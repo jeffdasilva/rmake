@@ -45,6 +45,16 @@ LIVE_EXPORT_CASES = (
     'export-order-later-eval-enable-scoped',
     'export-order-later-eval-unreserved-global',
 )
+LANGUAGE_RESTART_CASES = (
+    'implicit-secondary-include-restart',
+    'cli-assignment-restart-effect',
+)
+RUNTIME_FLAG_CASES = (
+    'runtime-flags-sync-mutex-blank-backslash-operand-quoting',
+    'runtime-flags-sync-mutex-nonblank-operand-quoting',
+    'runtime-flags-empty-ignore-publication',
+)
+RAW_ORDINARY_CASES = (*LIVE_EXPORT_CASES, *LANGUAGE_RESTART_CASES, *RUNTIME_FLAG_CASES)
 ORDINARY_CASES = (
     'diagnostic-raw-target-override-and-user-warning',
     'include-serial-forced-named-dry-cleaner-clock-retimed-present',
@@ -62,6 +72,8 @@ ORDINARY_CASES = (
     'wildcard-quoted-name-literal',
     'wildcard-simple-brackets-posix-empty', 'wildcard-simple-brackets-posix-set',
     'wildcard-simple-brackets-posix-unset',
+    *LANGUAGE_RESTART_CASES,
+    *RUNTIME_FLAG_CASES,
 )
 NATIVE_CASES = {'native-setup-result-negative-one',
                 'native-setup-result-negative-one-optional-explicit-and-repeat'}
@@ -271,7 +283,7 @@ def cases(root, reference, candidate, compiler):
     workspace.mkdir()
     for name in ORDINARY_CASES:
         case = conformance.load_case(oracle.ROOT / 'tests/cases' / name)
-        retain_observations = name in LIVE_EXPORT_CASES
+        retain_observations = name in RAW_ORDINARY_CASES
         reference_observations = []
         for ordinal in ('first', 'second'):
             observed = conformance.execute(case, workspace, reference)
