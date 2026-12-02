@@ -1564,7 +1564,7 @@ impl Options {
             for directory in &self.include_directories {
                 flags.extend_from_slice(b" -I");
                 for &byte in directory.as_os_str().as_bytes() {
-                    if byte.is_ascii_whitespace() || byte == b'\\' {
+                    if matches!(byte, b' ' | b'\t' | b'\\') {
                         flags.push(b'\\');
                     }
                     flags.push(byte);
