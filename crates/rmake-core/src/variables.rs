@@ -125,6 +125,8 @@ pub enum Assignment {
 /// The set used by the pre-definition lookup for an assignment.
 pub(crate) enum DefinitionLookup<'a> {
     Visible(Option<&'a VariableStore>),
+    /// The append's visible lookup missed an inherited private global.
+    HiddenGlobalAppend(&'a VariableStore),
     Target,
 }
 
@@ -2659,9 +2661,10 @@ impl VariableStore {
         if name.is_empty() {
             return Err(ExpandError::EmptyVariableName);
         }
-        let lookup_scope = match lookup {
-            DefinitionLookup::Visible(scope) => scope,
-            DefinitionLookup::Target => None,
+        let (lookup_scope, use_stored_append_base) = match lookup {
+            DefinitionLookup::Visible(scope) => (scope, true),
+            DefinitionLookup::HiddenGlobalAppend(scope) => (Some(scope), false),
+            DefinitionLookup::Target => (None, true),
         };
         if assignment == Assignment::Append && matches!(lookup, DefinitionLookup::Target) {
             // The previous definition of a target append is selected in its
@@ -2712,11 +2715,13 @@ impl VariableStore {
             };
             if old_origin > origin {
                 // GNU evaluates immediate assignments even when their result is
-                // discarded. An append is immediate only for a simple binding
-                // already present in this store; recursive appends stay deferred.
+                // discarded. An append is immediate only when its selected
+                // base is simple.
                 let simple_append = assignment == Assignment::Append
-                    && append_base.map_or(old.flavor, |base| base.borrow().flavor)
-                        == Flavor::Simple;
+                    && append_base.map_or(
+                        use_stored_append_base && old.flavor == Flavor::Simple,
+                        |base| base.borrow().flavor == Flavor::Simple,
+                    );
                 if simple_append
                     || matches!(
                         assignment,
@@ -2791,9 +2796,14 @@ impl VariableStore {
                 }
             }
             Assignment::Append => {
+                let stored_base = if use_stored_append_base {
+                    self.variables.get(name)
+                } else {
+                    None
+                };
                 if let Some(old) = append_base
                     .map(|base| base.borrow().clone())
-                    .or_else(|| self.variables.get(name).cloned())
+                    .or_else(|| stored_base.cloned())
                 {
                     let extra = match old.flavor {
                         Flavor::Recursive => value.to_vec(),

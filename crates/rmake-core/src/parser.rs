@@ -3384,6 +3384,25 @@ impl Database {
                 context.reborrow(),
             )
         } else {
+            let lookup = match lookup_scope.as_ref() {
+                Some(scope)
+                    if spec.kind == Assignment::Append
+                        && origin == Origin::File
+                        && !matches!(
+                            spec.name,
+                            b"MAKEFLAGS" | b".RECIPEPREFIX" | b".VARIABLES"
+                        )
+                        && self.ordinary_eval_file_scope(&context).is_some()
+                        && self
+                            .variables
+                            .get(spec.name)
+                            .is_some_and(Variable::is_private)
+                        && scope.get(spec.name).is_none() =>
+                {
+                    DefinitionLookup::HiddenGlobalAppend(scope)
+                }
+                scope => DefinitionLookup::Visible(scope),
+            };
             let mut variables = std::mem::take(&mut self.variables);
             let result = variables.define_with_using(
                 spec.name,
@@ -3393,7 +3412,7 @@ impl Database {
                 definition,
                 context.reborrow(),
                 append_base.as_ref(),
-                DefinitionLookup::Visible(lookup_scope.as_ref()),
+                lookup,
                 |variables, bytes, shell, context| {
                     std::mem::swap(variables, &mut self.variables);
                     let result = if shell {
