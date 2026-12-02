@@ -7901,6 +7901,226 @@
           "stderr_hex": "4d616b6566696c653a333a20556e652072656365747465206120c3a974c3a9207370c3a963696669c3a96520706f7572206c65206669636869657220c2abc2a0666f6f2e6fc2a0c2bb2064616e73204d616b6566696c65c2a03a20332c0a4d616b6566696c653a333a206d61697320c2abc2a0666f6f2e6fc2a0c2bb20657374206d61696e74656e616e7420636f6e736964c3a972c3a920636f6d6d6520c3a974616e74206c65206dc3aa6d6520666963686965722071756520c2abc2a07372632f666f6f2e6fc2a0c2bb2e0a4d616b6566696c653a333a204c61207265636574746520706f757220c2abc2a0666f6f2e6fc2a0c2bb20736572612069676e6f72c3a96520656e206661766575722064652063656c6c6520706f757220c2abc2a07372632f666f6f2e6fc2a0c2bb2e0a",
           "seen": "anchor\n"
         }
+      },
+      {
+        "id": "nls-c-vpath-anonymous-recipe-distinct-text",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "--eval=foo: ; @$(file >>seen,source-ran):",
+          "--eval=src/foo: ; @$(file >>seen,destination-ran):",
+          "foo",
+          "src/foo"
+        ],
+        "environment": {
+          "LC_ALL": "C",
+          "LANG": "C"
+        },
+        "files": {
+          "Makefile": "5650415448203d207372630a",
+          "src/foo": "66697865642063757272656e74207461726765740a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "src/foo": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "src/foo": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout": "make: 'src/foo' is up to date.\n",
+          "stderr_hex": "6d616b653a2052656369706520666f722066696c652027666f6f272077617320666f756e6420627920696d706c696369742072756c65207365617263682c0a6d616b653a206275742027666f6f27206973206e6f7720636f6e73696465726564207468652073616d652066696c6520617320277372632f666f6f272e0a6d616b653a2052656369706520666f722027666f6f272077696c6c2062652069676e6f72656420696e206661766f72206f6620746865206f6e6520666f7220277372632f666f6f272e0a",
+          "seen": "anchor\n"
+        }
+      },
+      {
+        "id": "nls-c-vpath-anonymous-recipe-distinct-identical-text",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "--eval=foo: ; @$(file >>seen,shared-ran):",
+          "--eval=src/foo: ; @$(file >>seen,shared-ran):",
+          "foo",
+          "src/foo"
+        ],
+        "environment": {
+          "LC_ALL": "C",
+          "LANG": "C"
+        },
+        "files": {
+          "Makefile": "5650415448203d207372630a",
+          "src/foo": "66697865642063757272656e74207461726765740a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "src/foo": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "src/foo": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout": "make: 'src/foo' is up to date.\n",
+          "stderr_hex": "6d616b653a2052656369706520666f722066696c652027666f6f272077617320666f756e6420627920696d706c696369742072756c65207365617263682c0a6d616b653a206275742027666f6f27206973206e6f7720636f6e73696465726564207468652073616d652066696c6520617320277372632f666f6f272e0a6d616b653a2052656369706520666f722027666f6f272077696c6c2062652069676e6f72656420696e206661766f72206f6620746865206f6e6520666f7220277372632f666f6f272e0a",
+          "seen": "anchor\n"
+        }
+      },
+      {
+        "id": "nls-c-vpath-anonymous-recipe-shared-declaration",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "--eval=foo src/foo: ; @$(file >>seen,shared-ran):",
+          "foo",
+          "src/foo"
+        ],
+        "environment": {
+          "LC_ALL": "C",
+          "LANG": "C"
+        },
+        "files": {
+          "Makefile": "5650415448203d207372630a",
+          "src/foo": "66697865642063757272656e74207461726765740a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "src/foo": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "src/foo": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout": "make: 'src/foo' is up to date.\n",
+          "stderr_hex": "",
+          "seen": "anchor\n"
+        }
+      },
+      {
+        "id": "nls-fr-vpath-anonymous-recipe-distinct-text",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "--eval=foo: ; @$(file >>seen,source-ran):",
+          "--eval=src/foo: ; @$(file >>seen,destination-ran):",
+          "foo",
+          "src/foo"
+        ],
+        "environment": {
+          "LC_ALL": "fr_FR.UTF-8",
+          "LANG": "fr_FR.UTF-8"
+        },
+        "files": {
+          "Makefile": "5650415448203d207372630a",
+          "src/foo": "66697865642063757272656e74207461726765740a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "src/foo": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "src/foo": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout": "make: « src/foo » est à jour.\n",
+          "stderr_hex": "6d616b653a204c61207265636574746520706f7572206c65206669636869657220c2abc2a0666f6fc2a0c2bb206120c3a974c3a92074726f7576c3a9652070617220756e65207265636865726368652064652072c3a8676c6520696d706c69636974652c0a6d616b653a206d61697320c2abc2a0666f6fc2a0c2bb20657374206d61696e74656e616e7420636f6e736964c3a972c3a920636f6d6d6520c3a974616e74206c65206dc3aa6d6520666963686965722071756520c2abc2a07372632f666f6fc2a0c2bb2e0a6d616b653a204c61207265636574746520706f757220c2abc2a0666f6fc2a0c2bb20736572612069676e6f72c3a96520656e206661766575722064652063656c6c6520706f757220c2abc2a07372632f666f6fc2a0c2bb2e0a",
+          "seen": "anchor\n"
+        }
+      },
+      {
+        "id": "nls-fr-vpath-anonymous-recipe-distinct-identical-text",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "--eval=foo: ; @$(file >>seen,shared-ran):",
+          "--eval=src/foo: ; @$(file >>seen,shared-ran):",
+          "foo",
+          "src/foo"
+        ],
+        "environment": {
+          "LC_ALL": "fr_FR.UTF-8",
+          "LANG": "fr_FR.UTF-8"
+        },
+        "files": {
+          "Makefile": "5650415448203d207372630a",
+          "src/foo": "66697865642063757272656e74207461726765740a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "src/foo": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "src/foo": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout": "make: « src/foo » est à jour.\n",
+          "stderr_hex": "6d616b653a204c61207265636574746520706f7572206c65206669636869657220c2abc2a0666f6fc2a0c2bb206120c3a974c3a92074726f7576c3a9652070617220756e65207265636865726368652064652072c3a8676c6520696d706c69636974652c0a6d616b653a206d61697320c2abc2a0666f6fc2a0c2bb20657374206d61696e74656e616e7420636f6e736964c3a972c3a920636f6d6d6520c3a974616e74206c65206dc3aa6d6520666963686965722071756520c2abc2a07372632f666f6fc2a0c2bb2e0a6d616b653a204c61207265636574746520706f757220c2abc2a0666f6fc2a0c2bb20736572612069676e6f72c3a96520656e206661766575722064652063656c6c6520706f757220c2abc2a07372632f666f6fc2a0c2bb2e0a",
+          "seen": "anchor\n"
+        }
+      },
+      {
+        "id": "nls-fr-vpath-anonymous-recipe-shared-declaration",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "--eval=foo src/foo: ; @$(file >>seen,shared-ran):",
+          "foo",
+          "src/foo"
+        ],
+        "environment": {
+          "LC_ALL": "fr_FR.UTF-8",
+          "LANG": "fr_FR.UTF-8"
+        },
+        "files": {
+          "Makefile": "5650415448203d207372630a",
+          "src/foo": "66697865642063757272656e74207461726765740a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "src/foo": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "src/foo": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout": "make: « src/foo » est à jour.\n",
+          "stderr_hex": "",
+          "seen": "anchor\n"
+        }
       }
   ]
 }
