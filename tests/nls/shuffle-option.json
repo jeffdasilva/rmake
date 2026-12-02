@@ -276,6 +276,114 @@
         "seen": "cli\n",
         "stderr": "make: *** invalid shuffle mode: Invalid value: 'invalid'. Arr\u00eat.\n"
       }
+    },
+    {
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "--shuffle=IDENTITY",
+        "all"
+      ],
+      "environment": {
+        "LANG": "C",
+        "LC_ALL": "",
+        "LC_CTYPE": "tr_TR.UTF-8",
+        "LC_MESSAGES": "C"
+      },
+      "expected": {
+        "exit_code": 2,
+        "seen": "anchor\n",
+        "stderr": "make: *** invalid shuffle mode: Invalid value: 'IDENTITY'.  Stop.\n",
+        "stdout": ""
+      },
+      "expected_mtimes_ns": {
+        "Makefile": 1700000000000000000,
+        "seen": 1700000000000000000
+      },
+      "files": {
+        "Makefile": "2428696e666f2072656164290a616c6c3a3b20403a202428696e666f20726563697065290a",
+        "seen": "616e63686f720a"
+      },
+      "id": "nls-shuffle-option-startup-turkish-uppercase-identity",
+      "modules": [],
+      "mtimes_ns": {
+        "Makefile": 1700000000000000000,
+        "seen": 1700000000000000000
+      },
+      "debug_turkish_locale": true
+    },
+    {
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "--shuffle=identity",
+        "all"
+      ],
+      "environment": {
+        "LANG": "C",
+        "LC_ALL": "",
+        "LC_CTYPE": "tr_TR.UTF-8",
+        "LC_MESSAGES": "C"
+      },
+      "expected": {
+        "exit_code": 0,
+        "seen": "anchor\n",
+        "stderr": "",
+        "stdout": "read\nrecipe\n"
+      },
+      "expected_mtimes_ns": {
+        "Makefile": 1700000000000000000,
+        "seen": 1700000000000000000
+      },
+      "files": {
+        "Makefile": "2428696e666f2072656164290a616c6c3a3b20403a202428696e666f20726563697065290a",
+        "seen": "616e63686f720a"
+      },
+      "id": "nls-shuffle-option-startup-turkish-lowercase-identity",
+      "modules": [],
+      "mtimes_ns": {
+        "Makefile": 1700000000000000000,
+        "seen": 1700000000000000000
+      },
+      "debug_turkish_locale": true
+    },
+    {
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "--shuffle=IDENTITY",
+        "all"
+      ],
+      "environment": {
+        "LANG": "C",
+        "LC_ALL": "",
+        "LC_CTYPE": "C",
+        "LC_MESSAGES": "C"
+      },
+      "expected": {
+        "exit_code": 0,
+        "seen": "anchor\n",
+        "stderr": "",
+        "stdout": "read\nrecipe\n"
+      },
+      "expected_mtimes_ns": {
+        "Makefile": 1700000000000000000,
+        "seen": 1700000000000000000
+      },
+      "files": {
+        "Makefile": "2428696e666f2072656164290a616c6c3a3b20403a202428696e666f20726563697065290a",
+        "seen": "616e63686f720a"
+      },
+      "id": "nls-shuffle-option-startup-c-uppercase-identity",
+      "modules": [],
+      "mtimes_ns": {
+        "Makefile": 1700000000000000000,
+        "seen": 1700000000000000000
+      },
+      "debug_turkish_locale": true
     }
   ]
 }

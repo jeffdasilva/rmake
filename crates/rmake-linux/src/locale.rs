@@ -9,6 +9,7 @@ unsafe extern "C" {
     fn setlocale(category: c_int, locale: *const c_char) -> *mut c_char;
     fn uselocale(locale: *mut c_void) -> *mut c_void;
     fn strcoll(left: *const c_char, right: *const c_char) -> c_int;
+    fn strcasecmp(left: *const c_char, right: *const c_char) -> c_int;
     fn tolower(letter: c_int) -> c_int;
 }
 
@@ -86,6 +87,12 @@ pub fn lowercase_ascii_letter(byte: u8) -> u8 {
     } else {
         byte
     }
+}
+
+/// Compare C strings without case distinctions in the active native LC_CTYPE.
+pub fn eq_ignore_case(left: &CStr, right: &CStr) -> bool {
+    // Both borrowed strings are NUL-terminated for the duration of the call.
+    unsafe { strcasecmp(left.as_ptr(), right.as_ptr()) == 0 }
 }
 
 /// A query-time snapshot of the calling thread's collation policy. Native
