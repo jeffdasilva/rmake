@@ -1,0 +1,12 @@
+id = "startup-shuffle-output-explicit-target"
+requirement = "options.startup-shuffle-output"
+candidate = "required"
+args = ["-rR", "-w", "-Otarget", "--shuffle=invalid", "MARK:=$(file >seen,cli)"]
+timeout_seconds = 5
+description = "Explicit target output mode suppresses direct directory reports on an invalid startup shuffle."
+provenance = "Two pinned GNU Make 4.4.1 observations verify exact streams, status and the completed CLI file effect."
+
+[expected]
+exit_code = 2
+stdout_hex = ""
+stderr_hex = "6d616b653a202a2a2a20696e76616c69642073687566666c65206d6f64653a20496e76616c69642076616c75653a2027696e76616c6964272e202053746f702e0a"
