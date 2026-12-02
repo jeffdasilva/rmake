@@ -163,7 +163,21 @@ jobs:
             --case nls-load-numeric-c-control \
             --case nls-debug-option-startup-turkish-uppercase-i \
             --case nls-debug-option-startup-turkish-lowercase-i \
-            --case nls-debug-option-startup-c-uppercase-i
+            --case nls-debug-option-startup-c-uppercase-i \
+            --case nls-c-blocked-goal-gpath-adopted \
+            --case nls-c-blocked-goal-vpath-only \
+            --case nls-c-blocked-goal-local-shadow \
+            --case nls-fr-blocked-goal-gpath-adopted \
+            --case nls-fr-blocked-goal-vpath-only \
+            --case nls-fr-blocked-goal-local-shadow \
+            --case nls-shuffle-option-startup-turkish-uppercase-identity \
+            --case nls-shuffle-option-startup-turkish-lowercase-identity \
+            --case nls-shuffle-option-startup-c-uppercase-identity \
+            --case nls-c-suffix-prerequisites-duplicate-occurrences \
+            --case nls-c-suffix-prerequisites-unique-occurrences \
+            --case nls-c-suffix-prerequisites-posix-duplicate-occurrences \
+            --case nls-de-suffix-prerequisites-duplicate-occurrences \
+            --case nls-c-suffix-selection-duplicate-occurrences
           for kind in debug release; do
             python3 tools/nls_diagnostics.py "$@" --stop-on-unexpected-gnu --candidate "target/$kind/rmake" \
               --locale-root .tools/locale-data-arm64 \

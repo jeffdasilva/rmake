@@ -13,6 +13,7 @@ pub(super) struct State {
     options: std::rc::Rc<RefCell<Options>>,
     dirty: Cell<bool>,
     remaking: Cell<bool>,
+    pub(super) silent_from_rule: Cell<bool>,
     pub(super) warn_undefined: Cell<bool>,
     output: crate::output::Controller,
     includes: std::rc::Rc<RefCell<IncludeSearch>>,
@@ -56,6 +57,8 @@ impl rmake_core::diagnostic::MakeflagsReceiver for Receiver<'_> {
     }
 
     fn complete_live_flags(&mut self) -> Result<(), Vec<u8>> {
+        // Completed live decoding restores silence from the option state.
+        self.0.silent_from_rule.set(false);
         let Some(authentication) = self.0.options.borrow().sync_mutex.clone() else {
             return Ok(());
         };
@@ -92,6 +95,7 @@ impl State {
             options: std::rc::Rc::new(RefCell::new(options.clone())),
             dirty: Cell::new(false),
             remaking: Cell::new(false),
+            silent_from_rule: Cell::new(false),
             warn_undefined: Cell::new(options.warn_undefined),
             output,
             includes,

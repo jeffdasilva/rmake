@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-silent-rule-blank-source"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "prime", "current"]
+timeout_seconds = 5
+description = "A blank live MAKEFLAGS assignment preserves silence from an empty .SILENT."
+provenance = "Original fixture observed twice on pinned GNU Make 4.4.1 with an unchanged filesystem."
+
+[expected]
+exit_code = 0
+stdout_hex = "726561640a7072696d65640a"
+stderr_hex = ""

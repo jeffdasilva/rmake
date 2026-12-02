@@ -4008,6 +4008,28 @@ impl Engine {
                 return 2;
             }
             self.database.freeze_rules();
+            // An empty .IGNORE enables the same persistent option as -i.
+            if !self.options.ignore_errors
+                && self
+                    .database
+                    .rules
+                    .get(b".IGNORE".as_slice())
+                    .is_some_and(|rule| {
+                        !rule.record_only
+                            && rule.double_colon.is_none()
+                            && rule.dependencies.iter().all(|dependency| dependency.hidden)
+                    })
+            {
+                self.options.ignore_errors = true;
+                self.flag_state.refresh(&self.options);
+            }
+            // Snap empty .SILENT before expanding extra prerequisites.
+            self.flag_state.silent_from_rule.set(
+                self.database
+                    .rules
+                    .get(b".SILENT".as_slice())
+                    .is_some_and(|rule| rule.dependencies.iter().all(|dep| dep.hidden)),
+            );
             let extra_records = match self.database.snap_extra_prerequisites(
                 self.intermediate_policy.all_secondary,
                 &mut runtime_context(
@@ -8746,15 +8768,8 @@ impl Engine {
         }
     }
 
-    /// An empty .SILENT affects global diagnostics and touch messages, but does
-    /// not add -s to MAKEFLAGS or propagate that option to recursive children.
     fn globally_silent(&self) -> bool {
-        self.options.silent
-            || self
-                .database
-                .rules
-                .get(b".SILENT".as_slice())
-                .is_some_and(|rule| rule.dependencies.iter().all(|dep| dep.hidden))
+        self.options.silent || self.flag_state.silent_from_rule.get()
     }
 
     fn job_slots(&self) -> usize {

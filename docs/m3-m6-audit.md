@@ -663,8 +663,14 @@ startup debug-option and directory-error diagnostics in C and a pinned French
 locale. It runs the startup usage and getopt models on both build profiles
 using the same locale data. It also checks selected filesystem and build
 diagnostics in C, French, German and Japanese on both builds, including raw
-paths and warning order. The hosted run for PR #1037 passed 25 selected
-localized build diagnostics in each default build.
+paths and warning order. The hosted job for PR #1052 matched two GNU Make
+4.4.1 runs on 34 selected localized build diagnostics in each default build.
+Both reports verify native lowercase behavior using a private Turkish locale
+generated from signed Ubuntu inputs. With Turkish `LC_CTYPE`,
+`--debug=I,n` returned status 2 and `--debug=i,n` succeeded. With
+`LC_CTYPE=C`, uppercase `--debug=I,n` also succeeded.
+[Native AArch64 diagnostics run](https://github.com/jeffdasilva/rmake/actions/runs/46854088371/job/143366003448)
+
 The native gate also exercises localized parser diagnostics, adopted
 stdin cleanup, and temporary-file write errors on both builds.
 Localized built-in arity reports preserve each evaluated argument effect before
@@ -850,10 +856,12 @@ restored and hash-checked 640 raw records, including the Zstandard pipe
 fallback with an innermost `-j1` build.
 [Exact project comparison](https://github.com/jeffdasilva/rmake/pull/1007)
 
-At `44e16c49a`, both default builds matched two GNU runs on the same 19
-project profiles using the pinned x86-64 glibc reference. Restoring the
-compact bundle verified all 640 raw records.
-[Compared revision](https://github.com/jeffdasilva/rmake/commit/44e16c49a87379edee0acd1c2716b609d41baea1)
+At `0d4c38a3e`, both default builds matched two GNU Make 4.4.1 runs on the
+same 19 project profiles using the pinned x86-64 glibc reference. Restoring
+the compact bundle verified all 640 retained parts. The Zstandard pipe
+profile emitted the exact inner `-j1` fallback warning during the fresh,
+no-op and header-rebuild phases. Its smoke tests had empty stderr.
+[Compared PR #1053 revision](https://github.com/jeffdasilva/rmake/commit/0d4c38a3e542ba8290d60aade9ebcf1878528337)
 
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
