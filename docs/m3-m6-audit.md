@@ -762,6 +762,14 @@ one command-line journal write per process image before and after the
 restart. The six raw observations match the expected streams and files.
 [Dynamic musl language restart run](https://github.com/jeffdasilva/rmake/actions/runs/46868069624/job/143414613161)
 
+The hosted dynamic musl job for PR #1094 passed 29 ordinary cases and
+retained raw observations for 10. The current, removed and stale late
+phony include cases contributed nine observations. Both GNU runs and the
+optimized build matched the expected streams, exit status and filesystem
+effects. The snapshots retain paths, modes and bytes. Clock behavior is
+checked through the recipe and file effects under fixture-set timestamps.
+[Dynamic musl late phony include run](https://github.com/jeffdasilva/rmake/actions/runs/46896219228/job/143513213137)
+
 Broader diagnostic producers, native and Guile callbacks, cache history,
 resource failures and musl NLS remain open. See the
 [native AArch64](../.github/workflows/native-aarch64.yml) and
