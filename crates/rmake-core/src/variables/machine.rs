@@ -500,10 +500,7 @@ impl Expansion<'_, '_> {
                 }
             }
             Kind::Selected(name, mut variable, layer) => {
-                if variable.scope.variable_names {
-                    variable.value = self.store.variable_names(true)?;
-                    variable.scope.variable_names = false;
-                }
+                self.materialize_selected_names(&mut variable)?;
                 if variable.flavor == Flavor::Simple {
                     m.values.push(variable.value);
                     return Ok(());
@@ -967,6 +964,14 @@ impl Expansion<'_, '_> {
         Ok(())
     }
 
+    fn materialize_selected_names(&self, variable: &mut Variable) -> Result<(), ExpandError> {
+        if variable.scope.variable_names {
+            variable.value = self.store.variable_names(true)?;
+            variable.scope.variable_names = false;
+        }
+        Ok(())
+    }
+
     fn machine_call<'a>(
         &mut self,
         m: &mut Machine<'a>,
@@ -1021,14 +1026,15 @@ impl Expansion<'_, '_> {
                 .push(self.invoke_native(&function, name, &expanded[1..])?);
             return Ok(());
         }
-        let Some(variable) = self.lookup(name).cloned() else {
+        let Some(mut variable) = self.lookup(name).cloned() else {
             if self.context.warns_undefined() {
                 self.warn_missing(name)?;
             }
             m.values.push(Vec::new());
             return Ok(());
         };
-        if !self.store.raw_value_nonempty(&variable)? {
+        self.materialize_selected_names(&mut variable)?;
+        if variable.raw_value().is_empty() {
             m.values.push(Vec::new());
             return Ok(());
         }

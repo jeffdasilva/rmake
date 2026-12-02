@@ -4668,7 +4668,7 @@ impl Database {
                 };
                 let defined = variable
                     .map_or(Ok(false), |variable| {
-                        self.variables.raw_value_nonempty(variable)
+                        self.variables.conditional_value_nonempty(variable)
                     })
                     .map_err(|error| ParseError {
                         unlocated: error.is_unlocated(),
