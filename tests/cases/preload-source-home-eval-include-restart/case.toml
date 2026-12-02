@@ -1,0 +1,28 @@
+id = "preload-source-home-eval-include-restart"
+requirement = "includes.preload"
+candidate = "required"
+description = "Startup HOME eval reads an include again during remake before a generated include restarts Make."
+provenance = "Original Makefiles compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "--warn-undefined-variables", "-Iinc", "HOME=$(info home-before)$(eval include vars.mk)pool", "all"]
+timeout_seconds = 5
+
+[environment]
+GNUMAKEFLAGS = ""
+MAKEFILES = "~/pre.mk"
+
+[expected]
+exit_code = 0
+stdout = '''
+home-before
+included:restart=0 mark=[ready] files=[inc/vars.mk]
+preload:restart=0 mark=[ready] files=[inc/vars.mk pool/pre.mk]
+main:restart=0 mark=[ready] gen=[] files=[inc/vars.mk pool/pre.mk Makefile]
+home-before
+included:restart=0 mark=[ready] files=[inc/vars.mk pool/pre.mk Makefile inc/vars.mk]
+home-before
+included:restart=1 mark=[ready] files=[inc/vars.mk]
+preload:restart=1 mark=[ready] files=[inc/vars.mk pool/pre.mk]
+main:restart=1 mark=[ready] gen=[ready] files=[inc/vars.mk pool/pre.mk Makefile gen.mk]
+goal:restart=1 mark=[ready] gen=[ready]
+'''
+stderr = "~/pre.mk:1: preload-location\n~/pre.mk:1: preload-location\n"
