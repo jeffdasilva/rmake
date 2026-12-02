@@ -4671,10 +4671,16 @@ impl Database {
     }
 
     fn ordinary_eval_file_scope(&self, context: &ExpansionContext<'_>) -> Option<&VariableStore> {
+        if !self.evaluation_bindings.is_empty() {
+            return None;
+        }
+        self.active_eval_file_scope(context)
+    }
+
+    fn active_eval_file_scope(&self, context: &ExpansionContext<'_>) -> Option<&VariableStore> {
         self.evaluation_scope.as_ref().filter(|scope| {
             self.rules_frozen
                 && self.target_read.is_none()
-                && self.evaluation_bindings.is_empty()
                 && scope
                     .ordinary_file_locals_identity()
                     .is_some_and(|identity| !self.detached_history_owners.contains_key(&identity))
@@ -4690,6 +4696,7 @@ impl Database {
         bytes: &[u8],
         location: &Location,
         opening: bool,
+        physical_source: bool,
         context: &mut ExpansionContext<'_>,
     ) -> Result<Option<bool>, ParseError> {
         let invalid = |database: &mut Self, context: &mut ExpansionContext<'_>| {
@@ -4709,26 +4716,36 @@ impl Database {
                     return Err(invalid(self, context));
                 }
                 let name = &name[..end];
+                let lexical = self
+                    .evaluation_bindings
+                    .iter()
+                    .rev()
+                    .find_map(|bindings| bindings.get(name));
                 // A reader without a target or lexical scope uses the global table,
                 // whether it is reading a source file or evaluating a buffer.
-                let variable = if self.evaluation_scope.is_none()
+                let variable = if let Some(binding) = lexical {
+                    Some(binding)
+                } else if self.evaluation_scope.is_none()
                     && self.evaluation_bindings.is_empty()
                     && self.target_read.is_none()
                 {
                     self.variables.database_lookup(name)
-                } else if let Some(scope) = self.ordinary_eval_file_scope(context) {
+                } else if (self.evaluation_bindings.is_empty()
+                    || (physical_source
+                        && self.include_depth != 0
+                        && !context.preparing_shell_environment
+                        && context
+                            .target_reads
+                            .as_deref()
+                            .is_some_and(|reads| reads.is_ordinary_recipe_body())))
+                    && let Some(scope) = self.active_eval_file_scope(context)
+                {
                     // This chain already includes the inherited global table.
                     scope.database_lookup(name)
                 } else {
-                    self.evaluation_bindings
-                        .iter()
-                        .rev()
-                        .find_map(|bindings| bindings.get(name))
-                        .or_else(|| {
-                            self.evaluation_scope
-                                .as_ref()
-                                .and_then(|scope| scope.get(name))
-                        })
+                    self.evaluation_scope
+                        .as_ref()
+                        .and_then(|scope| scope.get(name))
                         .or_else(|| self.variables.get(name))
                 };
                 let defined = variable
@@ -5860,7 +5877,7 @@ impl Database {
             if [b"ifdef".as_slice(), b"ifndef", b"ifeq", b"ifneq"].contains(&keyword) {
                 let yes = active
                     && self
-                        .condition(text, &location, true, context)?
+                        .condition(text, &location, true, evaluated_at.is_none(), context)?
                         .unwrap_or(false);
                 conditions.push(Conditional {
                     parent: active,
@@ -5896,7 +5913,7 @@ impl Database {
                 {
                     eligible
                         && self
-                            .condition(rest, &location, false, context)?
+                            .condition(rest, &location, false, evaluated_at.is_none(), context)?
                             .unwrap_or(false)
                 } else {
                     record_warning(
