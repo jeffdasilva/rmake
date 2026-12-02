@@ -347,6 +347,17 @@ literal delimiter bytes in the child's received flags.
   the exact output and exit status, and the complete filesystem. The
   generated `gen.mk` contains `GEN := ready` followed by a newline.
   [Native AArch64 vertical-tab preload run](https://github.com/jeffdasilva/rmake/actions/runs/46875206606/job/143439455414)
+- The hosted AArch64 glibc job for PR #1106 matched both GNU observations
+  in debug and release on two startup preloads. One `HOME` expansion
+  assigned a variable through `eval`. The other read an include found through
+  `-I`. All 12 new observations matched the expected read order, diagnostics,
+  exit status and complete filesystem. The job retained another 12
+  observations from the existing restart controls.
+  [Native AArch64 preload run](https://github.com/jeffdasilva/rmake/actions/runs/46918668078/job/143593672915)
+- An x86-64 glibc comparison with early `-p` also matched both GNU
+  observations in both builds for the two `HOME` preload fixtures. The full
+  database retained the preload read order and the searched include's
+  variable origin after independently checking clocks and directory identity.
 
 ## Rules and target state
 
@@ -770,6 +781,11 @@ effects. The snapshots retain paths, modes and bytes. Clock behavior is
 checked through the recipe and file effects under fixture-set timestamps.
 [Dynamic musl late phony include run](https://github.com/jeffdasilva/rmake/actions/runs/46896219228/job/143513213137)
 
+The hosted dynamic musl job for PR #1106 passed 31 ordinary cases and retained
+raw observations for 12. The two `HOME` preload cases contributed six matching
+observations of both streams, exit status and the complete filesystem.
+[Dynamic musl preload run](https://github.com/jeffdasilva/rmake/actions/runs/46918668164/job/143593675873)
+
 Broader diagnostic producers, native and Guile callbacks, cache history,
 resource failures and musl NLS remain open. See the
 [native AArch64](../.github/workflows/native-aarch64.yml) and
@@ -786,6 +802,13 @@ resource failures and musl NLS remain open. See the
   opening and closing `ctime` fields, all 5,224 comparison bytes matched
   within each build.
   [Native AArch64 late database run](https://github.com/jeffdasilva/rmake/actions/runs/46874814005/job/143438099969)
+- PR #1106 retained 30 observations for five late database cases across hosted
+  AArch64 debug and release builds. Twenty-four cover absent and materialized
+  intermediates with VPATH and local lookup. Within each build, both GNU runs
+  and rmake matched the complete database streams after validation of the
+  positioned clock and directory identity fields. Exit status, stderr,
+  recorded file times and the complete filesystem also matched the models.
+  [Native AArch64 intermediate history run](https://github.com/jeffdasilva/rmake/actions/runs/46918668078/job/143593672915)
 - [Structured debug output](debug-output.md),
   [implicit traversal](../tests/debug-traversal/README.md),
   [verbose decisions](../tests/debug-verbose/README.md) and the
@@ -1016,6 +1039,20 @@ output names. Matching device and inode values show that sampled paths share a
 file. A later executable that matches a dependency entry observed before Cargo
 ran supports relinking to an existing artifact. The writer and the sequence of
 operations require separate evidence.
+
+Both hosted builds for PR #1095 passed all 21 developer flows. Each retained
+54 successful and 24 expected status-2 phase observations. Two retry flows
+contributed 18 filesystem witness groups per build. These witnesses cover
+metadata and relative clocks. Three selected self-host flow reports kept
+their existing schema.
+[Development job](https://github.com/jeffdasilva/rmake/actions/runs/46897757735/job/143518691776) ·
+[Optimized job](https://github.com/jeffdasilva/rmake/actions/runs/46897757735/job/143518691891)
+
+The same candidate digests and sizes observed in #1093 recurred in the #1095
+development job. Both opening snapshots recorded inode `4800398`. After the
+catalog build, the same path and device had inode `4799228`. These snapshots
+confirm another replacement during the build. Its writer remains undetermined.
+[Development job](https://github.com/jeffdasilva/rmake/actions/runs/46897757735/job/143518691776)
 
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
