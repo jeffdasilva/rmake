@@ -1057,9 +1057,9 @@ title = "Compiled VPATH policy keeps ordering, clearing, timing and bytes"
 status = "fixture-ready"
 candidate_status = "partial"
 reference = "https://www.gnu.org/software/make/manual/html_node/Selective-Search.html"
-candidate_required = 15
-fixture_count = 15
-cases = ["vpath-policy-literal-percent", "vpath-policy-repeated-order", "vpath-policy-clear-all-same-key", "vpath-policy-clear-other-key", "vpath-policy-clear-quoted-key", "vpath-policy-eval-declaration", "vpath-policy-included-declaration", "vpath-policy-variable-frozen-at-declaration", "vpath-policy-byte-filename", "vpath-policy-directory-form-feed", "vpath-policy-directory-space-colon", "vpath-policy-late-competing-directive", "vpath-policy-startup-competing-directives", "vpath-policy-repeated-late-directives", "vpath-policy-general-expansion-precedence"]
+candidate_required = 18
+fixture_count = 18
+cases = ["vpath-policy-literal-percent", "vpath-policy-repeated-order", "vpath-policy-clear-all-same-key", "vpath-policy-clear-other-key", "vpath-policy-clear-quoted-key", "vpath-policy-eval-declaration", "vpath-policy-included-declaration", "vpath-policy-variable-frozen-at-declaration", "vpath-policy-byte-filename", "vpath-policy-directory-form-feed", "vpath-policy-directory-space-colon", "vpath-policy-late-competing-directive", "vpath-policy-startup-competing-directives", "vpath-policy-repeated-late-directives", "vpath-policy-general-expansion-precedence", "vpath-policy-reader-pattern-vertical-tab", "vpath-policy-reader-space-control", "vpath-policy-reader-interior-vertical-tab-control"]
 
 [[requirements]]
 id = "resolution.secondary-clauses"

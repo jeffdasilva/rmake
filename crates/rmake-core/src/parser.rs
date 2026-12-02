@@ -6278,9 +6278,9 @@ impl Database {
             if keyword == b"vpath" {
                 self.finish_declaration(declaration, &location, context)?;
                 let value = self.expand(directive(text, b"vpath").unwrap(), &location, context)?;
-                let mut fields = value.trim_ascii_start().splitn(2, u8::is_ascii_whitespace);
+                let mut fields = assignment_start(&value).splitn(2, |byte| is_c_space(*byte));
                 if let Some(pattern) = fields.next().filter(|word| !word.is_empty()) {
-                    let operands = fields.next().unwrap_or_default().trim_ascii_start();
+                    let operands = assignment_start(fields.next().unwrap_or_default());
                     if operands.is_empty() {
                         self.vpaths.retain(|path| path.key != pattern);
                     } else {

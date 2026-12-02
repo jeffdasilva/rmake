@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-policy-reader-interior-vertical-tab-control"
+requirement = "resolution.vpath-policy"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+description = "A vertical tab inside the first directory name remains part of its spelling."
+provenance = "Original selective path fixture with two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout_hex = "73656c65637465643d6e65770b6469722f6974656d2e706172740a"
+stderr_hex = ""
