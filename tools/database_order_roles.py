@@ -25,8 +25,6 @@ MODELS = ROOT / 'tests/database-order-roles/models.toml'
 CLOCK = re.compile(rb'(?m)^# (Make data base, printed on|Finished Make data base on) ([^\n]{24})$')
 FIXED_NS = 1_600_000_000_000_000_000
 ABSOLUTE_PREREQUISITE = Path('source/middle')
-VPATH_PREREQUISITE = Path('source/demo.seed')
-VPATH_INTERMEDIATE = Path('source/demo.mid')
 ABSOLUTE_DIRECTORY_STATES = {
     'unopened': b'No files, no impossibilities so far.',
     'scanned': b'3 files, no impossibilities.',
@@ -45,7 +43,12 @@ class Model:
     explicit_goal: bool
     directory_identity: bool
     absolute_directory_state: str | None = None
-    vpath_intermediate: str | None = None
+    implicit_intermediate: str | None = None
+    implicit_vpath: bool = False
+
+    @property
+    def intermediate_directory(self) -> Path:
+        return Path('source') if self.implicit_vpath else Path('.')
 
 
 def models() -> list[Model]:
@@ -56,7 +59,8 @@ def models() -> list[Model]:
                     bytes.fromhex(row['seen_hex']) if 'seen_hex' in row else None,
                     tuple(row.get('flags', [])), row.get('status', 0), row.get('existing', False),
                     row.get('explicit_goal', True), row.get('directory_identity', False),
-                    row.get('absolute_directory_state'), row.get('vpath_intermediate'))
+                    row.get('absolute_directory_state'), row.get('implicit_intermediate'),
+                    row.get('implicit_vpath', False))
               for row in raw['case']]
     ids = [model.id for model in result]
     if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-z0-9-]+', name) for name in ids):
@@ -66,19 +70,19 @@ def models() -> list[Model]:
             not model.directory_identity or model.absolute_directory_state not in ABSOLUTE_DIRECTORY_STATES
         ):
             raise harness.HarnessError('absolute prerequisite fixture needs both directory identities and a known state')
-        if model.vpath_intermediate is not None and (
+        if (model.implicit_intermediate is not None or model.implicit_vpath) and (
             not model.directory_identity or model.absolute_directory_state is not None
-            or model.vpath_intermediate not in ('missing', 'materialized')
+            or model.implicit_intermediate not in ('missing', 'materialized')
         ):
-            raise harness.HarnessError('VPATH intermediate fixture needs its own directory and a known outcome')
+            raise harness.HarnessError('implicit intermediate fixture needs a checked directory and a known outcome')
     return result
 
 
 def fixture(model: Model, path: Path) -> harness.Case:
     path.mkdir()
     goals = ('all',) if model.explicit_goal else ()
-    if model.vpath_intermediate is not None:
-        inputs = {VPATH_PREREQUISITE.as_posix(): b'seed\n'}
+    if model.implicit_intermediate is not None:
+        inputs = {(model.intermediate_directory / 'demo.seed').as_posix(): b'seed\n'}
         args = ('-rR', '--no-print-directory', '-j1')
         goals = ('demo.out', 'report')
     elif model.absolute_directory_state is None:
@@ -131,13 +135,18 @@ def validate_stdout(
     if output.count(header) != 1 or output.count(footer) != 1 or output.index(header) > output.index(footer):
         raise harness.HarnessError('invalid file database section')
     body = output[output.index(header) + len(header):output.index(footer)]
-    if model.vpath_intermediate is not None:
+    if model.implicit_intermediate is not None:
         records = tuple(line for line in body.splitlines()
                         if line.startswith((b'demo.out: ', b'demo.mid: ')) or line == b'report:')
     else:
         records = tuple(line for line in body.splitlines() if line.startswith((b'all:', b'unused:')))
     if records != model.records:
         raise harness.HarnessError(f'prerequisite roles or recorded declaration order differ: {records!r}')
+    if model.implicit_intermediate == 'materialized' and not model.implicit_vpath:
+        _, _, child = body.partition(b'\ndemo.mid: demo.seed\n')
+        row = child.partition(b'\n\n')[0]
+        if b'#  Last modified 2020-09-13 12:26:42.123456789' not in row.splitlines():
+            raise harness.HarnessError('cleaned local intermediate lost its recorded modification time')
     return CLOCK.sub(lambda clock: b'# ' + clock[1] + b' <checked libc ctime>', output)
 
 
@@ -148,17 +157,18 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
         stamp = FIXED_NS + (10_000_000_000 if path.name == 'all' else 0)
         os.utime(path, ns=(stamp, stamp))
     clocks = {}
-    if model.vpath_intermediate is not None:
+    if model.implicit_intermediate is not None:
         clocks = {'Makefile': FIXED_NS + 123_456_789,
-                  VPATH_PREREQUISITE.as_posix(): FIXED_NS + 1_123_456_789}
+                  (model.intermediate_directory / 'demo.seed').as_posix(): FIXED_NS + 1_123_456_789}
         for name, stamp in clocks.items():
             os.utime(work / name, ns=(stamp, stamp))
     roots = {name: runtime / name for name in ('work', 'home', 'tmp')}
     expected = harness.snapshot(roots)
     effects = {'work/seen': model.seen} if model.seen is not None else {}
-    if model.vpath_intermediate == 'materialized':
-        effects['work/source/demo.mid'] = b'built'
-        clocks[VPATH_INTERMEDIATE.as_posix()] = FIXED_NS + 2_123_456_789
+    if model.implicit_intermediate == 'materialized' and model.implicit_vpath:
+        name = (model.intermediate_directory / 'demo.mid').as_posix()
+        effects['work/' + name] = b'built'
+        clocks[name] = FIXED_NS + 2_123_456_789
     for name, content in effects.items():
         expected[name] = {'type': 'file', 'mode': 0o644, 'size': len(content),
                           'content': base64.b64encode(content).decode(),
@@ -172,8 +182,8 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
         os.utime(prerequisite, ns=(FIXED_NS, FIXED_NS))
         detail = prerequisite.parent.stat()
         absolute_directory = (prerequisite.parent, detail.st_dev, detail.st_ino)
-    elif model.vpath_intermediate is not None:
-        path = work / VPATH_PREREQUISITE.parent
+    elif model.implicit_vpath:
+        path = work / model.intermediate_directory
         detail = path.stat()
         vpath_directory = (path, detail.st_dev, detail.st_ino)
     start = database.libc_time()
@@ -205,13 +215,14 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
             result['absolute_directory_identity'] = {'path': str(path), 'device': device, 'inode': inode}
             extra_directory = (os.fsencode(path), device, inode,
                                ABSOLUTE_DIRECTORY_STATES[model.absolute_directory_state])
-        if vpath_directory is not None:
+        if clocks:
             actual_clocks = {name: (work / name).stat().st_mtime_ns for name in clocks}
             result['file_mtime_ns'] = actual_clocks
             if actual_clocks != clocks:
-                raise harness.HarnessError('VPATH prerequisite or intermediate clock differs from expected')
+                raise harness.HarnessError('implicit prerequisite or intermediate clock differs from expected')
+        if vpath_directory is not None:
             result['vpath_directory_identity'] = {'path': path.name, 'device': device, 'inode': inode}
-            count = 4 if model.vpath_intermediate == 'materialized' else 3
+            count = 4 if model.implicit_intermediate == 'materialized' else 3
             extra_directory = (os.fsencode(path.name), device, inode, f'{count} files, no impossibilities.'.encode())
         stable = validate_stdout(model, output, start, end, directory, extra_directory)
         result['positioned_stdout_sha256'] = hashlib.sha256(stable).hexdigest()
