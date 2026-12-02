@@ -8137,13 +8137,29 @@ impl Engine {
         }
         if outcome.failed && outcome.blocked {
             let identity = self.aliases.resolve(goal);
-            if self
-                .database
-                .rules
-                .get(identity)
-                .is_none_or(|rule| rule.double_colon.is_none())
-            {
-                self.report_blocked_goal(goal);
+            let rule = self.database.rules.get(identity);
+            if rule.is_none_or(|rule| rule.double_colon.is_none()) {
+                // A direct GPATH rename takes effect before visiting prerequisites.
+                let reported_goal = if identity != goal
+                    && !started_command
+                    && !self.parallel_graph()
+                    && !self.options.touch
+                    && !self.aliases.merged(goal)
+                    && rmake_core::filenames::archive_parts(goal).is_none()
+                    && self.gpath_match(goal, identity)
+                    && rule.is_some_and(|rule| {
+                        !rule.record_only
+                            && rule.group.is_none()
+                            && rule.stem.is_none()
+                            && rule.secondary.is_none()
+                            && rule.implicit_pattern.is_none()
+                            && !rule.default_recipe
+                    }) {
+                    identity
+                } else {
+                    goal
+                };
+                self.report_blocked_goal(reported_goal);
             }
         } else if !outcome.failed
             && !started_command

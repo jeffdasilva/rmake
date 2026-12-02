@@ -4,7 +4,9 @@
 //! Owned traversal permutations. Declaration order remains available to autos.
 use crate::cli::unsigned_option;
 use rmake_core::parser::{Database, Rule};
+use rmake_linux::locale::eq_ignore_case;
 use std::collections::HashMap;
+use std::ffi::CString;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -18,16 +20,17 @@ pub(crate) enum Mode {
 impl Mode {
     pub fn parse(raw: &[u8]) -> Result<Self, Vec<u8>> {
         let raw = raw.split(|b| *b == 0).next().unwrap_or_default();
+        let keyword = CString::new(raw).expect("shuffle value trimmed at first NUL");
         for (word, mode) in [
-            (b"none".as_slice(), Self::None),
-            (b"identity", Self::Identity),
-            (b"reverse", Self::Reverse),
+            (c"none", Self::None),
+            (c"identity", Self::Identity),
+            (c"reverse", Self::Reverse),
         ] {
-            if raw.eq_ignore_ascii_case(word) {
+            if eq_ignore_case(&keyword, word) {
                 return Ok(mode);
             }
         }
-        if raw.eq_ignore_ascii_case(b"random") {
+        if eq_ignore_case(&keyword, c"random") {
             let mut random = Random(0);
             return Ok(Self::Seed(random.next()));
         }
@@ -257,10 +260,12 @@ mod tests {
             (b"18446744073709551616", u32::MAX),
             (b"-18446744073709551616", u32::MAX),
             (b" \x0b2", 2),
+            (b"12\0ignored", 12),
         ] {
             assert_eq!(Mode::parse(raw), Ok(Mode::Seed(expected)));
         }
         assert_eq!(Mode::parse(b"ReVeRsE"), Ok(Mode::Reverse));
+        assert_eq!(Mode::parse(b"ReVeRsE\0ignored"), Ok(Mode::Reverse));
         assert_eq!(Mode::parse(b"NONE").unwrap().spelling(), None);
         assert_eq!(
             Mode::parse(b""),

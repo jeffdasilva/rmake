@@ -139,10 +139,10 @@ def cases(selection):
     debug_options = json.loads((DATA / "debug-options.json").read_bytes())
     suites = (data, structure, producers, loader, include, remake, repeat, replay, low_resolution,
               touch_open, cleanup, wait_notice, intermediate, file_io, output_lock, debug_options)
-    if tuple(len(suite["rows"]) for suite in suites) != (30, 59, 304, 19, 20, 14, 13, 18, 16, 15, 26, 8, 18, 12, 8, 10):
+    if tuple(len(suite["rows"]) for suite in suites) != (30, 59, 310, 19, 20, 14, 13, 18, 16, 15, 26, 8, 18, 12, 8, 10):
         raise h.HarnessError("unexpected NLS model inventory")
     shuffle_option = json.loads((DATA / "shuffle-option.json").read_bytes())
-    if len(shuffle_option["rows"]) != 11 or shuffle_option["fixture_sha256"]:
+    if len(shuffle_option["rows"]) != 14 or shuffle_option["fixture_sha256"]:
         raise h.HarnessError("unexpected shuffle option models")
     intcmp = json.loads((DATA / "intcmp.json").read_bytes())
     if len(intcmp["rows"]) != 25 or intcmp["fixture_sha256"]:
