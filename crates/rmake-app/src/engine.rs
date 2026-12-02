@@ -3335,7 +3335,7 @@ impl Engine {
             );
             let path = match crate::makefiles::expand_preload_name(
                 spelling,
-                &mut self.database.variables,
+                &mut self.database,
                 runtime_context(
                     None,
                     &mut RuntimeOutput::new(
