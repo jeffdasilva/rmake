@@ -628,3 +628,45 @@ fn expanded_empty_export_lists_leave_child_export_all_policy_unchanged() {
         }
     }
 }
+
+#[test]
+fn conditional_pattern_database_uses_the_active_recipe_caller() {
+    for (local_override, expected_declaration) in [
+        (
+            "setup: override VALUE := caller-shadow\n",
+            "# makefile (from 'Makefile', line 6)\n# VALUE := $$(file >>seen,body)deferred\n",
+        ),
+        (
+            "",
+            "# command line (from 'Makefile', line 5)\n# VALUE = command\n",
+        ),
+    ] {
+        let source = format!(
+            ".PHONY: all setup result.item\nall: setup result.item\n\n{local_override}\
+             setup:\n\t$(eval %.item: VALUE ?= $$(file >>seen,body)deferred)$(info before-goal=[$(file <seen)])@:\n\n\
+             result.item:\n\t$(info value=[$(VALUE)] origin=$(origin VALUE) flavor=$(flavor VALUE))$(info after-goal=[$(file <seen)])@:\n"
+        );
+        let project = Project::new(source.as_bytes());
+        let output = project
+            .command()
+            .args(["-p", "all", "VALUE=command"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.starts_with(
+            "before-goal=[]\nvalue=[command] origin=command line flavor=recursive\nafter-goal=[]\n"
+        ));
+        let (_, pattern_values) = stdout
+            .split_once("\n# Pattern-specific Variable Values\n")
+            .unwrap();
+        let (pattern_values, _) = pattern_values.split_once("\n# Directories\n").unwrap();
+        let (_, declaration) = pattern_values.split_once("\n%.item :\n").unwrap();
+        assert!(
+            declaration.starts_with(expected_declaration),
+            "{declaration}"
+        );
+        assert!(!project.0.join("seen").exists());
+    }
+}
