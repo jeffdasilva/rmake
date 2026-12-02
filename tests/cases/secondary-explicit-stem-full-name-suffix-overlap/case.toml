@@ -1,0 +1,12 @@
+id = "secondary-explicit-stem-full-name-suffix-overlap"
+requirement = "resolution.secondary-clauses"
+candidate = "required"
+description = "Deferred explicit prerequisites skip a whole-name suffix and use the next matching suffix."
+provenance = "Original exact fixture from two bounded pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "stem=[item]\n"
+stderr = ""

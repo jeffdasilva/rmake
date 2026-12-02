@@ -336,7 +336,8 @@ def project_case(case, root, reference, candidate, report, verify_reference, *, 
     return integration.main(arguments, verify_reference=verify_reference) == 0
 
 
-def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None):
+def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None,
+        gzip_fifo_report=None):
     env = oracle.clean_environment()
     loader, compiler, sources = build_sysroot(root, env)
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
@@ -362,22 +363,27 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
             raise oracle.OracleError(f'unexpected {name} host metadata or include directory')
     digest = oracle.sha256_file(candidate)
     observations = cases(root, reference, candidate, compiler)
-    for name, case, destination in (('xxhash', 'xxhash-0.8.3', xxhash_report),
-                                    ('lua', 'lua-5.4.9', lua_report),
-                                    ('lua_fifo', 'lua-5.4.9-parallel-fifo', lua_fifo_report)):
+    for name, case, destination, guarded in (
+        ('xxhash', 'xxhash-0.8.3', xxhash_report, False),
+        ('lua', 'lua-5.4.9', lua_report, False),
+        ('lua_fifo', 'lua-5.4.9-parallel-fifo', lua_fifo_report, True),
+        ('gzip_fifo', 'gzip-1.14-parallel-fifo', gzip_fifo_report, True),
+    ):
         if destination is None:
             continue
         project = {'report': str(destination), 'passed': False}
         try:
             project['passed'] = project_case(case, root, reference, candidate, destination, verify_reference,
-                                             stop_on_unexpected_gnu=name == 'lua_fifo')
+                                             stop_on_unexpected_gnu=guarded)
         except (OSError, conformance.HarnessError) as error:
             project['error'] = str(error)
             print('FAIL', case, error, flush=True)
         observations[name] = project
         observations['passed'] = observations['passed'] and project['passed']
-    # A failed guarded FIFO run may have stopped on an unexpected GNU result.
-    if lua_fifo_report is None or observations['lua_fifo']['passed']:
+        # A failed guarded FIFO run may have stopped on an unexpected GNU result.
+        if guarded and not project['passed']:
+            break
+    else:
         verify_reference(reference)
         if oracle.sha256_file(candidate) != digest or observe_runtime(candidate, loader=loader, libraries=libraries) != observed:
             raise oracle.OracleError('musl candidate or runtime changed during observation')
@@ -398,18 +404,23 @@ def main():
                         help='also compare pinned Lua pipe using the host compiler and recipe shell')
     parser.add_argument('--lua-fifo-report', type=Path,
                         help='also compare pinned parallel Lua FIFO using the host compiler and recipe shell')
+    parser.add_argument('--gzip-fifo-report', type=Path,
+                        help='also compare pinned parallel gzip FIFO using the host compiler and recipe shell')
     parser.add_argument('--revision', default=os.environ.get('GITHUB_SHA'))
     args = parser.parse_args()
     report = args.report.resolve()
     xxhash_report = args.xxhash_report.resolve() if args.xxhash_report is not None else None
     lua_report = args.lua_report.resolve() if args.lua_report is not None else None
     lua_fifo_report = args.lua_fifo_report.resolve() if args.lua_fifo_report is not None else None
+    gzip_fifo_report = args.gzip_fifo_report.resolve() if args.gzip_fifo_report is not None else None
     if xxhash_report == report:
         parser.error('--xxhash-report must differ from --report')
     if lua_report is not None and lua_report in (report, xxhash_report):
         parser.error('--lua-report must differ from --report and --xxhash-report')
     if lua_fifo_report is not None and lua_fifo_report in (report, xxhash_report, lua_report):
         parser.error('--lua-fifo-report must differ from --report, --xxhash-report and --lua-report')
+    if gzip_fifo_report is not None and gzip_fifo_report in (report, xxhash_report, lua_report, lua_fifo_report):
+        parser.error('--gzip-fifo-report must differ from the other report paths')
     if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
         parser.error('the musl smoke profile requires x86-64 Linux')
     try:
@@ -419,7 +430,8 @@ def main():
             if not re.fullmatch(r'/[a-zA-Z0-9_./-]+', str(root)):
                 raise oracle.OracleError('the musl work directory must have a simple absolute path')
             passed = run(root, report, args.revision, xxhash_report=xxhash_report,
-                         lua_report=lua_report, lua_fifo_report=lua_fifo_report)
+                         lua_report=lua_report, lua_fifo_report=lua_fifo_report,
+                         gzip_fifo_report=gzip_fifo_report)
             return 0 if passed else 1
     except (OSError, subprocess.CalledProcessError, oracle.OracleError, conformance.HarnessError) as error:
         parser.exit(1, f'musl smoke: {error}\n')

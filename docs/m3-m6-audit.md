@@ -176,6 +176,22 @@ NUL boundaries, rebinding and cancellation.
   User-defined calls record the initial body lookup and the lookup in the
   argument frame when a literal callee has a body. An empty callee still
   evaluates its arguments before returning an empty result.
+- Ordinary file-origin pattern declarations in recipe `eval` buffers use the
+  active caller for the origin check. A target-local override or matching
+  lexical `let` binding can mask the global command-line value through
+  direct and nested evaluation. The global controls verify precedence when that
+  binding is visible. The declaration keeps its assignment's expansion phase.
+  The conditional comparison checks the raw declaration, origin, lookup history
+  and absence of RHS effects when assignment is suppressed. Local debug and
+  release builds passed 114, 120, 122 and 126 maintained pattern-scope cases as
+  this coverage grew. For the 12 nested cases, both builds matched the
+  streams, status and filesystem of two pinned GNU Make 4.4.1 observations.
+  The cases include a lexical binding at depth three.
+  [Recursive assignment](https://github.com/jeffdasilva/rmake/pull/1080) ·
+  [Direct operators and conditional comparison](https://github.com/jeffdasilva/rmake/pull/1081) ·
+  [Direct lexical selection](https://github.com/jeffdasilva/rmake/pull/1082) ·
+  [Nested evaluation](https://github.com/jeffdasilva/rmake/pull/1084) ·
+  [Depth-three fixture](../tests/cases/pattern-nested-recursive-3-lexical-shadow/Makefile)
 - [Variable metadata](variable-metadata.md), [POSIX mode](posix-mode.md),
   [late built-in disabling](late-builtins.md) and
   [byte-preserving child environments](environment-vectors.md).
@@ -385,6 +401,15 @@ covers mixed required and optional failure policies.
 - [Named-target flag appends](../tests/cases/makeflags-logical-append-implicit-add-0-0/Makefile)
   check live changes and recursive export. The [target-scope guide](target-scopes.md)
   describes variable inheritance.
+- Secondary expansion and the explicit recipe fallback for `$*` choose the
+  first matching `.SUFFIXES` entry that leaves a nonempty stem. The overlap
+  fixture and shorter-suffix control both print `stem=[item]` during secondary
+  expansion. Both local builds matched pinned GNU Make 4.4.1 across the 75
+  selected secondary-expansion and recipe cases and passed 604 admitted strict
+  database comparisons each.
+  [Suffix-stem fix](https://github.com/jeffdasilva/rmake/pull/1085) ·
+  [Overlap fixture](../tests/cases/secondary-explicit-stem-full-name-suffix-overlap/Makefile) ·
+  [Shorter-suffix control](../tests/cases/secondary-explicit-stem-full-name-suffix-short-control/Makefile)
 - [Implicit prerequisite spelling](implicit-prerequisite-spelling.md) covers
   directory and read phases, byte/backslash cases and negative rule selection.
 - Late GPATH cases cover queued summaries for raw and canonical operands,
@@ -877,6 +902,16 @@ public `gmk-var` shape and module binding cases. Three acyclic pair models
 cover direct results, nested expansion and dotted-pair evaluation.
 [AArch64 diagnostics and Guile run](https://github.com/jeffdasilva/rmake/actions/runs/46843839955/job/143330972740)
 
+At `6b77d3a7`, the x86-64 glibc Guile-enabled debug and release builds
+matched both GNU observations for 55 ordinary scalar, callback and pair
+models. The hosted optimized AArch64 glibc build matched both GNU
+observations for all 14 scalar predicate models in its separate report.
+All 42 observations matched on raw streams, status and filesystem. The
+ordered skip trace covered the live `not`, `unspecified?` and `null?`
+bindings, and the truth control covered live `eq?` alongside a real `#t`.
+[Compared revision](https://github.com/jeffdasilva/rmake/commit/6b77d3a7f86dd7dcd3b90eab4b8c415aa04e3ef8) ·
+[Native AArch64 scalar predicate run](https://github.com/jeffdasilva/rmake/actions/runs/46884824005/job/143473096198)
+
 The full application and component gates use the x86-64 glibc SDK.
 
 ## Integration and performance
@@ -937,11 +972,12 @@ The [developer-flow gate](../tests/developer-flows/README.md) exercises the actu
 top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,
 cleanup modes, benchmark failures and positive untimed reports. Cold/warm
 bootstrap checks use verified inputs and disposable installation prefixes.
-At `a8907d42d`, all 21 maintained developer flows matched two GNU runs
-in each default build. The 156 verified observations include the five
-failure-and-retry cases, the positive untimed benchmarks, and the retained
-filesystem and timestamp observations.
-[Compared developer-flow revision](https://github.com/jeffdasilva/rmake/commit/a8907d42d24b32b93f5559a5fa64e7a246faa7aa)
+At `6b77d3a7`, all 21 maintained developer flows matched two GNU runs in
+each default build. Verification checked 156 phase records, including the
+failure-and-retry cases and positive untimed benchmarks, and restored 21
+distinct filesystem snapshots from 1,824 retained references. The records
+also preserve the timestamps used to check retries and cleanup.
+[Compared developer-flow revision](https://github.com/jeffdasilva/rmake/commit/6b77d3a7f86dd7dcd3b90eab4b8c415aa04e3ef8)
 
 Performance evidence includes [startup retention](startup-retention.md),
 [automatic variable snapshots](automatic-snapshots.md) and
