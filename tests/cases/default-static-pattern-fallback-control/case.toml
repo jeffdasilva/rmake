@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "default-static-pattern-fallback-control"
+requirement = "rules.implicit"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-f", "Makefile", "chosen"]
+timeout_seconds = 5
+description = "Use an existing fallback for the same missing GNU Make goal."
+provenance = "Original model qualified with two pinned GNU Make 4.4.1 observations and both frozen rmake profiles."
+
+[expected]
+exit_code = 0
+stdout = "READ\nFALLBACK=[chosen]\n"
+stderr = ""

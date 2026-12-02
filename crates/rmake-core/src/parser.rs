@@ -6904,9 +6904,6 @@ impl Database {
                     Diagnostic::system(Message::DeprecatedMixedRuleSyntax),
                 );
             }
-            if target == b".DEFAULT" && empty_dependencies {
-                declaration.cancel_default = true;
-            }
             let mut unmatched = false;
             let stem = if let Some(pattern) = &static_pattern {
                 if pattern.matches(target).is_none() {
@@ -6922,6 +6919,11 @@ impl Database {
             } else {
                 None
             };
+            // An unmatched static declaration contributes no prerequisites.
+            let unmatched_reset = unmatched && !secondary && !double_colon && !grouped;
+            if target == b".DEFAULT" && (empty_dependencies || unmatched_reset) {
+                declaration.cancel_default = true;
+            }
             let mut group_ordinal = 0;
             let (rule, record_start) = if let Some(pattern) = declaration.patterns.get(target) {
                 self.invalidate_implicit_rule_indexes();
@@ -6993,10 +6995,8 @@ impl Database {
                 rule.stem = Some(stem.clone());
             }
             if target == b".SUFFIXES"
-                && !secondary
-                && ((!unmatched && empty_dependencies) || (unmatched && !double_colon && !grouped))
+                && ((!unmatched && !secondary && empty_dependencies) || unmatched_reset)
             {
-                // An unmatched static declaration contributes no prerequisites.
                 // Clearing suffix metadata retains its recipe and location.
                 rule.dependencies.clear();
                 rule.secondary = None;
