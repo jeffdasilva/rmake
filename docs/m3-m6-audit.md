@@ -902,6 +902,16 @@ public `gmk-var` shape and module binding cases. Three acyclic pair models
 cover direct results, nested expansion and dotted-pair evaluation.
 [AArch64 diagnostics and Guile run](https://github.com/jeffdasilva/rmake/actions/runs/46843839955/job/143330972740)
 
+At `6b77d3a7`, the x86-64 glibc Guile-enabled debug and release builds
+matched both GNU observations for 55 ordinary scalar, callback and pair
+models. The hosted optimized AArch64 glibc build matched both GNU
+observations for all 14 scalar predicate models in its separate report.
+All 42 observations matched on raw streams, status and filesystem. The
+ordered skip trace covered the live `not`, `unspecified?` and `null?`
+bindings, and the truth control covered live `eq?` alongside a real `#t`.
+[Compared revision](https://github.com/jeffdasilva/rmake/commit/6b77d3a7f86dd7dcd3b90eab4b8c415aa04e3ef8) ·
+[Native AArch64 scalar predicate run](https://github.com/jeffdasilva/rmake/actions/runs/46884824005/job/143473096198)
+
 The full application and component gates use the x86-64 glibc SDK.
 
 ## Integration and performance
@@ -962,11 +972,12 @@ The [developer-flow gate](../tests/developer-flows/README.md) exercises the actu
 top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,
 cleanup modes, benchmark failures and positive untimed reports. Cold/warm
 bootstrap checks use verified inputs and disposable installation prefixes.
-At `a8907d42d`, all 21 maintained developer flows matched two GNU runs
-in each default build. The 156 verified observations include the five
-failure-and-retry cases, the positive untimed benchmarks, and the retained
-filesystem and timestamp observations.
-[Compared developer-flow revision](https://github.com/jeffdasilva/rmake/commit/a8907d42d24b32b93f5559a5fa64e7a246faa7aa)
+At `6b77d3a7`, all 21 maintained developer flows matched two GNU runs in
+each default build. Verification checked 156 phase records, including the
+failure-and-retry cases and positive untimed benchmarks, and restored 21
+distinct filesystem snapshots from 1,824 retained references. The records
+also preserve the timestamps used to check retries and cleanup.
+[Compared developer-flow revision](https://github.com/jeffdasilva/rmake/commit/6b77d3a7f86dd7dcd3b90eab4b8c415aa04e3ef8)
 
 Performance evidence includes [startup retention](startup-retention.md),
 [automatic variable snapshots](automatic-snapshots.md) and

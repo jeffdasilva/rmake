@@ -223,7 +223,12 @@ path with `--report`. Raw observations are stored beside the report in a unique
 `*-raw-*` directory.
 
 Check the overall `passed` field, each project's `passed`, per-run `errors` and
-paired `differences`. A report also records the manifest, executable identities,
+paired `differences`. An archive or GNU reference verification failure replaces
+an existing summary with the requested profiles and rejection reason. Earlier
+raw bundles keep their own paths. A common configure failure puts the project
+and its raw preparation record in the current summary.
+
+A prepared comparison also records the manifest, executable identities,
 compiler/binutils/shell identities, host profile, runtime path and harness hashes.
 The report and raw parts retain the common input, preparation logs, each phase's
 streams and filesystem observations, and timestamp witnesses. Preserve the report and
