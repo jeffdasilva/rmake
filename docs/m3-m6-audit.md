@@ -688,9 +688,10 @@ The database now records accepted implicit rules before a recipe enables
 `%.out: ; @$(eval MAKEFLAGS += -p):` can check this behavior. Other late-print
 cases still differ. A serial two-rule implicit chain with one immediate
 stem-derived prerequisite per rule retains the attached child's lookup
-history in the startup and late-print cases. Keep the original goal order when
-reporting a discrepancy, since earlier goals can contribute to the lookup
-counters. The database cases also
+history in the startup and late-print cases. A serial parent rule with one
+stem-derived child and a trailing literal input also preserves the child's
+search and attachment history. Keep the original goal order when reporting a
+discrepancy, since earlier goals can contribute to the lookup counters. The database cases also
 cover ordinary touch timestamps and when a later prerequisite observes a
 forced recipe's physical timestamp after an earlier failure.
 

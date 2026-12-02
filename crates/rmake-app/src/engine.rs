@@ -12422,15 +12422,17 @@ impl Engine {
                 }
                 let all_stem_inputs =
                     candidate.stem_dependencies.len() == candidate.rule.dependencies.len();
-                let fixed_before_stem =
-                    candidate.rule.dependencies.len() == 2 && candidate.stem_dependencies == [1];
+                let mixed_stem_index = match candidate.stem_dependencies.as_slice() {
+                    [index] if candidate.rule.dependencies.len() == 2 => Some(*index),
+                    _ => None,
+                };
                 let record_sibling_history = chain
                     && session.graph_root
                     && !intermediate
                     && !archive_search
                     && search.branch.is_none()
                     && candidate.rule.dependencies.len() > 1
-                    && (all_stem_inputs || fixed_before_stem)
+                    && (all_stem_inputs || mixed_stem_index.is_some())
                     && candidate.rule.secondary.is_none()
                     && candidate.rule.group.is_none()
                     && !candidate.rule.terminal
@@ -12785,11 +12787,12 @@ impl Engine {
                                     {
                                         // GNU keeps a successful child's preparations even if
                                         // a later prerequisite rejects the parent candidate.
-                                        // With a mixed rule, the fixed input must already be direct.
+                                        // A mixed rule prepares only the stem-derived child,
+                                        // with any preceding input already resolved directly.
                                         if record_sibling_history
                                             && (all_stem_inputs
-                                                || (index == 1
-                                                    && dependencies.len() == 1
+                                                || (mixed_stem_index == Some(index)
+                                                    && dependencies.len() == index
                                                     && plan.is_empty()))
                                             && child.prepared_scope.is_none()
                                             && self.plain_implicit_history_allowed()

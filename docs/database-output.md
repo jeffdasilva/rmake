@@ -115,6 +115,14 @@ trace the operation that should enter or look up the record. For late `-p`,
 record whether the request happened during parsing, prerequisite expansion, or
 recipe expansion.
 
+A two-input implicit rule can infer its stem-derived prerequisite before
+checking an existing literal prerequisite. The accepted child's preparation
+and later attachment both contribute to the database. The order-role tests
+check the complete dump with `-p` at startup and from a recipe, plus a
+control where the first prerequisite already has a declared rule. GNU Make
+4.4.1 `src/implicit.c` (`pattern_search`) was consulted for the distinct
+child search and attachment operations.
+
 ## Recording and rendering
 
 `crates/rmake-core/src/database.rs` contains the pure borrowed renderer and

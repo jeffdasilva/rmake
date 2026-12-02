@@ -813,3 +813,36 @@ records = ["all: artifact.out"]
 seen_hex = "494d504c494349540a414c4c0a"
 directory_identity = true
 absolute_directory_state = "unopened"
+
+[[case]]
+id = "implicit-descendant-before-fixed-input"
+makefile = '''
+al%: x% n ; @$(file >>seen,root|$^):
+x%: o%d ; @$(file >>seen,child|$<):
+'''
+records = ["all: xl n"]
+seen_hex = "6368696c647c6f6c640a726f6f747c786c206e0a"
+flags = ["-p"]
+directory_identity = true
+
+[[case]]
+id = "implicit-descendant-before-fixed-input-late-print"
+makefile = '''
+al%: x% n ; @$(eval MAKEFLAGS += -p)$(file >>seen,root|$^):
+x%: o%d ; @$(file >>seen,child|$<):
+'''
+records = ["all: MFLAGS = -prRs --no-print-directory", "all: MAKEFLAGS = prRs --no-print-directory", "all: xl n"]
+seen_hex = "6368696c647c6f6c640a726f6f747c786c206e0a"
+directory_identity = true
+
+[[case]]
+id = "implicit-direct-before-fixed-input-control"
+makefile = '''
+al%: x% n ; @$(file >>seen,root|$^):
+x%: o%d ; @$(file >>seen,child|$<):
+xl: ;
+'''
+records = ["all: xl n"]
+seen_hex = "726f6f747c786c206e0a"
+flags = ["-p"]
+directory_identity = true
