@@ -4646,17 +4646,26 @@ impl Database {
                 if !assignment_start(&name[end..]).is_empty() {
                     return Err(invalid(self, context));
                 }
-                let variable = self
-                    .evaluation_bindings
-                    .iter()
-                    .rev()
-                    .find_map(|bindings| bindings.get(&name[..end]))
-                    .or_else(|| {
-                        self.evaluation_scope
-                            .as_ref()
-                            .and_then(|scope| scope.get(&name[..end]))
-                    })
-                    .or_else(|| self.variables.get(&name[..end]));
+                let name = &name[..end];
+                // The ordinary reader owns one lookup in the global table.
+                let variable = if self.evaluation_depth == 0
+                    && self.evaluation_scope.is_none()
+                    && self.evaluation_bindings.is_empty()
+                    && self.target_read.is_none()
+                {
+                    self.variables.database_lookup(name)
+                } else {
+                    self.evaluation_bindings
+                        .iter()
+                        .rev()
+                        .find_map(|bindings| bindings.get(name))
+                        .or_else(|| {
+                            self.evaluation_scope
+                                .as_ref()
+                                .and_then(|scope| scope.get(name))
+                        })
+                        .or_else(|| self.variables.get(name))
+                };
                 let defined = variable
                     .map_or(Ok(false), |variable| {
                         self.variables.conditional_value_nonempty(variable)
