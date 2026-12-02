@@ -4657,9 +4657,9 @@ impl Database {
                     return Err(invalid(self, context));
                 }
                 let name = &name[..end];
-                // The ordinary reader owns one lookup in the global table.
-                let variable = if self.evaluation_depth == 0
-                    && self.evaluation_scope.is_none()
+                // A reader without a target or lexical scope uses the global table,
+                // whether it is reading a source file or evaluating a buffer.
+                let variable = if self.evaluation_scope.is_none()
                     && self.evaluation_bindings.is_empty()
                     && self.target_read.is_none()
                 {
