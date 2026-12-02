@@ -36,7 +36,8 @@ jobs:
         run: |
           python3 tools/musl_smoke.py --report artifacts/native-musl/profile.json \
             --xxhash-report artifacts/native-musl/xxhash.json \
-            --lua-report artifacts/native-musl/lua.json 2>&1 \
+            --lua-report artifacts/native-musl/lua.json \
+            --lua-fifo-report artifacts/native-musl/lua-fifo.json 2>&1 \
             | tee artifacts/native-musl/smoke.log
       - name: Retain the profile and observations
         if: always()

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Jeff DaSilva
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 import io
 import json
+import os
 from pathlib import Path
 import signal
 import sys
@@ -156,53 +157,60 @@ class MuslNativeModelsTests(unittest.TestCase):
 
 
 class MuslProjectReportsTests(unittest.TestCase):
+    @contextmanager
+    def mock_runtime(self, root):
+        (root / 'oracle').mkdir()
+        reference = root / 'oracle/bin/make'
+        candidate = root / 'target/release/rmake'
+        variables = {'MAKE_HOST': smoke.MAKE_HOST, '.INCLUDE_DIRS': ''}
+        profile = {'observed': {'variables': variables}, 'profile_id': 'mock-musl'}
+        with (
+            patch.object(smoke, 'build_sysroot', return_value=(root / 'loader', root / 'cc', {})),
+            patch.object(smoke, 'build_ucontext', return_value=(root / 'context', {})),
+            patch.object(smoke, 'build_reference', return_value=reference),
+            patch.object(smoke, 'build_candidate', return_value=candidate),
+            patch.object(smoke, 'observe_runtime', return_value={}) as observe,
+            patch.object(smoke, 'cases', side_effect=lambda *_: {'passed': True}),
+            patch.object(smoke.oracle, 'clean_environment', return_value={}),
+            patch.object(smoke.oracle, 'load_config', return_value={}),
+            patch.object(smoke.oracle, 'checked_run', return_value='tool'),
+            patch.object(smoke.oracle, 'create_profile', return_value=profile),
+            patch.object(smoke.oracle, 'verify', return_value=profile) as verify,
+            patch.object(smoke.oracle, 'probe_variables', return_value=variables),
+            patch.object(smoke.oracle, 'sha256_file', return_value='rmake-digest'),
+        ):
+            yield reference, candidate, verify, observe
+
     def test_requested_projects_share_verified_pair_and_contribute_to_acceptance(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            (root / 'oracle').mkdir()
-            reference = root / 'oracle/bin/make'
-            candidate = root / 'target/release/rmake'
-            reports = root / 'reports'
-            xxhash = reports / 'xxhash.json'
-            lua = reports / 'lua.json'
-            summary = reports / 'profile.json'
-            variables = {'MAKE_HOST': smoke.MAKE_HOST, '.INCLUDE_DIRS': ''}
-            profile = {'observed': {'variables': variables}}
-
+            xxhash, lua, fifo, summary = (root / name for name in ('xxhash.json', 'lua.json', 'lua-fifo.json', 'profile.json'))
             with (
-                patch.object(smoke, 'build_sysroot', return_value=(root / 'loader', root / 'cc', {})),
-                patch.object(smoke, 'build_ucontext', return_value=(root / 'context', {})),
-                patch.object(smoke, 'build_reference', return_value=reference),
-                patch.object(smoke, 'build_candidate', return_value=candidate),
-                patch.object(smoke, 'observe_runtime', return_value={}),
-                patch.object(smoke, 'cases', side_effect=lambda *_: {'passed': True}),
-                patch.object(smoke.oracle, 'clean_environment', return_value={}),
-                patch.object(smoke.oracle, 'load_config', return_value={}),
-                patch.object(smoke.oracle, 'checked_run', return_value='tool'),
-                patch.object(smoke.oracle, 'create_profile', return_value=profile),
-                patch.object(smoke.oracle, 'verify') as verify,
-                patch.object(smoke.oracle, 'probe_variables', return_value=variables),
-                patch.object(smoke.oracle, 'sha256_file', return_value='rmake-digest'),
-                patch.object(smoke.integration, 'main', side_effect=(0, 1, 0)) as integration,
+                self.mock_runtime(root) as (reference, candidate, verify, observe),
+                patch.object(smoke.integration, 'main', side_effect=(0, 1, 0, 0)) as integration,
             ):
                 self.assertFalse(smoke.run(root, summary, 'revision', xxhash_report=xxhash,
-                                           lua_report=lua))
-                first_case, second_case = integration.call_args_list
-                for call, name, destination in (
-                    (first_case, 'xxhash-0.8.3', xxhash),
-                    (second_case, 'lua-5.4.9', lua),
-                ):
-                    self.assertEqual(call.args[0], [
+                                           lua_report=lua, lua_fifo_report=fifo))
+                for call, (name, destination) in zip(integration.call_args_list, (
+                    ('xxhash-0.8.3', xxhash), ('lua-5.4.9', lua), ('lua-5.4.9-parallel-fifo', fifo),
+                ), strict=True):
+                    arguments = [
                         '--case', name, '--oracle', str(reference), '--candidate', str(candidate),
                         '--cache', str(root / 'integration-cache'), '--report', str(destination),
-                    ])
+                    ]
+                    if destination == fifo:
+                        arguments.append('--stop-on-unexpected-gnu')
+                    self.assertEqual(call.args[0], arguments)
                     self.assertIs(call.kwargs['verify_reference'].func, verify)
-                self.assertIs(first_case.kwargs['verify_reference'],
-                              second_case.kwargs['verify_reference'])
+                    self.assertIs(call.kwargs['verify_reference'],
+                                  integration.call_args_list[0].kwargs['verify_reference'])
+                self.assertEqual(verify.call_count, 2)
+                self.assertEqual(observe.call_count, 2)
                 self.assertEqual(json.loads(summary.read_text())['cases'], {
                     'passed': False,
                     'xxhash': {'report': str(xxhash), 'passed': True},
                     'lua': {'report': str(lua), 'passed': False},
+                    'lua_fifo': {'report': str(fifo), 'passed': True},
                 })
 
                 self.assertTrue(smoke.run(root, summary, 'revision', xxhash_report=xxhash))
@@ -210,14 +218,85 @@ class MuslProjectReportsTests(unittest.TestCase):
                     'passed': True,
                     'xxhash': {'report': str(xxhash), 'passed': True},
                 })
-                self.assertEqual(integration.call_count, 3)
+                self.assertEqual(integration.call_count, 4)
+                self.assertEqual(verify.call_count, 4)
+                self.assertEqual(observe.call_count, 4)
 
-    def test_cli_routes_lua_to_a_distinct_report(self):
+    def test_fifo_failure_retains_first_or_second_gnu_result_without_more_probes(self):
+        integration = smoke.integration
+        profile_id = 'lua-5.4.9-parallel-fifo'
+        project, _ = integration.project_profiles(json.loads(integration.MANIFEST.read_bytes()))[profile_id]
+        invoke_integration = integration.main
+        phases = ('fresh', 'fresh-smoke', 'noop', 'rebuild', 'smoke')
+        failure = b'partial \x00\xff', b'bounded exit\n', -9, 'timeout', False
+
+        def extract(source, archive, destination):
+            fixture = destination / source['topdir']
+            header = fixture / project['header']
+            header.parent.mkdir(parents=True)
+            header.write_bytes(bytes.fromhex(project['header_rebuild']['before_hex']))
+            return fixture
+
+        for failing_run in (1, 2):
+            with self.subTest(failing_run=failing_run), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                lua, fifo, summary = (root / name for name in ('lua.json', 'lua-fifo.json', 'profile.json'))
+                scheduled = (*phases, 'failure') if failing_run == 2 else ('failure',)
+                pending = iter(scheduled)
+
+                def capture(_command, cwd, _environment, _timeout):
+                    phase = next(pending)
+                    if phase == 'failure':
+                        return failure
+                    if phase in ('fresh', 'rebuild'):
+                        stamp = integration.SOURCE_TIME + (1 if phase == 'fresh' else 3)
+                        for name in project['watched']:
+                            path = cwd / name
+                            path.write_bytes(b'!<arch>\n' if path.suffix == '.a' else b'\x7fELF')
+                            os.utime(path, ns=(stamp, stamp))
+                    expected = {'fresh-smoke': project['header_rebuild']['fresh_smoke_stdout_hex'],
+                                'smoke': project['smoke_stdout_hex']}
+                    return bytes.fromhex(expected.get(phase, '')), b'', 0, None, False
+
+                def run_project(arguments, *, verify_reference):
+                    if arguments[1] != profile_id:
+                        return 0
+                    return invoke_integration(arguments, verify_reference=verify_reference)
+
+                with (
+                    self.mock_runtime(root) as (reference, _, verify, observe),
+                    patch.object(integration, 'main', side_effect=run_project) as run_project,
+                    patch.object(integration, 'archive_for', return_value=root / 'unused-archive'),
+                    patch.object(integration, 'extract', side_effect=extract),
+                    patch.object(integration.h, 'executable_identity', return_value={}),
+                    patch.object(integration.h, 'capture', side_effect=capture) as execute,
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertFalse(smoke.run(root, summary, 'revision', lua_report=lua, lua_fifo_report=fifo))
+
+                self.assertEqual([call.args[0][1] for call in run_project.call_args_list], ['lua-5.4.9', profile_id])
+                self.assertEqual(execute.call_count, len(scheduled))
+                self.assertEqual([call.args for call in verify.call_args_list], [(reference,), (reference,)])
+                observe.assert_called_once()
+                self.assertFalse(json.loads(summary.read_bytes())['cases']['lua_fifo']['passed'])
+                partial = json.loads(fifo.read_bytes())
+                self.assertFalse(Path(partial['runtime_root']).parent.exists())
+                [row] = partial['projects']
+                self.assertEqual(row['unexpected_gnu'], {'run': failing_run, 'phase': 'fresh'})
+                self.assertEqual([len(run['parts']) for run in row['runs']], [len(phases)] * (failing_run - 1) + [1])
+                [part] = row['runs'][-1]['parts']
+                observed = json.loads(integration.integration_records.restore(part, base=fifo.parent))
+                self.assertEqual(observed, {'stdout_hex': failure[0].hex(), 'stderr_hex': failure[1].hex(),
+                                            'returncode': -9, 'limit': 'timeout', 'leftover_processes': False,
+                                            'filesystem': {}, 'filesystem_complete': False})
+
+    def test_cli_routes_lua_pipe_and_fifo_to_distinct_reports(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             summary = root / 'profile.json'
             xxhash = root / 'xxhash.json'
             lua = root / 'lua.json'
+            fifo = root / 'lua-fifo.json'
             argv = ['musl_smoke.py', '--report', str(summary), '--xxhash-report', str(xxhash)]
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
@@ -226,7 +305,12 @@ class MuslProjectReportsTests(unittest.TestCase):
             ):
                 with patch.object(sys, 'argv', [*argv, '--lua-report', str(lua)]):
                     self.assertEqual(smoke.main(), 0)
-                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua})
+                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
+                                                        'lua_fifo_report': None})
+                with patch.object(sys, 'argv', [*argv, '--lua-report', str(lua), '--lua-fifo-report', str(fifo)]):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
+                                                        'lua_fifo_report': fifo})
 
                 for conflict in (summary, xxhash):
                     with patch.object(sys, 'argv', [*argv, '--lua-report', str(conflict)]), \
@@ -235,7 +319,14 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--lua-report must differ', stderr.getvalue())
-                self.assertEqual(run.call_count, 1)
+                for conflict in (summary, xxhash, lua):
+                    with patch.object(sys, 'argv', [*argv, '--lua-report', str(lua), '--lua-fifo-report', str(conflict)]), \
+                         redirect_stderr(io.StringIO()) as stderr, \
+                         self.assertRaises(SystemExit) as error:
+                        smoke.main()
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn('--lua-fifo-report must differ', stderr.getvalue())
+                self.assertEqual(run.call_count, 2)
 
 
 if __name__ == '__main__':
