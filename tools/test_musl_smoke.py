@@ -15,20 +15,25 @@ import musl_smoke as smoke
 
 
 class MuslOrdinaryCasesTests(unittest.TestCase):
-    def test_ordinary_matrix_selects_exact_runtime_flag_cases(self):
+    def test_ordinary_matrix_selects_exact_language_restart_and_runtime_flag_cases(self):
+        self.assertEqual(smoke.LANGUAGE_RESTART_CASES, (
+            'implicit-secondary-include-restart',
+            'cli-assignment-restart-effect',
+        ))
         self.assertEqual(smoke.RUNTIME_FLAG_CASES, (
             'runtime-flags-sync-mutex-blank-backslash-operand-quoting',
             'runtime-flags-sync-mutex-nonblank-operand-quoting',
             'runtime-flags-empty-ignore-publication',
         ))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 24)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 24)
-        self.assertEqual(smoke.ORDINARY_CASES[-3:], smoke.RUNTIME_FLAG_CASES)
-        self.assertEqual(smoke.RAW_ORDINARY_CASES, (*smoke.LIVE_EXPORT_CASES, *smoke.RUNTIME_FLAG_CASES))
+        self.assertEqual(len(smoke.ORDINARY_CASES), 26)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 26)
+        self.assertEqual(smoke.ORDINARY_CASES[-5:], (*smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES))
+        self.assertEqual(smoke.RAW_ORDINARY_CASES,
+                         (*smoke.LIVE_EXPORT_CASES, *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES))
 
     def test_only_selected_cases_retain_ordered_raw_observations(self):
         scoped, held = smoke.LIVE_EXPORT_CASES
-        case_names = (scoped, 'wildcard-class', held, *smoke.RUNTIME_FLAG_CASES)
+        case_names = (scoped, 'wildcard-class', held, *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES)
         first = smoke.conformance.Observation(
             b'first\x00\xff', b'', 0, None,
             {'work/journal': {'type': 'file', 'mode': 0o644, 'content': 'Qwo='}})
@@ -56,7 +61,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         self.assertEqual(set(rows), set(smoke.RAW_ORDINARY_CASES))
         for row in rows.values():
             with self.subTest(name=row['id']):
-                self.assertTrue(row['mismatches'])
+                self.assertIn('returncode', row['mismatches'])
+                self.assertIn('filesystem', row['mismatches'])
                 records = row['observations']
                 self.assertEqual(tuple(records), ('gnu-1', 'gnu-2', 'candidate'))
                 for record, observed in zip(records.values(), (first, second, trial)):
@@ -78,7 +84,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                         b'', b'', status, limit, {}, leftovers)
                     with (
                         tempfile.TemporaryDirectory() as folder,
-                        patch.object(smoke, 'ORDINARY_CASES', (name,)),
+                        patch.object(smoke, 'ORDINARY_CASES', (name, 'wildcard-class')),
                         patch.object(smoke.conformance, 'execute', return_value=observation) as execute,
                     ):
                         root = Path(folder)
