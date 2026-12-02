@@ -608,6 +608,49 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
             network.assert_not_called(); execute.assert_not_called()
 
+    def test_explicit_cc_changes_only_the_reviewed_xxhash_operand_and_report(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        original, source = i.project_profiles(plan)['xxhash-0.8.3']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            compiler = root / 'compiler $tool'
+            compiler.write_bytes(b'test compiler')
+            compiler.chmod(0o755)
+            alias = root / 'compiler-alias'
+            alias.symlink_to(compiler)
+            fixture = root / 'fixture'
+            fixture.mkdir()
+            report = root / 'report.json'
+            with (
+                patch.object(i, 'archive_for', return_value=root / 'source.tar.gz') as archive,
+                patch.object(i, 'extract', return_value=fixture),
+                patch.object(i, 'campaign', return_value={'id': original['id'], 'passed': True}) as run,
+                patch.object(h, 'executable_identity', side_effect=lambda path: {'path': str(path)}),
+            ):
+                status = i.main(['--case', original['id'], '--cc', str(alias), '--report', str(report)],
+                                verify_reference=lambda _path: {'profile_id': 'test'})
+
+            self.assertEqual(status, 0)
+            archive.assert_called_once_with(source, i.ROOT / '.tools/integration')
+            reviewed_args = original.get('args', plan['args'])
+            expected_args = [f"CC='{compiler.parent}/compiler $$tool'" if arg.startswith('CC=') else arg
+                             for arg in reviewed_args]
+            self.assertEqual(run.call_args.args[0], dict(original, args=expected_args))
+            saved = json.loads(report.read_bytes())
+            self.assertEqual(saved['manifest'], plan)
+            self.assertEqual(saved['compiler'], {'path': str(compiler)})
+            self.assertEqual(saved['build_tools']['cc'], {'path': '/usr/bin/cc'})
+
+    def test_explicit_cc_rejects_unqualified_selections_before_archive_or_execution(self):
+        for selection in ([], ['--case', 'lua-5.4.9'], ['--case', 'xxhash-0.8.3', '--bootstrap-only']):
+            with self.subTest(selection=selection):
+                with patch.object(i, 'archive_for') as archive, patch.object(h, 'executable_identity') as execute:
+                    with self.assertRaises(SystemExit) as error:
+                        i.main(['--cc', '/unavailable/compiler', *selection])
+                    self.assertEqual(error.exception.code, 2)
+                    archive.assert_not_called()
+                    execute.assert_not_called()
+
     def test_explicit_oracle_profile_is_used_for_verification(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
