@@ -18,6 +18,8 @@ import rust
 
 X86 = "x86_64-unknown-linux-gnu"
 ARM = "aarch64-unknown-linux-gnu"
+HELP_OUTPUT = (b"rmake - GNU Make compatibility development\n\nAvailable targets:\n"
+               b"  doctor fixture\n  check / ci fixture\n")
 
 
 class DeveloperFlowToolchainTests(unittest.TestCase):
@@ -40,7 +42,7 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
     def installed_tools(self, host):
         destination = self.tools if host == X86 else self.tools / host
         directory = destination / "rustup" / "toolchains" / f"{rust.TOOLCHAIN}-{host}" / "bin"
-        directory.mkdir(parents=True)
+        directory.mkdir(parents=True, exist_ok=True)
         for name in ("cargo", "rustc"):
             executable = directory / name
             executable.write_text(f"{name} input for {host}\n")
@@ -112,10 +114,12 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
                       b'5 | resolver = "3"\n  | ^^^^^^^^\n  |\n'
                       + f"make: *** [Makefile:{recipe}: clean] Error 101\n".encode())
 
-        def run(binary, *args, target):
+        def run(binary, *args, target, expected_status=0):
             self.assertEqual((binary, args, target), (self.binary, ("clean",), subject.explicit_target))
             if manifest.read_bytes().count(b'resolver = "3"\n') == 2:
+                self.assertEqual(expected_status, 2)
                 return developer_flows.CLEAN_LINE, diagnostic, 2, None, False
+            self.assertEqual(expected_status, 0)
             shutil.rmtree(target)
             return developer_flows.CLEAN_LINE, b"     Removed 1 file, 1B total\n", 0, None, False
 
@@ -139,6 +143,148 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
         binary = rejected["selected_target"]["tree/debug/rmake"]
         self.assertEqual(binary["sha256"], developer_flows.h.sha256_file(selected))
         self.assertNotIn("content", binary)
+
+    def mocked_campaign(self, selected, observe):
+        self.installed_tools(X86)
+        candidate, report = self.root / "candidate", self.root / "report.json"
+        candidate.write_bytes(b"candidate input")
+        candidate.chmod(0o700)
+        profile = {"profile_id": "test-profile", "binary": {"sha256": "test-digest"}}
+        args = ["developer_flows.py", "--oracle", str(self.binary), "--candidate", str(candidate),
+                "--report", str(report)]
+        launches = []
+
+        def execute(engine, work, env, argv):
+            launches.append((engine.resolve(), argv))
+            return observe(work, env, argv)
+
+        with (mock.patch.object(sys, "argv", args),
+              mock.patch.object(developer_flows, "CASE_IDS", selected),
+              mock.patch.object(developer_flows.oracle, "verify", return_value=profile),
+              mock.patch.object(rust, "rustup_host", return_value=X86),
+              mock.patch.object(developer_flows, "execute", side_effect=execute),
+              redirect_stdout(io.StringIO())):
+            status = developer_flows.main()
+        return status, json.loads(report.read_bytes()), launches
+
+    def test_first_gnu_unexpected_process_stops_campaign(self):
+        for status, limit, children in ((-9, "timeout", False), (2, None, False), (0, None, True)):
+            with self.subTest(status=status, limit=limit, children=children):
+                raw = (b"partial\x80\n", b"diagnostic\xff\n", status, limit, children)
+                observe = mock.Mock(return_value=raw)
+                result, report, launches = self.mocked_campaign(("help", "doctor"), observe)
+                self.assertEqual(launches, [(self.binary, ["help"])])
+                self.assertEqual(result, 1)
+                self.assertEqual((report["cases"], report["passed"]), (1, 0))
+                self.assertEqual(report["results"][0]["runs"], [])
+                unexpected = report["unexpected_gnu"]
+                self.assertEqual((unexpected["case"], unexpected["engine"]), ("help", "gnu-first"))
+                observation, = unexpected["observations"]
+                self.assertEqual(observation.pop("argv")[1:], ["--no-print-directory", "help"])
+                self.assertEqual(observation, {
+                    "expected_status": 0, "stdout_hex": raw[0].hex(), "stderr_hex": raw[1].hex(),
+                    "status": status, "limit": limit, "leftover_processes": children,
+                })
+
+    def test_setup_abort_writes_empty_partial_report(self):
+        abort = developer_flows.h.HarnessError("cannot reap mocked process")
+        observe = mock.Mock(side_effect=abort)
+        status, report, launches = self.mocked_campaign(("clean-ordinary",), observe)
+        self.assertEqual(launches, [(self.binary, ["-j2", "--jobserver-style=pipe", "build"])])
+        self.assertEqual(status, 1)
+        self.assertEqual((report["cases"], report["passed"], report["results"]), (0, 0, []))
+        unexpected = report["unexpected_gnu"]
+        self.assertEqual((unexpected["case"], unexpected["engine"]), (None, "gnu-setup"))
+        observation, = unexpected["observations"]
+        self.assertEqual(observation.pop("argv")[1:], ["--no-print-directory", *launches[0][1]])
+        self.assertEqual(observation, {"expected_status": 0, "capture_error": str(abort)})
+
+    def test_gnu_second_abort_keeps_completed_cases_and_first_observation(self):
+        doctor_calls = 0
+
+        def observe(work, _env, args):
+            nonlocal doctor_calls
+            if args == ["help"]:
+                return HELP_OUTPUT, b"", 0, None, False
+            self.assertEqual(args, ["doctor"])
+            doctor_calls += 1
+            if doctor_calls == 2:
+                return b"doctor partial\n", b"", -15, None, False
+            oracle = work / ".tools/oracle/bin/make"
+            return (b"python3 tools/rust.py cargo --version\ncargo 1.90.0 (abc 2025-09-01)\n"
+                    + (f'python3 tools/oracle.py verify --binary "{oracle}"\n'
+                       f"Verified GNU Make 4.4.1: {oracle}\n"
+                       f"Profile test-profile; binary SHA256 test-digest\n").encode(), b"", 0, None, False)
+
+        status, report, launches = self.mocked_campaign(("help", "doctor", "warm-bootstrap-oracle"), observe)
+        self.assertEqual([args for _, args in launches], [["help"]] * 3 + [["doctor"]] * 2)
+        self.assertEqual([binary.name for binary, _ in launches], ["reference", "reference", "candidate",
+                                                                   "reference", "reference"])
+        self.assertEqual((status, report["cases"], report["passed"]), (1, 2, 1))
+        help_row, doctor_row = report["results"]
+        self.assertEqual((help_row["id"], help_row["pass"], len(help_row["runs"])), ("help", True, 3))
+        self.assertEqual((doctor_row["id"], doctor_row["pass"]), ("doctor", False))
+        self.assertEqual([run["engine"] for run in doctor_row["runs"]], ["gnu-first"])
+        unexpected = report["unexpected_gnu"]
+        self.assertEqual((unexpected["case"], unexpected["engine"]), ("doctor", "gnu-second"))
+        self.assertEqual([run["status"] for run in unexpected["observations"]], [-15])
+
+    def test_clean_status_two_remains_an_intentional_observation(self):
+        retry = developer_flows.CLEAN_RETRY
+        for abort_retry in (False, True):
+            with self.subTest(abort_retry=abort_retry):
+                def observe(work, env, args):
+                    target = Path(env["CARGO_TARGET_DIR"])
+                    if args[-1] == "build":
+                        executable = target / "debug/rmake"
+                        executable.parent.mkdir(parents=True)
+                        executable.write_bytes(b"\x7fELF fixture")
+                        return b"python3 tools/rust.py cargo build --workspace --locked\n", b"", 0, None, False
+                    self.assertEqual(args, ["clean"])
+                    manifest = work / "Cargo.toml"
+                    if manifest.read_bytes().count(b'resolver = "3"\n') == 2:
+                        line = (work / "Makefile").read_bytes().splitlines().index(b"\t+$(CARGO) clean") + 1
+                        diagnostic = (b'error: duplicate key\n --> Cargo.toml:5:1\n  |\n'
+                                      b'5 | resolver = "3"\n  | ^^^^^^^^\n  |\n'
+                                      + f"make: *** [Makefile:{line}: clean] Error 101\n".encode())
+                        return developer_flows.CLEAN_LINE, diagnostic, 2, None, False
+                    if abort_retry:
+                        return b"retry partial\n", b"", -15, None, False
+                    shutil.rmtree(target)
+                    return developer_flows.CLEAN_LINE, b"     Removed 1 file, 1B total\n", 0, None, False
+
+                status, report, launches = self.mocked_campaign((retry,), observe)
+                self.assertEqual([args[-1] for _, args in launches], ["build"] + ["clean"] * (2 if abort_retry else 6))
+                row, = report["results"]
+                if abort_retry:
+                    self.assertEqual(status, 1)
+                    unexpected = report["unexpected_gnu"]
+                    self.assertEqual((unexpected["case"], unexpected["engine"]), (retry, "gnu-first"))
+                    self.assertEqual([(run["expected_status"], run["status"]) for run in unexpected["observations"]],
+                                     [(2, 2), (0, -15)])
+                    self.assertEqual(row["invalid_manifest_runs"], [])
+                    self.assertEqual(row["runs"], [])
+                    continue
+                self.assertEqual((status, report["cases"], report["passed"]), (0, 1, 1))
+                self.assertEqual(set(report), {"passed", "cases", "oracle_profile", "candidate_sha256",
+                                               "makefile_sha256", "results"})
+                self.assertEqual([run["status"] for run in row["invalid_manifest_runs"]], [2, 2, 2])
+                self.assertEqual([run["status"] for run in row["runs"]], [0, 0, 0])
+                self.assertEqual(set(row["file_witnesses"]), {"gnu-first", "gnu-second", "candidate"})
+
+    def test_modeled_and_candidate_mismatches_do_not_stop_comparison(self):
+        success = (HELP_OUTPUT, b"", 0, None, False)
+        observe = mock.Mock(side_effect=[(b"wrong help", b"", 0, None, False), success,
+                                         (b"candidate partial", b"", -9, "timeout", False)])
+        status, report, launches = self.mocked_campaign(("help",), observe)
+        self.assertEqual([binary.name for binary, _ in launches], ["reference", "reference", "candidate"])
+        self.assertEqual(status, 1)
+        self.assertNotIn("unexpected_gnu", report)
+        row, = report["results"]
+        self.assertEqual([run["engine"] for run in row["runs"]], ["gnu-second"])
+        self.assertEqual(len(row["errors"]), 2)
+        self.assertTrue(row["errors"][0].startswith("gnu-first: help entry points:"))
+        self.assertTrue(row["errors"][1].startswith("candidate: help model:"))
 
 
 class DeveloperFlowWitnessReportTests(unittest.TestCase):

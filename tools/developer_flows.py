@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
 
 import conformance as h
@@ -102,10 +103,18 @@ def catalog_package_layout(sources, pending_languages=()):
     return expected
 
 
+def process_record(result):
+    out, err, status, limit, children = result
+    return {'stdout_hex': out.hex(), 'stderr_hex': err.hex(), 'status': status,
+            'limit': limit, 'leftover_processes': children}
+
+
 def run_records(runs):
-    return [{'engine': name, 'stdout_hex': out.hex(), 'stderr_hex': err.hex(),
-             'status': status, 'limit': limit, 'leftover_processes': children}
-            for name, (out, err, status, limit, children) in runs]
+    return [{'engine': name, **process_record(result)} for name, result in runs]
+
+
+class UnexpectedGnuProcess(Exception):
+    """An observed GNU process did not complete with the expected bounds and status."""
 
 
 class Subject:
@@ -113,6 +122,8 @@ class Subject:
         self.root = root
         self.candidate = candidate
         self.benchmark_reports = {}
+        # Main starts a fresh list for each GNU sample and leaves this unset for candidates.
+        self.gnu_observations = None
         self.work = root / 'work'
         self.home = root / 'home'
         self.tmp = root / 'tmp'
@@ -166,14 +177,28 @@ class Subject:
         invocation.mkdir()
         self.engine = invocation / 'make'
 
-    def run(self, binary, *args, target=None):
+    def run(self, binary, *args, target=None, expected_status=0):
         env = self.environment.copy()
         if target is not None:
             require(target.is_relative_to(self.root), 'refusing a target outside the subject')
             env['CARGO_TARGET_DIR'] = str(target)
         self.engine.unlink(missing_ok=True)
         self.engine.symlink_to(binary)
-        return execute(self.engine, self.work, env, list(args))
+        if self.gnu_observations is None:
+            return execute(self.engine, self.work, env, list(args))
+        observation = {'argv': [str(self.engine), '--no-print-directory', *args],
+                       'expected_status': expected_status}
+        try:
+            result = execute(self.engine, self.work, env, list(args))
+        except (h.HarnessError, subprocess.TimeoutExpired) as error:
+            self.gnu_observations.append(observation | {'capture_error': str(error)})
+            raise UnexpectedGnuProcess(f'GNU process capture failed: {error}') from error
+        self.gnu_observations.append(observation | process_record(result))
+        _, _, status, limit, children = result
+        if (status, limit, children) != (expected_status, None, False):
+            raise UnexpectedGnuProcess(f'expected GNU status {expected_status}, got {status}, '
+                                       f'limit={limit!r}, leftover processes={children}')
+        return result
 
     def protected(self):
         files = ('Makefile', 'Cargo.toml', 'Cargo.lock', 'tools/rust.py',
@@ -267,10 +292,12 @@ class Subject:
         require(digest_tree(self.work) == original, f'{case} changed its worktree')
         return result
 
-    def run_catalog_install(self, binary, stage):
+    def run_catalog_install(self, binary, stage, *, expected_status=0):
         destination = stage / CATALOG_PACKAGE_DIR
         stdout = b'python3 tools/catalogs.py --install "' + os.fsencode(destination) + b'"\n'
-        return self.run(binary, f'DESTDIR={stage}', 'PREFIX=/usr', 'catalog-install'), stdout
+        result = self.run(binary, f'DESTDIR={stage}', 'PREFIX=/usr', 'catalog-install',
+                          expected_status=expected_status)
+        return result, stdout
 
     def catalog_install_failure(self, diagnostic):
         recipe = b'\t$(PYTHON) tools/catalogs.py --install "$(DESTDIR)$(CATALOG_INSTALL_DIR)"'
@@ -319,7 +346,7 @@ class Subject:
             asset.write_bytes(original_bytes + b'\n# disposable catalog validation control\n')
             invalid_mtime = asset.stat().st_mtime_ns
             invalid = digest_tree(sources)
-            rejected, stdout = self.run_catalog_install(binary, stage)
+            rejected, stdout = self.run_catalog_install(binary, stage, expected_status=2)
             require(rejected == (stdout, diagnostic, 2, None, False),
                     f'catalog validation failure: {rejected!r}')
             require(not os.path.lexists(stage), 'rejected catalog install created package output')
@@ -372,7 +399,7 @@ class Subject:
             blocked = os.fspath(obstruction / 'LC_MESSAGES')
             diagnostic = self.catalog_install_failure(
                 f'catalogs: [Errno {errno.ENOTDIR}] Not a directory: {blocked!r}\n'.encode())
-            rejected, stdout = self.run_catalog_install(binary, stage)
+            rejected, stdout = self.run_catalog_install(binary, stage, expected_status=2)
             require(rejected == (stdout, diagnostic, 2, None, False),
                     f'catalog destination failure: {rejected!r}')
             rejected_stage = digest_tree(stage)
@@ -427,7 +454,7 @@ class Subject:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             owner = os.fstat(lock.fileno())
             before = digest_tree(tools)
-            blocked = self.run(binary, 'bootstrap-oracle')
+            blocked = self.run(binary, 'bootstrap-oracle', expected_status=2)
             require(blocked == expected,
                     f'contended bootstrap model: {blocked!r}')
             require(os.path.samestat(owner, lock_path.lstat()) and digest_tree(tools) == before,
@@ -467,7 +494,7 @@ class Subject:
             expected = self.rejected_bootstrap(
                 f'oracle: oracle binary SHA256 mismatch: expected {verified_sha}, '
                 f'got {wrong_sha}; executable was not run\n'.encode())
-            rejected = self.run(binary, 'bootstrap-oracle')
+            rejected = self.run(binary, 'bootstrap-oracle', expected_status=2)
             require(rejected == expected, f'bootstrap integrity failure: {rejected!r}')
             require(not marker.exists() and os.path.samestat(original, installed.stat())
                     and os.path.samestat(original_lock, lock_path.stat())
@@ -503,7 +530,7 @@ class Subject:
             manifest.write_bytes(invalid)
             invalid_stat = manifest.stat()
             protected = self.protected()
-            rejected = self.run(binary, 'clean', target=target)
+            rejected = self.run(binary, 'clean', target=target, expected_status=2)
             require(rejected == (CLEAN_LINE, diagnostic, 2, None, False),
                     f'clean manifest rejection: {rejected!r}')
             require((selected_rejected := digest_tree(target)) == selected_before
@@ -613,7 +640,7 @@ class Subject:
                 diagnostic = b"invalid choice: 'unselected-suite'"
             release_path = self.release / 'release/rmake'
             release_sha = h.sha256_file(release_path) if compare else None
-            out, err, status, limit, children = self.run(binary, *args, target=self.release)
+            out, err, status, limit, children = self.run(binary, *args, target=self.release, expected_status=2)
             require((status, limit, children) == (2, None, False) and err.count(diagnostic) == 1,
                     f'benchmark precondition model: {out!r} {err!r}')
             require(b'python3 tools/oracle.py verify ' in out and self.verified in out and
@@ -642,14 +669,24 @@ def main():
     require(os.access(candidate, os.X_OK), 'candidate executable is unavailable')
     selected = (args.case,) if args.case else CASE_IDS
     results = []
+    unexpected_gnu = None
     previous_umask = os.umask(0o022)
     try:
         with tempfile.TemporaryDirectory(prefix='rmake-developer-flows-') as directory:
             subject = Subject(Path(directory), binary, profile, candidate)
-            subject.build_inputs(binary, selected)
+            subject.gnu_observations = []
+            try:
+                subject.build_inputs(binary, selected)
+            except UnexpectedGnuProcess as error:
+                unexpected_gnu = {'case': None, 'engine': 'gnu-setup', 'error': str(error),
+                                  'observations': subject.gnu_observations}
+                print('FAIL GNU setup', error, flush=True)
             for case in selected:
+                if unexpected_gnu is not None:
+                    break
                 runs, errors, file_witnesses = [], [], {}
                 for name, executable in (('gnu-first', binary), ('gnu-second', binary), ('candidate', candidate)):
+                    subject.gnu_observations = None if name == 'candidate' else []
                     try:
                         if case in FILE_WITNESS_CASES:
                             file_witness = {}
@@ -660,6 +697,11 @@ def main():
                         else:
                             output = subject.observe(case, executable)
                         runs.append((name, output))
+                    except UnexpectedGnuProcess as error:
+                        unexpected_gnu = {'case': case, 'engine': name, 'error': str(error),
+                                          'observations': subject.gnu_observations}
+                        errors.append(f'{name}: {error}')
+                        break
                     except h.HarnessError as error:
                         errors.append(f'{name}: {error}')
                 qualified = len(runs) == 3 and all(output == runs[0][1] for _, output in runs)
@@ -679,13 +721,14 @@ def main():
         os.umask(previous_umask)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     passed = sum(row['pass'] for row in results)
-    args.report.write_text(json.dumps({'passed': passed, 'cases': len(results),
-                                      'oracle_profile': profile['profile_id'],
-                                      'candidate_sha256': h.sha256_file(candidate),
-                                      'makefile_sha256': h.sha256_file(ROOT / 'Makefile'),
-                                      'results': results}, indent=2) + '\n')
+    report = {'passed': passed, 'cases': len(results), 'oracle_profile': profile['profile_id'],
+              'candidate_sha256': h.sha256_file(candidate),
+              'makefile_sha256': h.sha256_file(ROOT / 'Makefile'), 'results': results}
+    if unexpected_gnu is not None:
+        report['unexpected_gnu'] = unexpected_gnu
+    args.report.write_text(json.dumps(report, indent=2) + '\n')
     print(f'Developer flow gate: {passed}/{len(results)}', flush=True)
-    return int(passed != len(results))
+    return int(unexpected_gnu is not None or passed != len(results))
 
 
 if __name__ == '__main__':
