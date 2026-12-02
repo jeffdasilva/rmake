@@ -966,6 +966,18 @@ The cause of the candidate digest difference remains unestablished.
 [Development job](https://github.com/jeffdasilva/rmake/actions/runs/46874147409/job/143435801205) ·
 [Signed merge revision](https://github.com/jeffdasilva/rmake/commit/c73caad191927bbe7c8db2fa83ad29fa5cc18cc7)
 
+The hosted optimized job for PR #1076 recorded one release candidate SHA-256
+(`2cedc6bc287fb1123258a4a95d6e4ffe06ee1a97153c5d89cf6f774fc838842c`)
+across the full 19-profile project report and the separate xxHash and Lua
+self-host reports. Verification restored and hash-checked all 364 project
+records. The archived developer-flow reports cover all 21 flows and the three
+selected self-host flows `clean-parallel-pipe`, `catalog-install-staged` and
+`doctor`. They retain 87 phase records with streams, statuses and process
+bounds, with Cargo elapsed time normalized. Benchmark reports are represented
+by hashes. The developer-flow archive does not contain raw filesystem or
+timestamp snapshots.
+[Optimized job](https://github.com/jeffdasilva/rmake/actions/runs/46874147409/job/143435800704)
+
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
 profiles, covering pipe and FIFO jobservers and recovery of a removed executable
