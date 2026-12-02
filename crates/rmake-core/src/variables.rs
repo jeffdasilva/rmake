@@ -4904,12 +4904,13 @@ impl Expansion<'_, '_> {
     }
 
     fn shell_environment(&mut self) -> Result<Vec<(Vec<u8>, EnvironmentValue)>, ExpandError> {
-        let export_all = match &self.store {
+        let export_all_enabled = |store: &StoreAccess<'_>| match store {
             StoreAccess::Database(db) | StoreAccess::Scoped { database: db, .. } => {
                 db.export_all_for_shell()
             }
             _ => false,
         };
+        let initial_export_all = export_all_enabled(&self.store);
         let snapshot = self.store.for_environment();
         // Only the innermost environment scope exposes private bindings.
         let local_private = self.bindings.is_empty();
@@ -4919,7 +4920,9 @@ impl Expansion<'_, '_> {
             }
             snapshot
                 .resolve_export_policy_visible(name, local_private)
-                .unwrap_or_else(|| Self::shell_export_default(name, variable.origin, export_all))
+                .unwrap_or_else(|| {
+                    Self::shell_export_default(name, variable.origin, initial_export_all)
+                })
         });
         let selected: Vec<_> = names
             .into_iter()
@@ -4944,6 +4947,8 @@ impl Expansion<'_, '_> {
             .collect();
         let mut environment = Vec::new();
         for (name, layer) in selected {
+            // An earlier export expansion can change the default export policy.
+            let export_all = export_all_enabled(&self.store);
             let Some(layer) = layer else {
                 let Some(variable) = self.lexical_environment_binding(&name) else {
                     environment.push((name, EnvironmentValue::Remove));

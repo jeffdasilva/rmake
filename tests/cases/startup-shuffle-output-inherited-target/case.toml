@@ -1,0 +1,15 @@
+id = "startup-shuffle-output-inherited-target"
+requirement = "options.startup-shuffle-output"
+candidate = "required"
+args = ["-rR", "-w", "--shuffle=invalid", "MARK:=$(file >seen,cli)"]
+timeout_seconds = 5
+description = "The invalid shuffle diagnostic uses the inherited target buffer and its directory reports."
+provenance = "Two pinned GNU Make 4.4.1 observations verify exact streams, status and the completed CLI file effect."
+
+[environment]
+"MAKEFLAGS" = "-Otarget"
+
+[expected]
+exit_code = 2
+stdout_hex = "6d616b653a20456e746572696e6720616e20756e6b6e6f776e206469726563746f72790a6d616b653a204c656176696e6720616e20756e6b6e6f776e206469726563746f72790a"
+stderr_hex = "6d616b653a202a2a2a20696e76616c69642073687566666c65206d6f64653a20496e76616c69642076616c75653a2027696e76616c6964272e202053746f702e0a"

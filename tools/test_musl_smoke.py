@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Jeff DaSilva
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 import io
 import json
@@ -15,6 +15,44 @@ import musl_smoke as smoke
 
 
 class MuslOrdinaryCasesTests(unittest.TestCase):
+    def test_only_live_export_retains_ordered_raw_observations(self):
+        scoped, held = smoke.LIVE_EXPORT_CASES
+        case_names = (scoped, 'wildcard-class', held)
+        first = smoke.conformance.Observation(
+            b'first\x00\xff', b'', 0, None,
+            {'work/journal': {'type': 'file', 'mode': 0o644, 'content': 'Qwo='}})
+        second = replace(first, stdout=b'second\x80')
+        trial = replace(first, stderr=b'candidate\xff', returncode=2, limit='timeout',
+                        leftover_processes=True, filesystem={})
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(smoke, 'ORDINARY_CASES', case_names),
+            patch.object(smoke.conformance, 'execute', side_effect=(first, second, trial) * 3) as execute,
+            patch.object(smoke, 'utf8_wildcard_case', return_value={'passed': True}),
+            patch.object(smoke, 'parser_diagnostic_cases', return_value={'passed': True}),
+            patch.object(smoke.native_modules, 'run_campaign', return_value={'passed': True}),
+            patch.object(smoke.process_restarts, 'run', return_value={'passed': True}),
+            patch.object(smoke.restart_pipe, 'run', return_value={'passed': True}),
+            redirect_stdout(io.StringIO()),
+        ):
+            root = Path(folder)
+            reference, candidate = root / 'make', root / 'rmake'
+            report = smoke.cases(root, reference, candidate, root / 'cc')
+        self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
+                         [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
+        first_row, legacy, last_row = json.loads(json.dumps(report))['ordinary']
+        self.assertEqual(set(legacy), {'id', 'mismatches'})
+        for row in (first_row, last_row):
+            with self.subTest(name=row['id']):
+                self.assertTrue(row['mismatches'])
+                records = row['observations']
+                self.assertEqual(tuple(records), ('gnu-1', 'gnu-2', 'candidate'))
+                for record, observed in zip(records.values(), (first, second, trial)):
+                    self.assertEqual(record, {'stdout_hex': observed.stdout.hex(), 'stderr_hex': observed.stderr.hex(),
+                                              'returncode': observed.returncode, 'limit': observed.limit,
+                                              'leftover_processes': observed.leftover_processes,
+                                              'filesystem': observed.filesystem})
+
     def test_live_export_does_not_repeat_an_abnormal_first_reference(self):
         for name in smoke.LIVE_EXPORT_CASES:
             for status, limit, leftovers in (
@@ -38,6 +76,26 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                         execute.assert_called_once()
                         case, workspace, binary = execute.call_args.args
                         self.assertEqual((case.id, workspace, binary), (name, root / 'ordinary', reference))
+
+    def test_live_export_does_not_continue_after_an_abnormal_second_reference(self):
+        first = smoke.conformance.Observation(b'', b'', 0, None, {})
+        for second in (
+            replace(first, returncode=-signal.SIGSEGV),
+            replace(first, limit='timeout'),
+        ):
+            with (
+                self.subTest(status=second.returncode, limit=second.limit),
+                tempfile.TemporaryDirectory() as folder,
+                patch.object(smoke, 'ORDINARY_CASES', smoke.LIVE_EXPORT_CASES),
+                patch.object(smoke.conformance, 'execute', side_effect=(first, second)) as execute,
+            ):
+                root = Path(folder)
+                reference = root / 'make'
+                name = smoke.LIVE_EXPORT_CASES[0]
+                with self.assertRaisesRegex(smoke.oracle.OracleError, f'{name}: abnormal second GNU run'):
+                    smoke.cases(root, reference, root / 'rmake', root / 'cc')
+                self.assertEqual([(call.args[0].id, *call.args[1:]) for call in execute.call_args_list],
+                                 [(name, root / 'ordinary', reference)] * 2)
 
 
 class MuslNativeModelsTests(unittest.TestCase):

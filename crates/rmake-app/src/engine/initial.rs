@@ -491,10 +491,11 @@ impl Plan {
                 error.version = options.version;
                 error
             })?;
-            output_mode(options.output_sync.as_deref()).map_err(|mut error| {
-                error.version = options.version;
-                error
-            })?;
+            let final_output_mode =
+                output_mode(options.output_sync.as_deref()).map_err(|mut error| {
+                    error.version = options.version;
+                    error
+                })?;
             if let Some(authentication) = &options.sync_mutex {
                 state.complete_mutex(authentication).map_err(|mut error| {
                     error.version = options.version;
@@ -509,7 +510,12 @@ impl Plan {
                     .as_deref()
                     .map(crate::shuffle::Mode::parse)
                     .transpose()
-                    .map_err(|message| StartupError::from(Diagnostic::from(message)))?
+                    .map_err(|message| {
+                        // The final output mode controls directory reports. An inherited
+                        // startup buffer still holds the diagnostic.
+                        state.output.set_mode(final_output_mode);
+                        buffered_failure(StartupError::from(Diagnostic::from(message)))
+                    })?
                     .unwrap_or_default()
             };
             if !options.help && !options.version {

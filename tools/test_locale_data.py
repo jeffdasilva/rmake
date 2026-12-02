@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import socket
+import ssl
 import subprocess
 import tempfile
 import unittest
@@ -109,6 +110,33 @@ class LocaleDataTests(unittest.TestCase):
                     self.assertEqual(cache.read_bytes(), expected)
                 urls = (primary, alternate) if mirror_used else (primary,)
                 self.assertEqual(download.call_args_list, [call(url, timeout=30) for url in urls])
+
+    def test_ports_tls_read_eof_still_requires_the_pinned_release_digest(self):
+        relative = 'dists/noble/InRelease'
+        primary = data.oracle.UBUNTU_PORTS + relative
+        alternate = data.oracle.UBUNTU_PORTS_ALTERNATE + relative
+        expected = b'pinned release'
+        eof = ssl.SSLEOFError(ssl.SSL_ERROR_EOF, 'TLS connection closed early')
+        eof.reason = 'UNEXPECTED_EOF_WHILE_READING'
+
+        class InterruptedResponse(io.BytesIO):
+            def read(self, size=-1):
+                raise eof
+
+        for payload in (expected, b'other release!'):
+            with (self.subTest(payload=payload), tempfile.TemporaryDirectory() as temporary,
+                  patch.object(data.urllib.request, 'build_opener') as opener):
+                cache = Path(temporary) / 'noble-InRelease'
+                operation = opener.return_value.open
+                operation.side_effect = [InterruptedResponse(), io.BytesIO(payload)]
+                if payload == expected:
+                    self.assertEqual(data.download(cache, primary, data.digest(expected)), expected)
+                    self.assertEqual(cache.read_bytes(), expected)
+                else:
+                    with self.assertRaisesRegex(data.ProfileError, 'size or digest differs'):
+                        data.download(cache, primary, data.digest(expected))
+                    self.assertEqual(list(cache.parent.iterdir()), [])
+                self.assertEqual(operation.call_args_list, [call(primary, timeout=30), call(alternate, timeout=30)])
 
     def test_signed_metadata_rejects_duplicate_fields_and_unsafe_paths(self):
         good = ('Header\nSHA256:\n ' + 'a' * 64 + ' 42 main/binary-amd64/Packages\nNext:\n').encode()

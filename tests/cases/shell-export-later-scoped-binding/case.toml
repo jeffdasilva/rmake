@@ -1,0 +1,12 @@
+id = "shell-export-later-scoped-binding"
+requirement = "functions.shell"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+description = "Export-all during shell environment assembly enables a later selected target binding."
+provenance = "Two pinned GNU Make 4.4.1 observations verify the expansion order, shell value and journal effect."
+
+[expected]
+exit_code = 0
+stdout_hex = "420a410a430a7368656c6c3d5b635d0a"
+stderr_hex = ""
