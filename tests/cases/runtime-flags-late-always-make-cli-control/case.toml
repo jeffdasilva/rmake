@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-late-always-make-cli-control"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-B", "seed", "steady"]
+timeout_seconds = 5
+description = "A startup always-make option still forces a later existing goal."
+provenance = "Original fixture qualified with two pinned GNU Make 4.4.1 observations and both frozen rmake profiles."
+
+[expected]
+exit_code = 0
+stdout = """
+read=[BrR -j1 --no-print-directory] m=[-BrR -j1 --no-print-directory]
+recipe=[BrR -j1 --no-print-directory] m=[-BrR -j1 --no-print-directory]
+STEADY-RAN
+"""
+stderr = ""

@@ -1743,6 +1743,7 @@ struct FailedOwner {
 
 pub struct Engine {
     options: Options,
+    ordinary_always_make: Option<bool>,
     requested_goal_names: Option<HashSet<Vec<u8>>>,
     requested_goal_aliases: HashSet<Vec<u8>>,
     clock_skew: Cell<ClockSkew>,
@@ -2344,6 +2345,7 @@ impl Engine {
         let requested_goal_names =
             (options.goals.len() >= 32).then(|| options.goals.iter().cloned().collect());
         let mut engine = Self {
+            ordinary_always_make: None,
             requested_goal_names,
             requested_goal_aliases: HashSet::new(),
             initial_plan,
@@ -6517,6 +6519,8 @@ impl Engine {
             self.expansion_error(None, &error);
             return 2;
         }
+        // Later flag decodes can publish -B without changing the goal policy.
+        self.ordinary_always_make = Some(self.options.always);
         if restarts != 0 {
             self.publish_restarted_assumptions();
         }
@@ -8689,7 +8693,7 @@ impl Engine {
             time,
             ..Outcome::default()
         };
-        let mut stale = self.options.always;
+        let mut stale = self.always_make();
         let mut waiting = false;
         self.visiting.insert(target.to_vec());
         // Freshness follows declaration order, even when later builds are
@@ -12926,6 +12930,7 @@ impl Engine {
         } else {
             self.rule_variables(target, branch)?
         };
+        let always_make = self.always_make();
         let mut empty = Rule::default();
         let explicit = if intermediate {
             &mut empty
@@ -12943,7 +12948,7 @@ impl Engine {
             &mut explicit.dependencies,
             &ready,
             stem,
-            self.options.always,
+            always_make,
         ) {
             context.define_literal(name, &value, Origin::Automatic)?;
         }
@@ -13120,7 +13125,7 @@ impl Engine {
                 &mut rule.dependencies[..visible],
                 &ready,
                 stem,
-                self.options.always,
+                self.always_make(),
             ) {
                 variables.define_literal(name, &value, Origin::Automatic)?;
             }
@@ -16884,7 +16889,7 @@ impl Engine {
             })
         });
         let stale = comparison.is_none()
-            || self.options.always
+            || self.always_make()
             || (double_colon && rule.dependencies.is_empty());
         let first_branch = self.shuffle.enabled()
             && double_colon
@@ -17632,8 +17637,12 @@ impl Engine {
         Outcome { time, ..child }
     }
 
+    fn always_make(&self) -> bool {
+        self.ordinary_always_make.unwrap_or(self.options.always)
+    }
+
     fn prerequisite_stale(&self, before: Option<SystemTime>, child: Outcome) -> bool {
-        self.options.always || self.prerequisite_timestamp_stale(before, child)
+        self.always_make() || self.prerequisite_timestamp_stale(before, child)
     }
 
     fn prerequisite_timestamp_stale(&self, before: Option<SystemTime>, child: Outcome) -> bool {
@@ -17922,6 +17931,7 @@ impl Engine {
                 .as_ref()
                 .is_some_and(|files| files.is_new_time(before));
         let mask = self.output.debug_mask();
+        let always_make = self.always_make();
         let mut natural_remake = comparison.is_none();
         let mut dependencies_changed = false;
         if mask.has(crate::debug::Mask::BASIC)
@@ -17960,7 +17970,7 @@ impl Engine {
                     && !occurrence.order_only
                 {
                     dependencies_changed |= changed;
-                    if self.options.always {
+                    if always_make {
                         natural_remake |=
                             inspected_stale || self.prerequisite_timestamp_stale(comparison, child);
                     }
@@ -17977,7 +17987,7 @@ impl Engine {
                         if changed
                             || child.time > comparison
                             || (child.completion == CompletionTime::AssumeNew
-                                && ((!logical_time && self.options.always)
+                                && ((!logical_time && always_make)
                                     || self.prerequisite_timestamp_stale(comparison, child)))
                             || inspected_stale
                         {
@@ -18010,9 +18020,9 @@ impl Engine {
             && (!phony || (assumed_phony && !stale))
             && !rule.record_only
             && rule.recipes.is_none()
-            && !self.options.always
+            && !always_make
             && !dependencies_changed;
-        let forced_current_target = self.options.always
+        let forced_current_target = always_make
             && mask.has(crate::debug::Mask::BASIC)
             && !self.remaking
             && branch.is_none()
@@ -18035,7 +18045,7 @@ impl Engine {
                 &self.output,
                 crate::debug::Event::NoRecipeNoChanges(target, debug_depth),
             );
-        } else if debug_remake && self.options.always && rule.recipes.is_some() && !natural_remake {
+        } else if debug_remake && always_make && rule.recipes.is_some() && !natural_remake {
             crate::debug::emit(
                 &self.output,
                 crate::debug::Event::AlwaysMake(target, debug_depth),

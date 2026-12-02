@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-late-always-make-newer-prerequisites"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "seed", "steady"]
+timeout_seconds = 5
+description = "Keep older prerequisites out of the later recipe's automatic newer-prerequisite list after a live always-make assignment."
+provenance = "Original fixture qualified with two pinned GNU Make 4.4.1 observations and both frozen rmake profiles."
+
+[expected]
+exit_code = 0
+stdout = """
+read=[rR -j1 --no-print-directory] m=[-rR -j1 --no-print-directory]
+recipe=[BrR -j1 --no-print-directory] m=[-BrR -j1 --no-print-directory]
+newer=[newer]
+"""
+stderr = ""
