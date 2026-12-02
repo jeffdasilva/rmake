@@ -126,7 +126,7 @@ def validate_stdout(
     return CLOCK.sub(lambda clock: b'# ' + clock[1] + b' <checked libc ctime>', output)
 
 
-def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -> dict[str, Any]:
+def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -> tuple[dict[str, Any], bytes | None]:
     harness.reset_workspace(case, runtime, executable)
     work = runtime / 'work'
     for path in work.iterdir():
@@ -154,6 +154,7 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
     result = {'argv': argv, 'stdout_hex': output.hex(), 'stderr_hex': error.hex(), 'status': status,
               'limit': limit, 'leftovers': leftovers, 'filesystem': filesystem, 'expected_filesystem': expected,
               'libc_time_window': [start, end]}
+    stable = None
     try:
         if (status, error, limit, leftovers, filesystem) != (model.status, b'', None, False, expected):
             raise harness.HarnessError('unexpected status, stderr, process bound, or recipe effect')
@@ -174,10 +175,10 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
         result['positioned_stdout_sha256'] = hashlib.sha256(stable).hexdigest()
     except (harness.HarnessError, ValueError) as error:
         result['error'] = str(error)
-    return result
+    return result, stable
 
 
-def run(selected: list[Model], engines: list[Path]) -> list[dict[str, Any]]:
+def run(selected: list[Model], engines: list[Path], *, stop_on_unexpected_gnu: bool = False) -> list[dict[str, Any]]:
     result = []
     with tempfile.TemporaryDirectory(prefix='rmake-database-order-roles-') as scratch:
         root = Path(scratch)
@@ -185,10 +186,24 @@ def run(selected: list[Model], engines: list[Path]) -> list[dict[str, Any]]:
         runtime.mkdir()
         for model in selected:
             case = fixture(model, root / model.id)
-            observations = [observe(model, case, runtime, engine) for engine in engines]
-            first = observations[0].get('positioned_stdout_sha256')
-            passed = first is not None and all(item.get('positioned_stdout_sha256') == first for item in observations)
-            result.append({'id': model.id, 'passed': passed, 'observations': observations})
+            observations = []
+            compared = []
+            unexpected_gnu = None
+            for ordinal, engine in enumerate(engines, 1):
+                report, stable = observe(model, case, runtime, engine)
+                observations.append(report)
+                compared.append(stable if stop_on_unexpected_gnu else report.get('positioned_stdout_sha256'))
+                if stop_on_unexpected_gnu and ordinal <= 2 and stable is None:
+                    unexpected_gnu = ordinal
+                    break
+            first = compared[0]
+            passed = unexpected_gnu is None and first is not None and all(item == first for item in compared)
+            row = {'id': model.id, 'passed': passed, 'observations': observations}
+            result.append(row)
+            if unexpected_gnu is not None:
+                row['unexpected_gnu'] = unexpected_gnu
+                print(f"FAIL {model.id} GNU run {unexpected_gnu}: {observations[-1]['error']}", flush=True)
+                break
             print(f"{'PASS' if passed else 'FAIL'} {model.id}", flush=True)
     return result
 
@@ -202,6 +217,8 @@ def main() -> int:
     mode.add_argument('--oracle-only', action='store_true')
     parser.add_argument('--case', action='append', default=[])
     parser.add_argument('--report', type=Path, default=ROOT / 'artifacts/database-order-roles/result.json')
+    parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
+                        help='compare validated stdout bytes directly and stop on the first invalid GNU observation')
     args = parser.parse_args()
     os.umask(0o022)
     try:
@@ -217,7 +234,7 @@ def main() -> int:
             candidate = args.candidate.resolve()
             identities.append(harness.executable_identity(candidate))
             engines.append(candidate)
-        results = run(selected, engines)
+        results = run(selected, engines, stop_on_unexpected_gnu=args.stop_on_unexpected_gnu)
         passed = all(item['passed'] for item in results)
         document = {'passed': passed, 'profile_id': profile['profile_id'], 'identities': identities,
                     'source_sha256': harness.sha256_file(Path(__file__)), 'models_sha256': harness.sha256_file(MODELS),
@@ -225,6 +242,8 @@ def main() -> int:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(document, indent=2) + '\n')
         print(f'Database prerequisite roles: {sum(row["passed"] for row in results)}/{len(results)}')
+        if any('unexpected_gnu' in row for row in results):
+            return 2
         return 0 if passed else 1
     except (harness.HarnessError, reference.OracleError, OSError, ValueError, KeyError) as error:
         parser.exit(2, f'database order roles: {error}\n')
