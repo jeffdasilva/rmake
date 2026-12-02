@@ -85,6 +85,31 @@ class LocaleDataTests(unittest.TestCase):
                     self.assertEqual(list(cache.parent.iterdir()), [])
                 self.assertEqual(download.call_args_list, [call(url, timeout=30) for url in (primary, alternate)])
 
+    def test_ports_mirror_caches_only_authenticated_locale_bytes(self):
+        relative = 'pool/main/g/glibc/locales_2.39-0ubuntu8_all.deb'
+        primary = data.oracle.UBUNTU_PORTS + relative
+        alternate = data.oracle.UBUNTU_PORTS_ALTERNATE + relative
+        forbidden = urllib.error.HTTPError(primary, 403, 'Forbidden', {}, None)
+        for response, mirror_used, expected in (
+                ([forbidden, io.BytesIO(b'good')], True, b'good'),
+                ([forbidden, io.BytesIO(b'bad!')], True, None),
+                ([io.BytesIO(b'bad!')], False, None)):
+            with (self.subTest(mirror_used=mirror_used, expected=expected),
+                  tempfile.TemporaryDirectory() as temporary,
+                  patch.object(data.urllib.request, 'build_opener') as opener):
+                cache = Path(temporary) / Path(relative).name
+                download = opener.return_value.open
+                download.side_effect = response
+                if expected is None:
+                    with self.assertRaisesRegex(data.ProfileError, 'size or digest differs'):
+                        data.download(cache, primary, data.digest(b'good'), 4)
+                    self.assertEqual(list(cache.parent.iterdir()), [])
+                else:
+                    self.assertEqual(data.download(cache, primary, data.digest(b'good'), 4), expected)
+                    self.assertEqual(cache.read_bytes(), expected)
+                urls = (primary, alternate) if mirror_used else (primary,)
+                self.assertEqual(download.call_args_list, [call(url, timeout=30) for url in urls])
+
     def test_signed_metadata_rejects_duplicate_fields_and_unsafe_paths(self):
         good = ('Header\nSHA256:\n ' + 'a' * 64 + ' 42 main/binary-amd64/Packages\nNext:\n').encode()
         self.assertEqual(data.release_hashes(good), {'main/binary-amd64/Packages': ('a' * 64, 42)})

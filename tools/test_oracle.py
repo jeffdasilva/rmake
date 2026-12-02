@@ -42,16 +42,28 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(attempt.call_args_list, [mock.call(primary), mock.call(alternate)])
 
     def test_ubuntu_archive_failover_bounds_retries_at_each_host(self):
-        primary = oracle.UBUNTU_ARCHIVE + "dists/noble/InRelease"
-        alternate = oracle.UBUNTU_ARCHIVE_ALTERNATE + "dists/noble/InRelease"
         unavailable = urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, "try again"))
-        attempt = mock.Mock(side_effect=unavailable)
+        path = "dists/noble/InRelease"
+        for origin, mirror in ((oracle.UBUNTU_ARCHIVE, oracle.UBUNTU_ARCHIVE_ALTERNATE),
+                               (oracle.UBUNTU_PORTS, oracle.UBUNTU_PORTS_ALTERNATE)):
+            with self.subTest(origin=origin), mock.patch.object(oracle.time, "sleep") as sleep:
+                primary, alternate = origin + path, mirror + path
+                attempt = mock.Mock(side_effect=unavailable)
+                with self.assertRaises(urllib.error.URLError):
+                    oracle.retry_ubuntu_archive_download(primary, attempt)
+                self.assertEqual(attempt.call_args_list, [mock.call(primary)] * 3 + [mock.call(alternate)] * 3)
+                self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)] * 2)
 
-        with mock.patch.object(oracle.time, "sleep") as sleep, self.assertRaises(urllib.error.URLError):
-            oracle.retry_ubuntu_archive_download(primary, attempt)
-
-        self.assertEqual(attempt.call_args_list, [mock.call(primary)] * 3 + [mock.call(alternate)] * 3)
-        self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)] * 2)
+    def test_ubuntu_ports_denial_uses_the_same_arm64_package_path(self):
+        path = "pool/main/g/glibc/libc-bin_2.39-0ubuntu8_arm64.deb"
+        primary = oracle.UBUNTU_PORTS + path
+        alternate = oracle.UBUNTU_PORTS_ALTERNATE + path
+        forbidden = urllib.error.HTTPError(primary, 403, "Forbidden", {}, None)
+        attempt = mock.Mock(side_effect=[forbidden, b"pinned Arm package"])
+        with mock.patch.object(oracle.time, "sleep") as sleep:
+            self.assertEqual(oracle.retry_ubuntu_archive_download(primary, attempt), b"pinned Arm package")
+        self.assertEqual(attempt.call_args_list, [mock.call(primary), mock.call(alternate)])
+        sleep.assert_not_called()
 
     def test_ubuntu_archive_forbidden_uses_one_bounded_mirror_attempt(self):
         primary = oracle.UBUNTU_ARCHIVE + "pool/universe/g/guile-3.0/package.deb"
@@ -70,6 +82,7 @@ class DownloadTests(unittest.TestCase):
 
     def test_ubuntu_archive_failover_requires_pinned_origin_and_allowed_failure(self):
         primary = oracle.UBUNTU_ARCHIVE + "dists/noble/InRelease"
+        ports = oracle.UBUNTU_PORTS + "dists/noble/InRelease"
         for url, error in (
             ("https://archive.ubuntu.com.example.invalid/ubuntu/InRelease",
              urllib.error.URLError(socket.gaierror(socket.EAI_NONAME, "unknown host"))),
@@ -78,6 +91,10 @@ class DownloadTests(unittest.TestCase):
             (primary, urllib.error.HTTPError(primary, 401, "Unauthorized", {}, None)),
             (primary, urllib.error.HTTPError(primary, 404, "missing file", {}, None)),
             (primary, urllib.error.URLError(ssl.SSLCertVerificationError("bad certificate"))),
+            ("https://ports.ubuntu.com.example.invalid/ubuntu-ports/InRelease",
+             urllib.error.HTTPError(ports, 403, "Forbidden", {}, None)),
+            (ports, urllib.error.HTTPError(ports, 404, "missing file", {}, None)),
+            (ports, urllib.error.URLError(ssl.SSLCertVerificationError("bad certificate"))),
         ):
             with self.subTest(url=url, error=error):
                 attempt = mock.Mock(side_effect=error)

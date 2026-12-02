@@ -156,6 +156,8 @@ GNU_MAKE_ARCHIVE = "https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz"
 GNU_MAKE_MIRROR = "https://mirror.csclub.uwaterloo.ca/gnu/make/make-4.4.1.tar.gz"
 UBUNTU_ARCHIVE = "https://archive.ubuntu.com/ubuntu/"
 UBUNTU_ARCHIVE_ALTERNATE = "https://mirrors.kernel.org/ubuntu/"
+UBUNTU_PORTS = "https://ports.ubuntu.com/ubuntu-ports/"
+UBUNTU_PORTS_ALTERNATE = "https://mirrors.mit.edu/ubuntu-ports/"
 
 
 def transient_download_error(error: BaseException) -> bool:
@@ -190,11 +192,14 @@ def retry_ubuntu_archive_download(url, attempt):
         reason = error.reason if isinstance(error, urllib.error.URLError) else error
         unresolved = isinstance(reason, socket.gaierror) and reason.errno == socket.EAI_NONAME
         forbidden = isinstance(error, urllib.error.HTTPError) and error.code == 403
-        if not url.startswith(UBUNTU_ARCHIVE) or not (
-                unresolved or forbidden or transient_download_error(error)):
+        if not (unresolved or forbidden or transient_download_error(error)):
             raise
-        alternate = UBUNTU_ARCHIVE_ALTERNATE + url.removeprefix(UBUNTU_ARCHIVE)
-        return retry_download(lambda: attempt(alternate))
+        for origin, mirror in ((UBUNTU_ARCHIVE, UBUNTU_ARCHIVE_ALTERNATE),
+                               (UBUNTU_PORTS, UBUNTU_PORTS_ALTERNATE)):
+            if url.startswith(origin):
+                alternate = mirror + url.removeprefix(origin)
+                return retry_download(lambda: attempt(alternate))
+        raise
 
 
 def download_archive(config: dict, directory: Path) -> Path:

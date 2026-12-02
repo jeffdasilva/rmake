@@ -838,8 +838,10 @@ fallback with an innermost `-j1` build.
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
 profiles, covering pipe and FIFO jobservers and recovery of a removed executable
-in the pipe profile. The x86-64 job runs the Lua pipe profile using its verified
-dynamic musl GNU Make and rmake executables.
+in the pipe profile. Its staged shared zlib profile checks the version rebuild,
+uninstall, reinstall and compression round trip through the installed library.
+The x86-64 job runs the Lua pipe profile using its verified dynamic musl GNU
+Make and rmake executables.
 [Native musl Lua run](https://github.com/jeffdasilva/rmake/actions/runs/46007027825/job/140532647293)
 
 The [developer-flow gate](../tests/developer-flows/README.md) exercises the actual
