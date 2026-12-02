@@ -62,6 +62,10 @@ def models():
     yield Model('missing-long', (b'--include-dir',), b"{argv}: option '--include-dir' requires an argument\n")
     yield Model('unknown-short', (b'-z',), SHORT)
     yield Model('unknown-long', (b'--absent',), LONG)
+    yield Model('lexical-usage-directory-c', (b'-w', b'--absent', CLI), LONG,
+                seen=b'cli-effect\n')
+    yield Model('lexical-usage-directory-fr', (b'--absent', b'--print-directory'), LONG,
+                french=True)
     yield Model('unknown-raw-long', (b'--\xff',), b"{argv}: unrecognized option '--\xff'\n")
     yield Model('ambiguous-long', (b'--w',),
                 b"{argv}: option '--w' is ambiguous; possibilities: '--what-if' '--warn-undefined-variables'\n")

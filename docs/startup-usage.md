@@ -17,9 +17,11 @@ empty operand. A required option reports the corresponding localized
 empty-argument diagnostic within that argument source.
 An attached value with an empty long option name, such as `--=value`, is
 rejected as an argument to the option named `--`. A bare `--` ends option
-decoding.
+decoding. Unsynchronized startup usage writes directly to stderr. An
+unrecognized option alone does not start directory reporting under `-w`.
+Make-owned option value diagnostics use the directory policy at the argument.
 
-`make test-startup-usage` checks 86 original cases in C and French, including
+`make test-startup-usage` checks 88 original cases in C and French, including
 ordered effects, startup source boundaries, raw argument bytes, zero and empty
 job counts, directory normalization and full stderr. An empty shuffle operand
 prints the full usage output. Later explicit assignments can still run in the

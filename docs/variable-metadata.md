@@ -18,10 +18,11 @@ This supersedes the earlier export follow-up's absent-binding description.
 GNU caches the raw names value until global membership changes. Assigning to
 `.VARIABLES` retains its special nature, origin and ordinary flavor. A lookup
 may replace its raw value after membership changes; otherwise user-assigned
-recursive values retain their expansions and effects. `origin`, `flavor` and
-`value` lookups participate in that lifetime. Undefining and recreating the name
-produces an ordinary variable. Outer target/pattern appends use the stored
-global value at the observed phase without an extra special lookup.
+recursive values retain their expansions and effects. `origin`, `flavor`,
+`value`, `ifdef` and `ifndef` lookups participate in that lifetime. Name
+conditionals test the raw value without expanding it. Undefining and
+recreating the name produces an ordinary variable. Outer target/pattern appends
+use the stored global value at the observed phase without an extra special lookup.
 
 The Rust representation shares immutable bindings and lazily allocates an owned
 membership cache only when queried. Membership mutations isolate initialized

@@ -172,6 +172,16 @@ impl Plan {
             if let Some(message) = issue.getopt_line(name, true) {
                 let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), &message);
             } else {
+                if state.output.mode() == crate::output::Mode::None
+                    && state.output.current().is_none()
+                {
+                    state
+                        .output
+                        .set_directory_policy(options.directory_choice, options.silent);
+                    state
+                        .output
+                        .set_changed_directory(!options.directories.is_empty());
+                }
                 state
                     .output
                     .write_parts(true, &[&self.program, b": ", &issue.message(), b"\n"]);
@@ -782,7 +792,14 @@ pub(super) fn emit_error(
                 crate::print_version();
                 let _ = rmake_linux::output::write_standard(false, b"\n");
             }
-            output.write_parts(true, &[&crate::usage::text(program)]);
+            let usage = crate::usage::text(program);
+            if output.mode() == crate::output::Mode::None && output.current().is_none() {
+                // Unsynchronized usage writes directly to stderr without
+                // starting Make's directory trace.
+                let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), &usage);
+            } else {
+                output.write_parts(true, &[&usage]);
+            }
         }
         InvocationError::Expansion(error) => output.write_parts(
             true,

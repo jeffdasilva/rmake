@@ -5,12 +5,39 @@ from dataclasses import replace
 import io
 import json
 from pathlib import Path
+import signal
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import musl_smoke as smoke
+
+
+class MuslOrdinaryCasesTests(unittest.TestCase):
+    def test_live_export_does_not_repeat_an_abnormal_first_reference(self):
+        for name in smoke.LIVE_EXPORT_CASES:
+            for status, limit, leftovers in (
+                (-signal.SIGSEGV, None, False),
+                (2, None, False),
+                (0, 'timeout', False),
+                (0, None, True),
+            ):
+                with self.subTest(name=name, status=status, limit=limit, leftovers=leftovers):
+                    observation = smoke.conformance.Observation(
+                        b'', b'', status, limit, {}, leftovers)
+                    with (
+                        tempfile.TemporaryDirectory() as folder,
+                        patch.object(smoke, 'ORDINARY_CASES', (name,)),
+                        patch.object(smoke.conformance, 'execute', return_value=observation) as execute,
+                    ):
+                        root = Path(folder)
+                        reference = root / 'oracle/bin/make'
+                        with self.assertRaisesRegex(smoke.oracle.OracleError, 'abnormal first GNU run'):
+                            smoke.cases(root, reference, root / 'rmake', root / 'cc')
+                        execute.assert_called_once()
+                        case, workspace, binary = execute.call_args.args
+                        self.assertEqual((case.id, workspace, binary), (name, root / 'ordinary', reference))
 
 
 class MuslNativeModelsTests(unittest.TestCase):

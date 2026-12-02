@@ -62,6 +62,7 @@ struct ReadFrame<'a> {
     conditions: Vec<Conditional>,
     last_line: usize,
     pending: Option<IncludeWork>,
+    searched_record: Option<usize>,
     extra: bool,
     charged: usize,
 }
@@ -80,6 +81,7 @@ impl<'a> ReadFrame<'a> {
             conditions: Vec::new(),
             last_line: 0,
             pending: None,
+            searched_record: None,
             extra,
             charged: 0,
         }
@@ -554,6 +556,8 @@ pub struct Makefile {
     pub optional: bool,
     pub missing: bool,
     pub location: Option<Location>,
+    /// Requested spelling of a required include whose resolved reader did not finish.
+    pub interrupted_source_spelling: Option<SourceName>,
     pub read_error: Option<IncludeError>,
 }
 
@@ -2286,6 +2290,42 @@ mod include_tests {
         assert_eq!(db.makefiles.len(), 2);
         assert!(db.makefiles[1].optional && db.makefiles[1].missing);
         assert!(db.rules.contains_key(b"all".as_slice()));
+    }
+
+    #[test]
+    fn interrupted_include_spelling_survives_only_an_unfinished_reader() {
+        let mut db = Database::default();
+        let mut read = |name: &[u8]| {
+            let bytes = match name {
+                b"opened.mk" => b"V = value\n".as_slice(),
+                b"broken.mk" => b"missing-separator\n".as_slice(),
+                _ => panic!("unexpected include"),
+            };
+            Ok(IncludedFile {
+                name: [b"inc/", name].concat(),
+                input: crate::reader::Input::Bytes(bytes.to_vec()),
+            })
+        };
+        let error = db
+            .read_with(
+                b"include opened.mk broken.mk\n",
+                b"Makefile",
+                ExpansionContext::pure().with_includes(&mut read),
+            )
+            .unwrap_err();
+
+        assert_eq!(
+            error.location.file.as_option(),
+            Some(b"broken.mk".as_slice())
+        );
+        assert_eq!(db.makefiles[0].name, b"inc/opened.mk");
+        assert!(db.makefiles[0].interrupted_source_spelling.is_none());
+        assert_eq!(db.makefiles[1].name, b"inc/broken.mk");
+        let spelling = db.makefiles[1]
+            .interrupted_source_spelling
+            .as_deref()
+            .unwrap();
+        assert!(std::ptr::eq(spelling, error.location.file.as_ref()));
     }
 
     #[test]
@@ -4606,20 +4646,27 @@ impl Database {
                 if !assignment_start(&name[end..]).is_empty() {
                     return Err(invalid(self, context));
                 }
-                return Ok(Some(
-                    self.evaluation_bindings
-                        .iter()
-                        .rev()
-                        .find_map(|bindings| bindings.get(&name[..end]))
-                        .or_else(|| {
-                            self.evaluation_scope
-                                .as_ref()
-                                .and_then(|scope| scope.get(&name[..end]))
-                        })
-                        .or_else(|| self.variables.get(&name[..end]))
-                        .is_some_and(|var| !var.raw_value().is_empty())
-                        ^ negate,
-                ));
+                let variable = self
+                    .evaluation_bindings
+                    .iter()
+                    .rev()
+                    .find_map(|bindings| bindings.get(&name[..end]))
+                    .or_else(|| {
+                        self.evaluation_scope
+                            .as_ref()
+                            .and_then(|scope| scope.get(&name[..end]))
+                    })
+                    .or_else(|| self.variables.get(&name[..end]));
+                let defined = variable
+                    .map_or(Ok(false), |variable| {
+                        self.variables.conditional_value_nonempty(variable)
+                    })
+                    .map_err(|error| ParseError {
+                        unlocated: error.is_unlocated(),
+                        location: location.clone(),
+                        message: error.diagnostic(),
+                    })?;
+                return Ok(Some(defined ^ negate));
             }
         }
         for (keyword, negate) in [(b"ifeq".as_slice(), false), (b"ifneq", true)] {
@@ -5091,6 +5138,7 @@ impl Database {
                 optional: false,
                 missing: loaded.status == NativeLoadStatus::Failed,
                 location: Some(location.clone()),
+                interrupted_source_spelling: None,
                 read_error: None,
             });
         }
@@ -5557,17 +5605,20 @@ impl Database {
                                 &included.name
                             };
                             context.include_open_result(name, true);
+                            let source: SourceName = path.as_slice().into();
+                            let record = self.makefiles.len();
                             self.makefiles.push(Makefile {
                                 name: name.to_vec(),
                                 optional,
                                 missing: false,
                                 location: Some(location.clone()),
+                                interrupted_source_spelling: None,
                                 read_error: None,
                             });
                             self.append_makefile_list_at(
                                 name,
                                 &Location {
-                                    file: path.as_slice().into(),
+                                    file: source.clone(),
                                     line: 1,
                                 },
                             )
@@ -5577,12 +5628,18 @@ impl Database {
                                 message: e.diagnostic(),
                             })?;
                             self.include_depth += 1;
-                            frames.push(ReadFrame::new(
+                            let mut child = ReadFrame::new(
                                 ParserReader::owned(included.input),
-                                path.as_slice().into(),
+                                source,
                                 None,
                                 self.include_depth >= 128,
-                            ));
+                            );
+                            if !optional && name != path {
+                                self.makefiles[record].interrupted_source_spelling =
+                                    Some(child.source_name.clone());
+                                child.searched_record = Some(record);
+                            }
+                            frames.push(child);
                         }
                         Err((resolved_name, detail)) => {
                             let name = resolved_name.unwrap_or(path);
@@ -5593,6 +5650,7 @@ impl Database {
                                 optional,
                                 missing: true,
                                 location: Some(location),
+                                interrupted_source_spelling: None,
                                 read_error: Some(detail),
                             });
                         }
@@ -5644,6 +5702,9 @@ impl Database {
                 )?;
                 reader.finish();
                 let finished = frames.pop().expect("finished source");
+                if let Some(record) = finished.searched_record {
+                    self.makefiles[record].interrupted_source_spelling = None;
+                }
                 extra -= finished.charged;
                 if !frames.is_empty() {
                     self.include_depth -= 1;
