@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-silent-rule-unrelated-option"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "prime", "current"]
+timeout_seconds = 5
+description = "A completed unrelated live option decode restores ordinary goal reporting."
+provenance = "Original fixture observed twice on pinned GNU Make 4.4.1 with an unchanged filesystem."
+
+[expected]
+exit_code = 0
+stdout_hex = "726561640a7072696d65640a6d616b653a202763757272656e742720697320757020746f20646174652e0a"
+stderr_hex = ""

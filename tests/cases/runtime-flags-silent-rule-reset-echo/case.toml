@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-silent-rule-reset-echo"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "prime", "echoed"]
+timeout_seconds = 5
+description = "A later recipe prints its command after a live no-silent option."
+provenance = "Original fixture observed twice on pinned GNU Make 4.4.1 with an unchanged filesystem."
+
+[expected]
+exit_code = 0
+stdout_hex = "726561640a7072696d65640a2f62696e2f6563686f206368696c642d6d61726b65720a6368696c642d6d61726b65720a"
+stderr_hex = ""
