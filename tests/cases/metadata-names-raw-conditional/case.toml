@@ -1,0 +1,11 @@
+id = "metadata-names-raw-conditional"
+requirement = "variables.metadata"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "--file=Makefile", "all"]
+timeout_seconds = 8
+provenance = "Two pinned GNU Make 4.4.1 observations verify the early names conditional and the raw-value controls."
+
+[expected]
+exit_code = 0
+stdout_hex = "6275696c74696e3d646566696e65640a7261773d646566696e65640a6f7264696e6172793d656d7074790a"
+stderr_hex = ""

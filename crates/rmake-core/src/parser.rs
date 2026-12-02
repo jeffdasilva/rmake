@@ -4606,20 +4606,27 @@ impl Database {
                 if !assignment_start(&name[end..]).is_empty() {
                     return Err(invalid(self, context));
                 }
-                return Ok(Some(
-                    self.evaluation_bindings
-                        .iter()
-                        .rev()
-                        .find_map(|bindings| bindings.get(&name[..end]))
-                        .or_else(|| {
-                            self.evaluation_scope
-                                .as_ref()
-                                .and_then(|scope| scope.get(&name[..end]))
-                        })
-                        .or_else(|| self.variables.get(&name[..end]))
-                        .is_some_and(|var| !var.raw_value().is_empty())
-                        ^ negate,
-                ));
+                let variable = self
+                    .evaluation_bindings
+                    .iter()
+                    .rev()
+                    .find_map(|bindings| bindings.get(&name[..end]))
+                    .or_else(|| {
+                        self.evaluation_scope
+                            .as_ref()
+                            .and_then(|scope| scope.get(&name[..end]))
+                    })
+                    .or_else(|| self.variables.get(&name[..end]));
+                let defined = variable
+                    .map_or(Ok(false), |variable| {
+                        self.variables.conditional_value_nonempty(variable)
+                    })
+                    .map_err(|error| ParseError {
+                        unlocated: error.is_unlocated(),
+                        location: location.clone(),
+                        message: error.diagnostic(),
+                    })?;
+                return Ok(Some(defined ^ negate));
             }
         }
         for (keyword, negate) in [(b"ifeq".as_slice(), false), (b"ifneq", true)] {

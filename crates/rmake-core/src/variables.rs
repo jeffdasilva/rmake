@@ -1182,6 +1182,16 @@ impl VariableStore {
         Ok(state.value.clone())
     }
 
+    pub(crate) fn conditional_value_nonempty(
+        &self,
+        variable: &Variable,
+    ) -> Result<bool, ExpandError> {
+        if variable.scope.variable_names {
+            return Ok(!self.variable_names(true)?.is_empty());
+        }
+        Ok(!variable.raw_value().is_empty())
+    }
+
     /// GNU normalizes flags in the current file set. An explicit binding in
     /// that file retains its priority; global and inherited sets stay outside
     /// this comparison. Preserve metadata when materializing that local value.
