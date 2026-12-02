@@ -3605,11 +3605,10 @@ impl Database {
                 } else {
                     assignment.spec.value.to_vec()
                 };
-                // The origin check follows the caller's scope after the immediate RHS.
+                // Select the caller after preparing the assignment's RHS.
                 let caller = if assignment.origin == Origin::File
                     && (assignment.spec.kind == Assignment::Simple
-                        || (assignment.spec.kind == Assignment::Recursive
-                            && self.is_direct_ordinary_recipe_eval(physical_source, context)))
+                        || self.is_direct_ordinary_recipe_eval(physical_source, context))
                 {
                     self.ordinary_eval_file_scope(context)
                         .unwrap_or(&self.variables)
