@@ -210,6 +210,7 @@ extern void rm_native_interrupt_request(int);
 static int module_ready;
 static SCM scalar_binding;
 static SCM default_scalar_converter;
+static SCM check_variable;
 static SCM render_number_or_symbol;
 static SCM render_character;
 static SCM check_empty_string;
@@ -225,7 +226,8 @@ int rg_guile_leading_evaluator_active(void) {
     return atomic_load_explicit(&leading_evaluations,memory_order_acquire)!=0;
 }
 static SCM scalar_text(SCM value) {
-    if (scm_is_false(value) || scm_is_null(value) || scm_is_eq(value, SCM_UNSPECIFIED))
+    if (scm_is_false(value) || scm_is_eq(value, SCM_UNSPECIFIED)
+        || scm_is_true(scm_call_1(check_variable, value)) || scm_is_null(value))
         return SCM_BOOL_F;
     if (scm_is_eq(value, SCM_BOOL_T))
         return scm_from_utf8_string("#t");
@@ -238,8 +240,6 @@ static SCM scalar_text(SCM value) {
             return SCM_BOOL_F;
         if (scm_is_true(scm_call_1(check_printable_string, value)))
             return value;
-    } else if (scm_is_true(scm_variable_p(value))) {
-        return SCM_BOOL_F;
     }
     /* Use Guile's ordinary exception machinery; the public and component
      * entry points deliberately choose different outer error consumers. */
@@ -398,6 +398,7 @@ static SCM make_evaluate(SCM value) {
 static void define_module(void *unused) {
     (void)unused;
     /* Preserve first-use resolution and later assignment to these bindings. */
+    check_variable = scm_c_eval_string("(lambda (value) (variable? value))");
     render_number_or_symbol = scm_c_eval_string(
         "(lambda (value) (object->string value))");
     render_character = scm_c_eval_string(
