@@ -209,10 +209,10 @@ id = "includes.read"
 title = "Include reading and ordering"
 status = "fixture-ready"
 candidate_status = "partial"
-candidate_required = 21
+candidate_required = 24
 reference = "https://www.gnu.org/software/make/manual/html_node/Include.html"
-fixture_count = 21
-cases = ["include-required", "include-optional-missing", "include-ordered-files", "include-expanded-name", "include-makefile-list", "dynamic-include-nested-order", "dynamic-include-conditional-isolated", "dynamic-include-conditional-unclosed", "dynamic-include-conditional-inactive", "dynamic-include-optional-nested-required", "dynamic-include-optional-syntax-fatal", "dynamic-include-missing-empty-rule", "dynamic-include-list-absent-excluded", "dynamic-include-glob-sorted", "dynamic-include-glob-unmatched-optional", "dynamic-include-glob-unmatched-required", "dynamic-include-escaped-space", "dynamic-include-empty-expanded", "dynamic-include-duplicate-read", "dynamic-include-parent-recipe-boundary", "dynamic-include-included-default-goal"]
+fixture_count = 24
+cases = ["include-required", "include-optional-missing", "include-ordered-files", "include-expanded-name", "include-makefile-list", "dynamic-include-nested-order", "dynamic-include-conditional-isolated", "dynamic-include-conditional-unclosed", "dynamic-include-conditional-inactive", "dynamic-include-optional-nested-required", "dynamic-include-optional-syntax-fatal", "dynamic-include-missing-empty-rule", "dynamic-include-list-absent-excluded", "dynamic-include-glob-sorted", "dynamic-include-glob-unmatched-optional", "dynamic-include-glob-unmatched-required", "dynamic-include-escaped-space", "dynamic-include-empty-expanded", "dynamic-include-duplicate-read", "dynamic-include-parent-recipe-boundary", "dynamic-include-included-default-goal", "include-late-phony-current-file", "include-late-phony-lost-file", "include-late-phony-stale-prerequisite"]
 
 [[requirements]]
 id = "includes.literal-glob"

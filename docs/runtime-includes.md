@@ -26,6 +26,19 @@ Literal RHS values avoid setting up a database evaluator, while still invoking
 special setters. Shell assignments and values containing dollars retain full
 database evaluation. No effect or filesystem observation is cached or skipped.
 
+## Late opens of phony files
+
+When a recipe successfully includes an existing ordinary `.PHONY` file, its
+next serial visit samples the file's physical timestamp. A current file can
+skip its recipe. A stale file can run its recipe and still pass the sampled
+timestamp to a normal dependent. A file removed after the include is missing
+when visited. Startup includes retain their ordinary phony behavior.
+
+The original fixtures cover the current, removed and stale cases. GNU Make
+4.4.1 `src/read.c` (`eval_makefile`), `src/file.c` (`snap_deps`) and
+`src/remake.c` (`update_file_1` and `notice_finished_file`) were consulted for
+when the missing timestamp is reset and when the sampled timestamp is retained.
+
 ## Original coverage and limits
 
 155 required original cases comprise 138 include/effect/phase controls, three
