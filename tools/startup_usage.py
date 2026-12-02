@@ -67,6 +67,11 @@ def models():
                 b"{argv}: option '--w' is ambiguous; possibilities: '--what-if' '--warn-undefined-variables'\n")
     yield Model('unexpected-long-value', (b'--quiet=yes',),
                 b"{argv}: option '--quiet' doesn't allow an argument\n")
+    unexpected_empty_long = b"{argv}: option '--' doesn't allow an argument\n"
+    yield Model('unexpected-empty-long-name', (b'--=value', CLI), unexpected_empty_long,
+                seen=b'cli-effect\n')
+    yield Model('fr-unexpected-empty-long-name-empty-value', (b'--=',), unexpected_empty_long,
+                french=True)
     yield Model('zero-jobs', (b'-j0',), JOBS)
     yield Model('empty-long-jobs', (b'--jobs=',), JOBS)
     yield Model('empty-separated-jobs', (b'-j', b''), JOBS)

@@ -676,7 +676,14 @@ impl Decoder {
                                 continue;
                             }
                             if STARTUP {
-                                usage.push(UsageIssue::UnknownLong(arg.clone()));
+                                // GNU registers short-only switches in getopt_long
+                                // with an empty long name and no operand.
+                                let issue = if name == b"--" {
+                                    UsageIssue::UnexpectedLong(name.to_vec())
+                                } else {
+                                    UsageIssue::UnknownLong(arg.clone())
+                                };
+                                usage.push(issue);
                                 pause!(None);
                             }
                             return Err(format!(
