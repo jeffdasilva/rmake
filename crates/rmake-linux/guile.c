@@ -220,6 +220,7 @@ static SCM check_printable_string;
 static SCM conversion_is_pair;
 static SCM conversion_car;
 static SCM conversion_cdr;
+static SCM conversion_cons;
 static SCM finish_conversion;
 static SCM lookup_scalar_error;
 static atomic_int guile_entered;
@@ -292,7 +293,7 @@ static SCM object_text(SCM value) {
     const SCM root_cdr = native_root ? scm_cdr(value) : SCM_UNDEFINED;
     if (scm_is_false(scm_call_1(conversion_is_pair, value))) {
         SCM text = convert_scalar(value);
-        SCM parts = scm_is_false(text) ? SCM_EOL : scm_list_1(text);
+        SCM parts = scm_is_false(text) ? SCM_EOL : scm_call_2(conversion_cons, text, SCM_EOL);
         return scm_call_1(finish_conversion, parts);
     }
     const SCM follow_tail = SCM_UNSPECIFIED;
@@ -364,7 +365,7 @@ static SCM object_text(SCM value) {
         }else {
             SCM text=convert_scalar(current);
             if (scm_is_true(text))
-                parts = scm_cons(text, parts);
+                parts = scm_call_2(conversion_cons, text, parts);
         }
     }
     SCM text = scm_call_1(finish_conversion, parts);
@@ -412,6 +413,7 @@ static void define_module(void *unused) {
     conversion_is_pair = scm_c_eval_string("(lambda (value) (pair? value))");
     conversion_car = scm_c_eval_string("(lambda (value) (car value))");
     conversion_cdr = scm_c_eval_string("(lambda (value) (cdr value))");
+    conversion_cons = scm_c_eval_string("(lambda (part parts) (cons part parts))");
     // Guile resolves the lexical references when the closure first uses
     // them. Keep that resolution and select join before reverse can run.
     // Resolve error on the first failed scalar conversion. Guile retains
