@@ -33,7 +33,12 @@ jobs:
         run: make bootstrap
       - name: Run development gates
         if: matrix.gate == 'development'
-        run: make ci test-resource-nproc test-resource-nproc-selfhost
+        run: |
+          if [[ ${GITHUB_RUN_ID:-} =~ ^[0-9]+$ && ${GITHUB_RUN_ATTEMPT:-} =~ ^[0-9]+$ && -d .tools && ! -L .tools ]] &&
+             mkdir -- ".tools/ci-candidate-identity-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"; then
+            trap 'rmdir -- ".tools/ci-candidate-identity-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" || true' EXIT
+          fi
+          make ci test-resource-nproc test-resource-nproc-selfhost
       - name: Run optimized M4 and M5 regression gates
         if: matrix.gate == 'optimized'
         run: make test-m5-release test-resource-nproc-release
