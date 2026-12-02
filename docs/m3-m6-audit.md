@@ -176,6 +176,22 @@ NUL boundaries, rebinding and cancellation.
   User-defined calls record the initial body lookup and the lookup in the
   argument frame when a literal callee has a body. An empty callee still
   evaluates its arguments before returning an empty result.
+- Ordinary file-origin pattern declarations in recipe `eval` buffers use the
+  active caller for the origin check. A target-local override or matching
+  lexical `let` binding can mask the global command-line value through
+  direct and nested evaluation. The global controls verify precedence when that
+  binding is visible. The declaration keeps its assignment's expansion phase.
+  The conditional comparison checks the raw declaration, origin, lookup history
+  and absence of RHS effects when assignment is suppressed. Local debug and
+  release builds passed 114, 120, 122 and 126 maintained pattern-scope cases as
+  this coverage grew. For the 12 nested cases, both builds matched the
+  streams, status and filesystem of two pinned GNU Make 4.4.1 observations.
+  The cases include a lexical binding at depth three.
+  [Recursive assignment](https://github.com/jeffdasilva/rmake/pull/1080) ·
+  [Direct operators and conditional comparison](https://github.com/jeffdasilva/rmake/pull/1081) ·
+  [Direct lexical selection](https://github.com/jeffdasilva/rmake/pull/1082) ·
+  [Nested evaluation](https://github.com/jeffdasilva/rmake/pull/1084) ·
+  [Depth-three fixture](../tests/cases/pattern-nested-recursive-3-lexical-shadow/Makefile)
 - [Variable metadata](variable-metadata.md), [POSIX mode](posix-mode.md),
   [late built-in disabling](late-builtins.md) and
   [byte-preserving child environments](environment-vectors.md).
@@ -385,6 +401,15 @@ covers mixed required and optional failure policies.
 - [Named-target flag appends](../tests/cases/makeflags-logical-append-implicit-add-0-0/Makefile)
   check live changes and recursive export. The [target-scope guide](target-scopes.md)
   describes variable inheritance.
+- Secondary expansion and the explicit recipe fallback for `$*` choose the
+  first matching `.SUFFIXES` entry that leaves a nonempty stem. The overlap
+  fixture and shorter-suffix control both print `stem=[item]` during secondary
+  expansion. Both local builds matched pinned GNU Make 4.4.1 across the 75
+  selected secondary-expansion and recipe cases and passed 604 admitted strict
+  database comparisons each.
+  [Suffix-stem fix](https://github.com/jeffdasilva/rmake/pull/1085) ·
+  [Overlap fixture](../tests/cases/secondary-explicit-stem-full-name-suffix-overlap/Makefile) ·
+  [Shorter-suffix control](../tests/cases/secondary-explicit-stem-full-name-suffix-short-control/Makefile)
 - [Implicit prerequisite spelling](implicit-prerequisite-spelling.md) covers
   directory and read phases, byte/backslash cases and negative rule selection.
 - Late GPATH cases cover queued summaries for raw and canonical operands,
