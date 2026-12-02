@@ -138,7 +138,20 @@ jobs:
             --case nls-library-pattern-multiple-raw-fr \
             --case nls-library-pattern-single-ja \
             --case nls-group-membership-raw-fr \
-            --case nls-group-membership-overlap-ja
+            --case nls-group-membership-overlap-ja \
+            --case nls-c-double-colon-goal-summary-later-recipe \
+            --case nls-c-double-colon-goal-summary-first-recipe \
+            --case nls-c-double-colon-goal-summary-no-recipe \
+            --case nls-fr-double-colon-goal-summary-later-recipe \
+            --case nls-fr-double-colon-goal-summary-first-recipe \
+            --case nls-fr-double-colon-goal-summary-no-recipe \
+            --case nls-fr-vpath-colon-conflict-single-double \
+            --case nls-fr-vpath-colon-conflict-double-single \
+            --case nls-fr-vpath-colon-conflict-both-single \
+            --case nls-c-vpath-recipe-origin-builtin \
+            --case nls-c-vpath-recipe-origin-explicit \
+            --case nls-fr-vpath-recipe-origin-builtin \
+            --case nls-fr-vpath-recipe-origin-explicit
           for kind in debug release; do
             python3 tools/nls_diagnostics.py "$@" --candidate "target/$kind/rmake" \
               --locale-root .tools/locale-data-arm64 \
