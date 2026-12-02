@@ -53,14 +53,18 @@ python3 tools/rust.py bootstrap
 python3 tools/musl_smoke.py --report artifacts/native-musl/profile.json \
   --xxhash-report artifacts/native-musl/xxhash.json \
   --lua-report artifacts/native-musl/lua.json \
-  --lua-fifo-report artifacts/native-musl/lua-fifo.json
+  --lua-fifo-report artifacts/native-musl/lua-fifo.json \
+  --gzip-fifo-report artifacts/native-musl/gzip-fifo.json
 ```
 
-The xxHash and Lua checks run the pinned projects under both musl-linked Make
-executables using Ubuntu's compiler and recipe shell. The Lua pipe profile
-checks recovery after removing the executable. The Lua FIFO profile runs the
-same source with four jobs and recursive output synchronization. Each profile
-has its own report with build, no-op, rebuild, and executable observations.
+The xxHash, Lua and gzip checks run the pinned projects under both musl-linked
+Make executables using Ubuntu's compiler and recipe shell. The Lua pipe profile
+checks recovery after removing the executable. The Lua and gzip FIFO profiles
+use four and two jobs respectively, with recursive output synchronization.
+The gzip check compares the compressed OS byte and decompressed payload before
+and after a header change. Each profile has its own report with build, no-op,
+rebuild, and executable observations. A failed guarded FIFO comparison retains
+its report and ends the remaining project comparisons and final runtime probes.
 
 The smoke script owns its temporary build and fixture directories. Its
 report records the toolchain inputs, observed runtime libraries, and case
