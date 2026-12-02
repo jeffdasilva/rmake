@@ -7435,6 +7435,246 @@
         "stderr": "Makefile:7: *** s\u00e9parateur manquant. Arr\u00eat.\n",
         "seen": "anchor\nbefore\n"
       }
-    }
+    },
+      {
+        "id": "nls-c-double-colon-goal-summary-later-recipe",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "out"
+        ],
+        "environment": {
+          "LC_ALL": "C",
+          "LANG": "C"
+        },
+        "files": {
+          "Makefile": "6f75743a3a206f6c6465722d610a6f75743a3a206f6c6465722d62203b2040242866696c65203e3e7365656e2c72616e293a0a",
+          "older-a": "6f6c64657220610a",
+          "older-b": "6f6c64657220620a",
+          "out": "616c72656164792063757272656e740a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "older-a": 1600000000000000000,
+          "older-b": 1600000001000000000,
+          "out": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout": "make: Nothing to be done for 'out'.\n",
+          "stderr": "",
+          "seen": "anchor\n"
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "older-a": 1600000000000000000,
+          "older-b": 1600000001000000000,
+          "out": 1600000002000000000,
+          "seen": 1600000000000000000
+        }
+      },
+      {
+        "id": "nls-c-double-colon-goal-summary-first-recipe",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "out"
+        ],
+        "environment": {
+          "LC_ALL": "C",
+          "LANG": "C"
+        },
+        "files": {
+          "Makefile": "6f75743a3a206f6c6465722d62203b2040242866696c65203e3e7365656e2c72616e293a0a6f75743a3a206f6c6465722d610a",
+          "older-a": "6f6c64657220610a",
+          "older-b": "6f6c64657220620a",
+          "out": "616c72656164792063757272656e740a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "older-a": 1600000000000000000,
+          "older-b": 1600000001000000000,
+          "out": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout": "make: 'out' is up to date.\n",
+          "stderr": "",
+          "seen": "anchor\n"
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "older-a": 1600000000000000000,
+          "older-b": 1600000001000000000,
+          "out": 1600000002000000000,
+          "seen": 1600000000000000000
+        }
+      },
+      {
+        "id": "nls-c-double-colon-goal-summary-no-recipe",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "out"
+        ],
+        "environment": {
+          "LC_ALL": "C",
+          "LANG": "C"
+        },
+        "files": {
+          "Makefile": "6f75743a3a206f6c6465722d610a6f75743a3a206f6c6465722d620a",
+          "older-a": "6f6c64657220610a",
+          "older-b": "6f6c64657220620a",
+          "out": "616c72656164792063757272656e740a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "older-a": 1600000000000000000,
+          "older-b": 1600000001000000000,
+          "out": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout": "make: Nothing to be done for 'out'.\n",
+          "stderr": "",
+          "seen": "anchor\n"
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "older-a": 1600000000000000000,
+          "older-b": 1600000001000000000,
+          "out": 1600000002000000000,
+          "seen": 1600000000000000000
+        }
+      },
+      {
+        "id": "nls-fr-double-colon-goal-summary-later-recipe",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "out"
+        ],
+        "environment": {
+          "LC_ALL": "fr_FR.UTF-8",
+          "LANG": "fr_FR.UTF-8"
+        },
+        "files": {
+          "Makefile": "6f75743a3a206f6c6465722d610a6f75743a3a206f6c6465722d62203b2040242866696c65203e3e7365656e2c72616e293a0a",
+          "older-a": "6f6c64657220610a",
+          "older-b": "6f6c64657220620a",
+          "out": "616c72656164792063757272656e740a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "older-a": 1600000000000000000,
+          "older-b": 1600000001000000000,
+          "out": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout": "make: Rien à faire pour « out ».\n",
+          "stderr": "",
+          "seen": "anchor\n"
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "older-a": 1600000000000000000,
+          "older-b": 1600000001000000000,
+          "out": 1600000002000000000,
+          "seen": 1600000000000000000
+        }
+      },
+      {
+        "id": "nls-fr-double-colon-goal-summary-first-recipe",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "out"
+        ],
+        "environment": {
+          "LC_ALL": "fr_FR.UTF-8",
+          "LANG": "fr_FR.UTF-8"
+        },
+        "files": {
+          "Makefile": "6f75743a3a206f6c6465722d62203b2040242866696c65203e3e7365656e2c72616e293a0a6f75743a3a206f6c6465722d610a",
+          "older-a": "6f6c64657220610a",
+          "older-b": "6f6c64657220620a",
+          "out": "616c72656164792063757272656e740a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "older-a": 1600000000000000000,
+          "older-b": 1600000001000000000,
+          "out": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout": "make: « out » est à jour.\n",
+          "stderr": "",
+          "seen": "anchor\n"
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "older-a": 1600000000000000000,
+          "older-b": 1600000001000000000,
+          "out": 1600000002000000000,
+          "seen": 1600000000000000000
+        }
+      },
+      {
+        "id": "nls-fr-double-colon-goal-summary-no-recipe",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "out"
+        ],
+        "environment": {
+          "LC_ALL": "fr_FR.UTF-8",
+          "LANG": "fr_FR.UTF-8"
+        },
+        "files": {
+          "Makefile": "6f75743a3a206f6c6465722d610a6f75743a3a206f6c6465722d620a",
+          "older-a": "6f6c64657220610a",
+          "older-b": "6f6c64657220620a",
+          "out": "616c72656164792063757272656e740a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "older-a": 1600000000000000000,
+          "older-b": 1600000001000000000,
+          "out": 1600000002000000000,
+          "seen": 1600000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout": "make: Rien à faire pour « out ».\n",
+          "stderr": "",
+          "seen": "anchor\n"
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1600000000000000000,
+          "older-a": 1600000000000000000,
+          "older-b": 1600000001000000000,
+          "out": 1600000002000000000,
+          "seen": 1600000000000000000
+        }
+      }
   ]
 }
