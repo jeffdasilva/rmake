@@ -25,6 +25,7 @@ import re
 import shutil
 import socket
 import signal
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -192,7 +193,12 @@ def retry_ubuntu_archive_download(url, attempt):
         reason = error.reason if isinstance(error, urllib.error.URLError) else error
         unresolved = isinstance(reason, socket.gaierror) and reason.errno == socket.EAI_NONAME
         forbidden = isinstance(error, urllib.error.HTTPError) and error.code == 403
-        if not (unresolved or forbidden or transient_download_error(error)):
+        ports_tls_eof = (
+            url.startswith(UBUNTU_PORTS)
+            and isinstance(reason, ssl.SSLEOFError)
+            and getattr(reason, "reason", None) == "UNEXPECTED_EOF_WHILE_READING"
+        )
+        if not (unresolved or forbidden or ports_tls_eof or transient_download_error(error)):
             raise
         for origin, mirror in ((UBUNTU_ARCHIVE, UBUNTU_ARCHIVE_ALTERNATE),
                                (UBUNTU_PORTS, UBUNTU_PORTS_ALTERNATE)):

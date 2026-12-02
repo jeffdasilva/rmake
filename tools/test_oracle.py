@@ -65,6 +65,27 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(attempt.call_args_list, [mock.call(primary), mock.call(alternate)])
         sleep.assert_not_called()
 
+    def test_ubuntu_ports_tls_eof_switches_to_the_existing_mirror_once(self):
+        path = "dists/noble/InRelease"
+        primary = oracle.UBUNTU_PORTS + path
+        alternate = oracle.UBUNTU_PORTS_ALTERNATE + path
+        eof = ssl.SSLEOFError(ssl.SSL_ERROR_EOF, "TLS connection closed early")
+        eof.reason = "UNEXPECTED_EOF_WHILE_READING"
+        for error in (urllib.error.URLError(eof), eof):
+            for response in (b"release bytes", error):
+                with (
+                    self.subTest(error=type(error).__name__, mirror_succeeded=isinstance(response, bytes)),
+                    mock.patch.object(oracle.time, "sleep") as sleep,
+                ):
+                    attempt = mock.Mock(side_effect=[error, response])
+                    if isinstance(response, bytes):
+                        self.assertEqual(oracle.retry_ubuntu_archive_download(primary, attempt), response)
+                    else:
+                        with self.assertRaises(type(error)):
+                            oracle.retry_ubuntu_archive_download(primary, attempt)
+                    self.assertEqual(attempt.call_args_list, [mock.call(primary), mock.call(alternate)])
+                    sleep.assert_not_called()
+
     def test_ubuntu_archive_forbidden_uses_one_bounded_mirror_attempt(self):
         primary = oracle.UBUNTU_ARCHIVE + "pool/universe/g/guile-3.0/package.deb"
         alternate = oracle.UBUNTU_ARCHIVE_ALTERNATE + primary.removeprefix(oracle.UBUNTU_ARCHIVE)
@@ -83,6 +104,10 @@ class DownloadTests(unittest.TestCase):
     def test_ubuntu_archive_failover_requires_pinned_origin_and_allowed_failure(self):
         primary = oracle.UBUNTU_ARCHIVE + "dists/noble/InRelease"
         ports = oracle.UBUNTU_PORTS + "dists/noble/InRelease"
+        eof = ssl.SSLEOFError(ssl.SSL_ERROR_EOF, "TLS connection closed early")
+        eof.reason = "UNEXPECTED_EOF_WHILE_READING"
+        protocol = ssl.SSLError(ssl.SSL_ERROR_SSL, "unsupported TLS protocol")
+        misleading = ssl.SSLError(ssl.SSL_ERROR_SSL, "UNEXPECTED_EOF_WHILE_READING")
         for url, error in (
             ("https://archive.ubuntu.com.example.invalid/ubuntu/InRelease",
              urllib.error.URLError(socket.gaierror(socket.EAI_NONAME, "unknown host"))),
@@ -95,6 +120,12 @@ class DownloadTests(unittest.TestCase):
              urllib.error.HTTPError(ports, 403, "Forbidden", {}, None)),
             (ports, urllib.error.HTTPError(ports, 404, "missing file", {}, None)),
             (ports, urllib.error.URLError(ssl.SSLCertVerificationError("bad certificate"))),
+            (ports, urllib.error.URLError(ssl.SSLCertVerificationError("hostname mismatch"))),
+            (ports, urllib.error.URLError(protocol)),
+            (ports, misleading),
+            (ports, ssl.SSLEOFError(ssl.SSL_ERROR_EOF, "unclassified EOF")),
+            (primary, urllib.error.URLError(eof)),
+            ("https://ports.ubuntu.com.example.invalid/ubuntu-ports/InRelease", eof),
         ):
             with self.subTest(url=url, error=error):
                 attempt = mock.Mock(side_effect=error)
