@@ -77,6 +77,7 @@ ORDINARY_CASES = (
 )
 NATIVE_CASES = {'native-setup-result-negative-one',
                 'native-setup-result-negative-one-optional-explicit-and-repeat'}
+NATIVE_RAW_BYTE_CASE = 'native-raw-byte-result'
 # The pinned musl loader keeps images mapped after dlclose. A reload can
 # repeat setup, while constructors and finalizers run once per mapped image.
 MUSL_PRUNED_RELOAD_SEEN = dict.fromkeys(
@@ -269,12 +270,13 @@ def parser_diagnostic_cases(root, reference, candidate, compiler):
 
 
 def native_smoke_models():
-    selected = NATIVE_CASES | MUSL_PRUNED_RELOAD_SEEN.keys()
+    selected = NATIVE_CASES | MUSL_PRUNED_RELOAD_SEEN.keys() | {NATIVE_RAW_BYTE_CASE}
     models = {model.id: model for model in native_modules.models() if model.id in selected}
     if models.keys() != selected:
         raise oracle.OracleError('a selected musl smoke model is unavailable')
     ordinary = [model for model in models.values() if model.id in NATIVE_CASES]
-    return ordinary + [replace(models[name], seen=seen) for name, seen in MUSL_PRUNED_RELOAD_SEEN.items()]
+    pruned = [replace(models[name], seen=seen) for name, seen in MUSL_PRUNED_RELOAD_SEEN.items()]
+    return [*ordinary, *pruned, models[NATIVE_RAW_BYTE_CASE]]
 
 
 def cases(root, reference, candidate, compiler):
@@ -283,38 +285,10 @@ def cases(root, reference, candidate, compiler):
     workspace.mkdir()
     for name in ORDINARY_CASES:
         case = conformance.load_case(oracle.ROOT / 'tests/cases' / name)
-        retain_observations = name in RAW_ORDINARY_CASES
-        reference_observations = []
-        for ordinal in ('first', 'second'):
-            observed = conformance.execute(case, workspace, reference)
-            if retain_observations and (
-                observed.returncode != case.expected['exit_code']
-                or observed.limit is not None
-                or observed.leftover_processes
-            ):
-                raise oracle.OracleError(
-                    f'{name}: abnormal {ordinal} GNU run '
-                    f'(status={observed.returncode}, limit={observed.limit}, '
-                    f'leftover_processes={observed.leftover_processes})')
-            reference_observations.append(observed)
-        first, second = reference_observations
-        trial = conformance.execute(case, workspace, candidate)
-        mismatches = (
-            conformance.expectation_errors(case, first, root=workspace)
-            + conformance.expectation_errors(case, second, root=workspace)
-            + conformance.differences(first, second)
-            + conformance.differences(first, trial)
-        )
-        if any(run.limit or run.leftover_processes for run in (first, second, trial)):
-            mismatches.append('process limit')
-        row = {'id': name, 'mismatches': mismatches}
-        if retain_observations:
-            row['observations'] = {
-                'gnu-1': integration.raw_observation(first),
-                'gnu-2': integration.raw_observation(second),
-                'candidate': integration.raw_observation(trial),
-            }
+        row = integration.compare_ordinary_case(
+            case, workspace, reference, candidate, retain_observations=name in RAW_ORDINARY_CASES)
         ordinary.append(row)
+        mismatches = row['mismatches']
         print('FAIL' if mismatches else 'PASS', name, ', '.join(mismatches), flush=True)
 
     utf8_wildcard = utf8_wildcard_case(root / 'utf8-wildcard', reference, candidate)
@@ -326,7 +300,10 @@ def cases(root, reference, candidate, compiler):
         raise oracle.OracleError('a selected musl smoke model is unavailable')
     native_root = root / 'native'
     native_root.mkdir()
-    native_report = native_modules.run_campaign(native, reference, candidate, str(compiler), native_root)
+    native_report = native_modules.run_campaign(
+        native, reference, candidate, str(compiler), native_root,
+        guarded_gnu_model_ids=(NATIVE_RAW_BYTE_CASE,),
+    )
     restart_root = root / 'restart'
     restart_root.mkdir()
     restart_report = process_restarts.run(restarts, reference, candidate, None, restart_root)
@@ -351,15 +328,15 @@ def cases(root, reference, candidate, compiler):
             'native': native_report, 'process_restarts': restart_report, 'restart_pipe': pipe_report}
 
 
-def project_case(case, root, reference, candidate, report, verify_reference):
-    return integration.main(
-        ['--case', case, '--oracle', str(reference), '--candidate', str(candidate),
-         '--cache', str(root / 'integration-cache'), '--report', str(report)],
-        verify_reference=verify_reference,
-    ) == 0
+def project_case(case, root, reference, candidate, report, verify_reference, *, stop_on_unexpected_gnu=False):
+    arguments = ['--case', case, '--oracle', str(reference), '--candidate', str(candidate),
+                 '--cache', str(root / 'integration-cache'), '--report', str(report)]
+    if stop_on_unexpected_gnu:
+        arguments.append('--stop-on-unexpected-gnu')
+    return integration.main(arguments, verify_reference=verify_reference) == 0
 
 
-def run(root, report, revision, *, xxhash_report=None, lua_report=None):
+def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None):
     env = oracle.clean_environment()
     loader, compiler, sources = build_sysroot(root, env)
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
@@ -386,20 +363,24 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None):
     digest = oracle.sha256_file(candidate)
     observations = cases(root, reference, candidate, compiler)
     for name, case, destination in (('xxhash', 'xxhash-0.8.3', xxhash_report),
-                                    ('lua', 'lua-5.4.9', lua_report)):
+                                    ('lua', 'lua-5.4.9', lua_report),
+                                    ('lua_fifo', 'lua-5.4.9-parallel-fifo', lua_fifo_report)):
         if destination is None:
             continue
         project = {'report': str(destination), 'passed': False}
         try:
-            project['passed'] = project_case(case, root, reference, candidate, destination, verify_reference)
+            project['passed'] = project_case(case, root, reference, candidate, destination, verify_reference,
+                                             stop_on_unexpected_gnu=name == 'lua_fifo')
         except (OSError, conformance.HarnessError) as error:
             project['error'] = str(error)
             print('FAIL', case, error, flush=True)
         observations[name] = project
         observations['passed'] = observations['passed'] and project['passed']
-    verify_reference(reference)
-    if oracle.sha256_file(candidate) != digest or observe_runtime(candidate, loader=loader, libraries=libraries) != observed:
-        raise oracle.OracleError('musl candidate or runtime changed during observation')
+    # A failed guarded FIFO run may have stopped on an unexpected GNU result.
+    if lua_fifo_report is None or observations['lua_fifo']['passed']:
+        verify_reference(reference)
+        if oracle.sha256_file(candidate) != digest or observe_runtime(candidate, loader=loader, libraries=libraries) != observed:
+            raise oracle.OracleError('musl candidate or runtime changed during observation')
     report.parent.mkdir(parents=True, exist_ok=True)
     result = {'reference': profile,
               'candidate': {'revision': revision, 'sha256': digest, 'runtime': observed},
@@ -415,15 +396,20 @@ def main():
                         help='also compare pinned xxHash using the host compiler and recipe shell')
     parser.add_argument('--lua-report', type=Path,
                         help='also compare pinned Lua pipe using the host compiler and recipe shell')
+    parser.add_argument('--lua-fifo-report', type=Path,
+                        help='also compare pinned parallel Lua FIFO using the host compiler and recipe shell')
     parser.add_argument('--revision', default=os.environ.get('GITHUB_SHA'))
     args = parser.parse_args()
     report = args.report.resolve()
     xxhash_report = args.xxhash_report.resolve() if args.xxhash_report is not None else None
     lua_report = args.lua_report.resolve() if args.lua_report is not None else None
+    lua_fifo_report = args.lua_fifo_report.resolve() if args.lua_fifo_report is not None else None
     if xxhash_report == report:
         parser.error('--xxhash-report must differ from --report')
     if lua_report is not None and lua_report in (report, xxhash_report):
         parser.error('--lua-report must differ from --report and --xxhash-report')
+    if lua_fifo_report is not None and lua_fifo_report in (report, xxhash_report, lua_report):
+        parser.error('--lua-fifo-report must differ from --report, --xxhash-report and --lua-report')
     if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
         parser.error('the musl smoke profile requires x86-64 Linux')
     try:
@@ -432,7 +418,8 @@ def main():
             # The GCC specs and linker arguments embed this exact directory.
             if not re.fullmatch(r'/[a-zA-Z0-9_./-]+', str(root)):
                 raise oracle.OracleError('the musl work directory must have a simple absolute path')
-            passed = run(root, report, args.revision, xxhash_report=xxhash_report, lua_report=lua_report)
+            passed = run(root, report, args.revision, xxhash_report=xxhash_report,
+                         lua_report=lua_report, lua_fifo_report=lua_fifo_report)
             return 0 if passed else 1
     except (OSError, subprocess.CalledProcessError, oracle.OracleError, conformance.HarnessError) as error:
         parser.exit(1, f'musl smoke: {error}\n')

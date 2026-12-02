@@ -43,6 +43,49 @@ jobs:
               observed = oracle.probe_variables(candidate)["MAKE_HOST"]
               assert observed == expected, (kind, observed, expected)
           PY
+      - name: Check prerequisite and preload effects across restart
+        timeout-minutes: 2
+        env:
+          PYTHONPATH: tools
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import tempfile
+
+          import conformance
+          import integration
+          import oracle
+
+          cases = (
+              ("extra-prereqs-local-restart", "local-prereqs"),
+              ("startup-makefiles-vertical-tab-restart", "makefiles-vertical-tab"),
+          )
+          reference = (oracle.PREFIX / "bin/make").resolve()
+          profile = oracle.verify(reference)
+          reports = Path("artifacts/process-restarts")
+          reports.mkdir(parents=True, exist_ok=True)
+          failed = []
+          with tempfile.TemporaryDirectory(prefix="rmake-aarch64-language-restart-") as directory:
+              workspace = Path(directory)
+              for name, report_prefix in cases:
+                  case = conformance.load_case(Path("tests/cases") / name)
+                  for kind in ("debug", "release"):
+                      candidate = conformance.executable_identity(Path("target") / kind / "rmake")
+                      row = integration.compare_ordinary_case(
+                          case, workspace, reference, Path(candidate["path"]), retain_observations=True)
+                      report = {"source_commit": os.environ["GITHUB_SHA"], "reference": profile,
+                                "candidate": candidate, "case": row}
+                      (reports / f"{report_prefix}-aarch64-{kind}.json").write_text(
+                          json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                      if row["mismatches"]:
+                          failed.append(f"{kind} {case.id}: {', '.join(row['mismatches'])}")
+                      else:
+                          print(f"PASS {kind} {case.id}", flush=True)
+          if failed:
+              raise SystemExit("\n".join(failed))
+          PY
       - name: Check subprocesses, restarts, and jobservers
         run: >-
           make --keep-going test-process-restarts test-restart-pipe test-jobserver
@@ -101,6 +144,24 @@ jobs:
             --case tentative-archive-retained-gpath-control \
             --repeat 2 --artifacts artifacts/file-owner-aarch64 2>&1 \
             | tee artifacts/file-owner-aarch64/optimized.log
+      - name: Check file history with late database selection
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          failed=0
+          for kind in debug release; do
+            status=0
+            python3 tools/database_order_roles.py \
+              --case late-print-after-inferred-prerequisites --stop-on-unexpected-gnu \
+              --candidate "target/$kind/rmake" \
+              --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?
+            case "$status" in
+              0) ;;
+              1) failed=1 ;;
+              *) exit "$status" ;;
+            esac
+          done
+          exit "$failed"
       - name: Check C, C.UTF-8 and French locale behavior
         timeout-minutes: 3
         run: |

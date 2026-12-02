@@ -116,6 +116,7 @@ MODE_CASE ?=
 DIAGNOSTIC_CASE ?=
 INCLUDE_STAT_CASE ?=
 SOURCE_STREAM_CASE ?=
+SOURCE_STREAM_ARTIFACTS ?=
 IMPORTED_TRACE_CASE ?=
 FILESYSTEM_CASE ?=
 WHITESPACE_CASE ?=
@@ -499,7 +500,7 @@ test-selfhost: build
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DIAGNOSTIC_CASE=message-204-child-output-order test-diagnostics
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" FILESYSTEM_CASE=close-eio-write test-filesystem
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" INCLUDE_STAT_CASE=include-stat-reader-eintr-1 test-include-stat
-	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" SOURCE_STREAM_CASE=source-deep-read-eintr test-source-streams
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" SOURCE_STREAM_CASE=source-deep-read-eintr SOURCE_STREAM_ARTIFACTS=artifacts/source-streams/selfhost test-source-streams
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" IMPORTED_TRACE_CASE=traced-restart-traced-remake-l2-target-i1 test-imported-trace
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DIRECTORY_CASE=stream-limit-and-exec test-directory-search
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" SYMLINK_CASE=readlink-eintr-normal test-symlink-times
@@ -851,8 +852,8 @@ test-imported-trace: build oracle-verify
 	$(PYTHON) tools/imported_trace.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" $(if $(IMPORTED_TRACE_CASE),--case "$(IMPORTED_TRACE_CASE)")
 
 test-source-streams: build oracle-verify
-	$(PYTHON) tools/source_streams.py --oracle "$(ORACLE)" --self-test $(if $(SOURCE_STREAM_CASE),--case "$(SOURCE_STREAM_CASE)")
-	$(PYTHON) tools/source_streams.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" $(if $(SOURCE_STREAM_CASE),--case "$(SOURCE_STREAM_CASE)")
+	$(PYTHON) tools/source_streams.py --oracle "$(ORACLE)" --self-test $(if $(SOURCE_STREAM_CASE),--case "$(SOURCE_STREAM_CASE)")$(if $(SOURCE_STREAM_ARTIFACTS), --artifacts "$(SOURCE_STREAM_ARTIFACTS)")
+	$(PYTHON) tools/source_streams.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" $(if $(SOURCE_STREAM_CASE),--case "$(SOURCE_STREAM_CASE)")$(if $(SOURCE_STREAM_ARTIFACTS), --artifacts "$(SOURCE_STREAM_ARTIFACTS)")
 
 test-symlink-times: build oracle-verify
 	$(PYTHON) tools/symlink_times.py --oracle "$(ORACLE)" --self-test $(if $(SYMLINK_CASE),--case "$(SYMLINK_CASE)")
