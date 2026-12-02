@@ -2494,7 +2494,7 @@ def prepare(model: Model, directory: Path, compiler: str) -> tuple[h.Case, list[
 
 
 def run_campaign(selected: list[Model], oracle: Path, candidate: Path | None,
-                 compiler: str, root: Path) -> dict[str, Any]:
+                 compiler: str, root: Path, *, stop_on_unexpected_gnu: bool = False) -> dict[str, Any]:
     inputs = root / 'inputs'
     inputs.mkdir()
     runtime = root / 'runtime'
@@ -2502,10 +2502,22 @@ def run_campaign(selected: list[Model], oracle: Path, candidate: Path | None,
     records = []
     for model in selected:
         case, compilation = prepare(model, inputs / model.id, compiler)
-        observations = [
-            h.execute(case, runtime, binary, close_stdout=model.close_stdout)
-            for binary in ([oracle, oracle] if candidate is None else [oracle, oracle, candidate])
-        ]
+        observations = []
+        for index, binary in enumerate([oracle, oracle] if candidate is None else [oracle, oracle, candidate]):
+            observed = h.execute(case, runtime, binary, close_stdout=model.close_stdout)
+            if stop_on_unexpected_gnu and index < 2:
+                errors = h.expectation_errors(case, observed, root=runtime)
+                if not seen_matches(model, observed):
+                    errors.append('ordered marker differs')
+                if observations:
+                    errors.extend(f'GNU repeat differs in {name}' for name in h.differences(observations[0], observed))
+                if errors:
+                    raise h.HarnessError(
+                        f'{model.id}: unexpected GNU run {index + 1}: {", ".join(errors)}; '
+                        f'status={observed.returncode}, limit={observed.limit}, '
+                        f'leftover_processes={observed.leftover_processes}, '
+                        f'stdout_hex={observed.stdout.hex()}, stderr_hex={observed.stderr.hex()}')
+            observations.append(observed)
         judgment = assess(model, case, observations)
         record = {'id': model.id, 'args': list(model.args), 'environment': model.environment,
                   'expected': model.expected, 'expected_seen_hex': model.seen.hex(),
@@ -2527,6 +2539,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--oracle', type=Path, default=ROOT / '.tools/oracle/bin/make')
     parser.add_argument('--candidate', type=Path)
     parser.add_argument('--oracle-only', action='store_true')
+    parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
+                        help='stop before another execution when a GNU observation differs')
     parser.add_argument('--case', action='append', default=[])
     parser.add_argument('--report', type=Path, default=ROOT / 'artifacts/native-modules/campaign.json')
     parser.add_argument('--cc', default='cc', help='compiler executable, without shell arguments')
@@ -2550,7 +2564,7 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(prefix='rmake-native-modules-') as temporary:
             report = run_campaign(selected, Path(identities['oracle']['path']),
                                   Path(identities['candidate']['path']) if args.candidate is not None else None,
-                                  compiler, Path(temporary))
+                                  compiler, Path(temporary), stop_on_unexpected_gnu=args.stop_on_unexpected_gnu)
         report['identities'] = identities
         report['compiler'] = compiler
         status = 0 if report['passed'] else 1
