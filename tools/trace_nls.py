@@ -147,7 +147,7 @@ def prepare(model, case, runtime, oracle):
     return fs
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle', type=Path, default=ROOT / '.tools/oracle/bin/make')
     parser.add_argument('--candidate', type=Path)
@@ -155,7 +155,9 @@ def main():
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--declarations', type=Path)
     parser.add_argument('--case', action='append')
-    args = parser.parse_args()
+    parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
+                        help='stop if either GNU observation returns an unexpected status')
+    args = parser.parse_args(argv)
     oracle, profile, catalog_path, locale = nls.prepare_reference(args.oracle, CATALOG_HASH, args.locale_root)
     with catalog_path.open('rb') as file:
         catalog = gettext.GNUTranslations(file)
@@ -194,7 +196,7 @@ def main():
                 json.dump([row for _, row in declarations], output, indent=2)
         for case, declaration in declarations:
             row = dict(declaration, observations=[])
-            for executable in engines:
+            for index, executable in enumerate(engines):
                 value = h.execute(case, runtime, executable)
                 errors = h.expectation_errors(case, value)
                 if value.filesystem != row['expected_filesystem']:
@@ -209,7 +211,9 @@ def main():
                 row['observations'].append({**h.observation_json(value), 'stdout_hex': value.stdout.hex(),
                                             'stderr_hex': value.stderr.hex(), 'mtime_ns': observed_times,
                                             'differences': errors})
-                if value.limit or value.leftover_processes or value.returncode < 0:
+                unexpected_gnu = (args.stop_on_unexpected_gnu and index < 2
+                                  and value.returncode != case.expected['exit_code'])
+                if value.limit or value.leftover_processes or value.returncode < 0 or unexpected_gnu:
                     row['zero_credit'] = True
                     break
             row['passed'] = not any(record['differences'] for record in row['observations'])

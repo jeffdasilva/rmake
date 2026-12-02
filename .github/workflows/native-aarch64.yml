@@ -213,6 +213,16 @@ jobs:
               --locale-root .tools/locale-data-arm64 \
               --report "artifacts/locales/aarch64-stdin-file-size-$kind.json"
           done
+      - name: Check localized trace output
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          for kind in debug release; do
+            python3 tools/trace_nls.py --candidate "target/$kind/rmake" \
+              --locale-root .tools/locale-data-arm64 --stop-on-unexpected-gnu \
+              --case trace-locale-raw-generic --case trace-locale-raw-lookalike \
+              --report "artifacts/locales/aarch64-trace-$kind.json"
+          done
       - name: Check the pinned xxHash, Lua, staged zlib and gzip projects
         timeout-minutes: 5
         run: |
