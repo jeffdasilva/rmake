@@ -8121,6 +8121,144 @@
           "stderr_hex": "",
           "seen": "anchor\n"
         }
+      },
+      {
+        "id": "nls-load-numeric-native-separator",
+        "args_hex": [
+          "2d7252",
+          "2d2d6e6f2d7072696e742d6469726563746f7279",
+          "2d6a31",
+          "2d2d6c6f61642d617665726167653d31ae35",
+          "616c6c"
+        ],
+        "environment": {
+          "LC_ALL": "",
+          "LANG": "C",
+          "LC_NUMERIC": "ps_AF.ISIRI-3342"
+        },
+        "files": {
+          "Makefile": "2428696e666f20726561643d5b24284d414b45464c414753295d290a616c6c3a3b403a202428696e666f207265636970653d5b24284d414b45464c414753295d290a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1700000000000000000,
+          "seen": 1700000000000000000
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1700000000000000000,
+          "seen": 1700000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout_hex": "726561643d5b7252202d6a31202d6c31ae35202d2d6e6f2d7072696e742d6469726563746f72795d0a7265636970653d5b7252202d6a31202d6c31ae35202d2d6e6f2d7072696e742d6469726563746f72795d0a",
+          "stderr": "",
+          "seen": "anchor\n"
+        },
+        "load_numeric_locale": true
+      },
+      {
+        "id": "nls-load-numeric-native-integer",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "-j1",
+          "--load-average=15",
+          "all"
+        ],
+        "environment": {
+          "LC_ALL": "",
+          "LANG": "C",
+          "LC_NUMERIC": "ps_AF.ISIRI-3342"
+        },
+        "files": {
+          "Makefile": "2428696e666f20726561643d5b24284d414b45464c414753295d290a616c6c3a3b403a202428696e666f207265636970653d5b24284d414b45464c414753295d290a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1700000000000000000,
+          "seen": 1700000000000000000
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1700000000000000000,
+          "seen": 1700000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout_hex": "726561643d5b7252202d6a31202d6c3135202d2d6e6f2d7072696e742d6469726563746f72795d0a7265636970653d5b7252202d6a31202d6c3135202d2d6e6f2d7072696e742d6469726563746f72795d0a",
+          "stderr": "",
+          "seen": "anchor\n"
+        },
+        "load_numeric_locale": true
+      },
+      {
+        "id": "nls-load-numeric-native-ascii",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "-j1",
+          "--load-average=1.5",
+          "all"
+        ],
+        "environment": {
+          "LC_ALL": "",
+          "LANG": "C",
+          "LC_NUMERIC": "ps_AF.ISIRI-3342"
+        },
+        "files": {
+          "Makefile": "2428696e666f20726561643d5b24284d414b45464c414753295d290a616c6c3a3b403a202428696e666f207265636970653d5b24284d414b45464c414753295d290a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1700000000000000000,
+          "seen": 1700000000000000000
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1700000000000000000,
+          "seen": 1700000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout_hex": "726561643d5b7252202d6a31202d6c31202d2d6e6f2d7072696e742d6469726563746f72795d0a7265636970653d5b7252202d6a31202d6c31202d2d6e6f2d7072696e742d6469726563746f72795d0a",
+          "stderr": "",
+          "seen": "anchor\n"
+        },
+        "load_numeric_locale": true
+      },
+      {
+        "id": "nls-load-numeric-c-control",
+        "args": [
+          "-rR",
+          "--no-print-directory",
+          "-j1",
+          "--load-average=1.5",
+          "all"
+        ],
+        "environment": {
+          "LC_ALL": "C",
+          "LANG": "C"
+        },
+        "files": {
+          "Makefile": "2428696e666f20726561643d5b24284d414b45464c414753295d290a616c6c3a3b403a202428696e666f207265636970653d5b24284d414b45464c414753295d290a",
+          "seen": "616e63686f720a"
+        },
+        "modules": [],
+        "mtimes_ns": {
+          "Makefile": 1700000000000000000,
+          "seen": 1700000000000000000
+        },
+        "expected_mtimes_ns": {
+          "Makefile": 1700000000000000000,
+          "seen": 1700000000000000000
+        },
+        "expected": {
+          "exit_code": 0,
+          "stdout_hex": "726561643d5b7252202d6a31202d6c312e35202d2d6e6f2d7072696e742d6469726563746f72795d0a7265636970653d5b7252202d6a31202d6c312e35202d2d6e6f2d7072696e742d6469726563746f72795d0a",
+          "stderr": "",
+          "seen": "anchor\n"
+        }
       }
   ]
 }

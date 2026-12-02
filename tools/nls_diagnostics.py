@@ -23,6 +23,7 @@ import oracle as reference
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/nls"
+LOAD_NUMERIC_LOCALE = "ps_AF.ISIRI-3342"
 LOADER_WITNESS = """
 import ctypes
 import locale
@@ -64,6 +65,17 @@ function = getattr(ctypes.CDLL(None), "strsignal" if is_signal else "strerror")
 function.argtypes = [ctypes.c_int]
 function.restype = ctypes.c_char_p
 os.write(1, function(getattr(signal if is_signal else errno, sys.argv[1])))
+"""
+
+NUMERIC_WITNESS = """
+import ctypes
+import locale
+import os
+locale.setlocale(locale.LC_ALL, "")
+radix = ctypes.CDLL(None).nl_langinfo
+radix.argtypes = [ctypes.c_int]
+radix.restype = ctypes.c_char_p
+os.write(1, radix(locale.RADIXCHAR))
 """
 
 
@@ -111,7 +123,7 @@ def cases(selection):
     debug_options = json.loads((DATA / "debug-options.json").read_bytes())
     suites = (data, structure, producers, loader, include, remake, repeat, replay, low_resolution,
               touch_open, cleanup, wait_notice, intermediate, file_io, output_lock, debug_options)
-    if tuple(len(suite["rows"]) for suite in suites) != (30, 59, 300, 19, 20, 14, 13, 18, 16, 15, 26, 8, 18, 12, 8, 7):
+    if tuple(len(suite["rows"]) for suite in suites) != (30, 59, 304, 19, 20, 14, 13, 18, 16, 15, 26, 8, 18, 12, 8, 7):
         raise h.HarnessError("unexpected NLS model inventory")
     shuffle_option = json.loads((DATA / "shuffle-option.json").read_bytes())
     if len(shuffle_option["rows"]) != 11 or shuffle_option["fixture_sha256"]:
@@ -169,6 +181,12 @@ def cases(selection):
 def prepare(row, environment):
     expected = row["expected"]
     modules = tuple(native.Module(module["source"], module["filename"], tuple(module["defines"])) for module in row["modules"])
+    if "args_hex" in row:
+        if "args" in row:
+            raise h.HarnessError("args and args_hex are mutually exclusive: " + row["id"])
+        args = h.decode_hex_arguments(row["args_hex"], row["id"])
+    else:
+        args = row["args"]
     def expected_bytes(name):
         literal, hex_bytes = expected.get(name), expected.get(name + "_hex")
         if (literal is None) == (hex_bytes is None):
@@ -177,7 +195,7 @@ def prepare(row, environment):
     return native.Model(row["id"], {name: bytes.fromhex(value) for name, value in row["files"].items()},
                         {"exit_code": expected["exit_code"], "stdout_hex": expected_bytes("stdout").hex(),
                          "stderr_hex": expected_bytes("stderr").hex()}, expected_bytes("seen"), modules,
-                        tuple(row["args"]), {**row["environment"], **environment},
+                        tuple(args), {**row["environment"], **environment},
                         symlinks=row.get("symlinks", {}), mtimes_ns=row.get("mtimes_ns", {}),
                         output=row.get("output", "separate"))
 
@@ -302,6 +320,41 @@ def prepare_latin1_ctype(profile, root):
     return {"LOCPATH": str(locales)}
 
 
+def prepare_load_numeric_locale(profile, root):
+    # The signed package profile has already verified the complete input tree.
+    prefix = Path(profile["environment"]["LOCPATH"]).parent / "prefix/usr"
+    i18n = prefix / "share/i18n"
+    definition = i18n / "locales/ps_AF"
+    charmap = root / "ISIRI-3342"
+    charmap.write_bytes(gzip.decompress((i18n / "charmaps/ISIRI-3342.gz").read_bytes()))
+    source_hash = h.sha256_file(definition)
+    charmap_hash = h.sha256_file(charmap)
+    if (source_hash != "2aef0524b8df3f2030722087c09a44a4c122e850506d92e880455f9a1f537d3b"
+            or charmap_hash != "629a77aaef08bcfd748df04aa3860a783535e2a275476975ad46ec5506256a1d"):
+        raise h.HarnessError("numeric locale definition or charmap differs")
+    locales = root / "load-numeric-locales"
+    locales.mkdir()
+    # Some other ps_AF categories use characters outside this charmap.
+    generated = locale_data.run(
+        [str(prefix / "bin/localedef"), "-c", "--no-archive", "-i", str(definition),
+         "-f", str(charmap), str(locales / LOAD_NUMERIC_LOCALE)],
+        cwd=root, env={**reference.clean_environment(root), "I18NPATH": str(i18n)},
+        umask=0o022, timeout=30,
+    )
+    category = locales / LOAD_NUMERIC_LOCALE / "LC_NUMERIC"
+    category_hash = h.sha256_file(category)
+    if generated.stdout or category_hash != "0a148f62473f989aabebfa3ad8e515c1eb6bf08614886347e9c3257fe297755f":
+        raise h.HarnessError("private LC_NUMERIC bytes differ")
+    environment = {"LOCPATH": str(locales), "LC_ALL": "", "LANG": "C", "LC_NUMERIC": LOAD_NUMERIC_LOCALE}
+    observed = locale_data.run([sys.executable, "-B", "-c", NUMERIC_WITNESS], cwd=root,
+                               env={**reference.clean_environment(root), **environment}, timeout=10)
+    if observed.stdout != b"\xae" or observed.stderr:
+        raise h.HarnessError("private LC_NUMERIC does not publish the expected decimal byte")
+    return environment, {"source_sha256": source_hash, "charmap_sha256": charmap_hash,
+                         "category_sha256": category_hash, "radix_hex": observed.stdout.hex(),
+                         "localedef_stderr_hex": generated.stderr.hex()}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--oracle", type=Path, default=ROOT / ".tools/oracle/bin/make")
@@ -346,10 +399,15 @@ def main(argv=None):
         latin1 = prepare_latin1_ctype(profile, root) if any(row.get("latin1_ctype") for row in rows) else None
         if latin1 is not None:
             report["latin1_ctype_tree_sha256"] = locale_data.tree_digest(Path(latin1["LOCPATH"]))
+        load_numeric = None
+        if any(row.get("load_numeric_locale") for row in rows):
+            load_numeric, report["load_numeric_locale"] = prepare_load_numeric_locale(profile, root)
         reset = root / "runtime"
         reset.mkdir()
         for row in rows:
             environment = latin1 if row.get("latin1_ctype") else profile["environment"]
+            if row.get("load_numeric_locale"):
+                environment = load_numeric
             model = prepare(row, environment)
             record = {"id": model.id, "model": row, "observations": [], "passed": False}
             report["cases"].append(record)

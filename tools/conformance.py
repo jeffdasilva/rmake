@@ -108,6 +108,17 @@ def validate_fixture(root: Path) -> None:
                 raise HarnessError(f"special file in fixture: {path}")
 
 
+def decode_hex_arguments(encoded: Any, source: Path | str) -> list[str]:
+    if not isinstance(encoded, list) or any(
+            not isinstance(value, str) or not re.fullmatch(r"(?:[0-9A-Fa-f]{2})*", value)
+            for value in encoded):
+        raise HarnessError(f"args_hex must be a list of even-length ASCII hexadecimal: {source}")
+    raw_args = [bytes.fromhex(value) for value in encoded]
+    if any(b"\0" in value for value in raw_args):
+        raise HarnessError(f"args_hex cannot encode NUL: {source}")
+    return [os.fsdecode(value) for value in raw_args]
+
+
 def load_case(path: Path) -> Case:
     validate_fixture(path)
     manifest = path / "case.toml"
@@ -133,15 +144,7 @@ def load_case(path: Path) -> Case:
     if "args_hex" in data:
         if "args" in data:
             raise HarnessError(f"args and args_hex are mutually exclusive: {manifest}")
-        encoded = data["args_hex"]
-        if not isinstance(encoded, list) or any(
-                not isinstance(value, str) or not re.fullmatch(r"(?:[0-9A-Fa-f]{2})*", value)
-                for value in encoded):
-            raise HarnessError(f"args_hex must be a list of even-length ASCII hexadecimal: {manifest}")
-        raw_args = [bytes.fromhex(value) for value in encoded]
-        if any(b"\0" in value for value in raw_args):
-            raise HarnessError(f"args_hex cannot encode NUL: {manifest}")
-        args = [os.fsdecode(value) for value in raw_args]
+        args = decode_hex_arguments(data["args_hex"], manifest)
     else:
         args = data.get("args", ["-rR", "--no-print-directory"])
         if not isinstance(args, list) or any(not isinstance(x, str) or "\0" in x for x in args):
