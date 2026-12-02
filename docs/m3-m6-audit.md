@@ -663,13 +663,15 @@ startup debug-option and directory-error diagnostics in C and a pinned French
 locale. It runs the startup usage and getopt models on both build profiles
 using the same locale data. It also checks selected filesystem and build
 diagnostics in C, French, German and Japanese on both builds, including raw
-paths and warning order. The hosted job for PR #1052 matched two GNU Make
-4.4.1 runs on 34 selected localized build diagnostics in each default build.
-Both reports verify native lowercase behavior using a private Turkish locale
-generated from signed Ubuntu inputs. With Turkish `LC_CTYPE`,
-`--debug=I,n` returned status 2 and `--debug=i,n` succeeded. With
-`LC_CTYPE=C`, uppercase `--debug=I,n` also succeeded.
-[Native AArch64 diagnostics run](https://github.com/jeffdasilva/rmake/actions/runs/46854088371/job/143366003448)
+paths and warning order. The hosted job for PR #1062 matched two GNU Make
+4.4.1 runs on 48 selected localized build diagnostics in each default build.
+The reports cover blocked goals in C and French, repeated suffix warnings
+in C and German, and case matching in a private Turkish locale generated
+from signed Ubuntu inputs. Under Turkish `LC_CTYPE`, uppercase `I` in
+`--debug=I,n` and uppercase `IDENTITY` in `--shuffle=IDENTITY` each returned
+status 2. Lowercase operands in Turkish and uppercase operands under
+`LC_CTYPE=C` succeeded.
+[Native AArch64 diagnostics run](https://github.com/jeffdasilva/rmake/actions/runs/46861484359/job/143391638934)
 
 The native gate also exercises localized parser diagnostics, adopted
 stdin cleanup, and temporary-file write errors on both builds.
@@ -703,6 +705,12 @@ global stays absent. Both Make implementations use the same host Python
 observer for the child environment and file effects. The hosted run for PR #1035
 retained all six raw observations across these two cases.
 [Dynamic musl export run](https://github.com/jeffdasilva/rmake/actions/runs/46842985391/job/143328035898)
+
+The hosted job for PR #1067 passed 24 ordinary dynamic musl cases. Its
+raw records cover named output mutex paths containing control bytes and
+publication of the global ignore flag from an empty `.IGNORE` declaration
+after reading the Makefile.
+[Dynamic musl runtime flag run](https://github.com/jeffdasilva/rmake/actions/runs/46865070560/job/143404172695)
 
 Broader diagnostic producers, native and Guile callbacks, cache history,
 resource failures and musl NLS remain open. See the
@@ -872,6 +880,13 @@ The x86-64 job runs the Lua pipe profile using its verified dynamic musl GNU
 Make and rmake executables.
 [Native AArch64 staged zlib run](https://github.com/jeffdasilva/rmake/actions/runs/46831552396/job/143289605183) ·
 [Native musl Lua run](https://github.com/jeffdasilva/rmake/actions/runs/46007027825/job/140532647293)
+
+The hosted AArch64 release build also runs GNU gzip 1.14 under a two-slot
+FIFO jobserver. The 17 restored records cover recursive builds, a no-op
+with unchanged files and timestamps, and a header-driven rebuild. The
+rebuilt native executable changes its gzip OS byte from `3` to `255` while
+producing the same decompressed payload.
+[Native AArch64 FIFO gzip run](https://github.com/jeffdasilva/rmake/actions/runs/46865070522/job/143404172447)
 
 The [developer-flow gate](../tests/developer-flows/README.md) exercises the actual
 top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,
