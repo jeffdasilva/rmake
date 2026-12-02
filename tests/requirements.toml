@@ -831,9 +831,9 @@ id = "includes.preload"
 title = "MAKEFILES startup reads, default selection and export"
 status = "fixture-ready"
 candidate_status = "partial"
-candidate_required = 68
+candidate_required = 69
 reference = "https://www.gnu.org/software/make/manual/html_node/MAKEFILES-Variable.html"
-fixture_count = 68
+fixture_count = 69
 cases = [
   "startup-makefiles-basic",
   "startup-makefiles-cli-overrides-environment",
@@ -902,7 +902,8 @@ cases = [
   "preload-source-tilde-home-effects",
   "preload-source-tilde-relative-home",
   "preload-source-home-eval",
-  "preload-source-home-eval-include"
+  "preload-source-home-eval-include",
+  "preload-source-home-eval-include-restart"
 ]
 
 [[requirements]]
