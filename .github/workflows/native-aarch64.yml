@@ -404,6 +404,13 @@ jobs:
             --case guile-scalar-truth-predicate-rebound \
             --case guile-scalar-truth-predicate-control \
             --report "$reports/application-scalar-predicates.json"
+          python3 tools/guile_frontend.py --profile "$profile" --candidate "$candidate" \
+            --suite module \
+            --case guile-conversion-cons-expand-rebound \
+            --case guile-conversion-cons-expand-control \
+            --case guile-conversion-cons-list-rebound \
+            --case guile-conversion-cons-list-control \
+            --report "$reports/application-result-cons.json"
           env -u RMAKE_GUILE_COMPONENT_CASE TMPDIR="$target" \
             python3 tools/guile_profile_exec.py --profile "$profile" -- \
             python3 tools/rust.py cargo test --release --locked -p rmake-linux --features guile \
