@@ -673,6 +673,13 @@ status 2. Lowercase operands in Turkish and uppercase operands under
 `LC_CTYPE=C` succeeded.
 [Native AArch64 diagnostics run](https://github.com/jeffdasilva/rmake/actions/runs/46861484359/job/143391638934)
 
+The hosted job for PR #1071 compares two raw trace fixtures in C and
+French on both AArch64 builds. All 24 retained observations matched,
+including raw filename bytes, fixed timestamps and the file written by
+the recipe. The French trace text is localized and the child output that
+resembles a trace line keeps its original bytes.
+[Native AArch64 trace run](https://github.com/jeffdasilva/rmake/actions/runs/46868069426/job/143414611216)
+
 The native gate also exercises localized parser diagnostics, adopted
 stdin cleanup, and temporary-file write errors on both builds.
 Localized built-in arity reports preserve each evaluated argument effect before
@@ -711,6 +718,12 @@ raw records cover named output mutex paths containing control bytes and
 publication of the global ignore flag from an empty `.IGNORE` declaration
 after reading the Makefile.
 [Dynamic musl runtime flag run](https://github.com/jeffdasilva/rmake/actions/runs/46865070560/job/143404172695)
+
+The hosted job for PR #1071 passed 26 ordinary dynamic musl cases.
+The two generated-include cases retain secondary-expansion effects and
+one command-line journal write per process image before and after the
+restart. The six raw observations match the expected streams and files.
+[Dynamic musl language restart run](https://github.com/jeffdasilva/rmake/actions/runs/46868069624/job/143414613161)
 
 Broader diagnostic producers, native and Guile callbacks, cache history,
 resource failures and musl NLS remain open. See the
@@ -864,12 +877,12 @@ restored and hash-checked 640 raw records, including the Zstandard pipe
 fallback with an innermost `-j1` build.
 [Exact project comparison](https://github.com/jeffdasilva/rmake/pull/1007)
 
-At `0d4c38a3e`, both default builds matched two GNU Make 4.4.1 runs on the
-same 19 project profiles using the pinned x86-64 glibc reference. Restoring
+At `a8907d42d`, both default builds matched two GNU Make 4.4.1 runs on
+all 19 project profiles using the pinned x86-64 glibc reference. Restoring
 the compact bundle verified all 640 retained parts. The Zstandard pipe
 profile emitted the exact inner `-j1` fallback warning during the fresh,
 no-op and header-rebuild phases. Its smoke tests had empty stderr.
-[Compared PR #1053 revision](https://github.com/jeffdasilva/rmake/commit/0d4c38a3e542ba8290d60aade9ebcf1878528337)
+[Compared PR #1070 revision](https://github.com/jeffdasilva/rmake/commit/a8907d42d24b32b93f5559a5fa64e7a246faa7aa)
 
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
@@ -892,10 +905,11 @@ The [developer-flow gate](../tests/developer-flows/README.md) exercises the actu
 top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,
 cleanup modes, benchmark failures and positive untimed reports. Cold/warm
 bootstrap checks use verified inputs and disposable installation prefixes.
-At `51d813d32`, all 21 maintained developer flows matched two GNU runs
-in each default build. The reports retain 156 observations, including
-the five failure-and-retry cases and the positive untimed benchmarks.
-[Exact developer-flow comparison](https://github.com/jeffdasilva/rmake/pull/1036)
+At `a8907d42d`, all 21 maintained developer flows matched two GNU runs
+in each default build. The 156 verified observations include the five
+failure-and-retry cases, the positive untimed benchmarks, and the retained
+filesystem and timestamp observations.
+[Compared developer-flow revision](https://github.com/jeffdasilva/rmake/commit/a8907d42d24b32b93f5559a5fa64e7a246faa7aa)
 
 Performance evidence includes [startup retention](startup-retention.md),
 [automatic variable snapshots](automatic-snapshots.md) and

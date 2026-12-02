@@ -467,12 +467,12 @@ test-selfhost: build
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" NATIVE_FENV_CASE=native-fenv-successive-upward CONFORMANCE_REPORT_VARIANT=selfhost test-native-fenv
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" LOCALE_CASE=all-utf8-one-flags CONFORMANCE_REPORT_VARIANT=selfhost test-locales
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" COLLATION_CASE=live-thread-fr-fr-utf-8 CONFORMANCE_REPORT_VARIANT=selfhost test-locale-collation
-	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" STDIN_CASE=stdin-owned-goal-unlinked test-stdin-sources
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" STDIN_CASE=stdin-owned-goal-unlinked CONFORMANCE_REPORT_VARIANT=selfhost test-stdin-sources
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" RESOURCE_FILE_SIZE_CASE=stdin-4096-limit-128 test-resource-file-size
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" STDOUT_FILE_SIZE_CASE=native-host-stdout-ferror test-stdout-file-size
-	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" PROCESS_RESTART_CASE=process-restart-replaced-image test-process-restarts
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" PROCESS_RESTART_CASE=process-restart-replaced-image CONFORMANCE_REPORT_VARIANT=selfhost test-process-restarts
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" NATIVE_RESTART_STDIO_REPORT=artifacts/process-restarts/native-stdio-selfhost.json test-native-restart-stdio
-	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" RESTART_ENVIRONMENT_CASE=raw-ordered-vector test-restart-environment
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" RESTART_ENVIRONMENT_CASE=raw-ordered-vector CONFORMANCE_REPORT_VARIANT=selfhost test-restart-environment
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" test-restart-pipe
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" test-roomy-wake-slots
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" RESOURCE_FD_CASE=low6-term-live-recipe test-resource-fd
@@ -485,16 +485,16 @@ test-selfhost: build
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" JOBSERVER_RELEASE_CASE=implicit-child-finishes-first test-jobserver-release
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" test-jobserver-read-flags
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" test-safety
-	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" NATIVE_CASE=native-arguments test-native-modules
-	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DIRECTORY_REPORT_CASE=directory-explicit-w test-directory-reporting
-	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEBUG_CASE=debug-bare-basic test-debug-output
-	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEBUG_CASE=debug-child-queued-parallel test-debug-output
-	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEBUG_TRAVERSAL_CASE=chain-secondary test-debug-traversal
-	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" "LOCALE_DATA_ROOT=$(LOCALE_DATA_ROOT)" DEBUG_TRAVERSAL_CASE=generated-include test-debug-traversal-nls
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" NATIVE_CASE=native-arguments CONFORMANCE_REPORT_VARIANT=selfhost test-native-modules
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DIRECTORY_REPORT_CASE=directory-explicit-w CONFORMANCE_REPORT_VARIANT=selfhost test-directory-reporting
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEBUG_CASE=debug-bare-basic CONFORMANCE_REPORT_VARIANT=selfhost-bare-basic test-debug-output
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEBUG_CASE=debug-child-queued-parallel CONFORMANCE_REPORT_VARIANT=selfhost-child-queued-parallel test-debug-output
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEBUG_TRAVERSAL_CASE=chain-secondary CONFORMANCE_REPORT_VARIANT=selfhost test-debug-traversal
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" "LOCALE_DATA_ROOT=$(LOCALE_DATA_ROOT)" DEBUG_TRAVERSAL_CASE=generated-include CONFORMANCE_REPORT_VARIANT=selfhost test-debug-traversal-nls
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" "LOCALE_DATA_ROOT=$(LOCALE_DATA_ROOT)" OUTPUT_LOCK_REPORT=artifacts/output-lock-completion/selfhost.json test-output-lock-completion
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" test-startup-output-mutex
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" "LOCALE_DATA_ROOT=$(LOCALE_DATA_ROOT)" DEBUG_VERBOSE_CASE=vpath-no-update test-debug-verbose
-	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" JOB_DEBUG_CASE=jobs-serial-multiline test-job-debug
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" JOB_DEBUG_CASE=jobs-serial-multiline CONFORMANCE_REPORT_VARIANT=selfhost test-job-debug
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" MODE_CASE=mode-ordinary-first-force-qt test-modes
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DIAGNOSTIC_CASE=message-204-child-output-order test-diagnostics
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" FILESYSTEM_CASE=close-eio-write test-filesystem
@@ -648,7 +648,7 @@ test-locale-collation: build oracle-verify
 	$(PYTHON) tools/locale_collation.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --locale-root "$(LOCALE_DATA_ROOT)" --report "artifacts/locale-collation/$(CONFORMANCE_REPORT_VARIANT).json" $(if $(COLLATION_CASE),--case "$(COLLATION_CASE)")
 
 test-stdin-sources: build oracle-verify
-	$(PYTHON) tools/stdin_sources.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report artifacts/stdin-sources/development.json $(if $(STDIN_CASE),--case "$(STDIN_CASE)")
+	$(PYTHON) tools/stdin_sources.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "artifacts/stdin-sources/$(CONFORMANCE_REPORT_VARIANT).json" $(if $(STDIN_CASE),--case "$(STDIN_CASE)")
 
 test-resource-file-size: build oracle-verify
 	$(PYTHON) tools/resource_file_size.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report artifacts/resource-file-size/development.json $(if $(RESOURCE_FILE_SIZE_CASE),--case "$(RESOURCE_FILE_SIZE_CASE)")
@@ -657,7 +657,7 @@ test-stdout-file-size: build oracle-verify
 	$(PYTHON) tools/stdout_file_size.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --locale-root "$(LOCALE_DATA_ROOT)" --report artifacts/stdout-file-size/development.json $(if $(STDOUT_FILE_SIZE_CASE),--case "$(STDOUT_FILE_SIZE_CASE)")
 
 test-process-restarts: build oracle-verify
-	$(PYTHON) tools/process_restarts.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report artifacts/process-restarts/development.json $(if $(PROCESS_RESTART_CASE),--case "$(PROCESS_RESTART_CASE)")
+	$(PYTHON) tools/process_restarts.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "artifacts/process-restarts/$(CONFORMANCE_REPORT_VARIANT).json" $(if $(PROCESS_RESTART_CASE),--case "$(PROCESS_RESTART_CASE)")
 
 .PHONY: test-native-restart-stdio test-native-restart-stdio-release
 NATIVE_RESTART_STDIO_REPORT ?= artifacts/process-restarts/native-stdio-development.json
@@ -671,7 +671,7 @@ test check: test-native-restart-stdio
 test-m4-release: test-native-restart-stdio-release
 
 test-restart-environment: build oracle-verify
-	$(PYTHON) tools/restart_environment.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report artifacts/restart-environment/development.json $(if $(RESTART_ENVIRONMENT_CASE),--case "$(RESTART_ENVIRONMENT_CASE)")
+	$(PYTHON) tools/restart_environment.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "artifacts/restart-environment/$(CONFORMANCE_REPORT_VARIANT).json" $(if $(RESTART_ENVIRONMENT_CASE),--case "$(RESTART_ENVIRONMENT_CASE)")
 
 test-restart-pipe: build oracle-verify
 	$(PYTHON) tools/restart_pipe.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report artifacts/restart-pipe/development.json
@@ -731,13 +731,13 @@ test-locales: build oracle-verify
 	$(PYTHON) tools/locale_profiles.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "artifacts/locales/$(CONFORMANCE_REPORT_VARIANT).json" $(if $(LOCALE_CASE),--case "$(LOCALE_CASE)")
 
 test-native-modules: build oracle-verify
-	$(PYTHON) tools/native_modules.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report artifacts/native/development.json $(if $(NATIVE_CASE),--case "$(NATIVE_CASE)")
+	$(PYTHON) tools/native_modules.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "artifacts/native/$(CONFORMANCE_REPORT_VARIANT).json" $(if $(NATIVE_CASE),--case "$(NATIVE_CASE)")
 
 test-directory-reporting: build oracle-verify
-	$(PYTHON) tools/directory_reporting.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report artifacts/directory-reporting/development.json $(if $(DIRECTORY_REPORT_CASE),--case "$(DIRECTORY_REPORT_CASE)")
+	$(PYTHON) tools/directory_reporting.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "artifacts/directory-reporting/$(CONFORMANCE_REPORT_VARIANT).json" $(if $(DIRECTORY_REPORT_CASE),--case "$(DIRECTORY_REPORT_CASE)")
 
 test-debug-output: build oracle-verify
-	$(PYTHON) tools/debug_output.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report artifacts/debug-output/development.json $(if $(DEBUG_CASE),--case "$(DEBUG_CASE)")
+	$(PYTHON) tools/debug_output.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "artifacts/debug-output/$(CONFORMANCE_REPORT_VARIANT).json" $(if $(DEBUG_CASE),--case "$(DEBUG_CASE)")
 
 test-debug-reap-race: build oracle-verify
 	$(PYTHON) tools/debug_reap_race.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report-dir artifacts/debug-reap-race/development
@@ -758,10 +758,10 @@ test-remake-parallel-release: release oracle-verify
 	$(PYTHON) tools/remake_parallel.py --include-load --oracle "$(ORACLE)" --candidate "$(M4_RELEASE)" --report-dir artifacts/remake-parallel/optimized $(if $(REMAKE_PARALLEL_CASE),--case "$(REMAKE_PARALLEL_CASE)")
 
 test-debug-traversal: build oracle-verify
-	$(PYTHON) tools/debug_traversal.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report artifacts/debug-traversal/development.json $(if $(DEBUG_TRAVERSAL_CASE),--case "$(DEBUG_TRAVERSAL_CASE)")
+	$(PYTHON) tools/debug_traversal.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "artifacts/debug-traversal/$(CONFORMANCE_REPORT_VARIANT).json" $(if $(DEBUG_TRAVERSAL_CASE),--case "$(DEBUG_TRAVERSAL_CASE)")
 
 test-debug-traversal-nls: build oracle-verify
-	$(PYTHON) tools/debug_traversal.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --locale-root "$(LOCALE_DATA_ROOT)" --report artifacts/debug-traversal/french-development.json $(if $(DEBUG_TRAVERSAL_CASE),--case "$(DEBUG_TRAVERSAL_CASE)")
+	$(PYTHON) tools/debug_traversal.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --locale-root "$(LOCALE_DATA_ROOT)" --report "artifacts/debug-traversal/french-$(CONFORMANCE_REPORT_VARIANT).json" $(if $(DEBUG_TRAVERSAL_CASE),--case "$(DEBUG_TRAVERSAL_CASE)")
 
 test-debug-verbose: build oracle-verify
 	$(PYTHON) tools/debug_verbose.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --locale-root "$(LOCALE_DATA_ROOT)" --report-dir artifacts/debug-verbose/development $(if $(DEBUG_VERBOSE_CASE),--case "$(DEBUG_VERBOSE_CASE)")
@@ -792,7 +792,7 @@ test-trace-job-languages-release: release oracle-verify catalog-check
 	$(PYTHON) tools/trace_job_languages.py --oracle "$(ORACLE)" --candidate "$(M4_RELEASE)" --locale-root "$(LOCALE_DATA_ROOT)" --report artifacts/trace-job-languages/optimized.json
 
 test-job-debug: build oracle-verify
-	$(PYTHON) tools/job_debug.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report artifacts/job-debug/development.json $(if $(JOB_DEBUG_CASE),--case "$(JOB_DEBUG_CASE)")
+	$(PYTHON) tools/job_debug.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "artifacts/job-debug/$(CONFORMANCE_REPORT_VARIANT).json" $(if $(JOB_DEBUG_CASE),--case "$(JOB_DEBUG_CASE)")
 
 test-job-debug-nls: build oracle-verify catalog-check
 	$(PYTHON) tools/job_debug.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --locale-root "$(LOCALE_DATA_ROOT)" --report artifacts/job-debug/nls-development.json $(if $(JOB_DEBUG_CASE),--case "$(JOB_DEBUG_CASE)")
