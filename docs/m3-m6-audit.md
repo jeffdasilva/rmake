@@ -999,6 +999,16 @@ restored all 77 retained records across the four project reports. The 17
 gzip records include the no-op timestamp and header-rebuild witnesses.
 [Native dynamic musl FIFO gzip run](https://github.com/jeffdasilva/rmake/actions/runs/46887782265/job/143483397167)
 
+The hosted AArch64 glibc release build at `94210fae` matched both pinned
+GNU Make 4.4.1 runs on the Zstandard 1.5.7 pipe-fallback profile. Verification
+restored and hash-checked all 16 records from its separate report. Each run
+emitted the exact inner `-j1` fallback warning during the fresh, no-op and
+header-rebuild phases. Both smoke checks had empty stderr. The no-op preserved
+files and watched timestamps, and the header rebuild changed the native
+executable's reported version from `1.5.7` to `1.5.8` with the same decompressed
+payload.
+[Native AArch64 Zstandard pipe-fallback run](https://github.com/jeffdasilva/rmake/actions/runs/46891268031/job/143495708176)
+
 The [developer-flow gate](../tests/developer-flows/README.md) exercises the actual
 top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,
 cleanup modes, benchmark failures and positive untimed reports. Cold/warm
