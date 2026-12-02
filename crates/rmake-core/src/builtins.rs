@@ -16,6 +16,7 @@ const PATTERN_RULES: &[u8] = include_bytes!("../data/default-pattern-rules.mk");
 fn builtin_location(rule: &mut Rule) {
     rule.prerequisite_location = None;
     rule.recipe_location = None;
+    rule.anonymous_recipe_declaration = None;
     if let Some(recipes) = &mut rule.recipes {
         for recipe in recipes {
             recipe.location = Location {
@@ -92,6 +93,7 @@ impl Database {
             });
             if builtin {
                 rule.recipes = None;
+                rule.anonymous_recipe_declaration = None;
                 if rule.record_only {
                     self.rules.remove(name);
                 }

@@ -27,6 +27,7 @@ use std::cell::{Cell, OnceCell};
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 const PUBLIC_COMMAND_OVERRIDES_REFERENCE: &[u8] = b" -- $(MAKEOVERRIDES)";
 const HIDDEN_COMMAND_OVERRIDES_REFERENCE: &[u8] = b" -- $(-*-command-variables-*-)";
@@ -222,6 +223,8 @@ pub struct Rule {
     /// None means no recipe; Some(empty) is an explicit empty recipe.
     pub recipes: Option<Vec<Recipe>>,
     pub recipe_location: Option<Location>,
+    /// Anonymous recipes from one ordinary declaration share this owner.
+    pub anonymous_recipe_declaration: Option<Arc<()>>,
     pub stem: Option<Vec<u8>>,
     pub prerequisite_location: Option<Location>,
     /// Only deferred occurrences need clause metadata. Ordinary dependencies
@@ -323,6 +326,7 @@ impl RuleDeclaration {
         {
             rule.recipes = None;
             rule.recipe_location = None;
+            rule.anonymous_recipe_declaration = None;
         }
         self.cancel_default = false;
         for (location, message) in self.warnings.drain(..) {
@@ -1499,6 +1503,7 @@ impl Database {
                 dependencies,
                 recipes: rule.recipes.clone(),
                 recipe_location: rule.recipe_location.clone(),
+                anonymous_recipe_declaration: None,
                 stem: Some(if stripped {
                     [directory, stem].concat()
                 } else {
@@ -4652,9 +4657,9 @@ impl Database {
                     return Err(invalid(self, context));
                 }
                 let name = &name[..end];
-                // The ordinary reader owns one lookup in the global table.
-                let variable = if self.evaluation_depth == 0
-                    && self.evaluation_scope.is_none()
+                // A reader without a target or lexical scope uses the global table,
+                // whether it is reading a source file or evaluating a buffer.
+                let variable = if self.evaluation_scope.is_none()
                     && self.evaluation_bindings.is_empty()
                     && self.target_read.is_none()
                 {
@@ -6757,6 +6762,15 @@ impl Database {
         }
         let single_target = declaration.targets.len() == 1;
         let has_recipes = !declaration.recipes.is_empty();
+        let anonymous_recipe_declaration = (!implicit
+            && !grouped
+            && !double_colon
+            && static_pattern.is_none()
+            && declaration
+                .recipes
+                .first()
+                .is_some_and(|recipe| recipe.location.file.is_null()))
+        .then(|| Arc::new(()));
         let group_location = if grouped && !double_colon {
             declaration
                 .recipes
@@ -7026,6 +7040,8 @@ impl Database {
                     declaration.recipes.clone()
                 };
                 Self::attach_recipes(rule, target, offset, &mut declaration.warnings, recipes);
+                rule.anonymous_recipe_declaration
+                    .clone_from(&anonymous_recipe_declaration);
             }
             if target == b".WAIT" {
                 for (mask, present, message) in [

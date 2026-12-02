@@ -224,6 +224,58 @@
         "seen": "anchor\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "nls-shuffle-output-fr-explicit-target",
+      "args": [
+        "-rR",
+        "-w",
+        "-Otarget",
+        "--shuffle=invalid",
+        "MARK:=$(file >seen,cli)"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8",
+        "LANGUAGE": ""
+      },
+      "files": {
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a616c6c3a203b20403a0a",
+        "seen": "616e63686f720a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "seen": "cli\n",
+        "stderr": "make: *** invalid shuffle mode: Invalid value: 'invalid'. Arr\u00eat.\n"
+      }
+    },
+    {
+      "id": "nls-shuffle-output-fr-inherited-target",
+      "args": [
+        "-rR",
+        "-w",
+        "--shuffle=invalid",
+        "MARK:=$(file >seen,cli)"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8",
+        "LANGUAGE": "",
+        "GNUMAKEFLAGS": "-Otarget"
+      },
+      "files": {
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a616c6c3a203b20403a0a",
+        "seen": "616e63686f720a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "make : on entre dans un r\u00e9pertoire inconnu\nmake : on quitte un r\u00e9pertoire inconnu\n",
+        "seen": "cli\n",
+        "stderr": "make: *** invalid shuffle mode: Invalid value: 'invalid'. Arr\u00eat.\n"
+      }
     }
   ]
 }

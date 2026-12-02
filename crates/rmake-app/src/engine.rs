@@ -10425,6 +10425,15 @@ impl Engine {
         let merged = self.database.explicit_names.contains(to)
             || destination_has_scope
             || self.has_requested_goal_name(to);
+        let ordinary_vpath = tentative_archive.is_none()
+            && self.gpath_dirs.is_empty()
+            && !self.remaking
+            && !self.parallel_graph()
+            && !self.options.dry_run
+            && !self.options.question
+            && !self.options.touch
+            && rmake_core::filenames::archive_parts(from).is_none()
+            && rmake_core::filenames::archive_parts(to).is_none();
         self.invalidate_phony_names(from);
         self.invalidate_phony_names(to);
         let source = self.database.rules.remove(from);
@@ -10440,16 +10449,39 @@ impl Engine {
                     .as_ref()
                     .and_then(|branches| branches.first())
                     .unwrap_or(destination);
+                let anonymous_declarations = source_commands
+                    .anonymous_recipe_declaration
+                    .as_ref()
+                    .zip(destination_commands.anonymous_recipe_declaration.as_ref())
+                    .filter(|_| {
+                        ordinary_vpath
+                            && source.double_colon.is_none()
+                            && destination.double_colon.is_none()
+                            && [source_commands, destination_commands]
+                                .into_iter()
+                                .all(|rule| {
+                                    rule.group.is_none()
+                                        && rule.stem.is_none()
+                                        && rule.implicit_pattern.is_none()
+                                        && !rule.default_recipe
+                                })
+                    });
                 if source_commands.recipes.is_some()
                     && destination_commands.recipes.is_some()
-                    && source_commands.recipe_location != destination_commands.recipe_location
+                    && anonymous_declarations.map_or_else(
+                        || source_commands.recipe_location != destination_commands.recipe_location,
+                        |(source, destination)| !Arc::ptr_eq(source, destination),
+                    )
                 {
                     // The searched recipe selects the wording, and the warning
                     // keeps the location of the ignored source recipe.
                     let location = source_commands.recipe_location.as_ref();
                     let implicit = Message::AliasedRecipeImplicit(from);
                     let first = match location {
-                        Some(location) if destination_commands.recipe_location.is_some() => {
+                        Some(location)
+                            if anonymous_declarations.is_none()
+                                && destination_commands.recipe_location.is_some() =>
+                        {
                             crate::messages::system(Message::AliasedRecipeSource {
                                 path: from,
                                 source_file: location.file.as_ref(),
@@ -10507,6 +10539,8 @@ impl Engine {
                 if destination.recipes.is_none() {
                     destination.recipes = source.recipes.take();
                     destination.recipe_location = source.recipe_location.take();
+                    destination.anonymous_recipe_declaration =
+                        source.anonymous_recipe_declaration.take();
                     destination.default_recipe = source.default_recipe;
                 }
                 destination.record_only &= source.record_only;

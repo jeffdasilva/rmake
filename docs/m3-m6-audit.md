@@ -157,6 +157,10 @@ NUL boundaries, rebinding and cancellation.
   reads its dependencies in the live scope.
   Recipe and shell environments copy inherited export policy during assembly.
   Changes to the selected binding itself are visible at emission.
+  Shell functions reserve names under the initial export policy and recheck
+  the live export-all setting before emitting each selected binding.
+  [Target-local binding](../tests/cases/shell-export-later-scoped-binding/Makefile) ·
+  [Unreserved global binding](../tests/cases/shell-export-unreserved-global-binding/Makefile)
   Standalone export and unexport lists record the visible-scope lookup for
   each name before updating its policy or creating an empty global binding.
   A list lookup refreshes the global .VARIABLES cache when that special
@@ -839,6 +843,11 @@ restored and hash-checked 640 raw records, including the Zstandard pipe
 fallback with an innermost `-j1` build.
 [Exact project comparison](https://github.com/jeffdasilva/rmake/pull/1007)
 
+At `44e16c49a`, both default builds matched two GNU runs on the same 19
+project profiles using the pinned x86-64 glibc reference. Restoring the
+compact bundle verified all 640 raw records.
+[Compared revision](https://github.com/jeffdasilva/rmake/commit/44e16c49a87379edee0acd1c2716b609d41baea1)
+
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
 profiles, covering pipe and FIFO jobservers and recovery of a removed executable
@@ -846,12 +855,17 @@ in the pipe profile. Its staged shared zlib profile checks the version rebuild,
 uninstall, reinstall and compression round trip through the installed library.
 The x86-64 job runs the Lua pipe profile using its verified dynamic musl GNU
 Make and rmake executables.
+[Native AArch64 staged zlib run](https://github.com/jeffdasilva/rmake/actions/runs/46831552396/job/143289605183) ·
 [Native musl Lua run](https://github.com/jeffdasilva/rmake/actions/runs/46007027825/job/140532647293)
 
 The [developer-flow gate](../tests/developer-flows/README.md) exercises the actual
 top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,
 cleanup modes, benchmark failures and positive untimed reports. Cold/warm
 bootstrap checks use verified inputs and disposable installation prefixes.
+At `51d813d32`, all 21 maintained developer flows matched two GNU runs
+in each default build. The reports retain 156 observations, including
+the five failure-and-retry cases and the positive untimed benchmarks.
+[Exact developer-flow comparison](https://github.com/jeffdasilva/rmake/pull/1036)
 
 Performance evidence includes [startup retention](startup-retention.md),
 [automatic variable snapshots](automatic-snapshots.md) and
