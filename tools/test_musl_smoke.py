@@ -15,9 +15,20 @@ import musl_smoke as smoke
 
 
 class MuslOrdinaryCasesTests(unittest.TestCase):
-    def test_only_live_export_retains_ordered_raw_observations(self):
+    def test_ordinary_matrix_selects_exact_runtime_flag_cases(self):
+        self.assertEqual(smoke.RUNTIME_FLAG_CASES, (
+            'runtime-flags-sync-mutex-blank-backslash-operand-quoting',
+            'runtime-flags-sync-mutex-nonblank-operand-quoting',
+            'runtime-flags-empty-ignore-publication',
+        ))
+        self.assertEqual(len(smoke.ORDINARY_CASES), 24)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 24)
+        self.assertEqual(smoke.ORDINARY_CASES[-3:], smoke.RUNTIME_FLAG_CASES)
+        self.assertEqual(smoke.RAW_ORDINARY_CASES, (*smoke.LIVE_EXPORT_CASES, *smoke.RUNTIME_FLAG_CASES))
+
+    def test_only_selected_cases_retain_ordered_raw_observations(self):
         scoped, held = smoke.LIVE_EXPORT_CASES
-        case_names = (scoped, 'wildcard-class', held)
+        case_names = (scoped, 'wildcard-class', held, *smoke.RUNTIME_FLAG_CASES)
         first = smoke.conformance.Observation(
             b'first\x00\xff', b'', 0, None,
             {'work/journal': {'type': 'file', 'mode': 0o644, 'content': 'Qwo='}})
@@ -27,7 +38,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(smoke, 'ORDINARY_CASES', case_names),
-            patch.object(smoke.conformance, 'execute', side_effect=(first, second, trial) * 3) as execute,
+            patch.object(smoke.conformance, 'execute', side_effect=(first, second, trial) * len(case_names)) as execute,
             patch.object(smoke, 'utf8_wildcard_case', return_value={'passed': True}),
             patch.object(smoke, 'parser_diagnostic_cases', return_value={'passed': True}),
             patch.object(smoke.native_modules, 'run_campaign', return_value={'passed': True}),
@@ -40,9 +51,10 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             report = smoke.cases(root, reference, candidate, root / 'cc')
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
-        first_row, legacy, last_row = json.loads(json.dumps(report))['ordinary']
-        self.assertEqual(set(legacy), {'id', 'mismatches'})
-        for row in (first_row, last_row):
+        rows = {row['id']: row for row in json.loads(json.dumps(report))['ordinary']}
+        self.assertEqual(set(rows.pop('wildcard-class')), {'id', 'mismatches'})
+        self.assertEqual(set(rows), set(smoke.RAW_ORDINARY_CASES))
+        for row in rows.values():
             with self.subTest(name=row['id']):
                 self.assertTrue(row['mismatches'])
                 records = row['observations']
@@ -53,8 +65,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                                               'leftover_processes': observed.leftover_processes,
                                               'filesystem': observed.filesystem})
 
-    def test_live_export_does_not_repeat_an_abnormal_first_reference(self):
-        for name in smoke.LIVE_EXPORT_CASES:
+    def test_selected_cases_do_not_repeat_an_abnormal_first_reference(self):
+        for name in smoke.RAW_ORDINARY_CASES:
             for status, limit, leftovers in (
                 (-signal.SIGSEGV, None, False),
                 (2, None, False),
@@ -77,25 +89,28 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                         case, workspace, binary = execute.call_args.args
                         self.assertEqual((case.id, workspace, binary), (name, root / 'ordinary', reference))
 
-    def test_live_export_does_not_continue_after_an_abnormal_second_reference(self):
+    def test_selected_cases_do_not_continue_after_an_abnormal_second_reference(self):
         first = smoke.conformance.Observation(b'', b'', 0, None, {})
-        for second in (
-            replace(first, returncode=-signal.SIGSEGV),
-            replace(first, limit='timeout'),
-        ):
-            with (
-                self.subTest(status=second.returncode, limit=second.limit),
-                tempfile.TemporaryDirectory() as folder,
-                patch.object(smoke, 'ORDINARY_CASES', smoke.LIVE_EXPORT_CASES),
-                patch.object(smoke.conformance, 'execute', side_effect=(first, second)) as execute,
+        for name in smoke.RAW_ORDINARY_CASES:
+            for second in (
+                replace(first, returncode=-signal.SIGSEGV),
+                replace(first, returncode=2),
+                replace(first, limit='timeout'),
+                replace(first, leftover_processes=True),
             ):
-                root = Path(folder)
-                reference = root / 'make'
-                name = smoke.LIVE_EXPORT_CASES[0]
-                with self.assertRaisesRegex(smoke.oracle.OracleError, f'{name}: abnormal second GNU run'):
-                    smoke.cases(root, reference, root / 'rmake', root / 'cc')
-                self.assertEqual([(call.args[0].id, *call.args[1:]) for call in execute.call_args_list],
-                                 [(name, root / 'ordinary', reference)] * 2)
+                with (
+                    self.subTest(name=name, status=second.returncode, limit=second.limit,
+                                 leftovers=second.leftover_processes),
+                    tempfile.TemporaryDirectory() as folder,
+                    patch.object(smoke, 'ORDINARY_CASES', (name, 'wildcard-class')),
+                    patch.object(smoke.conformance, 'execute', side_effect=(first, second)) as execute,
+                ):
+                    root = Path(folder)
+                    reference = root / 'make'
+                    with self.assertRaisesRegex(smoke.oracle.OracleError, f'{name}: abnormal second GNU run'):
+                        smoke.cases(root, reference, root / 'rmake', root / 'cc')
+                    self.assertEqual([(call.args[0].id, *call.args[1:]) for call in execute.call_args_list],
+                                     [(name, root / 'ordinary', reference)] * 2)
 
 
 class MuslNativeModelsTests(unittest.TestCase):
