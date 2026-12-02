@@ -1,0 +1,2 @@
+all: ./.WAIT
+	@$(info automatic=[$<][$^][$+][$?][$|]):

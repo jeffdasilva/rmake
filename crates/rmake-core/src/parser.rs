@@ -357,9 +357,15 @@ pub struct Dependency {
     pub order_only: bool,
     /// Participates in traversal and freshness, but not recipe/secondary autos.
     pub hidden: bool,
+    /// A dot-prefixed prerequisite normalized to the filename .WAIT.
+    pub literal_wait: bool,
 }
 
 impl Dependency {
+    pub fn is_wait_barrier(&self) -> bool {
+        self.name == b".WAIT" && !self.literal_wait
+    }
+
     /// A wait marks the next prerequisite in the same normal or order-only
     /// partition. A marker left at the end of a partition is discarded.
     pub fn append_to_partition(
@@ -367,7 +373,7 @@ impl Dependency {
         dependencies: &mut Vec<Self>,
         pending_wait: &mut Option<Self>,
     ) {
-        if self.name == b".WAIT" {
+        if self.is_wait_barrier() {
             *pending_wait = Some(self);
             return;
         }
@@ -404,7 +410,7 @@ impl Rule {
         let mut explicit_wait = false;
         let mut has_predecessor = false;
         for (index, dependency) in original.into_iter().enumerate() {
-            if dependency.name == b".WAIT" {
+            if dependency.is_wait_barrier() {
                 explicit_wait = true;
                 continue;
             }
@@ -413,6 +419,7 @@ impl Rule {
                     name: b".WAIT".to_vec(),
                     order_only: dependency.order_only,
                     hidden: false,
+                    literal_wait: false,
                 });
             }
             if let Some(clause) = deferred.next_if(|clause| clause.index == index) {
@@ -465,7 +472,7 @@ impl Rule {
     pub fn normal_prerequisites(&self) -> impl Iterator<Item = &[u8]> {
         self.dependencies
             .iter()
-            .filter(|dependency| !dependency.order_only && dependency.name != b".WAIT")
+            .filter(|dependency| !dependency.order_only && !dependency.is_wait_barrier())
             .map(|dependency| dependency.name.as_slice())
     }
 
@@ -486,7 +493,7 @@ impl Rule {
         let mut positions: HashMap<&[u8], usize> = HashMap::new();
         let mut dependencies: Vec<Dependency> = Vec::new();
         for dependency in &self.dependencies {
-            if dependency.name == b".WAIT" || (visible_only && dependency.hidden) {
+            if dependency.is_wait_barrier() || (visible_only && dependency.hidden) {
                 continue;
             }
             match positions.entry(dependency.name.as_slice()) {
@@ -1497,6 +1504,7 @@ impl Database {
                     name,
                     order_only: dependency.order_only,
                     hidden: dependency.hidden,
+                    literal_wait: dependency.literal_wait,
                 });
             }
             let mut candidate = Rule {
@@ -1584,6 +1592,7 @@ impl Database {
                             name: name.to_vec(),
                             order_only: false,
                             hidden: false,
+                            literal_wait: false,
                         })
                         .collect(),
                     ..Rule::default()
@@ -4879,11 +4888,12 @@ impl Database {
                     name: name.into_owned(),
                     order_only,
                     hidden: true,
+                    literal_wait: false,
                 });
             }
         }
         for dependency in &dependencies {
-            if dependency.name != b".WAIT" {
+            if !dependency.is_wait_barrier() {
                 self.file_records.enter_prerequisite(&dependency.name);
             }
         }
@@ -5072,7 +5082,7 @@ impl Database {
                 .notparallel_prerequisites()
                 .into_iter()
                 .flatten()
-                .filter(|dependency| !dependency.hidden && dependency.name != b".WAIT")
+                .filter(|dependency| !dependency.hidden && !dependency.is_wait_barrier())
                 .map(|dependency| dependency.name.clone())
                 .collect();
             for target in serial_targets {
@@ -6950,6 +6960,7 @@ impl Database {
                         },
                         order_only: false,
                         hidden: false,
+                        literal_wait: false,
                     });
                 } else {
                     let observed_prereqs = prerequisite_names.is_some();
@@ -6977,6 +6988,12 @@ impl Database {
                         // introduce leading dot components of its own.
                         let normalized = (!observed_prereqs && name.starts_with(b"./"))
                             .then(|| crate::filenames::without_dot_prefix(&name));
+                        // GNU recognizes the barrier before stripping dot prefixes.
+                        let literal_wait = normalized == Some(b".WAIT".as_slice())
+                            && !implicit
+                            && !grouped
+                            && !double_colon
+                            && static_pattern.is_none();
                         let name = if let Some(stem) = &stem {
                             let original = normalized.unwrap_or(&name);
                             let pattern = Pattern::new(original);
@@ -7024,6 +7041,7 @@ impl Database {
                             name,
                             order_only,
                             hidden: false,
+                            literal_wait,
                         }
                         .append_to_partition(&mut rule.dependencies, &mut pending_wait);
                     }
@@ -7035,7 +7053,7 @@ impl Database {
                     let start = record_start.min(rule.dependencies.len());
                     for dependency in rule.dependencies[start..]
                         .iter()
-                        .filter(|dep| dep.name != b".WAIT")
+                        .filter(|dep| !dep.is_wait_barrier())
                     {
                         self.file_records.enter_prerequisite(&dependency.name);
                     }
@@ -9314,6 +9332,7 @@ mod tests {
             name: b"y".to_vec(),
             order_only: false,
             hidden: true,
+            literal_wait: false,
         });
         assert_eq!(hidden_normal.automatic_dependencies(), canonical);
         let displayed = hidden_normal.canonical_dependencies();

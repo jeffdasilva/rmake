@@ -168,7 +168,7 @@ fn promote_order_only_duplicates(dependencies: &mut [Dependency], ready: impl Fn
     let mut first = HashMap::new();
     let mut promotions = Vec::new();
     for (index, dependency) in dependencies.iter().enumerate() {
-        if !ready(index) || dependency.hidden || dependency.name == b".WAIT" {
+        if !ready(index) || dependency.hidden || dependency.is_wait_barrier() {
             continue;
         }
         let (first_index, order_only) = first
@@ -182,7 +182,7 @@ fn promote_order_only_duplicates(dependencies: &mut [Dependency], ready: impl Fn
     for index in promotions {
         dependencies[index].order_only = false;
         if let Some(wait) = dependencies[..index].last_mut()
-            && wait.name == b".WAIT"
+            && wait.is_wait_barrier()
         {
             // GNU keeps the barrier on the occurrence whose role changed.
             wait.order_only = false;
@@ -200,7 +200,7 @@ fn secondary_automatic(
     let normal = dependencies
         .iter()
         .zip(ready)
-        .filter(|(d, ready)| **ready && !d.order_only && !d.hidden && d.name != b".WAIT")
+        .filter(|(d, ready)| **ready && !d.order_only && !d.hidden && !d.is_wait_barrier())
         .map(|(d, _)| d.name.as_slice());
     let first_normal = normal.clone().next().unwrap_or_default().to_vec();
     let plus = joined(normal.map(prerequisite_variable_name));
@@ -214,7 +214,7 @@ fn secondary_automatic(
         .iter()
         .zip(ready)
         .filter(|(d, ready)| {
-            **ready && !d.hidden && d.name != b".WAIT" && seen.insert(d.name.as_slice())
+            **ready && !d.hidden && !d.is_wait_barrier() && seen.insert(d.name.as_slice())
         })
         .map(|(d, _)| d)
         .collect();
@@ -1519,7 +1519,7 @@ impl RuleState {
                 .rule
                 .dependencies
                 .get(index)
-                .is_some_and(|dependency| dependency.name == b".WAIT")
+                .is_some_and(|dependency| dependency.is_wait_barrier())
     }
 }
 
@@ -7211,7 +7211,7 @@ impl Engine {
                         && rule.double_colon.is_none()
                         && (rule.dependencies.is_empty()
                             || (self.is_makefile_goal(name, named_sources)
-                                && rule.dependencies.iter().all(|dep| dep.name != b".WAIT")
+                                && rule.dependencies.iter().all(|dep| !dep.is_wait_barrier())
                                 && self.simple_named_remake(
                                     file,
                                     name,
@@ -7398,7 +7398,7 @@ impl Engine {
                                     || (primary
                                         && rule.group.is_none()
                                         && !dep.hidden
-                                        && dep.name == b".WAIT")
+                                        && dep.is_wait_barrier())
                                     || self.simple_remake_prerequisite(dep, earlier_sources)
                             })))
                     && rule.recipes.is_some()
@@ -7618,7 +7618,7 @@ impl Engine {
 
         let name = dependency.name.as_slice();
         if dependency.hidden
-            || name == b".WAIT"
+            || dependency.is_wait_barrier()
             || name.contains(&b'/')
             || name.starts_with(b"~")
             || name.starts_with(b"-l")
@@ -8651,7 +8651,7 @@ impl Engine {
             let dep = &rule.dependencies[next];
             // A freshness inspection visits inputs across prerequisite
             // barriers. The actual rebuild still uses the normal scheduler.
-            if dep.name == b".WAIT" {
+            if dep.is_wait_barrier() {
                 next += 1;
                 continue;
             }
@@ -11887,7 +11887,7 @@ impl Engine {
                     .rule
                     .dependencies
                     .iter()
-                    .filter(|dep| dep.name != b".WAIT")
+                    .filter(|dep| !dep.is_wait_barrier())
                 {
                     self.database.file_records.insert(&input.name);
                 }
@@ -11895,7 +11895,7 @@ impl Engine {
                     history.intern(&dependency.name);
                     history.record_file_lookup(&dependency.name);
                 }
-            } else if placement != ImplicitPlacement::Descendant && dependency.name != b".WAIT" {
+            } else if placement != ImplicitPlacement::Descendant && !dependency.is_wait_barrier() {
                 if let Some(history) = self.database.database_history() {
                     history.intern(&dependency.name);
                 }
@@ -12101,7 +12101,7 @@ impl Engine {
         if rule.terminal {
             // Explicit recipes and default recipes still apply to these inputs.
             for dependency in &rule.dependencies {
-                if dependency.name != b".WAIT" {
+                if !dependency.is_wait_barrier() {
                     self.terminal_prerequisites.insert(dependency.name.clone());
                     self.database_implicit.insert(dependency.name.clone());
                 }
@@ -12392,7 +12392,7 @@ impl Engine {
                             !dependency.order_only
                                 && !dependency.hidden
                                 && !name.is_empty()
-                                && name != b".WAIT"
+                                && !dependency.is_wait_barrier()
                                 && self.plain_implicit_basename(name)
                                 && !name
                                     .iter()
@@ -12558,7 +12558,7 @@ impl Engine {
                                         && rule.implicit_pattern.is_none()
                                         && !rule.default_recipe
                                 });
-                            if name != b".WAIT"
+                            if !dependency.is_wait_barrier()
                                 && (candidate.rule.group.is_some() || refresh_declared_directory)
                             {
                                 let directory = match name.iter().rposition(|&byte| byte == b'/') {
@@ -12587,7 +12587,9 @@ impl Engine {
                                     })?;
                             }
                             self.refresh_impossible_prerequisites();
-                            if name != b".WAIT" && self.impossible_prerequisites.contains(name) {
+                            if !dependency.is_wait_barrier()
+                                && self.impossible_prerequisites.contains(name)
+                            {
                                 if let Some(label) = &debug_label {
                                     crate::debug::emit(
                                         &self.output,
@@ -12629,7 +12631,7 @@ impl Engine {
                                             })
                                     })
                                 });
-                            if name == b".WAIT" || explicit {
+                            if dependency.is_wait_barrier() || explicit {
                                 crate::debug::emit(&self.output, attempt);
                             }
                             if explicit {
@@ -12641,7 +12643,7 @@ impl Engine {
                                     ),
                                 );
                             }
-                            if name != b".WAIT" && !explicit {
+                            if !dependency.is_wait_barrier() && !explicit {
                                 let presence = self.implicit_presence(name, attempt)?;
                                 if matches!(presence, ImplicitPresence::Local) {
                                     crate::debug::emit(
@@ -12951,6 +12953,7 @@ impl Engine {
                 name,
                 order_only,
                 hidden: false,
+                literal_wait: false,
             }));
         }
         let bytes = self
@@ -12977,6 +12980,7 @@ impl Engine {
                         name: name.to_vec(),
                         order_only,
                         hidden: false,
+                        literal_wait: false,
                     }
                 })
                 .collect(),
@@ -13018,7 +13022,7 @@ impl Engine {
     fn trim_implicit_waits(dependencies: &mut Vec<Dependency>) {
         while dependencies
             .last()
-            .is_some_and(|dependency| dependency.name == b".WAIT")
+            .is_some_and(|dependency| dependency.is_wait_barrier())
         {
             dependencies.pop();
         }
@@ -13126,11 +13130,12 @@ impl Engine {
                         name: name.into_owned(),
                         order_only: role,
                         hidden: false,
+                        literal_wait: false,
                     }
                     .append_to_partition(&mut expanded, &mut pending_wait);
                 }
             }
-            for dependency in expanded.iter().filter(|dep| dep.name != b".WAIT") {
+            for dependency in expanded.iter().filter(|dep| !dep.is_wait_barrier()) {
                 self.database
                     .file_records
                     .enter_prerequisite(&dependency.name);
@@ -13283,7 +13288,7 @@ impl Engine {
         dropped: Option<&HashSet<Vec<u8>>>,
     ) {
         let Some(dependency) = rule.dependencies.iter().find(|dependency| {
-            dependency.name != b".WAIT"
+            !dependency.is_wait_barrier()
                 && dropped.is_none_or(|dropped| !dropped.contains(&dependency.name))
                 && self.file_traversals.outcome(&dependency.name).map_or_else(
                     || self.optional_remake_failures.contains_key(&dependency.name),
@@ -14475,7 +14480,7 @@ impl Engine {
                     branch.grouped_targets().is_none()
                         && branch.secondary.is_none()
                         && branch.dependencies.iter().all(|dep| {
-                            dep.name != b".WAIT"
+                            !dep.is_wait_barrier()
                                 && !dep.hidden
                                 && self.unruled_remake_source(&dep.name)
                         })
@@ -15103,7 +15108,9 @@ impl Engine {
                     && rule.double_colon.is_none()
                     && rule.grouped_targets().is_none()
                     && rule.dependencies.iter().all(|dep| {
-                        dep.name != b".WAIT" && !dep.hidden && self.unruled_remake_source(&dep.name)
+                        !dep.is_wait_barrier()
+                            && !dep.hidden
+                            && self.unruled_remake_source(&dep.name)
                     })
             })
     }
@@ -16821,7 +16828,7 @@ impl Engine {
                     || rule
                         .dependencies
                         .iter()
-                        .any(|dependency| dependency.name == b".WAIT"),
+                        .any(|dependency| dependency.is_wait_barrier()),
                 run: GroupRun {
                     double_colon: rule
                         .grouped_double_id()
@@ -17055,7 +17062,7 @@ impl Engine {
                     && peer_rule
                         .dependencies
                         .iter()
-                        .any(|dep| dep.name == b".WAIT")
+                        .any(|dep| dep.is_wait_barrier())
                 {
                     group.frontiers_enabled = true;
                     scan_group |= !self.remaking && self.parallel_graph();
@@ -17090,7 +17097,7 @@ impl Engine {
             }
             let index = state.order.get(state.next).copied().unwrap_or(state.next);
             if (self.database.has_vpaths() || !self.vpath_dirs.is_empty())
-                && state.rule.dependencies[index].name != b".WAIT"
+                && !state.rule.dependencies[index].is_wait_barrier()
             {
                 match self.prepare_search_name(&state.rule.dependencies[index].name) {
                     Ok(Some(name)) => state.rule.dependencies[index].name = name,
@@ -17105,7 +17112,7 @@ impl Engine {
             }
             let occurrence = &state.rule.dependencies[index];
             let dependency = &occurrence.name;
-            if dependency == b".WAIT"
+            if occurrence.is_wait_barrier()
                 && scan_group
                 && let Some(group) = state.group.as_mut()
             {
@@ -17131,13 +17138,13 @@ impl Engine {
                 }
                 continue;
             }
-            if dependency == b".WAIT" {
+            if occurrence.is_wait_barrier() {
                 // Only the first prefix scan is a visit in this goal pass.
                 let visit = std::mem::replace(&mut resume_visit, PrerequisiteVisit::Resume);
                 for position in 0..state.next {
                     let index = state.order.get(position).copied().unwrap_or(position);
                     let prior = &state.rule.dependencies[index];
-                    if prior.name == b".WAIT" || state.dropped.contains(&prior.name) {
+                    if prior.is_wait_barrier() || state.dropped.contains(&prior.name) {
                         continue;
                     }
                     let (child, pending) =
@@ -17236,8 +17243,9 @@ impl Engine {
         } else {
             for position in 0..state.next {
                 let index = state.order.get(position).copied().unwrap_or(position);
-                let dependency = &state.rule.dependencies[index].name;
-                if dependency == b".WAIT" || state.dropped.contains(dependency) {
+                let occurrence = &state.rule.dependencies[index];
+                let dependency = &occurrence.name;
+                if occurrence.is_wait_barrier() || state.dropped.contains(dependency) {
                     continue;
                 }
                 let (child, pending) =
@@ -17755,7 +17763,7 @@ impl Engine {
         let mut newer = Vec::new();
         for (index, occurrence) in rule.dependencies.iter().enumerate() {
             let dependency = &occurrence.name;
-            if dependency == b".WAIT"
+            if occurrence.is_wait_barrier()
                 || dropped.contains(dependency)
                 || group
                     .as_ref()
@@ -17893,7 +17901,7 @@ impl Engine {
                 .collect();
             for (index, occurrence) in rule.dependencies.iter().enumerate() {
                 let dependency = &occurrence.name;
-                if dependency == b".WAIT" || dropped.contains(dependency) {
+                if occurrence.is_wait_barrier() || dropped.contains(dependency) {
                     continue;
                 }
                 let child = self.file_traversals.outcome(dependency).copied();
@@ -18015,7 +18023,7 @@ impl Engine {
                 let repeated: Vec<_> = recipe_rule
                     .dependencies
                     .iter()
-                    .filter(|dep| !dep.hidden && !dep.order_only && dep.name != b".WAIT")
+                    .filter(|dep| !dep.hidden && !dep.order_only && !dep.is_wait_barrier())
                     .map(|dep| dep.name.as_slice())
                     .filter(|name| automatic_drops.is_none_or(|set| !set.contains(*name)))
                     .map(Vec::from)
@@ -19169,7 +19177,7 @@ impl Engine {
                         dependencies
                             .iter()
                             .filter(|dependency| {
-                                dependency.name != b".WAIT"
+                                !dependency.is_wait_barrier()
                                     && !dropped.contains(&dependency.name)
                                     && self.file_traversals.outcome(&dependency.name).is_some_and(
                                         |child| {
@@ -21465,6 +21473,7 @@ mod tests {
                 name: format!("goal-{index:04}").into_bytes(),
                 order_only: false,
                 hidden: false,
+                literal_wait: false,
             })
             .collect();
         engine.database.rules.insert(
@@ -21487,6 +21496,7 @@ mod tests {
             name: b"hidden".to_vec(),
             order_only: false,
             hidden: true,
+            literal_wait: false,
         });
         engine.capture_phony_names();
         assert!(engine.phony_names.is_none());
@@ -21521,6 +21531,7 @@ mod tests {
                 name: b"inferred".to_vec(),
                 order_only: true,
                 hidden: false,
+                literal_wait: false,
             }],
             ..Rule::default()
         };

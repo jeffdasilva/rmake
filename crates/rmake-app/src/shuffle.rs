@@ -142,7 +142,7 @@ impl Planner {
             && previous.len() == rule.dependencies.len() - implicit_prefix
             && rule.dependencies[..implicit_prefix]
                 .iter()
-                .any(|dep| dep.name == b".WAIT")
+                .any(|dep| dep.is_wait_barrier())
         {
             // The new barrier blocks reshuffling the combined list. Visit the
             // implicit prefix in declaration order, then follow the old plan.
@@ -172,7 +172,7 @@ fn children(rule: &Rule) -> impl DoubleEndedIterator<Item = &[u8]> {
         .iter()
         .enumerate()
         .filter(|(index, dep)| {
-            dep.name != b".WAIT"
+            !dep.is_wait_barrier()
                 && rule
                     .secondary
                     .as_ref()
@@ -205,11 +205,11 @@ impl Enabled {
         let count = rule
             .dependencies
             .iter()
-            .rposition(|dependency| dependency.name != b".WAIT")
+            .rposition(|dependency| !dependency.is_wait_barrier())
             .map_or(0, |last| last + 1);
         if rule.dependencies[..count]
             .iter()
-            .any(|dependency| dependency.name == b".WAIT")
+            .any(|dependency| dependency.is_wait_barrier())
         {
             return Vec::new();
         }
