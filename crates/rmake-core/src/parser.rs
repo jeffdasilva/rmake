@@ -1607,16 +1607,18 @@ impl Database {
         Ok(())
     }
 
-    /// Explicit targets use the first matching suffix in the final raw list.
+    /// Explicit targets use the first matching suffix that leaves a nonempty stem.
     /// Matching preserves the complete target path and arbitrary filename bytes;
     /// order-only suffix entries participate just like normal entries.
     pub fn explicit_stem<'a>(&self, target: &'a [u8]) -> &'a [u8] {
         self.rules
             .get(b".SUFFIXES".as_slice())
             .and_then(|rule| {
-                rule.dependencies
-                    .iter()
-                    .find_map(|dependency| target.strip_suffix(dependency.name.as_slice()))
+                rule.dependencies.iter().find_map(|dependency| {
+                    target
+                        .strip_suffix(dependency.name.as_slice())
+                        .filter(|stem| !stem.is_empty())
+                })
             })
             .unwrap_or_default()
     }

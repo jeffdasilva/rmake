@@ -1,0 +1,12 @@
+id = "secondary-explicit-stem-full-name-suffix-short-control"
+requirement = "resolution.secondary-clauses"
+candidate = "required"
+description = "Deferred explicit prerequisites use the stem from the only matching suffix."
+provenance = "Original exact fixture from two bounded pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "stem=[item]\n"
+stderr = ""
