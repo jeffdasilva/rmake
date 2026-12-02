@@ -1,0 +1,12 @@
+id = "pattern-lexical-recipe-caller-shadow"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "A lexical binding masks command-line precedence for a pattern declared in a recipe."
+provenance = "Original exact fixture from two bounded pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "VALUE=command"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "before-goal=[]\nvalue=[deferred] origin=file flavor=recursive\nafter-goal=[body]\n"
+stderr = ""
