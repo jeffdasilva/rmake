@@ -10486,25 +10486,11 @@ impl Engine {
                 if destination.double_colon.is_some() != source.double_colon.is_some()
                     && !source.record_only
                 {
-                    let message = [
-                        b"can't rename ".as_slice(),
-                        if source.double_colon.is_some() {
-                            b"double-colon '"
-                        } else {
-                            b"single-colon '"
-                        },
-                        from,
-                        b"' to ",
-                        if destination.double_colon.is_some() {
-                            b"double-colon '"
-                        } else {
-                            b"single-colon '"
-                        },
-                        to,
-                        b"'",
-                    ]
-                    .concat();
-                    self.fatal(None, &message);
+                    self.fatal_system(if source.double_colon.is_some() {
+                        Message::RenameDoubleToSingleColon { from, to }
+                    } else {
+                        Message::RenameSingleToDoubleColon { from, to }
+                    });
                     return Err(());
                 }
                 // File-record merging joins the head records, not the two
