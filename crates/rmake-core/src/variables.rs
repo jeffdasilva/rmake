@@ -1041,16 +1041,14 @@ impl VariableStore {
         &self,
         name: &[u8],
         globals: &Self,
-    ) -> Result<(), ExpandError> {
-        if self
-            .database_lookup(name)
-            .is_some_and(|variable| variable.scope.variable_names)
-        {
+    ) -> Result<bool, ExpandError> {
+        let selected = self.database_lookup(name);
+        if selected.is_some_and(|variable| variable.scope.variable_names) {
             // An earlier name on the list may have created a global after
             // the caller's scope was captured.
             globals.variable_names(true)?;
         }
-        Ok(())
+        Ok(selected.is_some())
     }
 
     fn database_lookup_from(&self, name: &[u8]) -> Option<(usize, &Variable)> {
