@@ -47,8 +47,10 @@ SDK and reference profiles and executable identity.
   binding for scalar `gmk-expand` input and acyclic list output.
 
 The four native ABI controls cover `outside`, `nested`, `native-exit`, and
-`native-unload`. The verified run recorded the preceding 41 application models
-and these four controls. [Verified AArch64 Guile run](https://github.com/jeffdasilva/rmake/actions/runs/46888689545/job/143486576822)
+`native-unload`. The verified run passed all 44 application models across
+132 observations, including nine for the three true-value string models, and
+all four native ABI controls.
+[Verified AArch64 Guile run](https://github.com/jeffdasilva/rmake/actions/runs/46900318359/job/143527787812)
 
 The full application and component gates use the x86-64 SDK.
 

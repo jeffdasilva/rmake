@@ -930,6 +930,16 @@ output, with exact streams, exit status and filesystem.
 [Compared revision](https://github.com/jeffdasilva/rmake/commit/e9a09a1c72d0c10337672c71d20a3c3593637846) ·
 [Native AArch64 result conversion run](https://github.com/jeffdasilva/rmake/actions/runs/46888689545/job/143486576822)
 
+At `e8d675dc`, the local x86-64 glibc Guile-enabled debug and release builds
+each matched both GNU observations across 76 selected models. The hosted
+optimized AArch64 glibc build passed 44 application models across 132
+observations. The nine new observations covered default true-value conversion,
+an authored same-byte copy, and string identity in the live joiner. Their
+streams, exit status and filesystem matched exactly. All four native ABI
+controls passed.
+[Compared revision](https://github.com/jeffdasilva/rmake/commit/e8d675dcff39b93d5b5392944b92b796bd6724c1) ·
+[Native AArch64 Guile run](https://github.com/jeffdasilva/rmake/actions/runs/46900318359/job/143527787812)
+
 The full application and component gates use the x86-64 glibc SDK.
 
 ## Integration and performance
