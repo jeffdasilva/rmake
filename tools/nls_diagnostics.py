@@ -24,6 +24,7 @@ import oracle as reference
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/nls"
 LOAD_NUMERIC_LOCALE = "ps_AF.ISIRI-3342"
+DEBUG_TURKISH_LOCALE = "tr_TR.UTF-8"
 LOADER_WITNESS = """
 import ctypes
 import locale
@@ -78,6 +79,21 @@ radix.restype = ctypes.c_char_p
 os.write(1, radix(locale.RADIXCHAR))
 """
 
+DEBUG_CTYPE_WITNESS = """
+import ctypes
+import locale
+import os
+locale.setlocale(locale.LC_ALL, "")
+lower = ctypes.CDLL(None).tolower
+lower.argtypes = [ctypes.c_int]
+lower.restype = ctypes.c_int
+os.write(1, b"\\n".join((
+    locale.setlocale(locale.LC_CTYPE).encode(),
+    locale.setlocale(locale.LC_MESSAGES).encode(),
+    bytes(lower(byte) for byte in b"IiNn"),
+)))
+"""
+
 
 def os_detail_witness(case, runtime, fact, kind):
     name, locale = fact
@@ -123,7 +139,7 @@ def cases(selection):
     debug_options = json.loads((DATA / "debug-options.json").read_bytes())
     suites = (data, structure, producers, loader, include, remake, repeat, replay, low_resolution,
               touch_open, cleanup, wait_notice, intermediate, file_io, output_lock, debug_options)
-    if tuple(len(suite["rows"]) for suite in suites) != (30, 59, 304, 19, 20, 14, 13, 18, 16, 15, 26, 8, 18, 12, 8, 7):
+    if tuple(len(suite["rows"]) for suite in suites) != (30, 59, 304, 19, 20, 14, 13, 18, 16, 15, 26, 8, 18, 12, 8, 10):
         raise h.HarnessError("unexpected NLS model inventory")
     shuffle_option = json.loads((DATA / "shuffle-option.json").read_bytes())
     if len(shuffle_option["rows"]) != 11 or shuffle_option["fixture_sha256"]:
@@ -355,6 +371,46 @@ def prepare_load_numeric_locale(profile, root):
                          "localedef_stderr_hex": generated.stderr.hex()}
 
 
+def prepare_debug_turkish_locale(profile, root):
+    # Use the locale definition and generator from the verified package tree.
+    prefix = Path(profile["environment"]["LOCPATH"]).parent / "prefix/usr"
+    i18n = prefix / "share/i18n"
+    definition = i18n / "locales/tr_TR"
+    charmap = root / "UTF-8"
+    charmap.write_bytes(gzip.decompress((i18n / "charmaps/UTF-8.gz").read_bytes()))
+    source_hash = h.sha256_file(definition)
+    charmap_hash = h.sha256_file(charmap)
+    if (source_hash != "7bdc5a2d8b59fb88981decec907c7adb23252e89b5ccc72a79622a9b52d2f53a"
+            or charmap_hash != "80ca20f5ba81376a4d30c719fc5f56717bc4d613a3442b15ecbfc527a0cdde0b"):
+        raise h.HarnessError("debug locale definition or charmap differs")
+    locales = root / "debug-turkish-locales"
+    locales.mkdir()
+    generated = locale_data.run(
+        [str(prefix / "bin/localedef"), "--no-archive", "-i", str(definition),
+         "-f", str(charmap), str(locales / DEBUG_TURKISH_LOCALE)],
+        cwd=root, env={**reference.clean_environment(root), "I18NPATH": str(i18n)},
+        umask=0o022, timeout=30,
+    )
+    category_hash = h.sha256_file(locales / DEBUG_TURKISH_LOCALE / "LC_CTYPE")
+    if (generated.stdout or generated.stderr
+            or category_hash != "152971ab68c678b80bf151bb08f31a8f9bda6d3382cda0624122c7d2aafa0191"):
+        raise h.HarnessError("private debug LC_CTYPE bytes differ")
+    environment = {"LOCPATH": str(locales)}
+    witnesses = {}
+    for ctype, expected in ((DEBUG_TURKISH_LOCALE, b"Iinn"), ("C", b"iinn")):
+        observed = locale_data.run(
+            [sys.executable, "-B", "-c", DEBUG_CTYPE_WITNESS], cwd=root,
+            env={**reference.clean_environment(root), **environment, "LC_ALL": "", "LC_CTYPE": ctype,
+                 "LC_MESSAGES": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"},
+            timeout=10,
+        )
+        if observed.stdout != ctype.encode() + b"\nC\n" + expected or observed.stderr:
+            raise h.HarnessError("private debug LC_CTYPE does not publish the expected libc lowercase bytes")
+        witnesses[ctype] = observed.stdout.rsplit(b"\n", 1)[1].hex()
+    return environment, {"source_sha256": source_hash, "charmap_sha256": charmap_hash,
+                         "category_sha256": category_hash, "lowercase_IiNn_hex": witnesses}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--oracle", type=Path, default=ROOT / ".tools/oracle/bin/make")
@@ -404,12 +460,17 @@ def main(argv=None):
         load_numeric = None
         if any(row.get("load_numeric_locale") for row in rows):
             load_numeric, report["load_numeric_locale"] = prepare_load_numeric_locale(profile, root)
+        debug_turkish = None
+        if any(row.get("debug_turkish_locale") for row in rows):
+            debug_turkish, report["debug_turkish_locale"] = prepare_debug_turkish_locale(profile, root)
         reset = root / "runtime"
         reset.mkdir()
         for row in rows:
             environment = latin1 if row.get("latin1_ctype") else profile["environment"]
             if row.get("load_numeric_locale"):
                 environment = load_numeric
+            elif row.get("debug_turkish_locale"):
+                environment = debug_turkish
             model = prepare(row, environment)
             record = {"id": model.id, "model": row, "observations": [], "passed": False}
             report["cases"].append(record)

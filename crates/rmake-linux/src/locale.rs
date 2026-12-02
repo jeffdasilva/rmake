@@ -9,6 +9,7 @@ unsafe extern "C" {
     fn setlocale(category: c_int, locale: *const c_char) -> *mut c_char;
     fn uselocale(locale: *mut c_void) -> *mut c_void;
     fn strcoll(left: *const c_char, right: *const c_char) -> c_int;
+    fn tolower(letter: c_int) -> c_int;
 }
 
 #[cfg(all(target_arch = "x86_64", target_env = "musl"))]
@@ -74,6 +75,16 @@ pub fn initialize() {
     // libc to apply its environment precedence. No libc-owned pointer escapes.
     unsafe {
         setlocale(6, c"".as_ptr());
+    }
+}
+
+/// Classify ASCII option letters using the active native LC_CTYPE.
+pub fn lowercase_ascii_letter(byte: u8) -> u8 {
+    if byte.is_ascii_alphabetic() {
+        // The input is an unsigned byte and libc returns an unsigned byte.
+        unsafe { tolower(c_int::from(byte)) as u8 }
+    } else {
+        byte
     }
 }
 
