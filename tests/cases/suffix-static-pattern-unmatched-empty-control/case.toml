@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "suffix-static-pattern-unmatched-empty-control"
+requirement = "rules.suffix-metadata"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "item.piece"]
+timeout_seconds = 5
+description = "A plain empty suffix declaration also clears the explicit target stem."
+provenance = "Original model qualified with two pinned GNU Make 4.4.1 observations and both frozen rmake profiles."
+
+[expected]
+exit_code = 0
+stdout = "stem=[]\n"
+stderr = ""

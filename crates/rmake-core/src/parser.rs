@@ -6992,7 +6992,11 @@ impl Database {
                 }
                 rule.stem = Some(stem.clone());
             }
-            if !unmatched && !secondary && target == b".SUFFIXES" && empty_dependencies {
+            if target == b".SUFFIXES"
+                && !secondary
+                && ((!unmatched && empty_dependencies) || (unmatched && !double_colon && !grouped))
+            {
+                // An unmatched static declaration contributes no prerequisites.
                 // Clearing suffix metadata retains its recipe and location.
                 rule.dependencies.clear();
                 rule.secondary = None;
