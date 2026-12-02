@@ -210,12 +210,12 @@ extern void rm_native_interrupt_request(int);
 static int module_ready;
 static SCM scalar_binding;
 static SCM default_scalar_converter;
-static SCM check_variable;
+static SCM check_omitted_scalar;
+static SCM check_true;
 static SCM check_symbol_or_number;
 static SCM render_number_or_symbol;
 static SCM check_character;
 static SCM render_character;
-static SCM check_empty_string;
 static SCM check_printable_string;
 static SCM conversion_is_pair;
 static SCM conversion_car;
@@ -228,11 +228,9 @@ int rg_guile_leading_evaluator_active(void) {
     return atomic_load_explicit(&leading_evaluations,memory_order_acquire)!=0;
 }
 static SCM scalar_text(SCM value) {
-    if (scm_is_false(value) || scm_is_eq(value, SCM_UNSPECIFIED)
-        || scm_is_true(scm_call_1(check_variable, value)) || scm_is_null(value)
-        || scm_is_true(scm_call_1(check_empty_string, value)))
+    if (scm_is_true(scm_call_1(check_omitted_scalar, value)))
         return SCM_BOOL_F;
-    if (scm_is_eq(value, SCM_BOOL_T))
+    if (scm_is_true(scm_call_1(check_true, value)))
         return scm_from_utf8_string("#t");
     if (scm_is_true(scm_call_1(check_symbol_or_number, value)))
         return scm_call_1(render_number_or_symbol, value);
@@ -397,7 +395,11 @@ static SCM make_evaluate(SCM value) {
 static void define_module(void *unused) {
     (void)unused;
     /* Preserve first-use resolution and later assignment to these bindings. */
-    check_variable = scm_c_eval_string("(lambda (value) (variable? value))");
+    check_omitted_scalar = scm_c_eval_string(
+        "(lambda (value)"
+        "  (or (not value) (unspecified? value) (variable? value) (null? value)"
+        "      (and (string? value) (string-null? value))))");
+    check_true = scm_c_eval_string("(lambda (value) (eq? value #t))");
     check_symbol_or_number = scm_c_eval_string(
         "(lambda (value) (or (symbol? value) (number? value)))");
     render_number_or_symbol = scm_c_eval_string(
@@ -405,8 +407,6 @@ static void define_module(void *unused) {
     check_character = scm_c_eval_string("(lambda (value) (char? value))");
     render_character = scm_c_eval_string(
         "(lambda (value) (string value))");
-    check_empty_string = scm_c_eval_string(
-        "(lambda (value) (and (string? value) (string-null? value)))");
     check_printable_string = scm_c_eval_string(
         "(lambda (value) (and (string? value) (string-every char-set:printing value)))");
     conversion_is_pair = scm_c_eval_string("(lambda (value) (pair? value))");
