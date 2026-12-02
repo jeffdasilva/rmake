@@ -387,6 +387,23 @@ jobs:
             --case guile-conversion-join-shadow-during-reverse \
             --case guile-conversion-join-replace-during-reverse \
             --report "$reports/application.json"
+          python3 tools/guile_frontend.py --profile "$profile" --candidate "$candidate" \
+            --suite module \
+            --case guile-scalar-string-null-rebound \
+            --case guile-scalar-string-null-control \
+            --case guile-scalar-variable-predicate-rebound \
+            --case guile-scalar-variable-predicate-control \
+            --case guile-scalar-string-predicate-rebound \
+            --case guile-scalar-string-predicate-control \
+            --case guile-scalar-symbol-number-predicates-rebound \
+            --case guile-scalar-symbol-number-predicates-control \
+            --case guile-scalar-character-predicate-rebound \
+            --case guile-scalar-character-predicate-control \
+            --case guile-scalar-skip-predicates-rebound \
+            --case guile-scalar-skip-predicates-control \
+            --case guile-scalar-truth-predicate-rebound \
+            --case guile-scalar-truth-predicate-control \
+            --report "$reports/application-scalar-predicates.json"
           env -u RMAKE_GUILE_COMPONENT_CASE TMPDIR="$target" \
             python3 tools/guile_profile_exec.py --profile "$profile" -- \
             python3 tools/rust.py cargo test --release --locked -p rmake-linux --features guile \
