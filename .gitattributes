@@ -32,6 +32,7 @@ tests/cases/passive-mutex-*/blanks -text whitespace=-blank-at-eol,-blank-at-eof,
 
 # Definition fixtures retain control bytes and header/body stream boundaries.
 tests/cases/qualified-define-*/Makefile -text whitespace=-blank-at-eol,-blank-at-eof
+tests/cases/runtime-flags-shuffle-operand-quoting/Makefile -text
 
 # Expanded undefine operands consume the exact control bytes in these files.
 tests/cases/undefine-name-*/bytes -text whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab

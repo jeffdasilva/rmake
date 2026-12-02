@@ -173,18 +173,18 @@ pub fn closed_stdin_file() -> io::Result<File> {
 /// GNU's floating option accepts the C numeric prefix, including trailing text.
 pub fn load_number(bytes: &[u8]) -> f64 {
     let text = CString::new(bytes).expect("argument cannot contain NUL");
-    // C locale is unchanged by rmake; strtod reads a live terminated string.
+    // strtod reads a terminated string using the active numeric locale.
     unsafe { strtod(text.as_ptr(), std::ptr::null_mut()) }
 }
 
-pub fn load_spelling(value: f64) -> String {
+pub fn load_spelling(value: f64) -> Vec<u8> {
     let mut bytes = [0 as c_char; 64];
-    // %g writes at most 24 bytes for an IEEE double with default precision.
-    // snprintf additionally enforces the initialized buffer's actual capacity.
+    // snprintf enforces the initialized buffer's capacity. Preserve the native
+    // numeric spelling for the later flag parser, including its decimal bytes.
     unsafe { snprintf(bytes.as_mut_ptr(), bytes.len(), c"%g".as_ptr(), value) };
     unsafe { CStr::from_ptr(bytes.as_ptr()) }
-        .to_string_lossy()
-        .into_owned()
+        .to_bytes()
+        .to_vec()
 }
 
 /// Format the fixed GNU load-debug decimal in the active numeric locale.

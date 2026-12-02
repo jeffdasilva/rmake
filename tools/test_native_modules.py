@@ -32,6 +32,21 @@ class NativeModuleTests(unittest.TestCase):
             self.assertEqual(result['candidate_differences'], [])
             self.assertTrue(all(result['expected_errors']))
 
+    def test_opt_in_stops_on_either_unexpected_gnu_observation(self):
+        bad = replace(self.good, limit='timeout', returncode=-9)
+        for observations in ((bad,), (self.good, bad)):
+            with (
+                self.subTest(gnu_run=len(observations)),
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(n, 'prepare', return_value=(self.case, [])),
+                patch.object(h, 'execute', side_effect=observations) as execute,
+            ):
+                oracle = Path('/oracle')
+                with self.assertRaisesRegex(h.HarnessError, f'unexpected GNU run {len(observations)}'):
+                    n.run_campaign([self.model], oracle, Path('/candidate'), '/compiler', Path(directory),
+                                   stop_on_unexpected_gnu=True)
+                self.assertEqual([call.args[2] for call in execute.call_args_list], [oracle] * len(observations))
+
     def test_ordered_effects_fail_even_when_every_engine_agrees(self):
         model = replace(self.model, seen=b'first\nsecond\nthird\n')
         for wrong in (b'first\nthird\nsecond\n', b'first\nsecond\n', b'first\nsecond\nsecond\nthird\n'):

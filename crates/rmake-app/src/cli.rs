@@ -1564,7 +1564,7 @@ impl Options {
             for directory in &self.include_directories {
                 flags.extend_from_slice(b" -I");
                 for &byte in directory.as_os_str().as_bytes() {
-                    if byte.is_ascii_whitespace() || byte == b'\\' {
+                    if matches!(byte, b' ' | b'\t' | b'\\') {
                         flags.push(b'\\');
                     }
                     flags.push(byte);
@@ -1579,7 +1579,7 @@ impl Options {
         }
         if let Some(limit) = load_limit.filter(|v| *v != -1.0) {
             flags.extend_from_slice(b" -l");
-            flags.extend_from_slice(rmake_linux::process::load_spelling(limit).as_bytes());
+            flags.extend_from_slice(&rmake_linux::process::load_spelling(limit));
         }
         if let Some(mode) = &self.output_sync {
             flags.extend_from_slice(b" -O");
@@ -1627,7 +1627,7 @@ impl Options {
         if let Some(mode) = &self.shuffle {
             flags.extend_from_slice(b" --shuffle=");
             for &byte in mode {
-                if byte.is_ascii_whitespace() || byte == 0x0b || byte == b'\\' {
+                if matches!(byte, b' ' | b'\t' | b'\\') {
                     flags.push(b'\\');
                 }
                 flags.push(byte);

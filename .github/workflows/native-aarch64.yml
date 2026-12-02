@@ -60,9 +60,12 @@ jobs:
             --case native-reload-read-order-reverse \
             --case native-reload-read-order-aligned-control \
             --case native-optional-remake-reload-failed-recipe \
-            --case native-optional-remake-reload-successful-recipe
+            --case native-optional-remake-reload-successful-recipe \
+            --case native-arguments \
+            --case native-eval-include \
+            --case native-target-read-direct-active
           for kind in debug release; do
-            python3 tools/native_modules.py "$@" --candidate "target/$kind/rmake" \
+            python3 tools/native_modules.py "$@" --stop-on-unexpected-gnu --candidate "target/$kind/rmake" \
               --report "artifacts/native/aarch64-remake-reload-$kind.json"
           done
       - name: Check developer flows
@@ -151,9 +154,15 @@ jobs:
             --case nls-c-vpath-recipe-origin-builtin \
             --case nls-c-vpath-recipe-origin-explicit \
             --case nls-fr-vpath-recipe-origin-builtin \
-            --case nls-fr-vpath-recipe-origin-explicit
+            --case nls-fr-vpath-recipe-origin-explicit \
+            --case nls-shuffle-output-fr-explicit-target \
+            --case nls-shuffle-output-fr-inherited-target \
+            --case nls-load-numeric-native-separator \
+            --case nls-load-numeric-native-integer \
+            --case nls-load-numeric-native-ascii \
+            --case nls-load-numeric-c-control
           for kind in debug release; do
-            python3 tools/nls_diagnostics.py "$@" --candidate "target/$kind/rmake" \
+            python3 tools/nls_diagnostics.py "$@" --stop-on-unexpected-gnu --candidate "target/$kind/rmake" \
               --locale-root .tools/locale-data-arm64 \
               --report "artifacts/locales/aarch64-build-diagnostics-$kind.json"
           done
