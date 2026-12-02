@@ -77,6 +77,26 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                         case, workspace, binary = execute.call_args.args
                         self.assertEqual((case.id, workspace, binary), (name, root / 'ordinary', reference))
 
+    def test_live_export_does_not_continue_after_an_abnormal_second_reference(self):
+        first = smoke.conformance.Observation(b'', b'', 0, None, {})
+        for second in (
+            replace(first, returncode=-signal.SIGSEGV),
+            replace(first, limit='timeout'),
+        ):
+            with (
+                self.subTest(status=second.returncode, limit=second.limit),
+                tempfile.TemporaryDirectory() as folder,
+                patch.object(smoke, 'ORDINARY_CASES', smoke.LIVE_EXPORT_CASES),
+                patch.object(smoke.conformance, 'execute', side_effect=(first, second)) as execute,
+            ):
+                root = Path(folder)
+                reference = root / 'make'
+                name = smoke.LIVE_EXPORT_CASES[0]
+                with self.assertRaisesRegex(smoke.oracle.OracleError, f'{name}: abnormal second GNU run'):
+                    smoke.cases(root, reference, root / 'rmake', root / 'cc')
+                self.assertEqual([(call.args[0].id, *call.args[1:]) for call in execute.call_args_list],
+                                 [(name, root / 'ordinary', reference)] * 2)
+
 
 class MuslNativeModelsTests(unittest.TestCase):
     def test_pruned_reload_models_have_separate_musl_lifetimes(self):

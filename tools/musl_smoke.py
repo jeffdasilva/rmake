@@ -272,17 +272,20 @@ def cases(root, reference, candidate, compiler):
     for name in ORDINARY_CASES:
         case = conformance.load_case(oracle.ROOT / 'tests/cases' / name)
         retain_observations = name in LIVE_EXPORT_CASES
-        first = conformance.execute(case, workspace, reference)
-        if retain_observations and (
-            first.returncode != case.expected['exit_code']
-            or first.limit is not None
-            or first.leftover_processes
-        ):
-            raise oracle.OracleError(
-                f'{name}: abnormal first GNU run '
-                f'(status={first.returncode}, limit={first.limit}, '
-                f'leftover_processes={first.leftover_processes})')
-        second = conformance.execute(case, workspace, reference)
+        reference_observations = []
+        for ordinal in ('first', 'second'):
+            observed = conformance.execute(case, workspace, reference)
+            if retain_observations and (
+                observed.returncode != case.expected['exit_code']
+                or observed.limit is not None
+                or observed.leftover_processes
+            ):
+                raise oracle.OracleError(
+                    f'{name}: abnormal {ordinal} GNU run '
+                    f'(status={observed.returncode}, limit={observed.limit}, '
+                    f'leftover_processes={observed.leftover_processes})')
+            reference_observations.append(observed)
+        first, second = reference_observations
         trial = conformance.execute(case, workspace, candidate)
         mismatches = (
             conformance.expectation_errors(case, first, root=workspace)
