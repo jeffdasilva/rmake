@@ -912,6 +912,15 @@ bindings, and the truth control covered live `eq?` alongside a real `#t`.
 [Compared revision](https://github.com/jeffdasilva/rmake/commit/6b77d3a7f86dd7dcd3b90eab4b8c415aa04e3ef8) ·
 [Native AArch64 scalar predicate run](https://github.com/jeffdasilva/rmake/actions/runs/46884824005/job/143473096198)
 
+At `e9a09a1c`, both x86-64 glibc Guile-enabled builds matched the GNU
+reference across 59 ordinary conversion models. The hosted optimized
+AArch64 build matched both GNU observations for the four `cons` models
+in its separate result report. All 12 observations
+checked the live binding in scalar `gmk-expand` input and acyclic list
+output, with exact streams, exit status and filesystem.
+[Compared revision](https://github.com/jeffdasilva/rmake/commit/e9a09a1c72d0c10337672c71d20a3c3593637846) ·
+[Native AArch64 result conversion run](https://github.com/jeffdasilva/rmake/actions/runs/46888689545/job/143486576822)
+
 The full application and component gates use the x86-64 glibc SDK.
 
 ## Integration and performance
@@ -981,6 +990,13 @@ with unchanged files and timestamps, and a header-driven rebuild. The
 rebuilt native executable changes its gzip OS byte from `3` to `255` while
 producing the same decompressed payload.
 [Native AArch64 FIFO gzip run](https://github.com/jeffdasilva/rmake/actions/runs/46865070522/job/143404172447)
+
+The hosted x86-64 dynamic musl job matched both GNU observations on the
+same gzip FIFO profile. GNU Make and rmake used the pinned musl loader,
+and the host compiler produced glibc-linked gzip executables. Verification
+restored all 77 retained records across the four project reports. The 17
+gzip records include the no-op timestamp and header-rebuild witnesses.
+[Native dynamic musl FIFO gzip run](https://github.com/jeffdasilva/rmake/actions/runs/46887782265/job/143483397167)
 
 The [developer-flow gate](../tests/developer-flows/README.md) exercises the actual
 top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,
