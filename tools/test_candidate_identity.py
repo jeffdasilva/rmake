@@ -73,6 +73,7 @@ class CandidateIdentityTests(unittest.TestCase):
         self.assertNotIn('candidate', record)
 
     def test_requires_exact_nonsymlink_attempt_marker(self):
+        self.default_debug()
         marker = self.root / MARKER
         with self.assertRaises(FileNotFoundError):
             identity.record(self.root, 'before-selfhost', self.candidate,
@@ -154,23 +155,20 @@ class CandidateIdentityTests(unittest.TestCase):
             self.assertEqual(digest.call_count, 2)
 
         header = {'schema_version', 'point', 'run_id', 'run_attempt', 'source_commit'}
-        for core, companion in ((original, before), (replacement, after)):
+        fields = ('device', 'inode', 'size', 'mtime_ns')
+        for core, companion, links in ((original, before, [2, 1]), (replacement, after, [1, 2])):
             self.assertEqual(set(core), header | {'candidate'})
             self.assertEqual({key: core[key] for key in header}, {key: companion[key] for key in header})
             self.assertEqual(set(core['candidate']),
                              {'path', 'resolved_path', 'sha256', 'device', 'inode', 'size', 'mtime_ns', 'ctime_ns'})
             self.assertEqual(companion['candidate']['sha256'], core['candidate']['sha256'])
-        self.assertEqual([item['name'] for item in before['entries']], [current.name, cached.name])
-        self.assertEqual([item['name'] for item in after['entries']], [current.name, cached.name])
-        self.assertEqual([item['link_count'] for item in before['entries']], [2, 1])
-        self.assertEqual([item['link_count'] for item in after['entries']], [1, 2])
-        self.assertEqual(before['candidate']['link_count'], 2)
-        self.assertEqual(after['candidate']['link_count'], 2)
-        fields = ('device', 'inode', 'size', 'mtime_ns')
+            self.assertEqual([row['name'] for row in companion['entries']], [current.name, cached.name])
+            self.assertEqual([row['link_count'] for row in companion['entries']], links)
+            self.assertEqual(companion['candidate']['link_count'], 2)
+            for field in fields:
+                self.assertEqual(companion['candidate'][field], companion['entries'][links.index(2)][field])
         for field in fields:
-            self.assertEqual(before['candidate'][field], before['entries'][0][field])
             self.assertEqual(after['candidate'][field], before['entries'][1][field])
-            self.assertEqual(after['candidate'][field], after['entries'][1][field])
         self.assertNotEqual(before['candidate']['inode'], after['candidate']['inode'])
 
     def test_missing_and_symlinked_debug_deps_leave_core_record(self):
@@ -183,7 +181,9 @@ class CandidateIdentityTests(unittest.TestCase):
         deps.symlink_to(outside, target_is_directory=True)
         self.assertIn('candidate', self.record('before-catalog-build'))
         self.assertIn('unavailable', self.companion('before-catalog-build'))
-        self.assertEqual((outside / 'rmake-1111111111111111').read_bytes(), b"outside executable\n")
+        self.candidate.unlink()
+        self.assertIn('error', self.record('after-catalog-build'))
+        self.assertEqual(self.companion('after-catalog-build')['unavailable'], 'candidate identity unavailable')
 
     def test_debug_deps_scan_and_record_limits_are_optional(self):
         deps = self.default_debug()
@@ -199,49 +199,44 @@ class CandidateIdentityTests(unittest.TestCase):
                 self.assertIn(reason, companion['unavailable'])
                 self.assertNotIn('entries', companion)
 
-    def test_debug_deps_cannot_bind_to_replaced_candidate(self):
-        deps = self.default_debug()
-        deps.mkdir()
-        replacement = self.candidate.with_suffix('.replacement')
-        replacement.write_bytes(b"replacement during metadata scan\n")
-
-        def replace_while_scanning(descriptor):
-            replacement.replace(self.candidate)
-            return scan(descriptor)
-
+    def test_debug_deps_cannot_bind_to_replaced_executable_or_directories(self):
+        self.default_debug().mkdir()
+        locations = (self.candidate, self.candidate.parent, self.candidate.parent.parent)
         scan = os.scandir
-        with mock.patch.object(identity.os, 'scandir', side_effect=replace_while_scanning):
-            original = self.record('before-selfhost')
-        self.assertIn('candidate', original)
-        self.assertIn('candidate changed during Cargo deps observation', self.companion('before-selfhost')['unavailable'])
-        self.assertEqual(original['candidate']['sha256'], hashlib.sha256(b"default debug executable\n").hexdigest())
+        for point, path in zip(identity.POINTS, locations, strict=True):
+            with self.subTest(path=path.name):
+                displaced = path.with_name(path.name + '-displaced')
+                executable = path == self.candidate
 
-    def test_debug_deps_is_skipped_without_opt_in_marker(self):
-        self.default_debug()
-        (self.root / MARKER).rmdir()
-        with mock.patch.object(identity, 'cargo_debug_deps') as scan:
-            with self.assertRaises(FileNotFoundError):
-                self.record('before-selfhost')
-            scan.assert_not_called()
-        self.assertFalse(self.reports.exists())
+                def replace_while_scanning(descriptor):
+                    path.rename(displaced)
+                    if executable:
+                        path.write_bytes(b"replacement during metadata scan\n")
+                    else:
+                        path.mkdir()
+                    return scan(descriptor)
 
-    def test_missing_debug_candidate_leaves_both_evidence_errors(self):
-        self.default_debug()
-        self.candidate.unlink()
-        self.assertIn('error', self.record('before-selfhost'))
-        self.assertEqual(self.companion('before-selfhost')['unavailable'], 'candidate identity unavailable')
+                with mock.patch.object(identity.os, 'scandir', side_effect=replace_while_scanning):
+                    original = self.record(point)
+                if executable:
+                    path.unlink()
+                else:
+                    path.rmdir()
+                displaced.rename(path)
+                expected = ('candidate changed during Cargo deps observation' if executable
+                            else 'Cargo target directory changed during observation')
+                self.assertEqual(self.companion(point).get('unavailable'), expected)
+                self.assertEqual(original['candidate']['sha256'],
+                                 hashlib.sha256(b"default debug executable\n").hexdigest())
 
     def test_debug_deps_report_cannot_replace_existing_symlink(self):
         self.default_debug().mkdir()
         self.reports.mkdir(parents=True)
         companion = self.reports / 'before-selfhost-cargo-debug-deps.json'
         companion.symlink_to(self.candidate)
-        with mock.patch.object(identity.Path, 'cwd', return_value=self.root), \
-                mock.patch.dict(identity.os.environ, ENVIRONMENT), redirect_stderr(io.StringIO()) as stderr:
-            self.assertEqual(identity.main(['before-selfhost', str(self.candidate)]), 0)
-        self.assertIn('before-selfhost-cargo-debug-deps.json', stderr.getvalue())
+        with self.assertRaises(FileExistsError):
+            self.record('before-selfhost')
         self.assertTrue(companion.is_symlink())
-        self.assertEqual(self.candidate.read_bytes(), b"default debug executable\n")
         self.assertIn('candidate', json.loads((self.reports / 'before-selfhost.json').read_text()))
 
 

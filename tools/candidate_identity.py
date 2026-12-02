@@ -95,6 +95,10 @@ def cargo_debug_deps(root, candidate):
             if (identity != link_identity(os.fstat(descriptor))
                     or identity != link_identity(os.stat('rmake', dir_fd=debug, follow_symlinks=False))):
                 raise ValueError('candidate changed during Cargo deps observation')
+            named_debug = os.stat('debug', dir_fd=target, follow_symlinks=False)
+            if (not os.path.samestat(os.fstat(debug), named_debug)
+                    or not os.path.samestat(os.fstat(target), (root / 'target').lstat())):
+                raise ValueError('Cargo target directory changed during observation')
         finally:
             os.close(descriptor)
     return {'candidate': {'sha256': candidate['sha256'], **identity},
