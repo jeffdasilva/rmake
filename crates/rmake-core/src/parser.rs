@@ -778,7 +778,6 @@ enum TargetReadOwner {
 /// Filesystem observations and mutable Make variables are never stored here.
 #[derive(Clone)]
 struct Vpath {
-    key: Vec<u8>,
     pattern: Pattern,
     directories: Vec<Vec<u8>>,
 }
@@ -1252,7 +1251,7 @@ impl Database {
 
     pub fn database_vpaths(&self) -> impl Iterator<Item = crate::database::VpathView<'_>> {
         self.vpaths.iter().map(|path| crate::database::VpathView {
-            pattern: &path.key,
+            pattern: path.pattern.literal_bytes(),
             directories: &path.directories,
         })
     }
@@ -4728,6 +4727,9 @@ impl Database {
                     .iter()
                     .rev()
                     .find_map(|bindings| bindings.get(name));
+                let included_file = physical_source && self.include_depth != 0;
+                let direct_eval =
+                    !physical_source && self.include_depth == 0 && self.evaluation_depth == 1;
                 // A reader without a target or lexical scope uses the global table,
                 // whether it is reading a source file or evaluating a buffer.
                 let variable = if let Some(binding) = lexical {
@@ -4738,8 +4740,7 @@ impl Database {
                 {
                     self.variables.database_lookup(name)
                 } else if (self.evaluation_bindings.is_empty()
-                    || (physical_source
-                        && self.include_depth != 0
+                    || ((included_file || direct_eval)
                         && !context.preparing_shell_environment
                         && context
                             .target_reads
@@ -6278,11 +6279,12 @@ impl Database {
             if keyword == b"vpath" {
                 self.finish_declaration(declaration, &location, context)?;
                 let value = self.expand(directive(text, b"vpath").unwrap(), &location, context)?;
-                let mut fields = value.trim_ascii_start().splitn(2, u8::is_ascii_whitespace);
+                let mut fields = assignment_start(&value).splitn(2, |byte| is_c_space(*byte));
                 if let Some(pattern) = fields.next().filter(|word| !word.is_empty()) {
-                    let operands = fields.next().unwrap_or_default().trim_ascii_start();
+                    let pattern = Pattern::new(pattern);
+                    let operands = assignment_start(fields.next().unwrap_or_default());
                     if operands.is_empty() {
-                        self.vpaths.retain(|path| path.key != pattern);
+                        self.vpaths.retain(|path| path.pattern != pattern);
                     } else {
                         let mut directories = Vec::new();
                         // After the first directory starts, keep other
@@ -6316,11 +6318,10 @@ impl Database {
                         }
                         if !directories.is_empty() {
                             if let Some(history) = &self.database_history {
-                                history.intern(pattern);
+                                history.intern(pattern.literal_bytes());
                             }
                             let path = Vpath {
-                                key: pattern.to_vec(),
-                                pattern: Pattern::new(pattern),
+                                pattern,
                                 directories,
                             };
                             if self.selective_vpaths_published {
