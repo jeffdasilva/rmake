@@ -284,7 +284,7 @@ jobs:
               --case trace-locale-raw-generic --case trace-locale-raw-lookalike \
               --report "artifacts/locales/aarch64-trace-$kind.json"
           done
-      - name: Check the pinned xxHash, Lua, staged zlib and gzip projects
+      - name: Check the pinned xxHash, Lua, staged zlib, gzip and Zstandard projects
         timeout-minutes: 5
         run: |
           python3 tools/integration.py --case xxhash-0.8.3 --candidate target/release/rmake \
@@ -296,6 +296,8 @@ jobs:
             --report artifacts/integration/aarch64-zlib-staged-shared-optimized.json
           python3 tools/integration.py --case gzip-1.14-parallel-fifo --stop-on-unexpected-gnu \
             --candidate target/release/rmake --report artifacts/integration/aarch64-gzip-fifo-optimized.json
+          python3 tools/integration.py --case zstd-1.5.7-pipe-fallback --stop-on-unexpected-gnu \
+            --candidate target/release/rmake --report artifacts/integration/aarch64-zstd-pipe-fallback-optimized.json
       - name: Check the Guile-enabled application
         timeout-minutes: 15
         shell: bash
