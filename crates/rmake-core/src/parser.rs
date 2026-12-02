@@ -3605,12 +3605,9 @@ impl Database {
                 } else {
                     assignment.spec.value.to_vec()
                 };
-                let nested_recursive = self.evaluation_depth == 2
-                    && assignment.spec.kind == Assignment::Recursive
-                    && self.evaluation_bindings.is_empty();
                 // Select the caller after preparing the assignment's RHS.
                 let caller = if assignment.origin == Origin::File
-                    && (self.evaluation_depth == 1 || nested_recursive)
+                    && self.evaluation_depth != 0
                     && self.is_ordinary_recipe_eval(physical_source, context)
                     && let Some(scope) = self.active_eval_file_scope(context)
                 {
