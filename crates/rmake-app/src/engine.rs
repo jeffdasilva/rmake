@@ -4084,6 +4084,7 @@ impl Engine {
                 self.expansion_error(None, &error);
                 return 2;
             }
+            self.database.publish_selective_vpaths();
             let vpath = match self.expand_global(b"$(VPATH)", None) {
                 Ok(value) => value,
                 Err(error) => {

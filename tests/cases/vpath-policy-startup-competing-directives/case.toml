@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-policy-startup-competing-directives"
+requirement = "resolution.vpath-policy"
+candidate = "required"
+args = ["-rR", "-j1", "-s", "all"]
+timeout_seconds = 5
+description = "Competing startup selective path declarations retain reader order."
+provenance = "Original selective path ordering fixture with two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout_hex = "636f6e666967757265640a73656c65637465643d6f6c642f6974656d2e706172740a"
+stderr_hex = ""

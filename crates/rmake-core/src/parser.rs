@@ -25,7 +25,7 @@ use crate::variables::{
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -622,7 +622,8 @@ pub struct Database {
     implicit_rule_shadow: OnceCell<Option<Vec<bool>>>,
     implicit_rule_suffixes: OnceCell<Option<ImplicitRuleSuffixes>>,
     implicit_rule_index_visits: Cell<u8>,
-    vpaths: Vec<Vpath>,
+    vpaths: VecDeque<Vpath>,
+    selective_vpaths_published: bool,
     include_depth: usize,
     next_group_id: usize,
     evaluation_depth: usize,
@@ -1202,6 +1203,12 @@ impl Database {
 
     pub fn has_vpaths(&self) -> bool {
         !self.vpaths.is_empty()
+    }
+
+    /// Initial declarations already appear in read order. Later declarations
+    /// take precedence over this list, starting with general VPATH expansion.
+    pub fn publish_selective_vpaths(&mut self) {
+        self.selective_vpaths_published = true;
     }
 
     pub fn vpath_directories<'a>(&'a self, target: &'a [u8]) -> impl Iterator<Item = &'a [u8]> {
@@ -6311,11 +6318,16 @@ impl Database {
                             if let Some(history) = &self.database_history {
                                 history.intern(pattern);
                             }
-                            self.vpaths.push(Vpath {
+                            let path = Vpath {
                                 key: pattern.to_vec(),
                                 pattern: Pattern::new(pattern),
                                 directories,
-                            });
+                            };
+                            if self.selective_vpaths_published {
+                                self.vpaths.push_front(path);
+                            } else {
+                                self.vpaths.push_back(path);
+                            }
                         }
                     }
                 } else {
