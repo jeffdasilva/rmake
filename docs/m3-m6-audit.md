@@ -1010,6 +1010,13 @@ cause of the earlier #1076 digest difference remain open.
 [Development job](https://github.com/jeffdasilva/rmake/actions/runs/46895727386/job/143511465782) ·
 [Signed merge revision](https://github.com/jeffdasilva/rmake/commit/aaeb202d9607ab407c377acbefc89d8aa1f1b39c)
 
+Later opt-in CI runs can also retain separate `*-cargo-debug-deps.json`
+receipts for the default debug executable and a bounded set of regular Cargo
+output names. Matching device and inode values show that sampled paths share a
+file. A later executable that matches a dependency entry observed before Cargo
+ran supports relinking to an existing artifact. The writer and the sequence of
+operations require separate evidence.
+
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
 profiles, covering pipe and FIFO jobservers and recovery of a removed executable

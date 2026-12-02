@@ -13,6 +13,10 @@ import sys
 
 
 POINTS = ('before-selfhost', 'before-catalog-build', 'after-catalog-build')
+DEBUG_EXECUTABLE = Path('target/debug/rmake')
+DEPS_EXECUTABLE = re.compile(r'rmake-[0-9a-f]{16}')
+MAX_DEPS_SCANNED = 4096
+MAX_DEPS_RECORDED = 64
 
 
 @contextmanager
@@ -55,6 +59,48 @@ def snapshot(candidate):
     return {'path': str(path), 'resolved_path': str(resolved), 'sha256': digest, **identity}
 
 
+def link_identity(metadata):
+    return {**file_identity(metadata), 'link_count': metadata.st_nlink}
+
+
+def cargo_debug_deps(root, candidate):
+    if candidate is None:
+        raise ValueError('candidate identity unavailable')
+    with directory(root / 'target') as target, directory('debug', parent=target) as debug:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        descriptor = os.open('rmake', flags, dir_fd=debug)
+        try:
+            before = os.fstat(descriptor)
+            if (not stat.S_ISREG(before.st_mode)
+                    or any(candidate[key] != value for key, value in file_identity(before).items())):
+                raise ValueError('candidate changed before Cargo deps observation')
+            with directory('deps', parent=debug) as deps:
+                deps_before = file_identity(os.fstat(deps))
+                records = []
+                with os.scandir(deps) as entries:
+                    for count, entry in enumerate(entries, start=1):
+                        if count > MAX_DEPS_SCANNED:
+                            raise ValueError('Cargo deps directory scan limit reached')
+                        if not DEPS_EXECUTABLE.fullmatch(entry.name):
+                            continue
+                        metadata = entry.stat(follow_symlinks=False)
+                        if not stat.S_ISREG(metadata.st_mode):
+                            continue
+                        if len(records) == MAX_DEPS_RECORDED:
+                            raise ValueError('Cargo deps executable record limit reached')
+                        records.append({'name': entry.name, **link_identity(metadata)})
+                if deps_before != file_identity(os.stat('deps', dir_fd=debug, follow_symlinks=False)):
+                    raise ValueError('Cargo deps directory changed during observation')
+            identity = link_identity(before)
+            if (identity != link_identity(os.fstat(descriptor))
+                    or identity != link_identity(os.stat('rmake', dir_fd=debug, follow_symlinks=False))):
+                raise ValueError('candidate changed during Cargo deps observation')
+        finally:
+            os.close(descriptor)
+    return {'candidate': {'sha256': candidate['sha256'], **identity},
+            'entries': sorted(records, key=lambda entry: entry['name'])}
+
+
 def publish(parent, point, evidence):
     filename = f'{point}.json'
     temporary = f'.{filename}.{os.getpid()}.tmp'
@@ -79,15 +125,23 @@ def record(root, point, candidate, environment):
         raise ValueError('missing GitHub Actions run or checkout identity')
     marker = f'ci-candidate-identity-{run}-{attempt}'
     with directory(root / '.tools') as tools, directory(marker, parent=tools):
-        evidence = {'schema_version': 1, 'point': point, 'run_id': run,
-                    'run_attempt': attempt, 'source_commit': checkout}
+        header = {'schema_version': 1, 'point': point, 'run_id': run,
+                  'run_attempt': attempt, 'source_commit': checkout}
+        evidence = header.copy()
+        path = root / candidate
         try:
-            evidence['candidate'] = snapshot(root / candidate)
+            evidence['candidate'] = snapshot(path)
         except (OSError, RuntimeError, ValueError) as error:
             evidence['error'] = str(error)
         with directory(root / 'artifacts', create=True) as artifacts:
             with directory('candidate-identity', parent=artifacts, create=True) as reports:
                 publish(reports, point, evidence)
+                if path.absolute() == (root / DEBUG_EXECUTABLE).absolute():
+                    try:
+                        companion = cargo_debug_deps(root, evidence.get('candidate'))
+                    except (OSError, RuntimeError, ValueError) as error:
+                        companion = {'unavailable': str(error)}
+                    publish(reports, f'{point}-cargo-debug-deps', header | companion)
 
 
 def main(argv=None):
