@@ -212,6 +212,7 @@ static SCM scalar_binding;
 static SCM default_scalar_converter;
 static SCM render_number_or_symbol;
 static SCM render_character;
+static SCM check_empty_string;
 static SCM check_printable_string;
 static SCM conversion_is_pair;
 static SCM conversion_car;
@@ -233,7 +234,7 @@ static SCM scalar_text(SCM value) {
     if (scm_is_true(scm_char_p(value)))
         return scm_call_1(render_character, value);
     if (scm_is_string(value)) {
-        if (!scm_c_string_length(value))
+        if (scm_is_true(scm_call_1(check_empty_string, value)))
             return SCM_BOOL_F;
         if (scm_is_true(scm_call_1(check_printable_string, value)))
             return value;
@@ -401,6 +402,8 @@ static void define_module(void *unused) {
         "(lambda (value) (object->string value))");
     render_character = scm_c_eval_string(
         "(lambda (value) (string value))");
+    check_empty_string = scm_c_eval_string(
+        "(lambda (value) (string-null? value))");
     check_printable_string = scm_c_eval_string(
         "(lambda (value) (string-every char-set:printing value))");
     conversion_is_pair = scm_c_eval_string("(lambda (value) (pair? value))");
