@@ -3355,7 +3355,8 @@ impl Engine {
                         self.jobserver.as_ref(),
                         || self.filesystem.borrow_mut().child_completed(),
                     )
-                }),
+                })
+                .with_includes(&mut |name| self.include_search.borrow().read(name)),
             ) {
                 Ok(path) => path,
                 Err(error) => {
