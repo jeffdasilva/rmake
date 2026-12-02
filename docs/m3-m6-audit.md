@@ -686,8 +686,12 @@ system warning and fatal message in order. It reports a failed unlink of
 the owned stdin source before the jobserver token report and finalizers.
 The dynamic musl gate checks C.UTF-8 wildcard byte widths, a C raw-target
 diagnostic beside a user warning, and ordinary inherited, private, and
-pattern export scopes. Broader diagnostic producers, native and
-Guile callbacks, cache history, resource failures and musl NLS remain open. See the
+pattern export scopes. It also checks recipe child environment assembly when
+bare export enables a later target-local binding and an initially unselected
+global stays absent. Both Make implementations use the same host Python
+observer for the child environment and file effects. Broader diagnostic producers,
+native and Guile callbacks, cache history, resource failures and musl NLS
+remain open. See the
 [native AArch64](../.github/workflows/native-aarch64.yml) and
 [dynamic musl](../.github/workflows/native-musl.yml) workflows.
 

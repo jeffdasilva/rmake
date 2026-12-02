@@ -41,6 +41,10 @@ MUSL_PACKAGES = {
 UCONTEXT_COMMIT = '49e671dd52ff6791295d8161ad3b6da7dc5f6f9d'
 UCONTEXT_SHA256 = 'c84f57298ed4bce278c31ed8e5c0b3da6f9bd8bc45c9dfb08656fe797bdc2c47'
 UNWIND_SHA256 = '9adff5e5a4add5249918c9c759a5905f98d966b78abc943ce01efdc1a33533c4'
+LIVE_EXPORT_CASES = (
+    'export-order-later-eval-enable-scoped',
+    'export-order-later-eval-unreserved-global',
+)
 ORDINARY_CASES = (
     'diagnostic-raw-target-override-and-user-warning',
     'include-serial-forced-named-dry-cleaner-clock-retimed-present',
@@ -51,6 +55,7 @@ ORDINARY_CASES = (
     'scoped-private-conditional-unexport-control',
     'export-order-effects-line',
     'export-order-set3-reversefalse-body-shell',
+    *LIVE_EXPORT_CASES,
     'wildcard-class', 'wildcard-invalid-class',
     'wildcard-negated-class', 'wildcard-posix-alpha', 'wildcard-posix-space',
     'wildcard-quoted-hyphen-class',
@@ -266,8 +271,18 @@ def cases(root, reference, candidate, compiler):
     workspace.mkdir()
     for name in ORDINARY_CASES:
         case = conformance.load_case(oracle.ROOT / 'tests/cases' / name)
-        first, second, trial = [conformance.execute(case, workspace, binary)
-                                for binary in (reference, reference, candidate)]
+        first = conformance.execute(case, workspace, reference)
+        if name in LIVE_EXPORT_CASES and (
+            first.returncode != case.expected['exit_code']
+            or first.limit is not None
+            or first.leftover_processes
+        ):
+            raise oracle.OracleError(
+                f'{name}: abnormal first GNU run '
+                f'(status={first.returncode}, limit={first.limit}, '
+                f'leftover_processes={first.leftover_processes})')
+        second = conformance.execute(case, workspace, reference)
+        trial = conformance.execute(case, workspace, candidate)
         mismatches = (
             conformance.expectation_errors(case, first, root=workspace)
             + conformance.expectation_errors(case, second, root=workspace)
