@@ -1,0 +1,12 @@
+id = "metadata-names-call-raw-callee"
+requirement = "variables.metadata"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "--file=Makefile", "all"]
+timeout_seconds = 5
+description = "A named call uses the selected raw names cache and retains eager argument effects for an ordinary empty callee."
+provenance = "Two pinned GNU Make 4.4.1 observations verify the emitted values and both ordered journal writes."
+
+[expected]
+exit_code = 0
+stdout_hex = "6275696c74696e3d43414c4c5f5749544e4553530a6f7264696e6172793d0a"
+stderr_hex = ""

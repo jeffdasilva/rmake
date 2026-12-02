@@ -1028,7 +1028,7 @@ impl Expansion<'_, '_> {
             m.values.push(Vec::new());
             return Ok(());
         };
-        if variable.raw_value().is_empty() {
+        if !self.store.raw_value_nonempty(&variable)? {
             m.values.push(Vec::new());
             return Ok(());
         }

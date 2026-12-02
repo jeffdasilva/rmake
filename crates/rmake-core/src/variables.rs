@@ -1182,10 +1182,7 @@ impl VariableStore {
         Ok(state.value.clone())
     }
 
-    pub(crate) fn conditional_value_nonempty(
-        &self,
-        variable: &Variable,
-    ) -> Result<bool, ExpandError> {
+    pub(crate) fn raw_value_nonempty(&self, variable: &Variable) -> Result<bool, ExpandError> {
         if variable.scope.variable_names {
             return Ok(!self.variable_names(true)?.is_empty());
         }
