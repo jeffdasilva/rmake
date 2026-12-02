@@ -6130,7 +6130,6 @@ impl Database {
                 };
                 for name in names.split(is_list_space).filter(|name| !name.is_empty()) {
                     // A standalone directive updates the selected binding.
-                    // Only a name absent from every scope creates a global.
                     if self
                         .evaluation_bindings
                         .iter()
@@ -6139,7 +6138,8 @@ impl Database {
                     {
                         continue;
                     }
-                    self.evaluation_scope
+                    let visible = self
+                        .evaluation_scope
                         .as_ref()
                         .unwrap_or(&self.variables)
                         .record_export_list_lookup(name, &self.variables)
@@ -6147,7 +6147,14 @@ impl Database {
                     if self.apply_scoped_assignment_qualifiers(name, false, Some(export)) {
                         continue;
                     }
-                    if self.variables.get(name).is_none() {
+                    let global = self.variables.get(name);
+                    // A private global can still occupy the definition slot
+                    // when the scoped include's lookup misses.
+                    let hidden_global = !visible
+                        && self.include_depth != 0
+                        && global.is_some_and(|binding| binding.is_private())
+                        && self.ordinary_eval_file_scope(context).is_some();
+                    if global.is_none() || hidden_global {
                         self.variables
                             .define_at(name, b"", Assignment::Simple, Origin::File, &location)
                             .map_err(export_error)?;
