@@ -24,9 +24,7 @@ use rmake_core::diagnostic::{
 };
 use rmake_core::file_records::FileRecordId;
 use rmake_core::messages::Message;
-use rmake_core::parser::{
-    Database, Dependency, Location, Makefile, Recipe, RecipeSource, Rule, words,
-};
+use rmake_core::parser::{Database, Dependency, Location, Makefile, Recipe, RecipeSource, Rule};
 use rmake_core::variables::{
     Assignment, ExpandError, Flavor, Origin, Pattern, TargetScope, Variable, VariableStore,
 };
@@ -155,6 +153,12 @@ fn modified(name: &[u8]) -> Option<SystemTime> {
 
 fn prerequisite_variable_name(name: &[u8]) -> &[u8] {
     rmake_core::filenames::archive_parts(name).map_or(name, |(_, member)| member)
+}
+
+fn c_whitespace_words(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes
+        .split(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
+        .filter(|word| !word.is_empty())
 }
 
 fn target_variable_names(name: &[u8]) -> (&[u8], &[u8]) {
@@ -3289,10 +3293,7 @@ impl Engine {
         };
         // MAKEFILES uses C whitespace with no globbing or backslash decoding.
         // Freeze the expanded list before any preload changes it.
-        for spelling in names
-            .split(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
-            .filter(|name| !name.is_empty())
-        {
+        for spelling in c_whitespace_words(&names) {
             if let Some(history) = self.database.database_history() {
                 history.intern(spelling);
             }
@@ -11310,7 +11311,7 @@ impl Engine {
         let patterns = self.expand_global(b"$(.LIBPATTERNS)", None)?;
         let history = self.database.database_history();
         let mut selected: Option<((usize, usize), Vec<u8>)> = None;
-        for text in words(&patterns) {
+        for text in c_whitespace_words(&patterns) {
             let pattern = Pattern::new(text);
             if !pattern.has_wildcard() {
                 self.stderr(&crate::messages::system(Message::InvalidLibraryPattern(
