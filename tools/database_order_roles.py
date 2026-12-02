@@ -25,6 +25,8 @@ MODELS = ROOT / 'tests/database-order-roles/models.toml'
 CLOCK = re.compile(rb'(?m)^# (Make data base, printed on|Finished Make data base on) ([^\n]{24})$')
 FIXED_NS = 1_600_000_000_000_000_000
 ABSOLUTE_PREREQUISITE = Path('source/middle')
+VPATH_PREREQUISITE = Path('source/demo.seed')
+VPATH_INTERMEDIATE = Path('source/demo.mid')
 ABSOLUTE_DIRECTORY_STATES = {
     'unopened': b'No files, no impossibilities so far.',
     'scanned': b'3 files, no impossibilities.',
@@ -43,6 +45,7 @@ class Model:
     explicit_goal: bool
     directory_identity: bool
     absolute_directory_state: str | None = None
+    vpath_intermediate: str | None = None
 
 
 def models() -> list[Model]:
@@ -53,7 +56,7 @@ def models() -> list[Model]:
                     bytes.fromhex(row['seen_hex']) if 'seen_hex' in row else None,
                     tuple(row.get('flags', [])), row.get('status', 0), row.get('existing', False),
                     row.get('explicit_goal', True), row.get('directory_identity', False),
-                    row.get('absolute_directory_state'))
+                    row.get('absolute_directory_state'), row.get('vpath_intermediate'))
               for row in raw['case']]
     ids = [model.id for model in result]
     if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-z0-9-]+', name) for name in ids):
@@ -63,12 +66,22 @@ def models() -> list[Model]:
             not model.directory_identity or model.absolute_directory_state not in ABSOLUTE_DIRECTORY_STATES
         ):
             raise harness.HarnessError('absolute prerequisite fixture needs both directory identities and a known state')
+        if model.vpath_intermediate is not None and (
+            not model.directory_identity or model.absolute_directory_state is not None
+            or model.vpath_intermediate not in ('missing', 'materialized')
+        ):
+            raise harness.HarnessError('VPATH intermediate fixture needs its own directory and a known outcome')
     return result
 
 
 def fixture(model: Model, path: Path) -> harness.Case:
     path.mkdir()
-    if model.absolute_directory_state is None:
+    goals = ('all',) if model.explicit_goal else ()
+    if model.vpath_intermediate is not None:
+        inputs = {VPATH_PREREQUISITE.as_posix(): b'seed\n'}
+        args = ('-rR', '--no-print-directory', '-j1')
+        goals = ('demo.out', 'report')
+    elif model.absolute_directory_state is None:
         inputs = {name: name.encode() + b'\n' for name in ('n', 'z', 'gate', 'old')}
         args = ('-rR', '-s', '--no-print-directory', '-f', 'Makefile', *model.flags)
     else:
@@ -82,13 +95,12 @@ def fixture(model: Model, path: Path) -> harness.Case:
         target = path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
-    goals = ('all',) if model.explicit_goal else ()
     return harness.Case(path, model.id, 'database.order-only-duplicate', 'required', (*args, *goals), 15, {}, {})
 
 
 def validate_stdout(
     model: Model, output: bytes, start: int, end: int, directory: tuple[int, int] | None,
-    absolute_directory: tuple[Path, int, int] | None = None,
+    extra_directory: tuple[bytes, int, int, bytes] | None = None,
 ) -> bytes:
     clocks = list(CLOCK.finditer(output))
     if [clock[1] for clock in clocks] != [b'Make data base, printed on', b'Finished Make data base on']:
@@ -96,16 +108,15 @@ def validate_stdout(
     opened, closed = (database.parse_clock(clock[2]) for clock in clocks)
     if not start <= opened <= closed <= end:
         raise harness.HarnessError('unexpected positioned ctime fields')
-    if absolute_directory is not None:
-        path, device, inode = absolute_directory
-        name = b'# ' + os.fsencode(path)
+    if extra_directory is not None:
+        spelling, device, inode, state = extra_directory
+        name = b'# ' + spelling
         identity = f' (device {device}, inode {inode}): '.encode()
-        state = ABSOLUTE_DIRECTORY_STATES[model.absolute_directory_state]
         line = name + identity + state
         _, opening, remainder = output.partition(b'\n# Directories\n')
         section, closing, _ = remainder.partition(b'\n# Implicit Rules\n')
         if not opening or not closing or section.splitlines().count(line) != 1:
-            raise harness.HarnessError('absolute prerequisite directory differs from independent stat or state')
+            raise harness.HarnessError('prerequisite directory differs from independent stat or expected state')
         output = output.replace(b'\n' + line + b'\n',
                                 b'\n' + name + b' <checked directory identity>: ' + state + b'\n', 1)
     if directory is not None:
@@ -120,7 +131,11 @@ def validate_stdout(
     if output.count(header) != 1 or output.count(footer) != 1 or output.index(header) > output.index(footer):
         raise harness.HarnessError('invalid file database section')
     body = output[output.index(header) + len(header):output.index(footer)]
-    records = tuple(line for line in body.splitlines() if line.startswith((b'all:', b'unused:')))
+    if model.vpath_intermediate is not None:
+        records = tuple(line for line in body.splitlines()
+                        if line.startswith((b'demo.out: ', b'demo.mid: ')) or line == b'report:')
+    else:
+        records = tuple(line for line in body.splitlines() if line.startswith((b'all:', b'unused:')))
     if records != model.records:
         raise harness.HarnessError(f'prerequisite roles or recorded declaration order differ: {records!r}')
     return CLOCK.sub(lambda clock: b'# ' + clock[1] + b' <checked libc ctime>', output)
@@ -132,20 +147,35 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
     for path in work.iterdir():
         stamp = FIXED_NS + (10_000_000_000 if path.name == 'all' else 0)
         os.utime(path, ns=(stamp, stamp))
+    clocks = {}
+    if model.vpath_intermediate is not None:
+        clocks = {'Makefile': FIXED_NS + 123_456_789,
+                  VPATH_PREREQUISITE.as_posix(): FIXED_NS + 1_123_456_789}
+        for name, stamp in clocks.items():
+            os.utime(work / name, ns=(stamp, stamp))
     roots = {name: runtime / name for name in ('work', 'home', 'tmp')}
     expected = harness.snapshot(roots)
-    if model.seen is not None:
-        expected['work/seen'] = {'type': 'file', 'mode': 0o644, 'size': len(model.seen),
-                                 'content': base64.b64encode(model.seen).decode(),
-                                 'sha256': hashlib.sha256(model.seen).hexdigest()}
+    effects = {'work/seen': model.seen} if model.seen is not None else {}
+    if model.vpath_intermediate == 'materialized':
+        effects['work/source/demo.mid'] = b'built'
+        clocks[VPATH_INTERMEDIATE.as_posix()] = FIXED_NS + 2_123_456_789
+    for name, content in effects.items():
+        expected[name] = {'type': 'file', 'mode': 0o644, 'size': len(content),
+                          'content': base64.b64encode(content).decode(),
+                          'sha256': hashlib.sha256(content).hexdigest()}
     directory_stat = work.stat() if model.directory_identity else None
     directory = (directory_stat.st_dev, directory_stat.st_ino) if directory_stat else None
     absolute_directory = None
+    vpath_directory = None
     if model.absolute_directory_state is not None:
         prerequisite = work / ABSOLUTE_PREREQUISITE
         os.utime(prerequisite, ns=(FIXED_NS, FIXED_NS))
         detail = prerequisite.parent.stat()
         absolute_directory = (prerequisite.parent, detail.st_dev, detail.st_ino)
+    elif model.vpath_intermediate is not None:
+        path = work / VPATH_PREREQUISITE.parent
+        detail = path.stat()
+        vpath_directory = (path, detail.st_dev, detail.st_ino)
     start = database.libc_time()
     argv = [str(runtime / 'bin/make'), *case.args]
     output, error, status, limit, leftovers = harness.capture(argv, work, harness.clean_environment(runtime), case.timeout)
@@ -163,15 +193,27 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
             if directory != (after.st_dev, after.st_ino):
                 raise harness.HarnessError('workspace directory changed during database capture')
             result['workspace_identity'] = directory
-        if absolute_directory is not None:
-            path, device, inode = absolute_directory
+        extra_directory = None
+        if directory_record := absolute_directory or vpath_directory:
+            path, device, inode = directory_record
             after = path.stat()
             if (device, inode) != (after.st_dev, after.st_ino):
-                raise harness.HarnessError('absolute prerequisite directory changed during database capture')
+                raise harness.HarnessError('prerequisite directory changed during database capture')
+        if absolute_directory is not None:
             if (work / ABSOLUTE_PREREQUISITE).stat().st_mtime_ns != FIXED_NS:
                 raise harness.HarnessError('absolute prerequisite clock changed during database capture')
             result['absolute_directory_identity'] = {'path': str(path), 'device': device, 'inode': inode}
-        stable = validate_stdout(model, output, start, end, directory, absolute_directory)
+            extra_directory = (os.fsencode(path), device, inode,
+                               ABSOLUTE_DIRECTORY_STATES[model.absolute_directory_state])
+        if vpath_directory is not None:
+            actual_clocks = {name: (work / name).stat().st_mtime_ns for name in clocks}
+            result['file_mtime_ns'] = actual_clocks
+            if actual_clocks != clocks:
+                raise harness.HarnessError('VPATH prerequisite or intermediate clock differs from expected')
+            result['vpath_directory_identity'] = {'path': path.name, 'device': device, 'inode': inode}
+            count = 4 if model.vpath_intermediate == 'materialized' else 3
+            extra_directory = (os.fsencode(path.name), device, inode, f'{count} files, no impossibilities.'.encode())
+        stable = validate_stdout(model, output, start, end, directory, extra_directory)
         result['positioned_stdout_sha256'] = hashlib.sha256(stable).hexdigest()
     except (harness.HarnessError, ValueError) as error:
         result['error'] = str(error)

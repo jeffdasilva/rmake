@@ -1666,6 +1666,7 @@ struct ImplicitSelection {
     explicit_names: Vec<Vec<u8>>,
     intermediate_names: Vec<Vec<u8>>,
     single_stem_input: bool,
+    searched_stem_input: bool,
     sibling_history_prepared: bool,
 }
 
@@ -1765,6 +1766,7 @@ pub struct Engine {
     database_dumped: Cell<bool>,
     database_file_policy_prepared: bool,
     database_implicit: HashSet<Vec<u8>>,
+    deferred_implicit_vpath: HashSet<Vec<u8>>,
     terminal_prerequisites: HashSet<Vec<u8>>,
     database_contexts: HashMap<Vec<u8>, VariableStore>,
     database_branch_contexts: HashMap<(Vec<u8>, usize), VariableStore>,
@@ -2368,6 +2370,7 @@ impl Engine {
             database_dumped: Cell::new(false),
             database_file_policy_prepared: false,
             database_implicit: HashSet::new(),
+            deferred_implicit_vpath: HashSet::new(),
             terminal_prerequisites: HashSet::new(),
             database_contexts: HashMap::new(),
             database_branch_contexts: HashMap::new(),
@@ -11687,7 +11690,16 @@ impl Engine {
                 .is_some_and(|rule| rule.double_colon.is_none() && rule.grouped_targets().is_none())
     }
 
-    fn observe_updated(&mut self, target: &[u8], mut outcome: Outcome) -> Outcome {
+    fn observe_updated(&mut self, target: &[u8], outcome: Outcome) -> Outcome {
+        self.observe_updated_with_search_key(target, outcome, false)
+    }
+
+    fn observe_updated_with_search_key(
+        &mut self,
+        target: &[u8],
+        mut outcome: Outcome,
+        retain_tentative_key: bool,
+    ) -> Outcome {
         // A completed GPATH rename has already selected the actual file.
         // Consume its timestamp without merging the original goal again.
         let alias = self
@@ -11724,7 +11736,12 @@ impl Engine {
             Ok(observation) => {
                 self.database_unchecked_times.borrow_mut().remove(target);
                 outcome.time = observation.as_ref().and_then(|(_, time)| *time);
+                if retain_tentative_key && let Some((Some(name), _)) = &observation {
+                    // The completed intermediate keeps its logical recipe name.
+                    self.database.file_records.rehash(target, name);
+                }
                 if let Some((Some(name), _)) = observation
+                    && !retain_tentative_key
                     && (self.gpath_match(target, &name) || self.other_file_record(&name, target))
                 {
                     let owners = self.late_goal_merge_owners(target, &name);
@@ -11930,9 +11947,18 @@ impl Engine {
             && placement == ImplicitPlacement::Root
             && parent.single_stem_input
             && let [child] = children.as_slice()
-            && self.plain_implicit_history_allowed()
         {
-            self.plain_implicit_child_input(&parent.name, child)
+            let searched =
+                child.searched_stem_input && self.ordinary_implicit_vpath_directory().is_some();
+            if searched || self.plain_implicit_history_allowed() {
+                let input = self.plain_implicit_child_input(&parent.name, child);
+                if searched && input.is_some() {
+                    self.deferred_implicit_vpath.insert(child.name.clone());
+                }
+                input
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -12063,15 +12089,46 @@ impl Engine {
         }
     }
 
-    fn plain_implicit_history_allowed(&self) -> bool {
+    fn serial_implicit_history_allowed(&self) -> bool {
         self.options.no_rules
             && !self.remaking
             && self.active_makefile_remake.is_none()
             && !self.parallel_graph()
             && !MakefileModes::from_options(&self.options).active()
+    }
+
+    fn plain_implicit_history_allowed(&self) -> bool {
+        self.serial_implicit_history_allowed()
             && !self.database.has_vpaths()
             && self.vpath_dirs.is_empty()
             && self.gpath_dirs.is_empty()
+    }
+
+    fn ordinary_implicit_vpath_directory(&self) -> Option<&[u8]> {
+        let [directory] = self.vpath_dirs.as_slice() else {
+            return None;
+        };
+        (self.serial_implicit_history_allowed()
+            && !self.database.has_vpaths()
+            && self.gpath_dirs.is_empty()
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && !self.shuffle.enabled()
+            && directory != b"."
+            && directory != b".."
+            && self.plain_implicit_basename(directory))
+        .then_some(directory.as_slice())
+    }
+
+    fn deferred_implicit_vpath_key_is_vacant(&self, target: &[u8]) -> bool {
+        self.ordinary_implicit_vpath_directory()
+            .is_some_and(|directory| {
+                let searched = searched_name(directory, target);
+                self.database.file_records.contains(target)
+                    && !self.database.file_records.contains(&searched)
+                    && !self.file_traversals.has_outcome(&searched)
+                    && !self.aliases.contains_source_or_destination(&searched)
+            })
     }
 
     fn plain_implicit_basename(&self, name: &[u8]) -> bool {
@@ -12177,6 +12234,7 @@ impl Engine {
             explicit_names: _,
             intermediate_names,
             single_stem_input: _,
+            searched_stem_input: _,
             sibling_history_prepared: _,
         } = selection;
         let descendant = placement == ImplicitPlacement::Descendant;
@@ -12492,6 +12550,7 @@ impl Engine {
                 let mut explicit_names = Vec::new();
                 let mut intermediate_names = Vec::new();
                 let mut dependencies: Vec<Dependency> = Vec::new();
+                let mut searched_input = false;
                 let mut valid = true;
                 let mut order_only = false;
                 let mut stem_set = false;
@@ -12742,6 +12801,9 @@ impl Engine {
                                     continue;
                                 }
                                 if let ImplicitPresence::Search(path) = presence {
+                                    searched_input |=
+                                        self.ordinary_implicit_vpath_directory().is_some()
+                                            && !self.database.file_records.contains(&path);
                                     if let Some(label) = &debug_label {
                                         let known = self.implicit_known_file(name);
                                         if known {
@@ -12913,6 +12975,7 @@ impl Engine {
                         intermediate_names,
                         prepared_scope: search.intermediate_scope.take().map(Box::new),
                         single_stem_input,
+                        searched_stem_input: single_stem_input && searched_input,
                         sibling_history_prepared: false,
                     };
                     if intermediate {
@@ -17412,6 +17475,20 @@ impl Engine {
                         && !child.failed
                         && !child.question_outdated
                         && child.completion == CompletionTime::Refresh
+                        && child.search_after_update
+                        && self.deferred_implicit_vpath.contains(dependency)
+                        && !self.aliases.contains_source_or_destination(dependency)
+                        && self.deferred_implicit_vpath_key_is_vacant(dependency)
+                    {
+                        self.deferred_implicit_vpath.remove(dependency);
+                        child = self.observe_updated_with_search_key(dependency, child, true);
+                    }
+                    if observe_named_intermediate
+                        && !pending
+                        && child.ran
+                        && !child.failed
+                        && !child.question_outdated
+                        && child.completion == CompletionTime::Refresh
                         && !child.search_after_update
                         && !self.aliases.contains_source_or_destination(dependency)
                         && !self.reopened_include_times.contains(dependency)
@@ -21668,6 +21745,7 @@ mod tests {
                     intermediate_names: Vec::new(),
                     prepared_scope: None,
                     single_stem_input: false,
+                    searched_stem_input: false,
                     sibling_history_prepared: false,
                 },
                 children: Vec::new(),
