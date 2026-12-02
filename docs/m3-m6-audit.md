@@ -354,6 +354,10 @@ literal delimiter bytes in the child's received flags.
   exit status and complete filesystem. The job retained another 12
   observations from the existing restart controls.
   [Native AArch64 preload run](https://github.com/jeffdasilva/rmake/actions/runs/46918668078/job/143593672915)
+- An x86-64 glibc comparison with early `-p` also matched both GNU
+  observations in both builds for the two `HOME` preload fixtures. The full
+  database retained the preload read order and the searched include's
+  variable origin after independently checking clocks and directory identity.
 
 ## Rules and target state
 
