@@ -40,6 +40,12 @@ a subsequent removal lets the normal search find a physical replacement. The
 replacement spelling and clock belong to the searched file record. An include
 that never opened leaves the ordinary missing phony state.
 
+A `GPATH` directory that does not match the replacement still allows an
+existing local source to supply its clock. When a successful late-opened
+source disappears and its replacement matches `GPATH`, the permanent name
+carries the pending clock observation. The direct goal summary and dependent
+recipe report that name. The maintained cases cover ordinary serial visits.
+
 The original fixtures cover the current, removed and stale cases. GNU Make
 4.4.1 `src/read.c` (`eval_makefile`), `src/file.c` (`snap_deps`) and
 `src/remake.c` (`update_file_1` and `notice_finished_file`) were consulted for
