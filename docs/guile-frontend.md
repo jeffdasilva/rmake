@@ -32,22 +32,23 @@ On native Ubuntu 24.04 it builds the pinned GNU Make 4.4.1 reference, checks
 the Guile feature and records a Scheme scalar result. The required
 [Native AArch64 glibc job](../.github/workflows/native-aarch64.yml) also builds
 the Guile-enabled rmake release with Rust 1.90 and that SDK. It checks the
-candidate architecture and private Guile and GC libraries and compares 41
-application models with two reference runs each. The artifact retains 123
-observations with exact streams, exit status and filesystem, alongside the
+candidate architecture and private Guile and GC libraries and compares 44
+application models with two reference runs each. The reports retain exact
+streams, exit status and filesystem for each observation, alongside the
 SDK and reference profiles and executable identity.
 
-- `application.json` contains 23 models covering scalar results, UTF-8 Scheme
+- `application.json` contains 26 models covering scalar results, UTF-8 Scheme
   input under C and C.UTF-8, the public module, callbacks with Makefile and
   recipe effects, live converter and `gmk-var` bindings, acyclic pair traversal,
-  and the order of the join and reverse operations.
+  the order of the join and reverse operations, and true-value string identity.
 - `application-scalar-predicates.json` contains 14 models covering the live
   predicates used to skip and classify scalar values.
 - `application-result-cons.json` contains four models covering the live `cons`
   binding for scalar `gmk-expand` input and acyclic list output.
 
 The four native ABI controls cover `outside`, `nested`, `native-exit`, and
-`native-unload`. [Verified AArch64 Guile run](https://github.com/jeffdasilva/rmake/actions/runs/46888689545/job/143486576822)
+`native-unload`. The verified run recorded the preceding 41 application models
+and these four controls. [Verified AArch64 Guile run](https://github.com/jeffdasilva/rmake/actions/runs/46888689545/job/143486576822)
 
 The full application and component gates use the x86-64 SDK.
 
@@ -94,7 +95,7 @@ The conversion and module tests preserve several observable details.
 | Area | Behavior covered by the tests |
 | --- | --- |
 | Lists | Conversion uses the module's live `pair?`, `car`, and `cdr` bindings. The iterative converter calls the predicate once at each visit and reads each tail after converting its head. Tests cover binding changes, shared pairs, and temporary links created by predicates, accessors, and scalar converters. Stable native pair links retain cycle detection. |
-| Scalar conversion | The module's live `not`, `unspecified?`, `variable?`, and `null?` predicates run in that order, followed by the empty-string check if needed. The models check short-circuit order and which values are omitted. |
+| Scalar conversion | The module's live `not`, `unspecified?`, `variable?`, and `null?` predicates run in that order, followed by the empty-string check if needed. The models check short-circuit order and which values are omitted. A live joiner observes one shared Scheme string for true values and a separate string when the input supplies its own copy with the same bytes. |
 | Result accumulation | The module's live `cons` adds each converted part. The models check a scalar passed to `gmk-expand` and an acyclic list returned from Scheme, with an untouched control for each. |
 | Conversion procedures | Conversion selects the module's `string-join` procedure before calling `reverse!`. A local shadow introduced after the first lookup leaves the resolved import in use. An assignment to that binding takes effect on the next conversion. Scalar and empty results have controls too. |
 | `gmk-var` | The public binding takes one argument. It selects the module's expansion and formatting procedures before converting the variable name. Rebinding during conversion affects the next call. |

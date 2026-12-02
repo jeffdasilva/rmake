@@ -103,9 +103,9 @@
     {
       "name": "join-operators",
       "plan": "join-operators.json",
-      "plan_sha256": "d02cfce1d63b29c19709308fa97b18e0e2e907621901c6f339de211f4f5cb98a",
+      "plan_sha256": "5483725a53ac2b6d2bea46adb2147726e83089344f9c2e5469b88c5ade8a9700",
       "schema": "files",
-      "count": 14
+      "count": 17
     }
   ]
 }

@@ -388,6 +388,9 @@ jobs:
             --case guile-conversion-default-list \
             --case guile-conversion-join-shadow-during-reverse \
             --case guile-conversion-join-replace-during-reverse \
+            --case guile-true-string-default \
+            --case guile-authored-string-copy-control \
+            --case guile-true-string-identity \
             --report "$reports/application.json"
           python3 tools/guile_frontend.py --profile "$profile" --candidate "$candidate" \
             --suite module \
