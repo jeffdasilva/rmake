@@ -10444,20 +10444,20 @@ impl Engine {
                     && destination_commands.recipes.is_some()
                     && source_commands.recipe_location != destination_commands.recipe_location
                 {
+                    // The searched recipe selects the wording, and the warning
+                    // keeps the location of the ignored source recipe.
                     let location = source_commands.recipe_location.as_ref();
-                    let first = if let Some(location) = location {
-                        crate::messages::system(Message::AliasedRecipeSource {
-                            path: from,
-                            source_file: location.file.as_ref(),
-                            line: location.line,
-                        })
-                    } else {
-                        [
-                            b"Recipe for file '".as_slice(),
-                            from,
-                            b"' was found by implicit rule search,",
-                        ]
-                        .concat()
+                    let implicit = Message::AliasedRecipeImplicit(from);
+                    let first = match location {
+                        Some(location) if destination_commands.recipe_location.is_some() => {
+                            crate::messages::system(Message::AliasedRecipeSource {
+                                path: from,
+                                source_file: location.file.as_ref(),
+                                line: location.line,
+                            })
+                        }
+                        Some(_) => crate::messages::system(implicit),
+                        None => implicit.english(),
                     };
                     for message in [
                         first,

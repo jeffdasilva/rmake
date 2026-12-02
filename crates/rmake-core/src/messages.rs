@@ -80,6 +80,7 @@ pub enum MessageId {
     SuffixRulePrerequisites,
     InvalidLibraryPattern,
     AliasedRecipeSource,
+    AliasedRecipeImplicit,
     AliasedRecipeSameFile,
     AliasedRecipeIgnored,
     RenameSingleToDoubleColon,
@@ -127,7 +128,7 @@ pub enum MessageId {
 }
 
 impl MessageId {
-    pub const ALL: [Self; 117] = [
+    pub const ALL: [Self; 118] = [
         Self::Stop,
         Self::MissingSeparator,
         Self::MissingSeparatorTabs,
@@ -201,6 +202,7 @@ impl MessageId {
         Self::SuffixRulePrerequisites,
         Self::InvalidLibraryPattern,
         Self::AliasedRecipeSource,
+        Self::AliasedRecipeImplicit,
         Self::AliasedRecipeSameFile,
         Self::AliasedRecipeIgnored,
         Self::RenameSingleToDoubleColon,
@@ -411,6 +413,7 @@ impl MessageId {
                 source_file: b"Makefile",
                 line: 7,
             },
+            Self::AliasedRecipeImplicit => Message::AliasedRecipeImplicit(b"file"),
             Self::AliasedRecipeSameFile => Message::AliasedRecipeSameFile {
                 from: b"file",
                 to: b"src/file",
@@ -611,6 +614,9 @@ impl MessageId {
             }
             Self::InvalidLibraryPattern => c".LIBPATTERNS element '%s' is not a pattern",
             Self::AliasedRecipeSource => c"Recipe was specified for file '%s' at %s:%lu,",
+            Self::AliasedRecipeImplicit => {
+                c"Recipe for file '%s' was found by implicit rule search,"
+            }
             Self::AliasedRecipeSameFile => c"but '%s' is now considered the same file as '%s'.",
             Self::AliasedRecipeIgnored => {
                 c"Recipe for '%s' will be ignored in favor of the one for '%s'."
@@ -855,6 +861,7 @@ pub enum Message<'a> {
         source_file: &'a [u8],
         line: usize,
     },
+    AliasedRecipeImplicit(&'a [u8]),
     AliasedRecipeSameFile {
         from: &'a [u8],
         to: &'a [u8],
@@ -1049,6 +1056,7 @@ impl<'a> Message<'a> {
             Self::SuffixRulePrerequisites => MessageId::SuffixRulePrerequisites,
             Self::InvalidLibraryPattern(_) => MessageId::InvalidLibraryPattern,
             Self::AliasedRecipeSource { .. } => MessageId::AliasedRecipeSource,
+            Self::AliasedRecipeImplicit(_) => MessageId::AliasedRecipeImplicit,
             Self::AliasedRecipeSameFile { .. } => MessageId::AliasedRecipeSameFile,
             Self::AliasedRecipeIgnored { .. } => MessageId::AliasedRecipeIgnored,
             Self::RenameSingleToDoubleColon { .. } => MessageId::RenameSingleToDoubleColon,
@@ -1174,6 +1182,7 @@ impl<'a> Message<'a> {
             | Self::LowResolutionTime(name)
             | Self::PatternPeerNotUpdated(name)
             | Self::InvalidLibraryPattern(name)
+            | Self::AliasedRecipeImplicit(name)
             | Self::DefaultTemporaryDirectory(name)
             | Self::DirectiveTail(name)
             | Self::ExtraneousConditional(name)
