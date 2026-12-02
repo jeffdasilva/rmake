@@ -138,6 +138,41 @@ def raw_observation(value, *, filesystem_complete=True):
     return raw
 
 
+def compare_ordinary_case(case, workspace, reference, candidate, *, retain_observations):
+    """Compare a trusted fixture and stop raw campaigns on an abnormal GNU run."""
+    reference_observations = []
+    for ordinal in ('first', 'second'):
+        observed = h.execute(case, workspace, reference)
+        if retain_observations and (
+            observed.returncode != case.expected['exit_code']
+            or observed.limit is not None
+            or observed.leftover_processes
+        ):
+            raise oracle.OracleError(
+                f'{case.id}: abnormal {ordinal} GNU run '
+                f'(status={observed.returncode}, limit={observed.limit}, '
+                f'leftover_processes={observed.leftover_processes})')
+        reference_observations.append(observed)
+    first, second = reference_observations
+    trial = h.execute(case, workspace, candidate)
+    mismatches = (
+        h.expectation_errors(case, first, root=workspace)
+        + h.expectation_errors(case, second, root=workspace)
+        + h.differences(first, second)
+        + h.differences(first, trial)
+    )
+    if any(run.limit or run.leftover_processes for run in (first, second, trial)):
+        mismatches.append('process limit')
+    row = {'id': case.id, 'mismatches': mismatches}
+    if retain_observations:
+        row['observations'] = {
+            'gnu-1': raw_observation(first),
+            'gnu-2': raw_observation(second),
+            'candidate': raw_observation(trial),
+        }
+    return row
+
+
 def observe(command, runtime, environment, timeout=120, *, snapshot_failed_run=True, **snapshot_limits):
     out, err, status, limit, leftovers = h.capture(command, runtime / 'work', environment, timeout)
     files = {}

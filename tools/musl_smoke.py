@@ -283,38 +283,10 @@ def cases(root, reference, candidate, compiler):
     workspace.mkdir()
     for name in ORDINARY_CASES:
         case = conformance.load_case(oracle.ROOT / 'tests/cases' / name)
-        retain_observations = name in RAW_ORDINARY_CASES
-        reference_observations = []
-        for ordinal in ('first', 'second'):
-            observed = conformance.execute(case, workspace, reference)
-            if retain_observations and (
-                observed.returncode != case.expected['exit_code']
-                or observed.limit is not None
-                or observed.leftover_processes
-            ):
-                raise oracle.OracleError(
-                    f'{name}: abnormal {ordinal} GNU run '
-                    f'(status={observed.returncode}, limit={observed.limit}, '
-                    f'leftover_processes={observed.leftover_processes})')
-            reference_observations.append(observed)
-        first, second = reference_observations
-        trial = conformance.execute(case, workspace, candidate)
-        mismatches = (
-            conformance.expectation_errors(case, first, root=workspace)
-            + conformance.expectation_errors(case, second, root=workspace)
-            + conformance.differences(first, second)
-            + conformance.differences(first, trial)
-        )
-        if any(run.limit or run.leftover_processes for run in (first, second, trial)):
-            mismatches.append('process limit')
-        row = {'id': name, 'mismatches': mismatches}
-        if retain_observations:
-            row['observations'] = {
-                'gnu-1': integration.raw_observation(first),
-                'gnu-2': integration.raw_observation(second),
-                'candidate': integration.raw_observation(trial),
-            }
+        row = integration.compare_ordinary_case(
+            case, workspace, reference, candidate, retain_observations=name in RAW_ORDINARY_CASES)
         ordinary.append(row)
+        mismatches = row['mismatches']
         print('FAIL' if mismatches else 'PASS', name, ', '.join(mismatches), flush=True)
 
     utf8_wildcard = utf8_wildcard_case(root / 'utf8-wildcard', reference, candidate)
