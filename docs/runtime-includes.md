@@ -34,6 +34,12 @@ skip its recipe. A stale file can run its recipe and still pass the sampled
 timestamp to a normal dependent. A file removed after the include is missing
 when visited. Startup includes retain their ordinary phony behavior.
 
+With general `VPATH` or a selective `vpath`, an ordinary serial visit uses
+the local source clock while that source exists. After a successful late open,
+a subsequent removal lets the normal search find a physical replacement. The
+replacement spelling and clock belong to the searched file record. An include
+that never opened leaves the ordinary missing phony state.
+
 The original fixtures cover the current, removed and stale cases. GNU Make
 4.4.1 `src/read.c` (`eval_makefile`), `src/file.c` (`snap_deps`) and
 `src/remake.c` (`update_file_1` and `notice_finished_file`) were consulted for
