@@ -1170,6 +1170,7 @@ struct TargetReads<'a> {
     recipes: &'a mut HashMap<Vec<u8>, VariableStore>,
     branches: &'a mut HashMap<(Vec<u8>, usize), VariableStore>,
     direct_heads: bool,
+    ordinary_recipe_body: bool,
 }
 
 impl TargetReads<'_> {
@@ -1194,6 +1195,10 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
 
     fn has_file_aliases(&self) -> bool {
         !self.aliases.is_empty()
+    }
+
+    fn is_ordinary_recipe_body(&self) -> bool {
+        self.ordinary_recipe_body
     }
 
     fn named_owner<'a>(&self, mut owner: ScopeParent<&'a [u8]>) -> ScopeParent<&'a [u8]> {
@@ -2555,6 +2560,10 @@ impl Engine {
             recipes: &mut self.database_contexts,
             branches: &mut self.database_branch_contexts,
             direct_heads,
+            ordinary_recipe_body: matches!(site, ScopedExpansionSite::RecipeBody)
+                && direct_heads
+                && self.active_makefile_remake.is_none()
+                && !MakefileModes::from_options(&self.options).active(),
         };
         let mut open_results = Vec::new();
         let mut output =
@@ -4075,6 +4084,7 @@ impl Engine {
                 self.expansion_error(None, &error);
                 return 2;
             }
+            self.database.publish_selective_vpaths();
             let vpath = match self.expand_global(b"$(VPATH)", None) {
                 Ok(value) => value,
                 Err(error) => {
@@ -19814,6 +19824,7 @@ impl Engine {
                     recipes: &mut self.database_contexts,
                     branches: &mut self.database_branch_contexts,
                     direct_heads,
+                    ordinary_recipe_body: false,
                 };
                 for (name, selection) in selected {
                     self.database.refresh_scoped_variables(variables);

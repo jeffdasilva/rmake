@@ -469,6 +469,10 @@ pub trait TargetReadReceiver {
         false
     }
 
+    fn is_ordinary_recipe_body(&self) -> bool {
+        false
+    }
+
     fn named_owner<'a>(&self, owner: ScopeParent<&'a [u8]>) -> ScopeParent<&'a [u8]> {
         ScopeParent {
             target: owner.target,

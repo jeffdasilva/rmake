@@ -165,9 +165,12 @@ impl Database {
             .rules
             .get(b".SUFFIXES".as_slice())
             .map_or_else(Vec::new, |rule| {
-                rule.canonical_dependencies()
-                    .into_iter()
-                    .map(|dep| dep.name)
+                // Conversion visits every declared occurrence, even when
+                // the resulting implicit rule is already installed.
+                rule.dependencies
+                    .iter()
+                    .filter(|dep| !dep.is_wait_barrier())
+                    .map(|dep| dep.name.clone())
                     .collect::<Vec<_>>()
             });
         for source in &suffixes {

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-policy-general-expansion-precedence"
+requirement = "resolution.vpath-policy"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+description = "A selective declaration during general VPATH expansion uses the published search order."
+provenance = "Original selective path ordering fixture with two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout_hex = "76706174682d657870616e6465640a73656c65637465643d6e65772f6974656d2e706172740a"
+stderr_hex = ""
