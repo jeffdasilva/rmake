@@ -284,6 +284,9 @@ jobs:
             --case guile-convert-pair-result-tail \
             --case guile-convert-pair-expand-nested-tail \
             --case guile-convert-pair-eval-dotted-tail \
+            --case guile-conversion-default-list \
+            --case guile-conversion-join-shadow-during-reverse \
+            --case guile-conversion-join-replace-during-reverse \
             --report "$reports/application.json"
           env -u RMAKE_GUILE_COMPONENT_CASE TMPDIR="$target" \
             python3 tools/guile_profile_exec.py --profile "$profile" -- \
