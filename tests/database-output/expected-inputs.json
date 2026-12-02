@@ -73754,6 +73754,164 @@
       ],
       "trusted_trace_sha256": "2d21ab95934f3656c825511c5d5e4529338dc91b9af39828eb82abb0e806dc36"
     },
+    "database-phase-retained-automatic-override-immediate-recursive-j1": {
+      "template_sha256": "915ee94d8d8713d1263f9dc7556f6bb4a2e533a8f3c88ab2eb16529f94c86e39",
+      "capture_paths": [
+        "."
+      ],
+      "dumps": [
+        {
+          "steps": [
+            [
+              "add",
+              "6f627365727665"
+            ],
+            [
+              "add",
+              "6f627365727665"
+            ],
+            [
+              "defaults"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ],
+            [
+              "add",
+              "2e44454641554c54"
+            ],
+            [
+              "add",
+              "2e"
+            ],
+            [
+              "open",
+              "d0",
+              ".",
+              "before",
+              true
+            ],
+            [
+              "probe",
+              "d0",
+              "474e556d616b6566696c65",
+              false
+            ],
+            [
+              "probe",
+              "d0",
+              "6d616b6566696c65",
+              false
+            ],
+            [
+              "probe",
+              "d0",
+              "4d616b6566696c65",
+              true
+            ],
+            [
+              "add",
+              "4d616b6566696c65"
+            ],
+            [
+              "add",
+              "7072696d65"
+            ],
+            [
+              "add",
+              "7072696d65"
+            ],
+            [
+              "add",
+              "7072696d65"
+            ],
+            [
+              "add",
+              "616e63686f72"
+            ],
+            [
+              "add",
+              "7072696d65"
+            ],
+            [
+              "add",
+              "616e63686f72"
+            ],
+            [
+              "add",
+              "616e63686f72"
+            ],
+            [
+              "add",
+              "6d7574617465"
+            ],
+            [
+              "add",
+              "7072696d65"
+            ],
+            [
+              "add",
+              "6d7574617465"
+            ],
+            [
+              "add",
+              "6f627365727665"
+            ],
+            [
+              "add",
+              "6d7574617465"
+            ],
+            [
+              "add",
+              "6f627365727665"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ],
+            [
+              "add",
+              "696e632e6d6b"
+            ],
+            [
+              "add",
+              "696e632e6d6b"
+            ],
+            [
+              "add",
+              "7072696d65"
+            ],
+            [
+              "add",
+              "7072696d65"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ],
+            [
+              "add",
+              "7072696d65"
+            ]
+          ],
+          "directory_roles": {
+            ".": "d0"
+          },
+          "include_line": {
+            "original_hex": "2e494e434c5544455f44495253203a3d202f686f6d652f6a646173696c76612f6769746875622f726d616b652f2e746f6f6c732f6f7261636c652f696e636c756465202f7573722f6c6f63616c2f696e636c756465202f7573722f696e636c756465",
+            "prefix_hex": "2e494e434c5544455f44495253203a3d20",
+            "suffix_hex": ""
+          },
+          "rounding": "nearest"
+        }
+      ],
+      "trusted_trace_sha256": "2d21ab95934f3656c825511c5d5e4529338dc91b9af39828eb82abb0e806dc36"
+    },
     "database-phase-retained-automatic-override-simple-j2": {
       "template_sha256": "8085094fd4c002ab04b605772342bcd7d4d2cdfbed3e0d784860092d4665243c",
       "capture_paths": [
@@ -89780,6 +89938,92 @@
         }
       ],
       "trusted_trace_sha256": "45e29a9ca9c0ac86d9413eadb746cb34310b4dde2fdb416f2003628d3d9e5541"
+    },
+    "database-phase-reader-raw-conditional-history": {
+      "template_sha256": "01e929aec0400a44e939252dac1e48b61b355581d7402064ebccf220cc79d6ee",
+      "capture_paths": [
+        "."
+      ],
+      "dumps": [
+        {
+          "steps": [
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "defaults"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ],
+            [
+              "add",
+              "2e44454641554c54"
+            ],
+            [
+              "add",
+              "2e"
+            ],
+            [
+              "open",
+              "d0",
+              ".",
+              "before",
+              true
+            ],
+            [
+              "probe",
+              "d0",
+              "474e556d616b6566696c65",
+              false
+            ],
+            [
+              "probe",
+              "d0",
+              "6d616b6566696c65",
+              false
+            ],
+            [
+              "probe",
+              "d0",
+              "4d616b6566696c65",
+              true
+            ],
+            [
+              "add",
+              "4d616b6566696c65"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ]
+          ],
+          "directory_roles": {
+            ".": "d0"
+          },
+          "include_line": {
+            "original_hex": "2e494e434c5544455f44495253203a3d202f686f6d652f6a646173696c76612f6769746875622f726d616b652f2e746f6f6c732f6f7261636c652f696e636c756465202f7573722f6c6f63616c2f696e636c756465202f7573722f696e636c756465",
+            "prefix_hex": "2e494e434c5544455f44495253203a3d20",
+            "suffix_hex": ""
+          },
+          "rounding": "nearest"
+        }
+      ],
+      "trusted_trace_sha256": "b565cd8fbf90aeb3f364c7c2cca0aafbaa9ab28ddee10fb9092676a0bb327e53"
     }
   }
 }

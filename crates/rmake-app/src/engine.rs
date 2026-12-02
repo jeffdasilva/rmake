@@ -8165,13 +8165,6 @@ impl Engine {
             if outcome.question_outdated && rule.is_none_or(|rule| rule.double_colon.is_none()) {
                 return;
             }
-            let has_recipe = rule.is_some_and(|rule| {
-                rule.recipes.is_some()
-                    || rule
-                        .double_colon
-                        .as_ref()
-                        .is_some_and(|branches| branches.iter().any(|rule| rule.recipes.is_some()))
-            }) && !self.special(b".PHONY", goal, false);
             let moved_archive = if self.moved_archives.is_empty() {
                 None
             } else {
@@ -8211,6 +8204,36 @@ impl Engine {
             {
                 return;
             }
+            let has_recipe = rule.is_some_and(|rule| {
+                rule.recipes.is_some()
+                    || rule.double_colon.as_ref().is_some_and(|branches| {
+                        if !cached
+                            && outcome.time.is_some()
+                            && !outcome.question_outdated
+                            && !self.parallel_graph()
+                            && !self.options.dry_run
+                            && !self.options.touch
+                            && self.options.old_files.is_empty()
+                            && self.options.new_files.is_empty()
+                            && identity == goal
+                            && reported_goal == goal
+                            && merged_report.is_none()
+                            && !self.aliases.contains_source_or_destination(goal)
+                            && rmake_core::filenames::archive_parts(goal).is_none()
+                            && branches.iter().all(|branch| {
+                                branch.group.is_none()
+                                    && branch.stem.is_none()
+                                    && branch.secondary.is_none()
+                                    && branch.implicit_pattern.is_none()
+                                    && !branch.default_recipe
+                            })
+                        {
+                            // GNU chooses the summary from the visited file's head.
+                            return branches.first().is_some_and(|head| head.recipes.is_some());
+                        }
+                        branches.iter().any(|branch| branch.recipes.is_some())
+                    })
+            }) && !self.special(b".PHONY", goal, false);
             let goal = reported_goal;
             let message = if has_recipe {
                 rmake_core::messages::Message::UpToDate(goal)
@@ -10463,25 +10486,11 @@ impl Engine {
                 if destination.double_colon.is_some() != source.double_colon.is_some()
                     && !source.record_only
                 {
-                    let message = [
-                        b"can't rename ".as_slice(),
-                        if source.double_colon.is_some() {
-                            b"double-colon '"
-                        } else {
-                            b"single-colon '"
-                        },
-                        from,
-                        b"' to ",
-                        if destination.double_colon.is_some() {
-                            b"double-colon '"
-                        } else {
-                            b"single-colon '"
-                        },
-                        to,
-                        b"'",
-                    ]
-                    .concat();
-                    self.fatal(None, &message);
+                    self.fatal_system(if source.double_colon.is_some() {
+                        Message::RenameDoubleToSingleColon { from, to }
+                    } else {
+                        Message::RenameSingleToDoubleColon { from, to }
+                    });
                     return Err(());
                 }
                 // File-record merging joins the head records, not the two

@@ -82,6 +82,8 @@ pub enum MessageId {
     AliasedRecipeSource,
     AliasedRecipeSameFile,
     AliasedRecipeIgnored,
+    RenameSingleToDoubleColon,
+    RenameDoubleToSingleColon,
     MissingTargetPattern,
     MultipleTargetPatterns,
     TargetPatternWithoutPercent,
@@ -125,7 +127,7 @@ pub enum MessageId {
 }
 
 impl MessageId {
-    pub const ALL: [Self; 115] = [
+    pub const ALL: [Self; 117] = [
         Self::Stop,
         Self::MissingSeparator,
         Self::MissingSeparatorTabs,
@@ -201,6 +203,8 @@ impl MessageId {
         Self::AliasedRecipeSource,
         Self::AliasedRecipeSameFile,
         Self::AliasedRecipeIgnored,
+        Self::RenameSingleToDoubleColon,
+        Self::RenameDoubleToSingleColon,
         Self::MissingTargetPattern,
         Self::MultipleTargetPatterns,
         Self::TargetPatternWithoutPercent,
@@ -415,6 +419,14 @@ impl MessageId {
                 from: b"file",
                 to: b"src/file",
             },
+            Self::RenameSingleToDoubleColon => Message::RenameSingleToDoubleColon {
+                from: b"file",
+                to: b"src/file",
+            },
+            Self::RenameDoubleToSingleColon => Message::RenameDoubleToSingleColon {
+                from: b"file",
+                to: b"src/file",
+            },
             Self::MissingTargetPattern => Message::MissingTargetPattern,
             Self::MultipleTargetPatterns => Message::MultipleTargetPatterns,
             Self::TargetPatternWithoutPercent => Message::TargetPatternWithoutPercent,
@@ -602,6 +614,12 @@ impl MessageId {
             Self::AliasedRecipeSameFile => c"but '%s' is now considered the same file as '%s'.",
             Self::AliasedRecipeIgnored => {
                 c"Recipe for '%s' will be ignored in favor of the one for '%s'."
+            }
+            Self::RenameSingleToDoubleColon => {
+                c"can't rename single-colon '%s' to double-colon '%s'"
+            }
+            Self::RenameDoubleToSingleColon => {
+                c"can't rename double-colon '%s' to single-colon '%s'"
             }
             Self::MissingTargetPattern => c"missing target pattern",
             Self::MultipleTargetPatterns => c"multiple target patterns",
@@ -845,6 +863,14 @@ pub enum Message<'a> {
         from: &'a [u8],
         to: &'a [u8],
     },
+    RenameSingleToDoubleColon {
+        from: &'a [u8],
+        to: &'a [u8],
+    },
+    RenameDoubleToSingleColon {
+        from: &'a [u8],
+        to: &'a [u8],
+    },
     DirectiveTail(&'a [u8]),
     DefineTail,
     EndefTail,
@@ -1025,6 +1051,8 @@ impl<'a> Message<'a> {
             Self::AliasedRecipeSource { .. } => MessageId::AliasedRecipeSource,
             Self::AliasedRecipeSameFile { .. } => MessageId::AliasedRecipeSameFile,
             Self::AliasedRecipeIgnored { .. } => MessageId::AliasedRecipeIgnored,
+            Self::RenameSingleToDoubleColon { .. } => MessageId::RenameSingleToDoubleColon,
+            Self::RenameDoubleToSingleColon { .. } => MessageId::RenameDoubleToSingleColon,
             Self::MissingTargetPattern => MessageId::MissingTargetPattern,
             Self::MultipleTargetPatterns => MessageId::MultipleTargetPatterns,
             Self::TargetPatternWithoutPercent => MessageId::TargetPatternWithoutPercent,
@@ -1220,7 +1248,10 @@ impl<'a> Message<'a> {
                 push(Argument::Bytes(source_file));
                 push(Argument::Unsigned(line as u64));
             }
-            Self::AliasedRecipeSameFile { from, to } | Self::AliasedRecipeIgnored { from, to } => {
+            Self::AliasedRecipeSameFile { from, to }
+            | Self::AliasedRecipeIgnored { from, to }
+            | Self::RenameSingleToDoubleColon { from, to }
+            | Self::RenameDoubleToSingleColon { from, to } => {
                 push(Argument::Bytes(from));
                 push(Argument::Bytes(to));
             }
