@@ -395,6 +395,41 @@ class IntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(h.HarnessError, 'identifier'):
             i.archive_for({'id': '../escape'}, Path('/not-written'))
 
+    def test_rejected_cached_archive_replaces_an_existing_success_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = root / 'cache'
+            cache.mkdir()
+            archive = cache / 'xxhash-0.8.3.tar.gz'
+            archive.write_bytes(b'not the pinned archive')
+            report = root / 'report.json'
+            previous_raw = root / 'report-raw-previous'
+            previous_raw.mkdir()
+            part = i.persist_part(previous_raw, 'output', {'status': 0})
+            previous = {'id': 'xxhash-0.8.3', 'passed': True, 'input': part}
+            report.write_text(json.dumps({'passed': True, 'projects': [previous]}))
+            before = archive.stat()
+            with (
+                patch.object(i.urllib.request, 'urlopen') as network,
+                patch.object(i.oracle, 'verify') as verify,
+                patch.object(h, 'capture') as execute,
+            ):
+                with self.assertRaisesRegex(h.HarnessError, 'cached source archive digest changed'):
+                    i.main(['--case', 'xxhash-0.8.3', '--cache', str(cache), '--report', str(report)])
+            network.assert_not_called()
+            verify.assert_not_called()
+            execute.assert_not_called()
+            result = json.loads(report.read_bytes())
+            self.assertFalse(result['passed'])
+            self.assertEqual(result['error'], 'cached source archive digest changed')
+            self.assertEqual(result['requested_profiles'], ['xxhash-0.8.3'])
+            self.assertEqual(result['projects'], [])
+            self.assertEqual(json.loads(records.restore(part, base=root)), {'status': 0})
+            self.assertEqual(set(root.iterdir()), {cache, report, previous_raw})
+            self.assertEqual(list(cache.iterdir()), [archive])
+            self.assertEqual(archive.read_bytes(), b'not the pinned archive')
+            self.assertEqual((archive.stat().st_ino, archive.stat().st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+
     def test_bootstrap_cli_reports_directory_blocking_cached_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -585,8 +620,20 @@ class IntegrationTests(unittest.TestCase):
                 with self.assertRaisesRegex(i.oracle.OracleError, 'reference rejected'):
                     i.main(['--case', 'xxhash-0.8.3', '--oracle', str(binary),
                             '--oracle-profile', str(profile), '--report', str(report)])
-            verify.assert_called_once_with(binary, profile)
-            self.assertFalse(report.exists())
+                verify.assert_called_once_with(binary, profile)
+                self.assertFalse(report.exists())
+
+                report.write_text('{"passed": true}\n')
+                with self.assertRaisesRegex(i.oracle.OracleError, 'reference rejected'):
+                    i.main(['--case', 'xxhash-0.8.3', '--oracle', str(binary),
+                            '--oracle-profile', str(profile), '--report', str(report)])
+            self.assertEqual([call.args for call in verify.call_args_list], [(binary, profile)] * 2)
+            result = json.loads(report.read_bytes())
+            self.assertFalse(result['passed'])
+            self.assertEqual(result['error'], 'reference rejected')
+            self.assertEqual(result['requested_profiles'], ['xxhash-0.8.3'])
+            self.assertEqual(result['projects'], [])
+            self.assertEqual(set(root.iterdir()), {report})
 
 
 if __name__ == '__main__': unittest.main()

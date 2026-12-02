@@ -5,6 +5,7 @@
 from __future__ import annotations
 import argparse
 import base64
+from contextlib import suppress
 import dataclasses
 import hashlib
 import http.client
@@ -590,18 +591,30 @@ def main(argv=None, *, verify_reference=None):
     selected = [(case, source) for name, (case, source) in cases.items()
                 if not args.case or name in args.case]
     sources = {source['id']: source for _, source in selected}
-    archives = {name: archive_for(source, args.cache) for name, source in sources.items()}
-    if args.bootstrap_only:
-        with tempfile.TemporaryDirectory(prefix='rmake-integration-source-check-') as tmp:
-            for name, source in sources.items():
-                extract(source, archives[name], Path(tmp) / name)
-                print('Verified', name, source['archive_sha256'])
-        return 0
-    reference = args.oracle.resolve()
-    if verify_reference is None:
-        profile = oracle.verify(reference, args.oracle_profile)
-    else:
-        profile = verify_reference(reference)
+    try:
+        archives = {name: archive_for(source, args.cache) for name, source in sources.items()}
+        if args.bootstrap_only:
+            with tempfile.TemporaryDirectory(prefix='rmake-integration-source-check-') as tmp:
+                for name, source in sources.items():
+                    extract(source, archives[name], Path(tmp) / name)
+                    print('Verified', name, source['archive_sha256'])
+            return 0
+        reference = args.oracle.resolve()
+        if verify_reference is None:
+            profile = oracle.verify(reference, args.oracle_profile)
+        else:
+            profile = verify_reference(reference)
+    except (h.HarnessError, oracle.OracleError, OSError, ValueError) as error:
+        if not args.bootstrap_only:
+            # Keep the preflight error if the previous report is unwritable.
+            with suppress(OSError):
+                if args.report.is_file():
+                    failed = {'classification': plan['classification'], 'manifest': plan,
+                              'oracle_only': args.candidate is None,
+                              'requested_profiles': [case['id'] for case, _ in selected],
+                              'projects': [], 'passed': False, 'error': str(error)}
+                    args.report.write_text(json.dumps(failed, indent=2) + '\n')
+        raise
     binaries = [reference, reference]
     if args.candidate: binaries.append(args.candidate.resolve())
     args.report.parent.mkdir(parents=True, exist_ok=True)
