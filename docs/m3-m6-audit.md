@@ -325,6 +325,12 @@ literal delimiter bytes in the child's received flags.
   generated include restarted the process. All six observations retained the
   exact automatic-variable output and the generated include bytes.
   [AArch64 target-local prerequisite restart run](https://github.com/jeffdasilva/rmake/actions/runs/46872950186/job/143431625014)
+- The hosted AArch64 glibc debug and release builds matched both GNU
+  observations when a vertical tab separated two `MAKEFILES` preloads.
+  All six raw observations retain the read order before and after restart,
+  the exact output and exit status, and the complete filesystem. The
+  generated `gen.mk` contains `GEN := ready` followed by a newline.
+  [Native AArch64 vertical-tab preload run](https://github.com/jeffdasilva/rmake/actions/runs/46875206606/job/143439455414)
 
 ## Rules and target state
 
@@ -739,6 +745,13 @@ resource failures and musl NLS remain open. See the
 
 - [Database output](database-output.md) records execution history, search aliases,
   table/string events and native numeric formatting.
+- The hosted AArch64 glibc job for PR #1077 checked a late database dump
+  that records the inferred prerequisites `alpha` and `atom` in that order.
+  Both builds matched both GNU observations on exit status, stderr and the
+  complete filesystem. After independently validating and replacing the
+  opening and closing `ctime` fields, all 5,224 comparison bytes matched
+  within each build.
+  [Native AArch64 late database run](https://github.com/jeffdasilva/rmake/actions/runs/46874814005/job/143438099969)
 - [Structured debug output](debug-output.md),
   [implicit traversal](../tests/debug-traversal/README.md),
   [verbose decisions](../tests/debug-verbose/README.md) and the
@@ -903,6 +916,15 @@ The x86-64 job runs the Lua pipe profile using its verified dynamic musl GNU
 Make and rmake executables.
 [Native AArch64 staged zlib run](https://github.com/jeffdasilva/rmake/actions/runs/46831552396/job/143289605183) ·
 [Native musl Lua run](https://github.com/jeffdasilva/rmake/actions/runs/46007027825/job/140532647293)
+
+The hosted x86-64 dynamic musl job for PR #1077 also ran Lua 5.4.9 with
+four FIFO job slots and recursive output synchronization. GNU Make and rmake
+used the pinned musl loader, and Ubuntu's host compiler produced glibc-linked
+Lua executables. The no-op preserved the fresh build's files and watched
+timestamps. A header change rebuilt the watched outputs and changed the Lua
+version in the executable check. Verification restored and hash-checked 16 raw
+records for the FIFO profile and 60 across xxHash and both Lua profiles.
+[Hosted dynamic musl Lua FIFO run](https://github.com/jeffdasilva/rmake/actions/runs/46874814009/job/143438100054)
 
 The hosted AArch64 release build also runs GNU gzip 1.14 under a two-slot
 FIFO jobserver. The 17 restored records cover recursive builds, a no-op
