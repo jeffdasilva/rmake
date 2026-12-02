@@ -912,6 +912,15 @@ bindings, and the truth control covered live `eq?` alongside a real `#t`.
 [Compared revision](https://github.com/jeffdasilva/rmake/commit/6b77d3a7f86dd7dcd3b90eab4b8c415aa04e3ef8) ·
 [Native AArch64 scalar predicate run](https://github.com/jeffdasilva/rmake/actions/runs/46884824005/job/143473096198)
 
+At `e9a09a1c`, both x86-64 glibc Guile-enabled builds matched the GNU
+reference across 59 ordinary conversion models. The hosted optimized
+AArch64 build matched both GNU observations for the four `cons` models
+in its separate result report. All 12 observations
+checked the live binding in scalar `gmk-expand` input and acyclic list
+output, with exact streams, exit status and filesystem.
+[Compared revision](https://github.com/jeffdasilva/rmake/commit/e9a09a1c72d0c10337672c71d20a3c3593637846) ·
+[Native AArch64 result conversion run](https://github.com/jeffdasilva/rmake/actions/runs/46888689545/job/143486576822)
+
 The full application and component gates use the x86-64 glibc SDK.
 
 ## Integration and performance
@@ -935,12 +944,26 @@ restored and hash-checked 640 raw records, including the Zstandard pipe
 fallback with an innermost `-j1` build.
 [Exact project comparison](https://github.com/jeffdasilva/rmake/pull/1007)
 
-At `a8907d42d`, both default builds matched two GNU Make 4.4.1 runs on
-all 19 project profiles using the pinned x86-64 glibc reference. Restoring
-the compact bundle verified all 640 retained parts. The Zstandard pipe
-profile emitted the exact inner `-j1` fallback warning during the fresh,
-no-op and header-rebuild phases. Its smoke tests had empty stderr.
-[Compared PR #1070 revision](https://github.com/jeffdasilva/rmake/commit/a8907d42d24b32b93f5559a5fa64e7a246faa7aa)
+At `6b77d3a7`, the default debug and release builds each matched two
+GNU Make 4.4.1 runs across all 19 project profiles using the pinned x86-64 glibc
+reference. Verification restored and hash-checked all 640 raw parts from the
+compact bundle. The Zstandard pipe profile emitted the exact inner `-j1`
+fallback warning during the fresh, no-op and header-rebuild phases. Its smoke
+tests had empty stderr.
+[Compared PR #1086 revision](https://github.com/jeffdasilva/rmake/commit/6b77d3a7f86dd7dcd3b90eab4b8c415aa04e3ef8)
+
+The hosted development job for PR #1076 retained 58 reports from its signed
+merge checkout. The verified archive held both complete and selected case
+rosters, including the full 19-project report, separate xxHash and Lua self-host
+reports, and both full and selected source-stream reports. Verification restored
+and hash-checked 364 raw parts across the three project reports. Both routes used
+the same pinned GNU reference. The development reports recorded candidate SHA-256
+`e1da6b69f0ce4650366ee5ce349cd1b39e9b7fb73f12334fdbed1aeeabf127cb`.
+The self-host reports recorded candidate SHA-256
+`7607e36206deefb9b162a49b9abe6c7592534fea6626212d17e7049f58ef552f`.
+The cause of the candidate digest difference remains unestablished.
+[Development job](https://github.com/jeffdasilva/rmake/actions/runs/46874147409/job/143435801205) ·
+[Signed merge revision](https://github.com/jeffdasilva/rmake/commit/c73caad191927bbe7c8db2fa83ad29fa5cc18cc7)
 
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
@@ -967,6 +990,13 @@ with unchanged files and timestamps, and a header-driven rebuild. The
 rebuilt native executable changes its gzip OS byte from `3` to `255` while
 producing the same decompressed payload.
 [Native AArch64 FIFO gzip run](https://github.com/jeffdasilva/rmake/actions/runs/46865070522/job/143404172447)
+
+The hosted x86-64 dynamic musl job matched both GNU observations on the
+same gzip FIFO profile. GNU Make and rmake used the pinned musl loader,
+and the host compiler produced glibc-linked gzip executables. Verification
+restored all 77 retained records across the four project reports. The 17
+gzip records include the no-op timestamp and header-rebuild witnesses.
+[Native dynamic musl FIFO gzip run](https://github.com/jeffdasilva/rmake/actions/runs/46887782265/job/143483397167)
 
 The [developer-flow gate](../tests/developer-flows/README.md) exercises the actual
 top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,
