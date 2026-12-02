@@ -663,7 +663,8 @@ startup debug-option and directory-error diagnostics in C and a pinned French
 locale. It runs the startup usage and getopt models on both build profiles
 using the same locale data. It also checks selected filesystem and build
 diagnostics in C, French, German and Japanese on both builds, including raw
-paths and warning order. The reports retain the native comparisons.
+paths and warning order. The hosted run for PR #1037 passed 25 selected
+localized build diagnostics in each default build.
 The native gate also exercises localized parser diagnostics, adopted
 stdin cleanup, and temporary-file write errors on both builds.
 Localized built-in arity reports preserve each evaluated argument effect before
@@ -693,9 +694,12 @@ diagnostic beside a user warning, and ordinary inherited, private, and
 pattern export scopes. It also checks recipe child environment assembly when
 bare export enables a later target-local binding and an initially unselected
 global stays absent. Both Make implementations use the same host Python
-observer for the child environment and file effects. Broader diagnostic producers,
-native and Guile callbacks, cache history, resource failures and musl NLS
-remain open. See the
+observer for the child environment and file effects. The hosted run for PR #1035
+retained all six raw observations across these two cases.
+[Dynamic musl export run](https://github.com/jeffdasilva/rmake/actions/runs/46842985391/job/143328035898)
+
+Broader diagnostic producers, native and Guile callbacks, cache history,
+resource failures and musl NLS remain open. See the
 [native AArch64](../.github/workflows/native-aarch64.yml) and
 [dynamic musl](../.github/workflows/native-musl.yml) workflows.
 
@@ -816,10 +820,13 @@ inherited jobserver pipe.
 
 The [AArch64 GNU reference workflow](../.github/workflows/guile-aarch64-reference.yml)
 checks the pinned GNU Make 4.4.1 Guile feature and a Scheme scalar result. The
-native AArch64 glibc job uses that SDK and reference to gate twenty application
-models against the enabled rmake release, including five live converter cases
-and five public `gmk-var` shape and module binding cases. Three acyclic pair
-models cover direct results, nested expansion and dotted-pair evaluation.
+native AArch64 glibc job for PR #1037 used that SDK and reference to pass 23
+application cases in the Guile-enabled optimized build and four native ABI
+marker checks. The application cases include five live converter cases and five
+public `gmk-var` shape and module binding cases. Three acyclic pair models
+cover direct results, nested expansion and dotted-pair evaluation.
+[AArch64 diagnostics and Guile run](https://github.com/jeffdasilva/rmake/actions/runs/46843839955/job/143330972740)
+
 The full application and component gates use the x86-64 glibc SDK.
 
 ## Integration and performance
