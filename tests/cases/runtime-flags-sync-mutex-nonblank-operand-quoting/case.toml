@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-sync-mutex-nonblank-operand-quoting"
+requirement = "runtime.flags"
+candidate = "required"
+args_hex = ["2d7252", "2d6a31", "2d2d6e6f2d7072696e742d6469726563746f7279", "2d4f6e6f6e65", "2d2d73796e632d6d757465783d666e6d3a6d757465782d6c660a63720d66660c76740b6e616d65", "616c6c"]
+timeout_seconds = 5
+description = "Retain literal line feed, carriage return, form feed and vertical tab in a named mutex operand."
+provenance = "Original named mutex argument model with two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout_hex = "726561643d5b7252202d6a31202d4f6e6f6e65202d2d6e6f2d7072696e742d6469726563746f7279202d2d73796e632d6d757465783d666e6d3a6d757465782d6c660a63720d66660c76740b6e616d655d0a676f616c3d5b7252202d6a31202d4f6e6f6e65202d2d6e6f2d7072696e742d6469726563746f7279202d2d73796e632d6d757465783d666e6d3a6d757465782d6c660a63720d66660c76740b6e616d655d0a"
+stderr_hex = ""
