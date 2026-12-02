@@ -19721,13 +19721,14 @@ impl Engine {
                     if let Some(selection) = selection
                         && let Some(variable) = current.environment_binding(selection)
                     {
+                        // An earlier export expansion can change the default export policy.
                         if !export_selected_binding(
                             &self.database.variables,
                             &self.database.unexports,
                             name,
                             variable,
                             variable.export_policy(),
-                            export_all,
+                            self.database.export_all,
                         ) {
                             child.env_remove(os(name));
                             continue;
