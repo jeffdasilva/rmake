@@ -639,9 +639,8 @@ def main(argv=None, *, verify_reference=None):
                                                {'stdout_hex': out.hex(), 'stderr_hex': err.hex(), 'status': status,
                                                 'limit': limit, 'leftovers': leftovers})
                     if (status, limit, leftovers) != (0, None, False):
-                        if args.stop_on_unexpected_gnu:
-                            report['projects'].append({'id': project['id'], 'preparation': preparation,
-                                                       'runs': [], 'differences': [], 'passed': False})
+                        report['projects'].append({'id': project['id'], 'preparation': preparation,
+                                                   'runs': [], 'differences': [], 'passed': False})
                         raise h.HarnessError('common configure preparation failed')
                 configuration = project.get('configuration')
                 if configuration is None:

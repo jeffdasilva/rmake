@@ -232,6 +232,53 @@ class IntegrationTests(unittest.TestCase):
                                   raw['leftover_processes']), (failure[0].hex(), failure[1].hex(), *failure[2:]))
                 self.assertEqual(raw.get('filesystem_complete', True), failure[2] == 0)
 
+    def test_failed_configure_is_indexed_and_restores_from_a_relocated_bundle(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        project, _ = i.project_profiles(plan)['gzip-1.14']
+        failure = (b'configure output\xff\n', b'compiler unavailable\n', 2, None, False)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            original = root / 'original'
+            report = original / 'report.json'
+            fixture = root / 'fixture'
+            fixture.mkdir()
+            with (
+                patch.object(i, 'archive_for', return_value=root / 'source.tar.gz'),
+                patch.object(i, 'extract', return_value=fixture) as extract,
+                patch.object(h, 'executable_identity', return_value={}),
+                patch.object(h, 'capture', return_value=failure) as capture,
+                patch.object(i, 'campaign') as campaign,
+            ):
+                status = i.main(['--case', project['id'], '--case', 'gzip-1.14-parallel-fifo',
+                                 '--oracle', str(root / 'oracle'), '--candidate', str(root / 'candidate'),
+                                 '--report', str(report)],
+                                verify_reference=lambda _path: {'profile_id': 'test'})
+
+            self.assertEqual(status, 1)
+            capture.assert_called_once()
+            self.assertEqual(capture.call_args.args[:2], (project['configure'], fixture))
+            extract.assert_called_once()
+            campaign.assert_not_called()
+
+            archive = shutil.make_archive(str(root / 'bundle'), 'zip', original)
+            shutil.rmtree(original)
+            relocated = root / 'download'
+            shutil.unpack_archive(archive, relocated)
+            result = json.loads((relocated / report.name).read_bytes())
+            self.assertFalse(result['passed'])
+            self.assertEqual(result['error'], 'common configure preparation failed')
+            self.assertFalse(Path(result['runtime_root']).parent.exists())
+            self.assertEqual(len(result['projects']), 1)
+            [row] = result['projects']
+            part = row['preparation']
+            self.assertEqual(row, {'id': project['id'], 'preparation': part,
+                                   'runs': [], 'differences': [], 'passed': False})
+            self.assertFalse(Path(part['path']).exists())
+            self.assertEqual(json.loads(records.restore(part, base=relocated)), {
+                'stdout_hex': failure[0].hex(), 'stderr_hex': failure[1].hex(),
+                'status': 2, 'limit': None, 'leftovers': False,
+            })
+
     def test_configuration_stop_is_opt_in(self):
         project, _source = i.project_profiles(json.loads(i.MANIFEST.read_text()))['busybox-1.37.0']
         failure = (b'partial\n', b'configure error\n', 2, None, False)
