@@ -362,6 +362,8 @@ def main(argv=None):
     parser.add_argument("--locale-root", type=Path, default=ROOT / ".tools/locale-data")
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--case", action="append", default=[])
+    parser.add_argument("--stop-on-unexpected-gnu", action="store_true",
+                        help="stop before another execution if either GNU run returns an unexpected status")
     args = parser.parse_args(argv)
     data, rows = cases(args.case)
     oracle, oracle_profile, catalog, profile = prepare_reference(
@@ -492,9 +494,16 @@ def main(argv=None):
                                                    errors=h.expectation_errors(expected_case, value), filesystem_matches=value.filesystem == expected_files,
                                                    differences=differences, **control_record, **touch_record))
                 controlled_signal = intermediate is not None and value.returncode == -signal.SIGTERM
-                if value.limit or value.leftover_processes or (value.returncode < 0 and not controlled_signal):
+                expected_status = expected_case.expected["exit_code"]
+                unexpected_gnu_status = args.stop_on_unexpected_gnu and index < 2 and value.returncode != expected_status
+                if (value.limit or value.leftover_processes
+                        or (value.returncode < 0 and not controlled_signal) or unexpected_gnu_status):
                     record["zero_credit"] = True
                     publish()
+                    if unexpected_gnu_status:
+                        raise h.HarnessError(
+                            f"{model.id}: GNU run {index + 1} returned {value.returncode}, "
+                            f"expected {expected_status}; stop without replay")
                     raise h.HarnessError("new NLS bound/signal retained; stop without replay")
             record["passed"] = all(not item["errors"] and item["filesystem_matches"] and item["timestamps_match"]
                                    and item.get("touch_access_matches", True) and not item["differences"]

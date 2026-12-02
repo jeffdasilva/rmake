@@ -154,9 +154,15 @@ jobs:
             --case nls-c-vpath-recipe-origin-builtin \
             --case nls-c-vpath-recipe-origin-explicit \
             --case nls-fr-vpath-recipe-origin-builtin \
-            --case nls-fr-vpath-recipe-origin-explicit
+            --case nls-fr-vpath-recipe-origin-explicit \
+            --case nls-shuffle-output-fr-explicit-target \
+            --case nls-shuffle-output-fr-inherited-target \
+            --case nls-load-numeric-native-separator \
+            --case nls-load-numeric-native-integer \
+            --case nls-load-numeric-native-ascii \
+            --case nls-load-numeric-c-control
           for kind in debug release; do
-            python3 tools/nls_diagnostics.py "$@" --candidate "target/$kind/rmake" \
+            python3 tools/nls_diagnostics.py "$@" --stop-on-unexpected-gnu --candidate "target/$kind/rmake" \
               --locale-root .tools/locale-data-arm64 \
               --report "artifacts/locales/aarch64-build-diagnostics-$kind.json"
           done
