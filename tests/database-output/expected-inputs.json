@@ -89404,6 +89404,284 @@
       ],
       "template_sha256": "e48e03692dcb67952b8d9c122ae256ca489f14cf170d41c301530de6fe418721",
       "trusted_trace_sha256": "308b75e5abe538c849a49b4f6602d46904a066f6aac3006ed6cdbe43ee78e386"
+    },
+    "database-phase-implicit-descendant-mixed-fixed-first": {
+      "template_sha256": "ee0e5af9ad93c81bf50fd43dbde72ea1156309438b793743d0800671ff2ce20d",
+      "capture_paths": [
+        "."
+      ],
+      "dumps": [
+        {
+          "steps": [
+            [
+              "add",
+              "4d616b6566696c65"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "defaults"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ],
+            [
+              "add",
+              "2e44454641554c54"
+            ],
+            [
+              "add",
+              "4d616b6566696c65"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "612e6f7574"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "252e6f7574"
+            ],
+            [
+              "add",
+              "7265616479"
+            ],
+            [
+              "add",
+              "6c6566742d252e6d6964"
+            ],
+            [
+              "add",
+              "252e6d6964"
+            ],
+            [
+              "add",
+              "252e696e"
+            ],
+            [
+              "add",
+              "7265616479"
+            ],
+            [
+              "add",
+              "2e"
+            ],
+            [
+              "open",
+              "d0",
+              ".",
+              "before",
+              true
+            ],
+            [
+              "probe",
+              "d0",
+              "7265616479",
+              true
+            ],
+            [
+              "add",
+              "6c6566742d612e6d6964"
+            ],
+            [
+              "probe",
+              "d0",
+              "6c6566742d612e6d6964",
+              false
+            ],
+            [
+              "add",
+              "7265616479"
+            ],
+            [
+              "add",
+              "6c6566742d612e6d6964"
+            ],
+            [
+              "add",
+              "6c6566742d612e696e"
+            ],
+            [
+              "add",
+              "6c6566742d612e696e"
+            ],
+            [
+              "add",
+              "6c6566742d61"
+            ],
+            [
+              "add",
+              "6c6566742d612e6d6964"
+            ],
+            [
+              "add",
+              "7265616479"
+            ],
+            [
+              "add",
+              "61"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ]
+          ],
+          "directory_roles": {
+            ".": "d0"
+          },
+          "include_line": {
+            "original_hex": "2e494e434c5544455f44495253203a3d202f686f6d652f6a646173696c76612f6769746875622f726d616b652f2e746f6f6c732f6f7261636c652f696e636c756465202f7573722f6c6f63616c2f696e636c756465202f7573722f696e636c756465",
+            "prefix_hex": "2e494e434c5544455f44495253203a3d20",
+            "suffix_hex": ""
+          },
+          "rounding": "nearest"
+        }
+      ],
+      "trusted_trace_sha256": "e1fe8e4dfb6061f22f83b6d67d064e32d06d74e0a4d4bcbdc0aba5693ad86305"
+    },
+    "database-phase-implicit-descendant-mixed-fixed-first-direct-control": {
+      "template_sha256": "ff4481aeb8931f96c2bc440fa5af3ce074a0ae5fb555f1199ab0b55286dec6d6",
+      "capture_paths": [
+        "."
+      ],
+      "dumps": [
+        {
+          "steps": [
+            [
+              "add",
+              "4d616b6566696c65"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "defaults"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ],
+            [
+              "add",
+              "2e44454641554c54"
+            ],
+            [
+              "add",
+              "4d616b6566696c65"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "612e6f7574"
+            ],
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "252e6f7574"
+            ],
+            [
+              "add",
+              "7265616479"
+            ],
+            [
+              "add",
+              "6c6566742d252e6d6964"
+            ],
+            [
+              "add",
+              "252e6d6964"
+            ],
+            [
+              "add",
+              "252e696e"
+            ],
+            [
+              "add",
+              "6c6566742d612e6d6964"
+            ],
+            [
+              "add",
+              "6c6566742d612e6d6964"
+            ],
+            [
+              "add",
+              "7265616479"
+            ],
+            [
+              "add",
+              "2e"
+            ],
+            [
+              "open",
+              "d0",
+              ".",
+              "before",
+              true
+            ],
+            [
+              "probe",
+              "d0",
+              "7265616479",
+              true
+            ],
+            [
+              "add",
+              "6c6566742d612e6d6964"
+            ],
+            [
+              "add",
+              "6c6566742d612e6d6964"
+            ],
+            [
+              "add",
+              "7265616479"
+            ],
+            [
+              "add",
+              "61"
+            ],
+            [
+              "add",
+              "2e5355464649584553"
+            ]
+          ],
+          "directory_roles": {
+            ".": "d0"
+          },
+          "include_line": {
+            "original_hex": "2e494e434c5544455f44495253203a3d202f686f6d652f6a646173696c76612f6769746875622f726d616b652f2e746f6f6c732f6f7261636c652f696e636c756465202f7573722f6c6f63616c2f696e636c756465202f7573722f696e636c756465",
+            "prefix_hex": "2e494e434c5544455f44495253203a3d20",
+            "suffix_hex": ""
+          },
+          "rounding": "nearest"
+        }
+      ],
+      "trusted_trace_sha256": "45e29a9ca9c0ac86d9413eadb746cb34310b4dde2fdb416f2003628d3d9e5541"
     }
   }
 }
