@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-shuffle-operand-quoting"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+description = "Retain nonblank whitespace and quote horizontal blanks, backslashes and dollars in a shuffle operand read from GNUMAKEFLAGS."
+provenance = "Original raw Makefile model with two pinned GNU Make 4.4.1 observations and an unchanged filesystem."
+
+[expected]
+exit_code = 0
+stdout_hex = "524541443d5b7252202d6a31202d2d6e6f2d7072696e742d6469726563746f72795d0a5241573d5b7252202d6a31202d2d6e6f2d7072696e742d6469726563746f7279202d2d73687566666c653d6c660a63720d66660c76740b73706163655c207461625c096261636b5c5c736c6173682424656e645d0a5245434950453d5b7252202d6a31202d2d6e6f2d7072696e742d6469726563746f7279202d2d73687566666c653d6c660a63720d66660c76740b73706163655c207461625c096261636b5c5c736c61736824656e645d0a"
+stderr_hex = ""

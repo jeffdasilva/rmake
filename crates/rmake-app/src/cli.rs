@@ -1627,7 +1627,7 @@ impl Options {
         if let Some(mode) = &self.shuffle {
             flags.extend_from_slice(b" --shuffle=");
             for &byte in mode {
-                if byte.is_ascii_whitespace() || byte == 0x0b || byte == b'\\' {
+                if matches!(byte, b' ' | b'\t' | b'\\') {
                     flags.push(b'\\');
                 }
                 flags.push(byte);
