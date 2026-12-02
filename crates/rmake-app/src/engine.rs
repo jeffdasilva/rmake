@@ -2694,8 +2694,8 @@ impl Engine {
             // Phony classification supplies a missing time without a stat.
             // A successful late open resets that time for the next file visit.
             let reopened_phony = recorded_time.is_none_or(|time| time.is_none())
-                && self.vpath_dirs.is_empty()
-                && !self.database.has_vpaths()
+                && ((self.vpath_dirs.is_empty() && !self.database.has_vpaths())
+                    || (!self.remaking && self.gpath_dirs.is_empty()))
                 && !name.starts_with(b"-l")
                 && !self.parallel_graph()
                 && !MakefileModes::from_options(&self.options).active()
@@ -10176,7 +10176,12 @@ impl Engine {
             || self.pending(target)
             || self.ordinary_queries.deferred_tails.contains_key(target)
             || self.visiting.contains(target)
-            || self.special(b".PHONY", target, false)
+            || (self.special(b".PHONY", target, false)
+                && !(self.reopened_include_times.contains(target)
+                    && !self.remaking
+                    && self.gpath_dirs.is_empty()
+                    && !self.parallel_graph()
+                    && !MakefileModes::from_options(&self.options).active()))
         {
             return Ok(None);
         }
