@@ -43,7 +43,7 @@ jobs:
               observed = oracle.probe_variables(candidate)["MAKE_HOST"]
               assert observed == expected, (kind, observed, expected)
           PY
-      - name: Check prerequisite and preload effects across restart
+      - name: Check prerequisite restarts and startup preload effects
         timeout-minutes: 2
         env:
           PYTHONPATH: tools
@@ -61,6 +61,8 @@ jobs:
           cases = (
               ("extra-prereqs-local-restart", "local-prereqs"),
               ("startup-makefiles-vertical-tab-restart", "makefiles-vertical-tab"),
+              ("preload-source-home-eval", "preload-home-eval"),
+              ("preload-source-home-eval-include", "preload-home-eval-include"),
           )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
@@ -152,7 +154,12 @@ jobs:
           for kind in debug release; do
             status=0
             python3 tools/database_order_roles.py \
-              --case late-print-after-inferred-prerequisites --stop-on-unexpected-gnu \
+              --case late-print-after-inferred-prerequisites \
+              --case late-print-after-vpath-inferred-prerequisite \
+              --case late-print-after-vpath-inferred-prerequisite-materialized \
+              --case late-print-after-local-inferred-prerequisite \
+              --case late-print-after-local-inferred-prerequisite-materialized \
+              --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?
             case "$status" in

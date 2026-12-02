@@ -32,20 +32,26 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             'include-late-phony-lost-file',
             'include-late-phony-stale-prerequisite',
         ))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 29)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 29)
-        self.assertEqual(smoke.ORDINARY_CASES[-8:],
-                         (*smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES, *smoke.LATE_PHONY_INCLUDE_CASES))
+        self.assertEqual(smoke.PRELOAD_HOME_CASES, (
+            'preload-source-home-eval',
+            'preload-source-home-eval-include',
+        ))
+        self.assertEqual(len(smoke.ORDINARY_CASES), 31)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 31)
+        self.assertEqual(smoke.ORDINARY_CASES[-10:], (
+            *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
+            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
+        ))
         self.assertEqual(smoke.RAW_ORDINARY_CASES, (
             *smoke.LIVE_EXPORT_CASES, *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
-            *smoke.LATE_PHONY_INCLUDE_CASES,
+            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
         ))
 
     def test_only_selected_cases_retain_ordered_raw_observations(self):
         scoped, held = smoke.LIVE_EXPORT_CASES
         case_names = (
             scoped, 'wildcard-class', held, *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
-            *smoke.LATE_PHONY_INCLUDE_CASES,
+            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
         )
         first = smoke.conformance.Observation(
             b'first\x00\xff', b'', 0, None,
