@@ -996,6 +996,27 @@ by hashes. The developer-flow archive does not contain raw filesystem or
 timestamp snapshots.
 [Optimized job](https://github.com/jeffdasilva/rmake/actions/runs/46874147409/job/143435800704)
 
+The hosted development job for PR #1093 recorded the same `target/debug/rmake`
+SHA-256 in the full catalog report, before self-hosting, and immediately before
+the selected self-host catalog build. The digest was
+`3ccddb980dd6a01890b863d77319a6a8d42917c3daba5a677cad90d3fcffdd96`, and the two
+opening snapshots shared inode `6042402`. Immediately after the build, the same
+resolved path had SHA-256
+`e4fb30a713169fa22e0fae90bf30d8ffd2aab091fa43670387accf25b7feb278` and inode
+`6040930`. The selected catalog report recorded that digest. The log between
+catalog runs shows `cargo build --workspace --locked` and its `Finished dev`
+line at `0.01s`. The replacement is established for this run. The writer and the
+cause of the earlier #1076 digest difference remain open.
+[Development job](https://github.com/jeffdasilva/rmake/actions/runs/46895727386/job/143511465782) ·
+[Signed merge revision](https://github.com/jeffdasilva/rmake/commit/aaeb202d9607ab407c377acbefc89d8aa1f1b39c)
+
+Later opt-in CI runs can also retain separate `*-cargo-debug-deps.json`
+receipts for the default debug executable and a bounded set of regular Cargo
+output names. Matching device and inode values show that sampled paths share a
+file. A later executable that matches a dependency entry observed before Cargo
+ran supports relinking to an existing artifact. The writer and the sequence of
+operations require separate evidence.
+
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
 profiles, covering pipe and FIFO jobservers and recovery of a removed executable

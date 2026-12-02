@@ -46,3 +46,9 @@ They verify both directory identities from independent stat results and
 distinguish an unopened directory from one scanned by `wildcard`. Every
 engine uses the same reset private path, so comparison retains absolute
 spellings, row order, and cache counters.
+
+Two serial cases select the database after a recipe uses a deferred implicit
+child with a VPATH prerequisite. They check the searched directory and file
+clocks, the logical prerequisite spelling passed to the parent recipe, and
+the complete database both when the intermediate is absent and when its
+recipe creates it under VPATH.
