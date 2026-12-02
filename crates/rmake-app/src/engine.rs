@@ -4008,6 +4008,21 @@ impl Engine {
                 return 2;
             }
             self.database.freeze_rules();
+            // An empty .IGNORE enables the same persistent option as -i.
+            if !self.options.ignore_errors
+                && self
+                    .database
+                    .rules
+                    .get(b".IGNORE".as_slice())
+                    .is_some_and(|rule| {
+                        !rule.record_only
+                            && rule.double_colon.is_none()
+                            && rule.dependencies.iter().all(|dependency| dependency.hidden)
+                    })
+            {
+                self.options.ignore_errors = true;
+                self.flag_state.refresh(&self.options);
+            }
             // Snap empty .SILENT before expanding extra prerequisites.
             self.flag_state.silent_from_rule.set(
                 self.database

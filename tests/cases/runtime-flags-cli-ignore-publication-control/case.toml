@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-cli-ignore-publication-control"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-i", "all"]
+timeout_seconds = 5
+description = "Explicit -i appears in reader and recipe flag metadata."
+provenance = "Original fixture observed twice on pinned GNU Make 4.4.1 with an unchanged filesystem."
+
+[expected]
+exit_code = 0
+stdout_hex = "726561643d5b697252202d6a31202d2d6e6f2d7072696e742d6469726563746f72795d206d3d5b2d697252202d6a31202d2d6e6f2d7072696e742d6469726563746f72795d0a7265636970653d5b697252202d6a31202d2d6e6f2d7072696e742d6469726563746f72795d206d3d5b2d697252202d6a31202d2d6e6f2d7072696e742d6469726563746f72795d0a"
+stderr_hex = ""
