@@ -211,7 +211,9 @@ static int module_ready;
 static SCM scalar_binding;
 static SCM default_scalar_converter;
 static SCM check_variable;
+static SCM check_symbol_or_number;
 static SCM render_number_or_symbol;
+static SCM check_character;
 static SCM render_character;
 static SCM check_empty_string;
 static SCM check_printable_string;
@@ -227,20 +229,17 @@ int rg_guile_leading_evaluator_active(void) {
 }
 static SCM scalar_text(SCM value) {
     if (scm_is_false(value) || scm_is_eq(value, SCM_UNSPECIFIED)
-        || scm_is_true(scm_call_1(check_variable, value)) || scm_is_null(value))
+        || scm_is_true(scm_call_1(check_variable, value)) || scm_is_null(value)
+        || scm_is_true(scm_call_1(check_empty_string, value)))
         return SCM_BOOL_F;
     if (scm_is_eq(value, SCM_BOOL_T))
         return scm_from_utf8_string("#t");
-    if (scm_is_symbol(value) || scm_is_number(value))
+    if (scm_is_true(scm_call_1(check_symbol_or_number, value)))
         return scm_call_1(render_number_or_symbol, value);
-    if (scm_is_true(scm_char_p(value)))
+    if (scm_is_true(scm_call_1(check_character, value)))
         return scm_call_1(render_character, value);
-    if (scm_is_string(value)) {
-        if (scm_is_true(scm_call_1(check_empty_string, value)))
-            return SCM_BOOL_F;
-        if (scm_is_true(scm_call_1(check_printable_string, value)))
-            return value;
-    }
+    if (scm_is_true(scm_call_1(check_printable_string, value)))
+        return value;
     /* Use Guile's ordinary exception machinery; the public and component
      * entry points deliberately choose different outer error consumers. */
     return scm_call_2(scm_call_0(lookup_scalar_error),
@@ -399,14 +398,17 @@ static void define_module(void *unused) {
     (void)unused;
     /* Preserve first-use resolution and later assignment to these bindings. */
     check_variable = scm_c_eval_string("(lambda (value) (variable? value))");
+    check_symbol_or_number = scm_c_eval_string(
+        "(lambda (value) (or (symbol? value) (number? value)))");
     render_number_or_symbol = scm_c_eval_string(
         "(lambda (value) (object->string value))");
+    check_character = scm_c_eval_string("(lambda (value) (char? value))");
     render_character = scm_c_eval_string(
         "(lambda (value) (string value))");
     check_empty_string = scm_c_eval_string(
-        "(lambda (value) (string-null? value))");
+        "(lambda (value) (and (string? value) (string-null? value)))");
     check_printable_string = scm_c_eval_string(
-        "(lambda (value) (string-every char-set:printing value))");
+        "(lambda (value) (and (string? value) (string-every char-set:printing value)))");
     conversion_is_pair = scm_c_eval_string("(lambda (value) (pair? value))");
     conversion_car = scm_c_eval_string("(lambda (value) (car value))");
     conversion_cdr = scm_c_eval_string("(lambda (value) (cdr value))");
