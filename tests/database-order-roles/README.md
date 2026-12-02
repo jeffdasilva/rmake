@@ -52,3 +52,6 @@ child with a VPATH prerequisite. They check the searched directory and file
 clocks, the logical prerequisite spelling passed to the parent recipe, and
 the complete database both when the intermediate is absent and when its
 recipe creates it under VPATH.
+
+Local counterparts cover the absent child and the retained physical timestamp
+when its recipe creates it in the working directory.

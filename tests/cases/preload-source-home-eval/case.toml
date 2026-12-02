@@ -1,0 +1,16 @@
+id = "preload-source-home-eval"
+requirement = "includes.preload"
+candidate = "required"
+description = "HOME eval sets a binding before opening a tilde-named startup preload."
+provenance = "Original Makefiles compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "--warn-undefined-variables", "HOME=$(info home-before)$(home_unknown)$(eval PRELOAD_MARK := ready)pool", "all"]
+timeout_seconds = 5
+
+[environment]
+GNUMAKEFLAGS = ""
+MAKEFILES = "~/pre.mk"
+
+[expected]
+exit_code = 0
+stdout = "home-before\npreload=[ready] files=[pool/pre.mk]\nmain=[ready] files=[pool/pre.mk Makefile]\n"
+stderr = "~/pre.mk:1: preload-location\n"

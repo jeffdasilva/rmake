@@ -3335,7 +3335,7 @@ impl Engine {
             );
             let path = match crate::makefiles::expand_preload_name(
                 spelling,
-                &mut self.database.variables,
+                &mut self.database,
                 runtime_context(
                     None,
                     &mut RuntimeOutput::new(
@@ -12131,6 +12131,21 @@ impl Engine {
             })
     }
 
+    fn local_inferred_intermediate(&self, target: &[u8]) -> bool {
+        self.plain_implicit_history_allowed()
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && !self.shuffle.enabled()
+            && self.intermediates.contains(target)
+            && self.plain_implicit_basename(target)
+            && self.database.rules.get(target).is_some_and(|rule| {
+                rule.implicit_pattern.is_some()
+                    && rule.double_colon.is_none()
+                    && rule.group.is_none()
+                    && rule.dependencies.len() == 1
+            })
+    }
+
     fn plain_implicit_basename(&self, name: &[u8]) -> bool {
         !name.contains(&b'/')
             && !name.starts_with(b"-l")
@@ -17455,7 +17470,7 @@ impl Engine {
                 && !state.outcome.question_outdated
                 && !state.deferred_intermediates.is_empty()
             {
-                let observe_named_intermediate = !self.remaking
+                let observe_intermediate = !self.remaking
                     && self.active_makefile_remake.is_none()
                     && !self.parallel_graph()
                     && state.branch.is_none()
@@ -17469,7 +17484,7 @@ impl Engine {
                         state.depth + 1,
                     );
                     let pending = self.pending(dependency);
-                    if observe_named_intermediate
+                    if observe_intermediate
                         && !pending
                         && child.ran
                         && !child.failed
@@ -17483,7 +17498,7 @@ impl Engine {
                         self.deferred_implicit_vpath.remove(dependency);
                         child = self.observe_updated_with_search_key(dependency, child, true);
                     }
-                    if observe_named_intermediate
+                    if observe_intermediate
                         && !pending
                         && child.ran
                         && !child.failed
@@ -17493,13 +17508,16 @@ impl Engine {
                         && !self.aliases.contains_source_or_destination(dependency)
                         && !self.reopened_include_times.contains(dependency)
                         && rmake_core::filenames::archive_parts(dependency).is_none()
-                        && self.special(b".INTERMEDIATE", dependency, false)
-                        && (self.database.rules.get(dependency).is_some_and(|rule| {
-                            rule.double_colon.is_none()
-                                && rule.grouped_targets().is_none()
-                                && rule.implicit_pattern.is_none()
-                                && !rule.default_recipe
-                        }) || self.plain_double_colon_recipe_pair(dependency))
+                        && ((self.special(b".INTERMEDIATE", dependency, false)
+                            && (self.database.rules.get(dependency).is_some_and(|rule| {
+                                rule.double_colon.is_none()
+                                    && rule.grouped_targets().is_none()
+                                    && rule.implicit_pattern.is_none()
+                                    && !rule.default_recipe
+                            }) || self.plain_double_colon_recipe_pair(dependency)))
+                            || (child.time.is_some()
+                                && state.rule.implicit_pattern.is_some()
+                                && self.local_inferred_intermediate(dependency)))
                     {
                         // The parent consumes the settled timestamp before
                         // intermediate cleanup, including the shared time of a
