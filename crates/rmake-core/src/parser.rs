@@ -3709,7 +3709,12 @@ impl Database {
                     // An override assignment can still select the retained
                     // automatic binding in the named file's runtime table.
                     let override_retained = assignment.origin == Origin::Override
-                        && matches!(kind, Assignment::Simple | Assignment::Recursive)
+                        && matches!(
+                            kind,
+                            Assignment::Simple
+                                | Assignment::Recursive
+                                | Assignment::ImmediateRecursive
+                        )
                         && !assignment.private
                         && assignment.export.is_none()
                         && scope.get(&name).is_none()
