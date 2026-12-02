@@ -3576,6 +3576,7 @@ impl Database {
         targets: &[u8],
         assignment: TargetAssignment<'_>,
         flag_source_offset: Option<usize>,
+        physical_source: bool,
         location: &Location,
         context: &mut ExpansionContext<'_>,
     ) -> Result<bool, ParseError> {
@@ -3605,8 +3606,10 @@ impl Database {
                     assignment.spec.value.to_vec()
                 };
                 // The origin check follows the caller's scope after the immediate RHS.
-                let caller = if assignment.spec.kind == Assignment::Simple
-                    && assignment.origin == Origin::File
+                let caller = if assignment.origin == Origin::File
+                    && (assignment.spec.kind == Assignment::Simple
+                        || (assignment.spec.kind == Assignment::Recursive
+                            && self.is_direct_ordinary_recipe_eval(physical_source, context)))
                 {
                     self.ordinary_eval_file_scope(context)
                         .unwrap_or(&self.variables)
@@ -6511,6 +6514,7 @@ impl Database {
                         targets,
                         assignment,
                         flag_source_offset,
+                        evaluated_at.is_none(),
                         &location,
                         context,
                     )?;
