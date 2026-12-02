@@ -59,8 +59,13 @@ LATE_PHONY_INCLUDE_CASES = (
     'include-late-phony-lost-file',
     'include-late-phony-stale-prerequisite',
 )
+PRELOAD_HOME_CASES = (
+    'preload-source-home-eval',
+    'preload-source-home-eval-include',
+)
 RAW_ORDINARY_CASES = (
     *LIVE_EXPORT_CASES, *LANGUAGE_RESTART_CASES, *RUNTIME_FLAG_CASES, *LATE_PHONY_INCLUDE_CASES,
+    *PRELOAD_HOME_CASES,
 )
 ORDINARY_CASES = (
     'diagnostic-raw-target-override-and-user-warning',
@@ -82,6 +87,7 @@ ORDINARY_CASES = (
     *LANGUAGE_RESTART_CASES,
     *RUNTIME_FLAG_CASES,
     *LATE_PHONY_INCLUDE_CASES,
+    *PRELOAD_HOME_CASES,
 )
 NATIVE_CASES = {'native-setup-result-negative-one',
                 'native-setup-result-negative-one-optional-explicit-and-repeat'}
