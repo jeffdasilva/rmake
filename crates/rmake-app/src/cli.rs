@@ -1588,7 +1588,7 @@ impl Options {
         for value in &self.debug.values {
             flags.extend_from_slice(b" --debug=");
             for &byte in value {
-                if byte.is_ascii_whitespace() || byte == b'\\' {
+                if matches!(byte, b' ' | b'\t' | b'\\') {
                     flags.push(b'\\');
                 }
                 flags.push(byte);
