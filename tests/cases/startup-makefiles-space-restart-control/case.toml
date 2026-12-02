@@ -1,0 +1,15 @@
+id = "startup-makefiles-space-restart-control"
+requirement = "includes.preload"
+candidate = "required"
+description = "A space separates preloads and an absent one is created before a restart."
+provenance = "Original restart witness with two bounded pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[environment]
+MAKEFILES = "base.mk gen.mk"
+
+[expected]
+exit_code = 0
+stdout_hex = "626173653a726573746172743d300a6d61696e3a726573746172743d30206c6973743d5b626173652e6d6b204d616b6566696c655d2076616c7565733d5b626173657c5d0a626173653a726573746172743d310a6d61696e3a726573746172743d31206c6973743d5b626173652e6d6b2067656e2e6d6b204d616b6566696c655d2076616c7565733d5b626173657c72656164795d0a676f616c3d5b626173657c72656164795d0a"
+stderr = ""

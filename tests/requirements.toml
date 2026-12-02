@@ -831,9 +831,9 @@ id = "includes.preload"
 title = "MAKEFILES startup reads, default selection and export"
 status = "fixture-ready"
 candidate_status = "partial"
-candidate_required = 64
+candidate_required = 66
 reference = "https://www.gnu.org/software/make/manual/html_node/MAKEFILES-Variable.html"
-fixture_count = 64
+fixture_count = 66
 cases = [
   "startup-makefiles-basic",
   "startup-makefiles-cli-overrides-environment",
@@ -855,6 +855,8 @@ cases = [
   "startup-makefiles-frozen-list",
   "startup-makefiles-generates-main",
   "startup-makefiles-generates-missing",
+  "startup-makefiles-vertical-tab-restart",
+  "startup-makefiles-space-restart-control",
   "startup-makefiles-generation-n",
   "startup-makefiles-generation-q",
   "startup-makefiles-generation-t",

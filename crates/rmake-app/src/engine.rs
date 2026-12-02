@@ -3287,9 +3287,12 @@ impl Engine {
                 return Err(());
             }
         };
-        // MAKEFILES uses ordinary words: no globbing or backslash filename list
-        // decoding. Freeze the expanded list before any preload changes it.
-        for spelling in words(&names) {
+        // MAKEFILES uses C whitespace with no globbing or backslash decoding.
+        // Freeze the expanded list before any preload changes it.
+        for spelling in names
+            .split(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
+            .filter(|name| !name.is_empty())
+        {
             if let Some(history) = self.database.database_history() {
                 history.intern(spelling);
             }
