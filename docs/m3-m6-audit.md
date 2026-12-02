@@ -1054,6 +1054,21 @@ catalog build, the same path and device had inode `4799228`. These snapshots
 confirm another replacement during the build. Its writer remains undetermined.
 [Development job](https://github.com/jeffdasilva/rmake/actions/runs/46897757735/job/143518691776)
 
+The hosted development job for PR #1102 retained all three Cargo metadata
+reports. During the `0.04s` catalog build, `target/debug/rmake` switched from
+inode `4797195` to `4796889` on device `2049`. Both inodes already had regular
+output names under `target/debug/deps`. The first file lost one link and the
+second gained one. Each kept its size and modification time, and the new
+executable shared the inode of `rmake-3a4a2cbc2c370cf7` afterward.
+[Development job](https://github.com/jeffdasilva/rmake/actions/runs/46913658536/job/143575614735)
+
+These observations support relinking an existing build output in #1102. The
+pinned Cargo source links root outputs from `deps` during both fresh and
+compiled builds. The exact writer and attribution of the earlier #1076,
+#1093 and #1095 observations remain open.
+[Cargo 1.90 output linking](https://github.com/rust-lang/cargo/blob/840b83a10fb0e039a83f4d70ad032892c287570a/src/cargo/core/compiler/mod.rs#L542) ·
+[Cargo 1.90 link and copy implementation](https://github.com/rust-lang/cargo/blob/840b83a10fb0e039a83f4d70ad032892c287570a/crates/cargo-util/src/paths.rs#L560)
+
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
 profiles, covering pipe and FIFO jobservers and recovery of a removed executable
