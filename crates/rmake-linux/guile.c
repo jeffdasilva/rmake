@@ -211,7 +211,7 @@ static int module_ready;
 static SCM scalar_binding;
 static SCM default_scalar_converter;
 static SCM check_omitted_scalar;
-static SCM check_true;
+static SCM render_true;
 static SCM check_symbol_or_number;
 static SCM render_number_or_symbol;
 static SCM check_character;
@@ -231,8 +231,9 @@ int rg_guile_leading_evaluator_active(void) {
 static SCM scalar_text(SCM value) {
     if (scm_is_true(scm_call_1(check_omitted_scalar, value)))
         return SCM_BOOL_F;
-    if (scm_is_true(scm_call_1(check_true, value)))
-        return scm_from_utf8_string("#t");
+    SCM true_text = scm_call_1(render_true, value);
+    if (scm_is_true(true_text))
+        return true_text;
     if (scm_is_true(scm_call_1(check_symbol_or_number, value)))
         return scm_call_1(render_number_or_symbol, value);
     if (scm_is_true(scm_call_1(check_character, value)))
@@ -400,7 +401,8 @@ static void define_module(void *unused) {
         "(lambda (value)"
         "  (or (not value) (unspecified? value) (variable? value) (null? value)"
         "      (and (string? value) (string-null? value))))");
-    check_true = scm_c_eval_string("(lambda (value) (eq? value #t))");
+    /* The result operators can observe the Scheme literal's identity. */
+    render_true = scm_c_eval_string("(lambda (value) (and (eq? value #t) \"#t\"))");
     check_symbol_or_number = scm_c_eval_string(
         "(lambda (value) (or (symbol? value) (number? value)))");
     render_number_or_symbol = scm_c_eval_string(

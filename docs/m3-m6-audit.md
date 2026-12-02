@@ -688,9 +688,10 @@ The database now records accepted implicit rules before a recipe enables
 `%.out: ; @$(eval MAKEFLAGS += -p):` can check this behavior. Other late-print
 cases still differ. A serial two-rule implicit chain with one immediate
 stem-derived prerequisite per rule retains the attached child's lookup
-history in the startup and late-print cases. Keep the original goal order when
-reporting a discrepancy, since earlier goals can contribute to the lookup
-counters. The database cases also
+history in the startup and late-print cases. A serial parent rule with one
+stem-derived child and a trailing literal input also preserves the child's
+search and attachment history. Keep the original goal order when reporting a
+discrepancy, since earlier goals can contribute to the lookup counters. The database cases also
 cover ordinary touch timestamps and when a later prerequisite observes a
 forced recipe's physical timestamp after an earlier failure.
 
@@ -760,6 +761,14 @@ The two generated-include cases retain secondary-expansion effects and
 one command-line journal write per process image before and after the
 restart. The six raw observations match the expected streams and files.
 [Dynamic musl language restart run](https://github.com/jeffdasilva/rmake/actions/runs/46868069624/job/143414613161)
+
+The hosted dynamic musl job for PR #1094 passed 29 ordinary cases and
+retained raw observations for 10. The current, removed and stale late
+phony include cases contributed nine observations. Both GNU runs and the
+optimized build matched the expected streams, exit status and filesystem
+effects. The snapshots retain paths, modes and bytes. Clock behavior is
+checked through the recipe and file effects under fixture-set timestamps.
+[Dynamic musl late phony include run](https://github.com/jeffdasilva/rmake/actions/runs/46896219228/job/143513213137)
 
 Broader diagnostic producers, native and Guile callbacks, cache history,
 resource failures and musl NLS remain open. See the
@@ -921,6 +930,16 @@ output, with exact streams, exit status and filesystem.
 [Compared revision](https://github.com/jeffdasilva/rmake/commit/e9a09a1c72d0c10337672c71d20a3c3593637846) ·
 [Native AArch64 result conversion run](https://github.com/jeffdasilva/rmake/actions/runs/46888689545/job/143486576822)
 
+At `e8d675dc`, the local x86-64 glibc Guile-enabled debug and release builds
+each matched both GNU observations across 76 selected models. The hosted
+optimized AArch64 glibc build passed 44 application models across 132
+observations. The nine new observations covered default true-value conversion,
+an authored same-byte copy, and string identity in the live joiner. Their
+streams, exit status and filesystem matched exactly. All four native ABI
+controls passed.
+[Compared revision](https://github.com/jeffdasilva/rmake/commit/e8d675dcff39b93d5b5392944b92b796bd6724c1) ·
+[Native AArch64 Guile run](https://github.com/jeffdasilva/rmake/actions/runs/46900318359/job/143527787812)
+
 The full application and component gates use the x86-64 glibc SDK.
 
 ## Integration and performance
@@ -965,6 +984,18 @@ The cause of the candidate digest difference remains unestablished.
 [Development job](https://github.com/jeffdasilva/rmake/actions/runs/46874147409/job/143435801205) ·
 [Signed merge revision](https://github.com/jeffdasilva/rmake/commit/c73caad191927bbe7c8db2fa83ad29fa5cc18cc7)
 
+The hosted optimized job for PR #1076 recorded one release candidate SHA-256
+(`2cedc6bc287fb1123258a4a95d6e4ffe06ee1a97153c5d89cf6f774fc838842c`)
+across the full 19-profile project report and the separate xxHash and Lua
+self-host reports. Verification restored and hash-checked all 364 project
+records. The archived developer-flow reports cover all 21 flows and the three
+selected self-host flows `clean-parallel-pipe`, `catalog-install-staged` and
+`doctor`. They retain 87 phase records with streams, statuses and process
+bounds, with Cargo elapsed time normalized. Benchmark reports are represented
+by hashes. The developer-flow archive does not contain raw filesystem or
+timestamp snapshots.
+[Optimized job](https://github.com/jeffdasilva/rmake/actions/runs/46874147409/job/143435800704)
+
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
 profiles, covering pipe and FIFO jobservers and recovery of a removed executable
@@ -997,6 +1028,16 @@ and the host compiler produced glibc-linked gzip executables. Verification
 restored all 77 retained records across the four project reports. The 17
 gzip records include the no-op timestamp and header-rebuild witnesses.
 [Native dynamic musl FIFO gzip run](https://github.com/jeffdasilva/rmake/actions/runs/46887782265/job/143483397167)
+
+The hosted AArch64 glibc release build at `94210fae` matched both pinned
+GNU Make 4.4.1 runs on the Zstandard 1.5.7 pipe-fallback profile. Verification
+restored and hash-checked all 16 records from its separate report. Each run
+emitted the exact inner `-j1` fallback warning during the fresh, no-op and
+header-rebuild phases. Both smoke checks had empty stderr. The no-op preserved
+files and watched timestamps, and the header rebuild changed the native
+executable's reported version from `1.5.7` to `1.5.8` with the same decompressed
+payload.
+[Native AArch64 Zstandard pipe-fallback run](https://github.com/jeffdasilva/rmake/actions/runs/46891268031/job/143495708176)
 
 The [developer-flow gate](../tests/developer-flows/README.md) exercises the actual
 top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,

@@ -54,7 +54,14 @@ RUNTIME_FLAG_CASES = (
     'runtime-flags-sync-mutex-nonblank-operand-quoting',
     'runtime-flags-empty-ignore-publication',
 )
-RAW_ORDINARY_CASES = (*LIVE_EXPORT_CASES, *LANGUAGE_RESTART_CASES, *RUNTIME_FLAG_CASES)
+LATE_PHONY_INCLUDE_CASES = (
+    'include-late-phony-current-file',
+    'include-late-phony-lost-file',
+    'include-late-phony-stale-prerequisite',
+)
+RAW_ORDINARY_CASES = (
+    *LIVE_EXPORT_CASES, *LANGUAGE_RESTART_CASES, *RUNTIME_FLAG_CASES, *LATE_PHONY_INCLUDE_CASES,
+)
 ORDINARY_CASES = (
     'diagnostic-raw-target-override-and-user-warning',
     'include-serial-forced-named-dry-cleaner-clock-retimed-present',
@@ -74,6 +81,7 @@ ORDINARY_CASES = (
     'wildcard-simple-brackets-posix-unset',
     *LANGUAGE_RESTART_CASES,
     *RUNTIME_FLAG_CASES,
+    *LATE_PHONY_INCLUDE_CASES,
 )
 NATIVE_CASES = {'native-setup-result-negative-one',
                 'native-setup-result-negative-one-optional-explicit-and-repeat'}

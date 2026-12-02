@@ -28,6 +28,12 @@ duplicate workspace resolver without changing either target tree. The fixture
 restores the manifest bytes and modification time, then retries in the same
 workspace and checks that only the selected compiled target is removed.
 
+The report retains three filesystem observations per engine for the catalog
+destination retry and the invalid-manifest clean retry. The entries include
+relative paths, modes, file digests, and the clock and identity comparisons
+used to verify the installed package, protected files, and selected target
+removal. File contents are omitted.
+
 The three benchmark preconditions require the real oracle and release
 prerequisites, exact failures, and no result file. The positioned Cargo
 completion time is the only variable transcript field. No latency is collected

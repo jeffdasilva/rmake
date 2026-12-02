@@ -1477,6 +1477,7 @@ struct RuleState {
     depth: usize,
     before: Option<SystemTime>,
     phony: bool,
+    reopened_phony: bool,
     next: usize,
     order: Vec<usize>,
     inspections: HashMap<usize, (u64, Outcome)>,
@@ -2688,12 +2689,20 @@ impl Engine {
                 outcome.time = None;
             }
             self.path_observations.insert(name, None);
-        } else if self
-            .database_times
-            .get_mut()
-            .get(&name)
-            .is_some_and(Option::is_none)
-        {
+        } else {
+            let recorded_time = self.database_times.get_mut().get(&name).copied();
+            // Phony classification supplies a missing time without a stat.
+            // A successful late open resets that time for the next file visit.
+            let reopened_phony = recorded_time.is_none_or(|time| time.is_none())
+                && ((self.vpath_dirs.is_empty() && !self.database.has_vpaths()) || !self.remaking)
+                && !name.starts_with(b"-l")
+                && !self.parallel_graph()
+                && !MakefileModes::from_options(&self.options).active()
+                && !self.file_traversals.has_outcome(&name)
+                && self.special(b".PHONY", &name, false);
+            if recorded_time != Some(None) && !reopened_phony {
+                return;
+            }
             // Reopening only resets a missing time. An existing physical
             // observation and the earlier update verdict keep their owners.
             self.database_times.get_mut().remove(&name);
@@ -2704,10 +2713,13 @@ impl Engine {
             {
                 self.path_observations.remove(&name);
             }
-            if let Some(outcome) = self.file_traversals.outcome(&name) {
-                if !outcome.failed && !outcome.question_outdated {
-                    self.reopened_include_times.insert(name.clone());
-                }
+            let outcome = self.file_traversals.outcome(&name);
+            if reopened_phony
+                || outcome.is_some_and(|outcome| !outcome.failed && !outcome.question_outdated)
+            {
+                self.reopened_include_times.insert(name.clone());
+            }
+            if reopened_phony || outcome.is_some() {
                 self.database_unchecked_times.get_mut().insert(name);
             }
         }
@@ -8289,7 +8301,7 @@ impl Engine {
                         }
                         branches.iter().any(|branch| branch.recipes.is_some())
                     })
-            }) && !self.special(b".PHONY", goal, false);
+            }) && !self.special(b".PHONY", identity, false);
             let goal = reported_goal;
             let message = if has_recipe {
                 rmake_core::messages::Message::UpToDate(goal)
@@ -10163,8 +10175,16 @@ impl Engine {
             || self.pending(target)
             || self.ordinary_queries.deferred_tails.contains_key(target)
             || self.visiting.contains(target)
-            || self.special(b".PHONY", target, false)
         {
+            return Ok(None);
+        }
+        let phony = self.special(b".PHONY", target, false);
+        let reopened_phony = phony
+            && self.reopened_include_times.contains(target)
+            && !self.remaking
+            && !self.parallel_graph()
+            && !MakefileModes::from_options(&self.options).active();
+        if phony && !reopened_phony {
             return Ok(None);
         }
         if let Some((archive, member)) = rmake_core::filenames::archive_parts(target) {
@@ -10287,8 +10307,21 @@ impl Engine {
             .map_err(|error| self.expansion_error(None, &error))?
         {
             Some((Some(name), time)) => {
-                if self.gpath_match(target, &name) || self.other_file_record(&name, target) {
+                let permanent = self.gpath_match(target, &name);
+                if permanent || self.other_file_record(&name, target) {
                     self.rename_search_record(target, &name)?;
+                    if permanent && reopened_phony && self.reopened_include_times.remove(target) {
+                        // The canonical name now owns the pending observation.
+                        self.reopened_include_times.insert(name.clone());
+                        if self
+                            .database_times
+                            .get_mut()
+                            .get(&name)
+                            .is_none_or(Option::is_none)
+                        {
+                            self.retain_database_time(&name, time);
+                        }
+                    }
                     self.path_observations
                         .insert(name.clone(), Some((None, time)));
                     return Ok(Some(name));
@@ -12422,15 +12455,17 @@ impl Engine {
                 }
                 let all_stem_inputs =
                     candidate.stem_dependencies.len() == candidate.rule.dependencies.len();
-                let fixed_before_stem =
-                    candidate.rule.dependencies.len() == 2 && candidate.stem_dependencies == [1];
+                let mixed_stem_index = match candidate.stem_dependencies.as_slice() {
+                    [index] if candidate.rule.dependencies.len() == 2 => Some(*index),
+                    _ => None,
+                };
                 let record_sibling_history = chain
                     && session.graph_root
                     && !intermediate
                     && !archive_search
                     && search.branch.is_none()
                     && candidate.rule.dependencies.len() > 1
-                    && (all_stem_inputs || fixed_before_stem)
+                    && (all_stem_inputs || mixed_stem_index.is_some())
                     && candidate.rule.secondary.is_none()
                     && candidate.rule.group.is_none()
                     && !candidate.rule.terminal
@@ -12785,11 +12820,12 @@ impl Engine {
                                     {
                                         // GNU keeps a successful child's preparations even if
                                         // a later prerequisite rejects the parent candidate.
-                                        // With a mixed rule, the fixed input must already be direct.
+                                        // A mixed rule prepares only the stem-derived child,
+                                        // with any preceding input already resolved directly.
                                         if record_sibling_history
                                             && (all_stem_inputs
-                                                || (index == 1
-                                                    && dependencies.len() == 1
+                                                || (mixed_stem_index == Some(index)
+                                                    && dependencies.len() == index
                                                     && plan.is_empty()))
                                             && child.prepared_scope.is_none()
                                             && self.plain_implicit_history_allowed()
@@ -14139,10 +14175,20 @@ impl Engine {
             })
             .quiet_consideration = quiet_consideration;
         let phony = self.special(b".PHONY", target, false);
+        let reopened_phony =
+            phony
+                && self.reopened_include_times.remove(target)
+                && self.database.rules.get(target).is_none_or(|rule| {
+                    rule.double_colon.is_none() && rule.grouped_targets().is_none()
+                });
         // Search-time expansion can create or remove this target. GNU decides
         // freshness from the observation made before those effects occur.
         let observed = self.path_observations.remove(target);
-        let resolved = if phony && observed.is_none() && self.assumed_time(target).is_none() {
+        let resolved = if phony
+            && !reopened_phony
+            && observed.is_none()
+            && self.assumed_time(target).is_none()
+        {
             None
         } else {
             match observed
@@ -14359,7 +14405,17 @@ impl Engine {
             }
             return outcome;
         }
-        self.build_rule(target, depth, before, comparison, phony, rule, None, false)
+        self.build_rule(
+            target,
+            depth,
+            before,
+            comparison,
+            phony,
+            reopened_phony,
+            rule,
+            None,
+            false,
+        )
     }
 
     fn remember_retained_scope_parent(&mut self, target: &[u8], parent: ScopeParent<&[u8]>) {
@@ -16630,6 +16686,7 @@ impl Engine {
                     branch_before,
                     comparison,
                     branch_phony,
+                    false,
                     branch,
                     Some(ordinal),
                     replay_cached_after_recipe,
@@ -16751,6 +16808,7 @@ impl Engine {
         before: Option<SystemTime>,
         mut comparison: Option<SystemTime>,
         phony: bool,
+        reopened_phony: bool,
         mut rule: Rule,
         branch: Option<usize>,
         replay_cached_after_recipe: bool,
@@ -16926,6 +16984,7 @@ impl Engine {
             depth,
             before,
             phony,
+            reopened_phony,
             next: 0,
             order,
             inspections: HashMap::new(),
@@ -17725,6 +17784,7 @@ impl Engine {
             comparison,
             before,
             phony,
+            reopened_phony,
             mut stale,
             mut outcome,
             dropped,
@@ -17943,7 +18003,7 @@ impl Engine {
         let mut dependencies_changed = false;
         if mask.has(crate::debug::Mask::BASIC)
             && before.is_some()
-            && (!phony || assumed_phony)
+            && (!phony || assumed_phony || reopened_phony)
             && !outcome.failed
             && !outcome.question_outdated
         {
@@ -18024,7 +18084,7 @@ impl Engine {
             && !outcome.question_outdated
             && !double_without_prerequisites
             && before.is_some()
-            && (!phony || (assumed_phony && !stale))
+            && (!phony || ((assumed_phony || reopened_phony) && !stale))
             && !rule.record_only
             && rule.recipes.is_none()
             && !always_make
@@ -18035,7 +18095,7 @@ impl Engine {
             && branch.is_none()
             && group.is_none()
             && before.is_some()
-            && (!phony || assumed_phony)
+            && (!phony || assumed_phony || reopened_phony)
             && !rule.record_only
             && rule.recipes.is_none()
             && !natural_remake;
@@ -18346,7 +18406,11 @@ impl Engine {
             {
                 self.release_assumed_new(target);
             }
-            outcome.time = if phony && !assumed_phony {
+            outcome.time = if reopened_phony {
+                // The phony recipe keeps the timestamp observed before its
+                // update, unless an include in the recipe resets it again.
+                self.database_times.get_mut().get(target).copied().flatten()
+            } else if phony && !assumed_phony {
                 None
             } else if rule.recipes.is_some()
                 && !outcome.completion.preserves()

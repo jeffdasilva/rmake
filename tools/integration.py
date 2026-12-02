@@ -14,6 +14,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import platform
+import shlex
 import stat
 import sys
 import tarfile
@@ -579,6 +580,7 @@ def main(argv=None, *, verify_reference=None):
     parser.add_argument('--report', type=Path, default=ROOT / 'artifacts/integration/report.json')
     parser.add_argument('--bootstrap-only', action='store_true')
     parser.add_argument('--case', action='append')
+    parser.add_argument('--cc', type=Path, help='C compiler executable for the selected xxhash-0.8.3 profile')
     parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
                         help='retain the first unexpected GNU phase and stop before any further project execution')
     args = parser.parse_args(argv)
@@ -588,10 +590,27 @@ def main(argv=None, *, verify_reference=None):
     cases = project_profiles(plan)
     if args.case and set(args.case) - cases.keys():
         parser.error('unknown exact project or profile')
+    if args.cc is not None and (args.bootstrap_only or set(args.case or ()) != {'xxhash-0.8.3'}):
+        parser.error('--cc requires a comparison with --case xxhash-0.8.3')
     selected = [(case, source) for name, (case, source) in cases.items()
                 if not args.case or name in args.case]
     sources = {source['id']: source for _, source in selected}
+    compiler = Path('/usr/bin/cc')
     try:
+        if args.cc is not None:
+            compiler = args.cc.resolve(strict=True)
+            if not compiler.is_file() or not os.access(compiler, os.X_OK):
+                raise h.HarnessError('selected C compiler is not executable')
+            [(project, source)] = selected
+            command_args = list(project.get('args', plan['args']))
+            compiler_operands = [index for index, argument in enumerate(command_args)
+                                 if argument.startswith('CC=')]
+            if len(compiler_operands) != 1:
+                raise h.HarnessError('xxHash argument list must contain one compiler assignment')
+            # The assignment becomes a shell command after Make expands its value.
+            quoted = shlex.quote(str(compiler)).replace('$', '$$')
+            command_args[compiler_operands[0]] = 'CC=' + quoted
+            selected = [(dict(project, args=command_args), source)]
         archives = {name: archive_for(source, args.cache) for name, source in sources.items()}
         if args.bootstrap_only:
             with tempfile.TemporaryDirectory(prefix='rmake-integration-source-check-') as tmp:
@@ -625,7 +644,7 @@ def main(argv=None, *, verify_reference=None):
               'reference_profile': profile['profile_id'],
               'affinity': sorted(os.sched_getaffinity(0)), 'oracle_only': args.candidate is None,
               'binaries': [h.executable_identity(b) for b in binaries],
-              'compiler': h.executable_identity(Path('/usr/bin/cc')), 'projects': []}
+              'compiler': h.executable_identity(compiler), 'projects': []}
     report['host'] = {'python': sys.version, 'kernel': platform.uname()._asdict(),
                       'libc': platform.libc_ver(), 'locale': 'C'}
     report['build_tools'] = {name: h.executable_identity(Path('/usr/bin') / name)

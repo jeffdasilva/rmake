@@ -42,6 +42,19 @@ When using a provisioned reference from another checkout, pass its executable
 with `--oracle PATH` and its verified profile with `--oracle-profile PATH`.
 Without the profile option, the runner uses the current checkout's profile.
 
+For an alternate compiler comparison, select the serial xxHash profile and
+supply the path to the compiler executable.
+
+```sh
+python3 tools/integration.py --case xxhash-0.8.3 --cc /usr/bin/clang-19 \
+  --candidate target/release/rmake --stop-on-unexpected-gnu \
+  --report artifacts/integration/xxhash-clang.json
+```
+
+The runner changes the profile's `CC` operand and records the chosen executable's
+identity. The source archive, build options, fixed-clock checks, recursive clean
+and checksum smoke test are the same as in the default xxHash profile.
+
 ## Choose a profile
 
 Parallel rows specify the jobserver transport and output synchronization mode.

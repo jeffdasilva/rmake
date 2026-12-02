@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import errno
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,7 @@ CATALOG_RETRY = 'catalog-install-validation-retry'
 CATALOG_DESTINATION_RETRY = 'catalog-install-destination-retry'
 CATALOG_PACKAGE_DIR = 'usr/share/rmake/locale'
 CLEAN_RETRY = 'clean-invalid-manifest-retry'
+FILE_WITNESS_CASES = {CATALOG_DESTINATION_RETRY, CLEAN_RETRY}
 FAILED_PHASE_REPORTS = {
     BOOTSTRAP_RETRY: 'contended_runs', ORACLE_INTEGRITY_RETRY: 'rejected_runs',
     CATALOG_RETRY: 'rejected_runs', CATALOG_DESTINATION_RETRY: 'rejected_runs',
@@ -74,6 +76,17 @@ def digest_tree(root):
     if not root.exists():
         return None
     return h.snapshot({'tree': root})
+
+
+def tree_witness(snapshot):
+    if snapshot is None:
+        return None
+    return {path: {key: value for key, value in entry.items() if key != 'content'}
+            for path, entry in snapshot.items()}
+
+
+def file_identity(metadata):
+    return {'device': metadata.st_dev, 'inode': metadata.st_ino, 'mtime_ns': metadata.st_mtime_ns}
 
 
 def catalog_package_layout(sources, pending_languages=()):
@@ -323,7 +336,7 @@ class Subject:
                 'catalog retry changed the restored asset modification time')
         return rejected, retried
 
-    def observe_catalog_destination_retry(self, binary, protected):
+    def observe_catalog_destination_retry(self, binary, protected, file_witness):
         sources = self.work / 'catalogs'
         script = self.work / 'tools/catalogs.py'
         original = digest_tree(sources)
@@ -342,8 +355,7 @@ class Subject:
         require(not os.path.lexists(stage), 'catalog stage must start absent')
 
         def anchor_metadata():
-            states = [path.stat() for path in anchors]
-            return [(state.st_dev, state.st_ino, state.st_mtime_ns) for state in states]
+            return {path.relative_to(stage).as_posix(): file_identity(path.stat()) for path in anchors}
 
         try:
             destination.mkdir(parents=True)
@@ -363,11 +375,12 @@ class Subject:
             rejected, stdout = self.run_catalog_install(binary, stage)
             require(rejected == (stdout, diagnostic, 2, None, False),
                     f'catalog destination failure: {rejected!r}')
-            require(digest_tree(stage) == (before | partial), 'partial catalog stage differs')
+            rejected_stage = digest_tree(stage)
+            require(rejected_stage == (before | partial), 'partial catalog stage differs')
             remaining = obstruction.stat()
             require(os.path.samestat(original_obstruction, remaining)
                     and remaining.st_mtime_ns == original_obstruction.st_mtime_ns
-                    and anchor_metadata() == original_anchors,
+                    and (rejected_anchors := anchor_metadata()) == original_anchors,
                     'rejected catalog install replaced an obstruction or staged anchor')
             require(digest_tree(sources) == original and h.sha256_file(script) == script_hash
                     and self.protected() == protected, 'rejected catalog install changed protected inputs')
@@ -375,10 +388,19 @@ class Subject:
             obstruction.unlink()
             retried, stdout = self.run_catalog_install(binary, stage)
             require(retried == (stdout, b'', 0, None, False), f'catalog install retry: {retried!r}')
-            require(digest_tree(stage) == (before | complete)
-                    and anchor_metadata() == original_anchors, 'catalog retry changed staged files')
+            retried_stage = digest_tree(stage)
+            require(retried_stage == (before | complete)
+                    and (retried_anchors := anchor_metadata()) == original_anchors, 'catalog retry changed staged files')
             require(digest_tree(sources) == original and h.sha256_file(script) == script_hash,
                     'catalog retry changed source assets')
+            if file_witness is not None:
+                file_witness.update(
+                    before={'stage': tree_witness(before), 'anchors': original_anchors,
+                            'obstruction': file_identity(original_obstruction)},
+                    rejected={'stage': tree_witness(rejected_stage), 'anchors': rejected_anchors,
+                              'obstruction': file_identity(remaining)},
+                    retried={'stage': tree_witness(retried_stage), 'anchors': retried_anchors},
+                )
         finally:
             h.remove_tree(stage)
         return rejected, retried
@@ -463,7 +485,7 @@ class Subject:
                 'bootstrap retry changed the restored install or lock')
         return rejected, retried
 
-    def observe_clean_manifest_rejection(self, binary, target, other):
+    def observe_clean_manifest_rejection(self, binary, target, other, file_witness):
         manifest = self.work / 'Cargo.toml'
         clock = manifest.stat()
         original = manifest.read_bytes()
@@ -475,31 +497,56 @@ class Subject:
                       b'5 | resolver = "3"\n  | ^^^^^^^^\n  |\n'
                       + f'make: *** [Makefile:{recipe_line}: clean] Error 101\n'.encode())
         selected_before, other_before = digest_tree(target), digest_tree(other)
-        outputs = (target / 'debug/rmake', other / 'keep')
-        output_stats = [path.stat() for path in outputs]
+        outputs = {'selected_executable': target / 'debug/rmake', 'unselected_marker': other / 'keep'}
+        output_stats = {name: path.stat() for name, path in outputs.items()}
         try:
             manifest.write_bytes(invalid)
-            invalid_mtime = manifest.stat().st_mtime_ns
+            invalid_stat = manifest.stat()
             protected = self.protected()
             rejected = self.run(binary, 'clean', target=target)
             require(rejected == (CLEAN_LINE, diagnostic, 2, None, False),
                     f'clean manifest rejection: {rejected!r}')
-            require(digest_tree(target) == selected_before and digest_tree(other) == other_before,
+            require((selected_rejected := digest_tree(target)) == selected_before
+                    and (other_rejected := digest_tree(other)) == other_before,
                     'rejected clean changed a Cargo target')
-            for path, before in zip(outputs, output_stats, strict=True):
-                after = path.stat()
+            rejected_stats = {}
+            for name, path in outputs.items():
+                before, after = output_stats[name], path.stat()
                 require(os.path.samestat(before, after) and before.st_mtime_ns == after.st_mtime_ns,
                         f'rejected clean replaced or updated {path.name}')
-            require(manifest.stat().st_mtime_ns == invalid_mtime and self.protected() == protected,
+                rejected_stats[name] = after
+            rejected_stat = manifest.stat()
+            require(rejected_stat.st_mtime_ns == invalid_stat.st_mtime_ns
+                    and (rejected_protected := self.protected()) == protected,
                     'rejected clean changed protected inputs')
         finally:
             manifest.write_bytes(original)
             os.utime(manifest, ns=(clock.st_atime_ns, clock.st_mtime_ns))
-        require(manifest.read_bytes() == original and manifest.stat().st_mtime_ns == clock.st_mtime_ns,
+        restored = manifest.read_bytes()
+        require(restored == original and (restored_stat := manifest.stat()).st_mtime_ns == clock.st_mtime_ns,
                 'clean manifest was not restored before retry')
+        if file_witness is not None:
+            file_witness.update(
+                before={
+                    'original_manifest': {**file_identity(clock), 'sha256': hashlib.sha256(original).hexdigest()},
+                    'manifest': {**file_identity(invalid_stat), 'sha256': protected['files']['Cargo.toml']},
+                    'selected_target': tree_witness(selected_before),
+                    'unselected_target': tree_witness(other_before),
+                    'outputs': {name: file_identity(state) for name, state in output_stats.items()},
+                },
+                rejected={
+                    'manifest': {**file_identity(rejected_stat), 'sha256': rejected_protected['files']['Cargo.toml']},
+                    'selected_target': tree_witness(selected_rejected),
+                    'unselected_target': tree_witness(other_rejected),
+                    'outputs': {name: file_identity(state) for name, state in rejected_stats.items()},
+                },
+                retried={'manifest_before_retry': {
+                    **file_identity(restored_stat), 'sha256': hashlib.sha256(restored).hexdigest(),
+                }},
+            )
         return rejected
 
-    def observe(self, case, binary):
+    def observe(self, case, binary, *, file_witness=None):
         before = self.protected()
         if case == 'warm-bootstrap-oracle':
             result = self.observe_warm_bootstrap(binary)
@@ -512,7 +559,7 @@ class Subject:
         elif case == CATALOG_RETRY:
             result = self.observe_catalog_install_retry(binary, before)
         elif case == CATALOG_DESTINATION_RETRY:
-            result = self.observe_catalog_destination_retry(binary, before)
+            result = self.observe_catalog_destination_retry(binary, before, file_witness)
         elif case in CATALOG_CASES:
             result = self.observe_catalogs(case, binary)
         elif case in CLEAN_CASES:
@@ -526,18 +573,24 @@ class Subject:
             shutil.copytree(self.seed, target, symlinks=True)
             target_before = digest_tree(target)
             try:
-                rejected = (self.observe_clean_manifest_rejection(binary, target, other)
+                rejected = (self.observe_clean_manifest_rejection(binary, target, other, file_witness)
                             if case == CLEAN_RETRY else None)
                 result = self.run(binary, *flags, 'clean', target=None if default else target)
                 out, err, status, limit, children = result
                 require((out, status, limit, children) == (CLEAN_LINE, 0, None, False),
                         f'clean model: {result!r}')
                 require(err == b'' if preserved else CLEANED.fullmatch(err), f'clean stderr: {err!r}')
-                require(digest_tree(target) == (target_before if preserved else None),
+                target_after = digest_tree(target)
+                require(target_after == (target_before if preserved else None),
                         'clean target contents did not match selected mode')
-                require(digest_tree(other) == other_before, 'clean touched the unselected Cargo target')
+                other_after = digest_tree(other)
+                require(other_after == other_before, 'clean touched the unselected Cargo target')
                 if rejected is not None:
                     require(not os.path.lexists(target), 'clean retry left the selected target path')
+                    if file_witness is not None:
+                        file_witness['retried'].update(
+                            selected_target=tree_witness(target_after), unselected_target=tree_witness(other_after),
+                        )
                     result = rejected, result
             finally:
                 if other.exists():
@@ -595,10 +648,17 @@ def main():
             subject = Subject(Path(directory), binary, profile, candidate)
             subject.build_inputs(binary, selected)
             for case in selected:
-                runs, errors = [], []
+                runs, errors, file_witnesses = [], [], {}
                 for name, executable in (('gnu-first', binary), ('gnu-second', binary), ('candidate', candidate)):
                     try:
-                        output = subject.observe(case, executable)
+                        if case in FILE_WITNESS_CASES:
+                            file_witness = {}
+                            output = subject.observe(case, executable, file_witness=file_witness)
+                            require(file_witness.keys() == {'before', 'rejected', 'retried'},
+                                    'developer retry file witness is incomplete')
+                            file_witnesses[name] = file_witness
+                        else:
+                            output = subject.observe(case, executable)
                         runs.append((name, output))
                     except h.HarnessError as error:
                         errors.append(f'{name}: {error}')
@@ -611,6 +671,8 @@ def main():
                     row['runs'] = run_records((name, retried) for name, (_, retried) in runs)
                 else:
                     row['runs'] = run_records(runs)
+                if file_witnesses:
+                    row['file_witnesses'] = file_witnesses
                 results.append(row)
                 print('PASS' if qualified else 'FAIL', case, errors, flush=True)
     finally:

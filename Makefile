@@ -310,7 +310,17 @@ doctor:
 	$(PYTHON) tools/oracle.py verify --binary "$(ORACLE)"
 
 build:
+ifneq ($(and $(filter environment,$(origin GITHUB_RUN_ID)),$(filter environment,$(origin GITHUB_RUN_ATTEMPT)),$(wildcard .tools/ci-candidate-identity-$(GITHUB_RUN_ID)-$(GITHUB_RUN_ATTEMPT))),)
+ifeq ($(MAKECMDGOALS) $(CONFORMANCE_REPORT_VARIANT) $(CATALOG_COVERAGE_CASE),test-catalog-coverage selfhost partial-language-fallback)
+	-@$(PYTHON) tools/candidate_identity.py before-catalog-build "$(CANDIDATE)"
+endif
+endif
 	+$(CARGO) build --workspace --locked
+ifneq ($(and $(filter environment,$(origin GITHUB_RUN_ID)),$(filter environment,$(origin GITHUB_RUN_ATTEMPT)),$(wildcard .tools/ci-candidate-identity-$(GITHUB_RUN_ID)-$(GITHUB_RUN_ATTEMPT))),)
+ifeq ($(MAKECMDGOALS) $(CONFORMANCE_REPORT_VARIANT) $(CATALOG_COVERAGE_CASE),test-catalog-coverage selfhost partial-language-fallback)
+	-@$(PYTHON) tools/candidate_identity.py after-catalog-build "$(CANDIDATE)"
+endif
+endif
 
 release:
 	+$(CARGO) build --workspace --release --locked
@@ -445,6 +455,11 @@ test-developer-flows: build oracle-verify
 	$(PYTHON) tools/developer_flows.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(DEVELOPER_FLOW_REPORT)" $(if $(DEVELOPER_FLOW_CASE),--case "$(DEVELOPER_FLOW_CASE)")
 
 test-selfhost: build
+ifneq ($(and $(filter environment,$(origin GITHUB_RUN_ID)),$(filter environment,$(origin GITHUB_RUN_ATTEMPT)),$(wildcard .tools/ci-candidate-identity-$(GITHUB_RUN_ID)-$(GITHUB_RUN_ATTEMPT))),)
+ifneq ($(filter ci,$(MAKECMDGOALS)),)
+	-@$(PYTHON) tools/candidate_identity.py before-selfhost "$(CANDIDATE)"
+endif
+endif
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" "LOCALE_DATA_ROOT=$(LOCALE_DATA_ROOT)" CATALOG_COVERAGE_CASE=partial-language-fallback CONFORMANCE_REPORT_VARIANT=selfhost test-catalog-coverage
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" RUNTIME_OPTION_VALUE_CASE=ordered-immediate CONFORMANCE_REPORT_VARIANT=selfhost test-runtime-option-values
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" "LOCALE_DATA_ROOT=$(LOCALE_DATA_ROOT)" STARTUP_USAGE_CASE=empty-directory-then-assignment CONFORMANCE_REPORT_VARIANT=selfhost test-startup-usage
