@@ -4799,14 +4799,6 @@ impl Database {
         })
     }
 
-    fn is_direct_ordinary_recipe_eval(
-        &self,
-        physical_source: bool,
-        context: &ExpansionContext<'_>,
-    ) -> bool {
-        self.evaluation_depth == 1 && self.is_ordinary_recipe_eval(physical_source, context)
-    }
-
     fn is_ordinary_recipe_eval(
         &self,
         physical_source: bool,
@@ -6365,14 +6357,17 @@ impl Database {
                         continue;
                     }
                     let global = self.variables.get(name);
-                    // A private global can still occupy the definition slot
-                    // when the scoped lookup misses.
+                    // The visible lookup skips a private global inherited by
+                    // a recipe. An unrelated lexical frame does not change
+                    // which global slot a missing export operand defines.
                     let hidden_global = !visible
                         && global.is_some_and(|binding| binding.is_private())
-                        && self.ordinary_eval_file_scope(context).is_some()
-                        && (self.include_depth != 0
-                            || self
-                                .is_direct_ordinary_recipe_eval(evaluated_at.is_none(), context));
+                        && if self.include_depth != 0 {
+                            self.ordinary_eval_file_scope(context).is_some()
+                        } else {
+                            self.is_ordinary_recipe_eval(evaluated_at.is_none(), context)
+                                && self.active_eval_file_scope(context).is_some()
+                        };
                     if global.is_none() || hidden_global {
                         self.variables
                             .define_at(name, b"", Assignment::Simple, Origin::File, &location)
