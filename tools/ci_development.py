@@ -43,10 +43,11 @@ def main(argv=None):
                 except (OSError, RuntimeError, ValueError) as error:
                     final['error'] = str(error)
                 publish(reports, 'after-development-gates', final)
+    exit_status = 128 - status if status < 0 else status
     if not final['matches_initial']:
         print('Frozen development candidate changed during the gates', file=sys.stderr)
-        return status or 1
-    return status
+        return exit_status or 1
+    return exit_status
 
 
 if __name__ == '__main__':
