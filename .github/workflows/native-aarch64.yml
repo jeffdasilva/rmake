@@ -63,6 +63,7 @@ jobs:
               ("startup-makefiles-vertical-tab-restart", "makefiles-vertical-tab"),
               ("preload-source-home-eval", "preload-home-eval"),
               ("preload-source-home-eval-include", "preload-home-eval-include"),
+              ("preload-source-home-eval-include-restart", "preload-home-eval-include-restart"),
           )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)

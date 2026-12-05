@@ -62,6 +62,7 @@ LATE_PHONY_INCLUDE_CASES = (
 PRELOAD_HOME_CASES = (
     'preload-source-home-eval',
     'preload-source-home-eval-include',
+    'preload-source-home-eval-include-restart',
 )
 RAW_ORDINARY_CASES = (
     *LIVE_EXPORT_CASES, *LANGUAGE_RESTART_CASES, *RUNTIME_FLAG_CASES, *LATE_PHONY_INCLUDE_CASES,

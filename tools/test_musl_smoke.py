@@ -35,10 +35,11 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         self.assertEqual(smoke.PRELOAD_HOME_CASES, (
             'preload-source-home-eval',
             'preload-source-home-eval-include',
+            'preload-source-home-eval-include-restart',
         ))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 31)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 31)
-        self.assertEqual(smoke.ORDINARY_CASES[-10:], (
+        self.assertEqual(len(smoke.ORDINARY_CASES), 32)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 32)
+        self.assertEqual(smoke.ORDINARY_CASES[-11:], (
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
         ))
