@@ -161,7 +161,10 @@ def fetch(path: Path, url: str, sha256: str, size_limit: int) -> None:
         with opener.open(url, timeout=30) as response:
             return response.read(size_limit + 1)
 
-    data = oracle.retry_download(attempt)
+    try:
+        data = oracle.retry_download(attempt)
+    except oracle.DOWNLOAD_ERRORS as error:
+        raise oracle.OracleError(f'pinned download failed for {path.name} ({url}): {error}') from error
     if len(data) > size_limit or hashlib.sha256(data).hexdigest() != sha256:
         raise oracle.OracleError(f'pinned download size/digest mismatch: {url}')
     path.write_bytes(data)
