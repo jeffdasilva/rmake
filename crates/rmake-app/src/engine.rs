@@ -12612,7 +12612,7 @@ impl Engine {
                     && !self.shuffle.enabled()
                     && self.database.database_history().is_some()
                     && (self.plain_implicit_history_allowed()
-                        || (all_stem_inputs && self.ordinary_implicit_vpath_directory().is_some()))
+                        || self.ordinary_implicit_vpath_directory().is_some())
                     && self.plain_implicit_basename(target)
                     && {
                         let mut names = HashSet::new();
@@ -12973,8 +12973,7 @@ impl Engine {
                                                     && plan.is_empty()))
                                             && child.prepared_scope.is_none()
                                             && (self.plain_implicit_history_allowed()
-                                                || (all_stem_inputs
-                                                    && child.searched_stem_input
+                                                || (child.searched_stem_input
                                                     && self
                                                         .ordinary_implicit_vpath_directory()
                                                         .is_some()))
