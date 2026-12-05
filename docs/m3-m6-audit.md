@@ -937,6 +937,26 @@ resource failures and musl NLS remain open. See the
   GNU runs and rmake matched the ordered file and prerequisite rows, recipe
   effects, four directory identities and fixed file timestamps.
   [Native AArch64 directory-qualified VPATH](https://github.com/jeffdasilva/rmake/actions/runs/47512158443/job/145649708204)
+- The signed AArch64 job for PR #1175 at `95f0b941e` matched 240
+  database observations across 40 cases in debug and release. Eighteen
+  cover inherited normal siblings, explicit mixed siblings with order-only
+  prerequisites, and the explicit late singleton control. The complete
+  database rows, recipe order, directory identities and fixed file clocks
+  matched in both builds, alongside the authored filesystem effects.
+  [Native AArch64 directory-qualified sibling history](https://github.com/jeffdasilva/rmake/actions/runs/47513516112/job/145653881718)
+- The signed AArch64 job for PR #1189 at `ed685c9c6` passed 49 database
+  cases in each build. Six focused observations checked the fixed-seed
+  sibling case, including declaration order, recipe effects and independent
+  file clocks. Six implicit `.WAIT` observations matched the full debug
+  stream. The pattern-rule label retained the barrier, and the prerequisite
+  messages named the literal file.
+  [Native AArch64 fixed-seed and implicit wait diagnostics](https://github.com/jeffdasilva/rmake/actions/runs/47518530514/job/145669412955)
+- The pinned x86-64 glibc release at `8226b586e` matched both GNU runs for
+  two additional seeds in the one-root sibling case. Seed `256` ran
+  `tail`, `mid`, then `aux`. Seed `257` kept the declaration order.
+  The complete database rows, automatic variables, recipe effects and file
+  clocks matched in both cases.
+  [Compared revision](https://github.com/jeffdasilva/rmake/commit/8226b586ef1f25e23073758a1ad6509bfbc1aca0)
 - [Structured debug output](debug-output.md),
   [implicit traversal](../tests/debug-traversal/README.md),
   [verbose decisions](../tests/debug-verbose/README.md) and the
