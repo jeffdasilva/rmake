@@ -2807,9 +2807,13 @@ fn expanded_separator(bytes: &[u8], separator: u8) -> Option<usize> {
     None
 }
 
-/// Remove one level of semicolon quoting before the known boundary. Long
-/// source references and recipe bytes are outside this scan.
-fn unquote_semicolons<const SOURCE: bool>(bytes: &[u8], end: usize) -> (Cow<'_, [u8]>, usize) {
+/// Remove one level of separator quoting through the known boundary.
+/// The source scan skips long references.
+fn unquote_rule_separator<const SOURCE: bool>(
+    bytes: &[u8],
+    end: usize,
+    delimiter: u8,
+) -> (Cow<'_, [u8]>, usize) {
     if !bytes[..end].contains(&b'\\') {
         return (Cow::Borrowed(bytes), end);
     }
@@ -2826,7 +2830,7 @@ fn unquote_semicolons<const SOURCE: bool>(bytes: &[u8], end: usize) -> (Cow<'_, 
                 while offset < end && bytes[offset] == b'\\' {
                     offset += 1;
                 }
-                if bytes.get(offset) == Some(&b';') {
+                if bytes.get(offset) == Some(&delimiter) {
                     let output = normalized.get_or_insert_with(|| Vec::with_capacity(bytes.len()));
                     output.extend_from_slice(&bytes[copied..start]);
                     output.extend(std::iter::repeat_n(b'\\', (offset - start) / 2));
@@ -6585,7 +6589,7 @@ impl Database {
                     context,
                 ));
             }
-            let (text, rule_end) = unquote_semicolons::<true>(text, raw_rule_end);
+            let (text, rule_end) = unquote_rule_separator::<true>(text, raw_rule_end, b';');
             // Keep the raw assignment tail until a source word has produced
             // an inline recipe boundary during expansion.
             let mut prefix_expansion =
@@ -6597,7 +6601,7 @@ impl Database {
                 }
                 // Keep the expanded delimiter offsets and prepare the target
                 // spelling separately for assignment and rule filenames.
-                match unquote_semicolons::<false>(targets, targets.len()).0 {
+                match unquote_rule_separator::<false>(targets, targets.len(), b';').0 {
                     Cow::Owned(targets) => Some(targets),
                     Cow::Borrowed(_) => None,
                 }
@@ -6609,9 +6613,10 @@ impl Database {
                 let (mut tail, expanded_inline, rescan_prefix) =
                     if rule_end == text.len() && prefix_tail.contains(&b';') {
                         let semicolon = expanded_separator(prefix_tail, b';');
-                        let (normalized, end) = unquote_semicolons::<false>(
+                        let (normalized, end) = unquote_rule_separator::<false>(
                             prefix_tail,
                             semicolon.unwrap_or(prefix_tail.len()),
+                            b';',
                         );
                         let rescan_prefix = semicolon.is_none()
                             && !raw_tail.is_empty()
@@ -6717,11 +6722,19 @@ impl Database {
             let recipe_prefix = self.recipe_prefix();
             let tail = match expanded_recipe_tail {
                 Some(tail) => tail,
-                None => self.expand(
-                    &text[prefix_expansion.consumed..rule_end],
-                    &location,
-                    context,
-                )?,
+                None => {
+                    let raw_tail = &text[prefix_expansion.consumed..rule_end];
+                    // Once the assignment check is finished, GNU unquotes
+                    // equals in the unexpanded tail, including within references.
+                    let raw_tail =
+                        if prefix_expansion.delimiter.is_some() && raw_tail.contains(&b'\\') {
+                            let end = expanded_separator(raw_tail, b'=').unwrap_or(raw_tail.len());
+                            unquote_rule_separator::<false>(raw_tail, end, b'=').0
+                        } else {
+                            Cow::Borrowed(raw_tail)
+                        };
+                    self.expand(&raw_tail, &location, context)?
+                }
             };
             let mut expanded_line = prefix_expansion.expanded;
             if expanded_line.len().saturating_add(tail.len()) > MAX_OUTPUT {
@@ -6739,8 +6752,11 @@ impl Database {
             } else if let Some(delimiter) = prefix_expansion.delimiter {
                 let suffix = &expanded_line[delimiter.tail_start..];
                 let semicolon = expanded_separator(suffix, b';');
-                let (normalized, end) =
-                    unquote_semicolons::<false>(suffix, semicolon.unwrap_or(suffix.len()));
+                let (normalized, end) = unquote_rule_separator::<false>(
+                    suffix,
+                    semicolon.unwrap_or(suffix.len()),
+                    b';',
+                );
                 if let Cow::Owned(normalized) = normalized {
                     expanded_line.truncate(delimiter.tail_start);
                     expanded_line.extend_from_slice(&normalized);

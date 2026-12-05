@@ -498,6 +498,14 @@ covers mixed required and optional failure policies.
   status 0 and the complete filesystem within each build. The exact input
   clocks matched their authored nanosecond values before capture and after exit.
   [Native AArch64 symlink clocks across the epoch](https://github.com/jeffdasilva/rmake/actions/runs/47528720079/job/145700929521)
+- The signed AArch64 glibc job for PR #1216 at `4fd15cecb` retained 18
+  observations across the two symlink cases and a serial regular-file
+  rebuild in debug and release. The regular target's mtime changed from
+  `-1500000000` to `-2750000000` ns. Both GNU runs and rmake emitted the
+  second range warning after the recipe, preserved the target bytes and
+  kept the Makefile's mtime. The two symlink cases retained their authored
+  link and referent timestamps.
+  [Native AArch64 rebuilt target clock](https://github.com/jeffdasilva/rmake/actions/runs/47533418324/job/145715463984)
 - [Old and what-if file records](assumed-files.md) cover logical ages, physical
   timestamp witnesses, recursion, VPATH and Makefile remakes.
 - [Shuffle traversal](shuffle.md) covers ordinary, grouped and double-colon rules,
