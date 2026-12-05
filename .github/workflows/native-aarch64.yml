@@ -172,6 +172,8 @@ jobs:
               --case vpath-inferred-siblings-order-only-materialized \
               --case vpath-local-single-ordinary-materialized \
               --case vpath-local-sibling-order-only-materialized \
+              --case vpath-symlink-clock-regular-missing \
+              --case vpath-symlink-clock-link-materialized \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?

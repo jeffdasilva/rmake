@@ -1345,3 +1345,65 @@ directory_identity = true
 implicit_intermediate = "materialized"
 implicit_vpath = true
 implicit_local_seed = true
+
+[[case]]
+id = "vpath-symlink-clock-regular-missing"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+flags = ["-L"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+
+[[case]]
+id = "vpath-symlink-clock-link-missing"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+flags = ["-L"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_link_seed = true
+
+[[case]]
+id = "vpath-symlink-clock-regular-materialized"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<)printf built >source/$@ && touch -d @1600000002.123456789 source/$@
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+flags = ["-L"]
+directory_identity = true
+implicit_intermediate = "materialized"
+implicit_vpath = true
+
+[[case]]
+id = "vpath-symlink-clock-link-materialized"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<)printf built >source/$@ && touch -d @1600000002.123456789 source/$@
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+flags = ["-L"]
+directory_identity = true
+implicit_intermediate = "materialized"
+implicit_vpath = true
+implicit_link_seed = true

@@ -769,6 +769,13 @@ character class is followed by an unclosed bracket. The three observations
 also preserve the escaped and balanced controls and all nine filesystem entries.
 [Dynamic musl compound wildcard job](https://github.com/jeffdasilva/rmake/actions/runs/47502906094/job/145620702262)
 
+The hosted dynamic musl profile passed 39 ordinary cases and nine native
+cases. Its private empty application-catalog directory matched the pinned
+GNU reference's warning text in C and French. The native finalizer records
+cover a clean recipe and an ordinary lexical recipe failure with status 2.
+All 12 selected observations retain exact streams, scope markers and files.
+[Dynamic musl warnings and finalizers job](https://github.com/jeffdasilva/rmake/actions/runs/47504046587/job/145624220257)
+
 The native gate also exercises localized parser diagnostics, adopted
 stdin cleanup, and temporary-file write errors on both builds.
 Localized built-in arity reports preserve each evaluated argument effect before
