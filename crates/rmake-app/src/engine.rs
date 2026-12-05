@@ -21486,6 +21486,107 @@ mod tests {
         }
     }
 
+    #[test]
+    fn nested_physical_export_respects_private_global_and_lexical_bindings() {
+        use rmake_core::diagnostic::IncludedFile;
+        use rmake_core::reader::Input;
+
+        let name = b"X_PRIVATE_WITNESS";
+        let scoped_include = "$(let LOCAL,scope,$(eval include outer.mk))\
+                              $(origin X_PRIVATE_WITNESS)|$(X_PRIVATE_WITNESS)";
+        let lexical_include = "$(let X_PRIVATE_WITNESS,lexical,$(eval include outer.mk)\
+                                $(origin X_PRIVATE_WITNESS)|$(X_PRIVATE_WITNESS))";
+        for (declaration, expression, expanded, stored, export) in [
+            (
+                b"private X_PRIVATE_WITNESS := original\n".as_slice(),
+                scoped_include,
+                b"undefined|".as_slice(),
+                b"".as_slice(),
+                Some(true),
+            ),
+            (
+                b"private X_PRIVATE_WITNESS := original\n".as_slice(),
+                lexical_include,
+                b"automatic|lexical".as_slice(),
+                b"original".as_slice(),
+                None,
+            ),
+            (
+                b"X_PRIVATE_WITNESS := original\n".as_slice(),
+                scoped_include,
+                b"file|original".as_slice(),
+                b"original".as_slice(),
+                Some(true),
+            ),
+        ] {
+            let launch = Engine::invocation(
+                ["-rR", "-j1", "-p"].into_iter().map(OsString::from),
+                b"rmake",
+                OsStr::new("rmake"),
+                None,
+                None,
+            )
+            .unwrap();
+            let mut engine =
+                Engine::from_invocation(launch, b"rmake".to_vec(), OsStr::new("rmake")).unwrap();
+            let source = [declaration, b"all: ;\n"].concat();
+            engine.database.read(&source, b"Makefile").unwrap();
+            let mut variables = engine.target_variables(b"all").unwrap();
+            let location = Location {
+                file: b"Makefile".as_slice().into(),
+                line: 3,
+            };
+            let mut read = |file: &[u8]| {
+                let input = match file {
+                    b"outer.mk" => b"include nested.mk\n".as_slice(),
+                    b"nested.mk" => b"\nexport X_PRIVATE_WITNESS\n".as_slice(),
+                    _ => panic!("unexpected include {file:?}"),
+                };
+                Ok(IncludedFile {
+                    name: file.to_vec(),
+                    input: Input::Bytes(input.to_vec()),
+                })
+            };
+            let result = engine
+                .with_scoped_expansion(
+                    Some(&location),
+                    ScopedExpansionSite::RecipeBody,
+                    |database, mut context| {
+                        database.expand_in(
+                            &mut variables,
+                            expression.as_bytes(),
+                            context.reborrow().with_includes(&mut read),
+                        )
+                    },
+                )
+                .unwrap();
+            assert_eq!(result, expanded, "{expression}");
+            let global = engine.database.variables.get(name).unwrap();
+            assert_eq!(global.raw_value(), stored, "{expression}");
+            assert_eq!(global.export_policy(), export, "{expression}");
+            assert_eq!(global.is_private(), declaration.starts_with(b"private"));
+            let expected_definition = if stored.is_empty() {
+                (b"nested.mk".as_slice(), 2)
+            } else {
+                (b"Makefile".as_slice(), 1)
+            };
+            let definition = global.definition().unwrap();
+            assert_eq!(
+                (definition.file.as_option().unwrap(), definition.line),
+                expected_definition
+            );
+            assert_eq!(
+                engine
+                    .database
+                    .variables
+                    .get(b"MAKEFILE_LIST")
+                    .unwrap()
+                    .raw_value(),
+                b"outer.mk nested.mk"
+            );
+        }
+    }
+
     fn optional_failure_test_engine() -> Engine {
         let launch = Engine::invocation(
             ["-rR", "-k"].into_iter().map(OsString::from),

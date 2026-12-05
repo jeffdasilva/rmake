@@ -4799,18 +4799,20 @@ impl Database {
         })
     }
 
+    fn is_ordinary_recipe_reader(context: &ExpansionContext<'_>) -> bool {
+        !context.preparing_shell_environment
+            && context
+                .target_reads
+                .as_deref()
+                .is_some_and(|reads| reads.is_ordinary_recipe_body())
+    }
+
     fn is_ordinary_recipe_eval(
         &self,
         physical_source: bool,
         context: &ExpansionContext<'_>,
     ) -> bool {
-        !physical_source
-            && self.include_depth == 0
-            && !context.preparing_shell_environment
-            && context
-                .target_reads
-                .as_deref()
-                .is_some_and(|reads| reads.is_ordinary_recipe_body())
+        !physical_source && self.include_depth == 0 && Self::is_ordinary_recipe_reader(context)
     }
 
     fn condition(
@@ -4850,12 +4852,7 @@ impl Database {
                 {
                     self.variables.database_lookup(name)
                 } else if (self.evaluation_bindings.is_empty()
-                    || (included_file
-                        && !context.preparing_shell_environment
-                        && context
-                            .target_reads
-                            .as_deref()
-                            .is_some_and(|reads| reads.is_ordinary_recipe_body()))
+                    || (included_file && Self::is_ordinary_recipe_reader(context))
                     || self.is_ordinary_recipe_eval(physical_source, context))
                     && let Some(scope) = self.active_eval_file_scope(context)
                 {
@@ -6364,7 +6361,10 @@ impl Database {
                     let hidden_global = !visible
                         && global.is_some_and(|binding| binding.is_private())
                         && if self.include_depth != 0 {
-                            self.ordinary_eval_file_scope(context).is_some()
+                            (self.evaluation_bindings.is_empty()
+                                || (evaluated_at.is_none()
+                                    && Self::is_ordinary_recipe_reader(context)))
+                                && self.active_eval_file_scope(context).is_some()
                         } else {
                             self.is_ordinary_recipe_eval(evaluated_at.is_none(), context)
                                 && self.active_eval_file_scope(context).is_some()
