@@ -36,6 +36,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, FileTimes, OpenOptions};
 use std::io::{self, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
+use std::ops::RangeInclusive;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -3309,7 +3310,7 @@ impl Engine {
         );
     }
 
-    fn read_startup_makefiles(&mut self) -> Result<(), ()> {
+    fn read_startup_makefiles(&mut self) -> Result<Vec<RangeInclusive<usize>>, ()> {
         let names = match self.expand_global(b"$(MAKEFILES)", None) {
             Ok(names) => names,
             Err(error) => {
@@ -3319,6 +3320,7 @@ impl Engine {
         };
         // MAKEFILES uses C whitespace with no globbing or backslash decoding.
         // Freeze the expanded list before any preload changes it.
+        let mut preload_remake_ranges = Vec::new();
         for spelling in c_whitespace_words(&names) {
             if let Some(history) = self.database.database_history() {
                 history.intern(spelling);
@@ -3333,6 +3335,9 @@ impl Engine {
                     no_tilde: false,
                 },
             );
+            // The preload enters the remake queue before HOME can read
+            // another makefile. The reader records actual opens in order.
+            let remake_start = self.database.makefiles.len();
             let path = match crate::makefiles::expand_preload_name(
                 spelling,
                 &mut self.database,
@@ -3364,6 +3369,10 @@ impl Engine {
                     return Err(());
                 }
             };
+            let preload_index = self.database.makefiles.len();
+            if remake_start != preload_index {
+                preload_remake_ranges.push(remake_start..=preload_index);
+            }
             let name = path.as_slice();
             let input = self.include_search.borrow().read(name);
             let file = match input {
@@ -3440,7 +3449,7 @@ impl Engine {
                 return Err(());
             }
         }
-        Ok(())
+        Ok(preload_remake_ranges)
     }
 
     pub fn run_retained(&mut self) -> u8 {
@@ -3753,9 +3762,10 @@ impl Engine {
             let entry_no_variables = self.options.no_variables;
             self.flag_entry_jobs = self.options.jobs;
             self.flag_state.refresh(&self.options);
-            if self.read_startup_makefiles().is_err() {
-                return 2;
-            }
+            let preload_remake_ranges = match self.read_startup_makefiles() {
+                Ok(ranges) => ranges,
+                Err(()) => return 2,
+            };
             let files = self.options.files.clone();
             let mut default_file = None;
             if files.is_empty() {
@@ -4186,34 +4196,41 @@ impl Engine {
                 rmake_core::filenames::without_dot_prefix(
                     self.options.files[index].as_os_str().as_bytes(),
                 )
+                .to_vec()
             });
             // Classify all read makefiles before entering the remake debug mask.
-            let read_files: Vec<_> = self
+            let read_file_count = self.database.makefiles.len();
+            let mut read_files: Vec<_> = self
                 .database
                 .makefiles
                 .iter()
-                .filter(|makefile| stdin_name != Some(makefile.name.as_slice()))
-                .map(|makefile| {
-                    let skip = self.special(b".PHONY", &makefile.name, false)
-                        || self
-                            .database
-                            .rules
-                            .get(&makefile.name)
-                            .and_then(|rule| rule.double_colon.as_ref())
-                            .is_some_and(|branches| {
-                                branches.iter().any(|rule| {
-                                    rule.dependencies.is_empty() && rule.recipes.is_some()
-                                })
-                            });
-                    if skip {
-                        crate::debug::emit(
-                            &self.output,
-                            crate::debug::Event::SkippingMakefileLoop(&makefile.name),
-                        );
-                    }
-                    (makefile.clone(), skip)
-                })
+                .cloned()
+                .map(|makefile| (makefile, false))
                 .collect();
+            for range in preload_remake_ranges {
+                read_files[range].rotate_right(1);
+            }
+            read_files
+                .retain(|(makefile, _)| stdin_name.as_deref() != Some(makefile.name.as_slice()));
+            for (makefile, skip) in &mut read_files {
+                *skip = self.special(b".PHONY", &makefile.name, false)
+                    || self
+                        .database
+                        .rules
+                        .get(&makefile.name)
+                        .and_then(|rule| rule.double_colon.as_ref())
+                        .is_some_and(|branches| {
+                            branches
+                                .iter()
+                                .any(|rule| rule.dependencies.is_empty() && rule.recipes.is_some())
+                        });
+                if *skip {
+                    crate::debug::emit(
+                        &self.output,
+                        crate::debug::Event::SkippingMakefileLoop(&makefile.name),
+                    );
+                }
+            }
             let grouped_peer_times = self.grouped_remake_comparison_times(&read_files);
             if let Err(error) = self.publish_phase_makeflags(true) {
                 self.expansion_error(None, &error);
@@ -4232,21 +4249,24 @@ impl Engine {
                 self.output.set_debug_mask(crate::debug::Mask::NONE);
             }
             // A failed reader open installs a missing time for that file.
-            // A later successful read of the same file replaces that state.
+            // A later successful open of the same file replaces that state.
             let mut failed_opens = HashSet::new();
-            for (file, _) in &read_files {
+            for file in self.database.makefiles.iter().take(read_file_count) {
+                if stdin_name.as_deref() == Some(file.name.as_slice()) {
+                    continue;
+                }
                 if file.missing && file.location.is_some() && file.read_error.is_none() {
                     // A failed native load still takes its timestamp from the filesystem.
                     continue;
                 }
                 if file.missing && self.assumed_time(&file.name).is_none() {
-                    failed_opens.insert(file.name.as_slice());
+                    failed_opens.insert(file.name.clone());
                 } else {
                     failed_opens.remove(file.name.as_slice());
                 }
             }
-            for &name in &failed_opens {
-                self.path_observations.insert(name.to_vec(), None);
+            for name in &failed_opens {
+                self.path_observations.insert(name.clone(), None);
             }
             use crate::debug::Mask;
             let remake_debug_bits = Mask::BASIC.bits() | Mask::MAKEFILES.bits();
