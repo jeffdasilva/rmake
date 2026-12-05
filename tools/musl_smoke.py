@@ -65,7 +65,8 @@ PRELOAD_HOME_CASES = (
     'preload-source-home-eval-include',
     'preload-source-home-eval-include-restart',
 )
-MUSL_ORDINARY_CASES = ('wildcard-mixed-posix-class',)
+MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
+MUSL_ORDINARY_CASES = ('wildcard-mixed-posix-class', MUSL_ARCHIVE_UTF8_CASE)
 RAW_ORDINARY_CASES = (
     *LIVE_EXPORT_CASES, *MUSL_ORDINARY_CASES, *LANGUAGE_RESTART_CASES,
     *RUNTIME_FLAG_CASES, *LATE_PHONY_INCLUDE_CASES,
@@ -341,6 +342,8 @@ def cases(root, reference, candidate, compiler):
     for name in ORDINARY_CASES:
         directory = 'musl' if name in MUSL_ORDINARY_CASES else 'cases'
         case = conformance.load_case(oracle.ROOT / 'tests' / directory / name)
+        if name == MUSL_ARCHIVE_UTF8_CASE:
+            case = replace(case, environment={**case.environment, 'LC_ALL': 'C.UTF-8'})
         row = integration.compare_ordinary_case(
             case, workspace, reference, candidate, retain_observations=name in RAW_ORDINARY_CASES)
         ordinary.append(row)

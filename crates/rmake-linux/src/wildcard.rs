@@ -297,6 +297,8 @@ impl<O> Wildcard<O> {
                 && let Ok(mut file) = posix::open_archive(&path)
             {
                 let matcher = posix::Matcher::new(member);
+                #[cfg(all(target_arch = "x86_64", target_env = "musl"))]
+                let _match_locale = crate::locale::ByteMatchLocale::select();
                 crate::archive::scan(&mut file, &path, |entry| {
                     if matcher
                         .as_ref()
@@ -861,6 +863,8 @@ fn archive_matches(path: &[u8], pattern: &[u8]) -> Result<usize, FilesystemError
     };
     let matcher = posix::Matcher::new(pattern);
     let mut count = 0;
+    #[cfg(all(target_arch = "x86_64", target_env = "musl"))]
+    let _match_locale = crate::locale::ByteMatchLocale::select();
     crate::archive::scan(&mut file, path, |member| {
         if matcher
             .as_ref()

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "archive-member-byte-width"
+requirement = "archives.rule-wildcards"
+candidate = "required"
+description = "Musl archive-member wildcard matching counts bytes under C.UTF-8."
+provenance = "Original valid short-name ar with one ASCII member and one two-byte UTF-8 member."
+args = ["-rR", "-s", "--no-print-directory"]
+timeout_seconds = 3
+
+[expected]
+exit_code = 0
+stdout = "one=[lib.a]\ntwo=[lib.a]\nprerequisites=[a]\n"
+stderr = ""

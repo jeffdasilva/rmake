@@ -37,9 +37,9 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             'preload-source-home-eval-include',
             'preload-source-home-eval-include-restart',
         ))
-        self.assertEqual(smoke.MUSL_ORDINARY_CASES, ('wildcard-mixed-posix-class',))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 33)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 33)
+        self.assertEqual(smoke.MUSL_ORDINARY_CASES, ('wildcard-mixed-posix-class', 'archive-member-byte-width'))
+        self.assertEqual(len(smoke.ORDINARY_CASES), 34)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 34)
         self.assertEqual(smoke.ORDINARY_CASES[-11:], (
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
@@ -84,6 +84,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         self.assertIs(report['native'], native_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
+        archive = [call.args[0] for call in execute.call_args_list if call.args[0].id == 'archive-member-byte-width']
+        self.assertEqual([case.environment for case in archive], [{'LC_ALL': 'C.UTF-8'}] * 3)
         rows = {row['id']: row for row in json.loads(json.dumps(report))['ordinary']}
         self.assertEqual(set(rows.pop('wildcard-class')), {'id', 'mismatches'})
         self.assertEqual(set(rows), set(smoke.RAW_ORDINARY_CASES))
