@@ -171,7 +171,10 @@ def validate_stdout(
     else:
         records = tuple(line for line in body.splitlines() if line.startswith((b'all:', b'unused:')))
     expected = tuple(model.expand_workspace_path(record, work) for record in model.records)
-    if records != expected:
+    # An absolute name hashes differently in each temporary workspace. The
+    # complete database comparison still checks row order within that workspace.
+    matches = sorted(records) == sorted(expected) if model.implicit_vpath_absolute else records == expected
+    if not matches:
         raise harness.HarnessError(f'prerequisite roles or recorded declaration order differ: {records!r}')
     if model.implicit_intermediate == 'materialized' and not model.implicit_vpath:
         _, _, child = body.partition(b'\ndemo.mid: demo.seed\n')
