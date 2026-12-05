@@ -5132,8 +5132,8 @@ impl Database {
 
     /// A file-located global override can supply its own command operands.
     /// Simple values can contain literal reference spellings. Recursive values
-    /// can select a trailing reference after a literal flag prefix. In POSIX
-    /// mode the hidden reference can also be followed by literal operands.
+    /// can select a reference after a literal flag prefix. A public reference,
+    /// or a hidden reference in POSIX mode, can precede literal operands.
     pub fn has_authored_makeflags_override_reference(&self) -> bool {
         !self.rules_frozen
             && self.evaluation_scope.is_none()
@@ -5148,23 +5148,26 @@ impl Database {
                     && match binding.flavor() {
                         Flavor::Simple => Self::has_command_overrides_reference(raw),
                         Flavor::Recursive => {
+                            let public = PUBLIC_COMMAND_OVERRIDES_REFERENCE;
                             let hidden = HIDDEN_COMMAND_OVERRIDES_REFERENCE;
                             if let Some(prefix) = raw
-                                .strip_suffix(PUBLIC_COMMAND_OVERRIDES_REFERENCE)
+                                .strip_suffix(public)
                                 .or_else(|| raw.strip_suffix(hidden))
                             {
                                 !prefix.contains(&b'$')
                             } else {
-                                self.posix
-                                    && raw
-                                        .windows(hidden.len())
-                                        .position(|bytes| bytes == hidden)
-                                        .is_some_and(|start| {
-                                            let tail = &raw[start + hidden.len()..];
-                                            !raw[..start].contains(&b'$')
-                                                && matches!(tail.first(), Some(b' ' | b'\t'))
-                                                && !tail.contains(&b'$')
-                                        })
+                                std::iter::once(public)
+                                    .chain(self.posix.then_some(hidden))
+                                    .any(|reference| {
+                                        raw.windows(reference.len())
+                                            .position(|bytes| bytes == reference)
+                                            .is_some_and(|start| {
+                                                let tail = &raw[start + reference.len()..];
+                                                !raw[..start].contains(&b'$')
+                                                    && matches!(tail.first(), Some(b' ' | b'\t'))
+                                                    && !tail.contains(&b'$')
+                                            })
+                                    })
                             }
                         }
                     }
