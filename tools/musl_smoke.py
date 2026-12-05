@@ -66,12 +66,18 @@ PRELOAD_HOME_CASES = (
     'preload-source-home-eval-include-restart',
 )
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
+NLS_DISABLED_WARNING_FIXTURE = 'musl-nls-undefined-variable'
+NLS_DISABLED_WARNING_LOCALES = {
+    'musl-nls-undefined-variable-c': 'C',
+    'musl-nls-undefined-variable-french': 'fr_FR.UTF-8',
+}
 MUSL_ORDINARY_CASES = (
     'wildcard-mixed-posix-class',
     'wildcard-escaped-leading-dot',
     'wildcard-unclosed-compound-class',
     MUSL_ARCHIVE_UTF8_CASE,
     'archive-mixed-posix-class',
+    *NLS_DISABLED_WARNING_LOCALES,
 )
 RAW_ORDINARY_CASES = (
     *LIVE_EXPORT_CASES, *MUSL_ORDINARY_CASES, *LANGUAGE_RESTART_CASES,
@@ -131,7 +137,7 @@ STARTUP_USAGE_CASES = (
 )
 RESTART_CASES = {'process-restart-tempdir', 'process-restart-replaced-image'}
 SCOPE = ('x86-64 Linux using a private musl 1.2.4 dynamic loader, Guile and NLS disabled, '
-         'C locale and the Ubuntu host /bin/sh')
+         'C locale by default and the Ubuntu host /bin/sh')
 
 
 def fetch(path: Path, url: str, sha256: str, size_limit: int) -> None:
@@ -347,11 +353,17 @@ def cases(root, reference, candidate, compiler):
     workspace.mkdir()
     for name in ORDINARY_CASES:
         directory = 'musl' if name in MUSL_ORDINARY_CASES else 'cases'
-        case = conformance.load_case(oracle.ROOT / 'tests' / directory / name)
+        warning_locale = NLS_DISABLED_WARNING_LOCALES.get(name)
+        fixture = NLS_DISABLED_WARNING_FIXTURE if warning_locale is not None else name
+        case = conformance.load_case(oracle.ROOT / 'tests' / directory / fixture)
         if name == MUSL_ARCHIVE_UTF8_CASE:
             case = replace(case, environment={**case.environment, 'LC_ALL': 'C.UTF-8'})
+        elif warning_locale is not None:
+            case = replace(case, id=name, environment={**case.environment, 'LC_ALL': warning_locale})
         row = integration.compare_ordinary_case(
             case, workspace, reference, candidate, retain_observations=name in RAW_ORDINARY_CASES)
+        if warning_locale is not None:
+            row['environment'] = case.environment
         ordinary.append(row)
         mismatches = row['mismatches']
         print('FAIL' if mismatches else 'PASS', name, ', '.join(mismatches), flush=True)
@@ -418,7 +430,10 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
     config = oracle.load_config()
     config['profile_scope'] = SCOPE
     reference = build_reference(root, config, compiler, loader, env)
-    candidate = build_candidate(root, compiler, loader, ucontext, reference, env)
+    # The pinned reference was built without application message catalogs.
+    catalog_directory = tempfile.mkdtemp(prefix='candidate-localedir-', dir=root)
+    candidate = build_candidate(root, compiler, loader, ucontext, reference,
+                                {**env, 'RMAKE_LOCALEDIR': catalog_directory})
     reference_runtime = functools.partial(observe_runtime, loader=loader, libraries=())
     libraries = tuple(ucontext / name for name in ('libucontext_posix.so.1', 'libucontext.so.1'))
     observed = observe_runtime(candidate, loader=loader, libraries=libraries)
@@ -466,7 +481,8 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
             raise oracle.OracleError('musl candidate or runtime changed during observation')
     report.parent.mkdir(parents=True, exist_ok=True)
     result = {'reference': profile,
-              'candidate': {'revision': revision, 'sha256': digest, 'runtime': observed},
+              'candidate': {'revision': revision, 'sha256': digest, 'runtime': observed,
+                            'catalog_directory': catalog_directory},
               'cases': observations}
     report.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     return observations['passed']

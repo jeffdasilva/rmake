@@ -41,9 +41,10 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             'wildcard-mixed-posix-class', 'wildcard-escaped-leading-dot',
             'wildcard-unclosed-compound-class',
             'archive-member-byte-width', 'archive-mixed-posix-class',
+            'musl-nls-undefined-variable-c', 'musl-nls-undefined-variable-french',
         ))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 37)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 37)
+        self.assertEqual(len(smoke.ORDINARY_CASES), 39)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 39)
         self.assertEqual(smoke.ORDINARY_CASES[-11:], (
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
@@ -93,6 +94,12 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         rows = {row['id']: row for row in json.loads(json.dumps(report))['ordinary']}
         self.assertEqual(set(rows.pop('wildcard-class')), {'id', 'mismatches'})
         self.assertEqual(set(rows), set(smoke.RAW_ORDINARY_CASES))
+        for name, locale in (('musl-nls-undefined-variable-c', 'C'),
+                             ('musl-nls-undefined-variable-french', 'fr_FR.UTF-8')):
+            expected_environment = {'GNUMAKEFLAGS': '', 'LC_ALL': locale}
+            cases = [call.args[0] for call in execute.call_args_list if call.args[0].id == name]
+            self.assertEqual([case.environment for case in cases], [expected_environment] * 3)
+            self.assertEqual(rows[name]['environment'], expected_environment)
         for row in rows.values():
             with self.subTest(name=row['id']):
                 self.assertIn('returncode', row['mismatches'])
@@ -330,6 +337,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             project = root / 'xxhash.json'
             with (
                 self.mock_runtime(root) as (reference, candidate, verify, observe),
+                patch.object(smoke, 'build_candidate', return_value=candidate) as build,
                 patch.object(smoke, 'cases', wraps=cases),
                 patch.object(smoke, 'ORDINARY_CASES', (completed, failed)),
                 patch.object(smoke.conformance, 'execute',
@@ -346,6 +354,10 @@ class MuslProjectReportsTests(unittest.TestCase):
             self.assertFalse(project.exists())
             report = json.loads(summary.read_bytes())
             self.assertEqual(report['candidate']['revision'], 'revision')
+            catalog_directory = Path(report['candidate']['catalog_directory'])
+            self.assertEqual(build.call_args.args[-1]['RMAKE_LOCALEDIR'], str(catalog_directory))
+            self.assertEqual(catalog_directory.parent, root)
+            self.assertEqual(list(catalog_directory.iterdir()), [])
             observations = report['cases']
             self.assertFalse(observations['passed'])
             self.assertEqual(observations['unexpected_gnu'], {'case': failed, 'run': 1})

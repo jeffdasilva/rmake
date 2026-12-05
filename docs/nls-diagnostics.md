@@ -87,6 +87,10 @@ The [hosted dynamic musl smoke](../.github/workflows/native-musl.yml) also
 checks six C locale models for mixed rules and missing rules before inline
 recipes. It reuses the verified musl reference and records exact transcripts
 and recipe side effects in the existing profile report.
+The pinned reference has NLS disabled. The smoke build points the candidate
+at an empty catalog directory owned by the runner. Its undefined-variable
+fixture records the same English warning, output, status and filesystem in
+both the C and French UTF-8 locales.
 
 ## Language and profile coverage
 
