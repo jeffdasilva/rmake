@@ -736,6 +736,13 @@ the recipe. The French trace text is localized and the child output that
 resembles a trace line keeps its original bytes.
 [Native AArch64 trace run](https://github.com/jeffdasilva/rmake/actions/runs/46868069426/job/143414611216)
 
+The AArch64 debug and release builds matched both GNU observations for two
+localized recipe-signal diagnostics. All 12 raw observations retain the
+French signal name in ISO-8859-1 and the adjacent diagnostic text in its
+original encoding. The serial case reports the recipe failure. The parallel
+pipe case reports the ignored signal and exits successfully.
+[Native AArch64 recipe-signal job](https://github.com/jeffdasilva/rmake/actions/runs/47501575812/job/145616574088)
+
 The AArch64 glibc debug and release builds matched both GNU observations
 for seven directory-reporting cases. All 42 raw observations preserved
 recursion depth, French line and target buffering, a live message-locale
@@ -748,6 +755,14 @@ wording for short options and `POSIXLY_CORRECT`, the raw ambiguous token
 and abbreviated missing operand, and assignments completed before an
 option error. The successful end-marker control builds the goal `-z`.
 [Native dynamic musl startup job](https://github.com/jeffdasilva/rmake/actions/runs/47498499901/job/145606954917)
+
+The dynamic musl release matched both GNU observations for escaped leading
+dots in wildcard patterns, including the ordinary wildcard and escaped
+literal controls. A separate native report matched the mixed POSIX class
+patterns in archive members and explicit rule prerequisites. Each job
+retained all three raw observations with exact streams and filesystem.
+[Dynamic musl escaped-dot job](https://github.com/jeffdasilva/rmake/actions/runs/47501846452/job/145617437319) ·
+[Dynamic musl archive-class job](https://github.com/jeffdasilva/rmake/actions/runs/47502234736/job/145618604723)
 
 The native gate also exercises localized parser diagnostics, adopted
 stdin cleanup, and temporary-file write errors on both builds.
@@ -984,6 +999,19 @@ controls passed.
 [Compared revision](https://github.com/jeffdasilva/rmake/commit/e8d675dcff39b93d5b5392944b92b796bd6724c1) ·
 [Native AArch64 Guile run](https://github.com/jeffdasilva/rmake/actions/runs/46900318359/job/143527787812)
 
+The Guile-enabled AArch64 release build matched both GNU runs for the three
+serial child-wait cases. The nine raw observations include 12 gated recipe
+releases with a sleeping main thread and live owned recipe child. The
+reference waited in `wait4` and rmake waited in `ppoll`.
+[Native AArch64 serial Guile waits](https://github.com/jeffdasilva/rmake/actions/runs/47502016933/job/145617941465)
+
+The AArch64 eventfd pressure report matched both GNU observations across the
+three ordinary and descriptor-pressure cases. Its nine raw observations
+include six causal recipe releases. Both pressure cases captured the
+candidate's `EMFILE` fallback, using the independently checked 64-descriptor
+fixture and complete workspace records.
+[Native AArch64 eventfd pressure](https://github.com/jeffdasilva/rmake/actions/runs/47502615571/job/145619791912)
+
 The full application and component gates use the x86-64 glibc SDK.
 
 ## Integration and performance
@@ -1089,6 +1117,16 @@ compiled builds. The exact writer and attribution of the earlier #1076,
 #1093 and #1095 observations remain open.
 [Cargo 1.90 output linking](https://github.com/rust-lang/cargo/blob/840b83a10fb0e039a83f4d70ad032892c287570a/src/cargo/core/compiler/mod.rs#L542) ·
 [Cargo 1.90 link and copy implementation](https://github.com/rust-lang/cargo/blob/840b83a10fb0e039a83f4d70ad032892c287570a/crates/cargo-util/src/paths.rs#L560)
+
+The hosted development job for PR #1113 identified the writer of a separate
+debug executable replacement. Cargo logged the link from
+`target/debug/deps/rmake-3a4a2cbc2c370cf7` to `target/debug/rmake` during
+the selected catalog build. The executable moved from inode `5521354` to
+`5519730`. The earlier artifact lost one link and the artifact selected by
+Cargo gained one. The two dependency entries retained their original sizes
+and modification times. This identifies the writer and selected artifact
+for the observed #1113 build.
+[Hosted Cargo trace](https://github.com/jeffdasilva/rmake/actions/runs/47497201400/job/145602864500)
 
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua
