@@ -290,12 +290,28 @@ def parser_diagnostic_cases(root, reference, candidate, compiler):
     return report
 
 
+def startup_usage_models():
+    models = {model.id: model for model in startup_usage.models()}
+    unknown_short = b'{argv}: invalid option -- z\n'
+    return [
+        *(models[name] for name in STARTUP_USAGE_CASES),
+        replace(models['missing-short'], errors=b'{argv}: option requires an argument -- f\n'),
+        replace(models['unknown-short'], errors=unknown_short),
+        replace(models['invalid-then-assignment'], errors=unknown_short),
+        replace(models['failed-gnu-source-stops-following-sources'], errors=b': invalid option -- z\n'),
+        replace(models['unknown-short'], id='unknown-short-posixly-correct',
+                errors=b'{argv}: illegal option -- z\n', posixly_correct=b''),
+        replace(models['ambiguous-long'], errors=b"{argv}: option '--w' is ambiguous\n"),
+        replace(models['ambiguous-long'], id='ambiguous-long-attached-value', args=(b'--w=value',),
+                errors=b"{argv}: option '--w=value' is ambiguous\n"),
+    ]
+
+
 def startup_usage_cases(root, reference, candidate):
-    models = {model.id: model for model in startup_usage.models() if model.id in STARTUP_USAGE_CASES}
-    if models.keys() != set(STARTUP_USAGE_CASES) or any(model.french for model in models.values()):
+    selected = startup_usage_models()
+    if any(model.french for model in selected):
         raise oracle.OracleError('musl startup usage requires the selected C locale models')
     root.mkdir()
-    selected = [models[name] for name in STARTUP_USAGE_CASES]
     rows = startup_usage.run_models(selected, reference, candidate, root, None, MAKE_HOST.encode('ascii'),
                                     stop_on_unexpected_gnu=True)
     return {'passed': all(row['pass'] for row in rows), 'results': rows}

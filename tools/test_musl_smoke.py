@@ -157,14 +157,19 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
 
 class MuslStartupUsageTests(unittest.TestCase):
     def test_c_locale_usage_preserves_complete_records_for_the_verified_pair(self):
-        names = ('unknown-raw-long', 'empty-directory-then-assignment', 'literal-option-looking-goal')
-        self.assertEqual(smoke.STARTUP_USAGE_CASES, names)
+        names = (
+            'unknown-raw-long', 'empty-directory-then-assignment', 'literal-option-looking-goal',
+            'missing-short', 'unknown-short', 'invalid-then-assignment',
+            'failed-gnu-source-stops-following-sources', 'unknown-short-posixly-correct',
+            'ambiguous-long', 'ambiguous-long-attached-value',
+        )
         usage = smoke.startup_usage
-        selected = {model.args: model for model in usage.models() if model.id in names}
+        selected = {(model.args, model.gnumakeflags, model.posixly_correct): model
+                    for model in smoke.startup_usage_models()}
         calls = []
 
         def capture(argv, cwd, env, _timeout):
-            model = selected[tuple(argv[3:])]
+            model = selected[tuple(argv[3:]), env['GNUMAKEFLAGS'], env.get('POSIXLY_CORRECT')]
             self.assertEqual(argv[1:3], ['-rR', '--no-print-directory'])
             self.assertEqual((env['LC_ALL'], env['LANG']), ('C', 'C'))
             invocation = Path(argv[0])
@@ -191,11 +196,31 @@ class MuslStartupUsageTests(unittest.TestCase):
         self.assertEqual(calls, [(name, engine) for name in names for engine in (reference, reference, candidate)])
         self.assertTrue(report['passed'])
         self.assertEqual(tuple(row['id'] for row in report['results']), names)
-        unknown, assignment, terminator = [row['observations'][0] for row in report['results']]
+        first_runs = {row['id']: row['observations'][0] for row in report['results']}
+        unknown, assignment, terminator = [first_runs[name] for name in names[:3]]
         self.assertIn(b"unrecognized option '--\xff'\n", bytes.fromhex(unknown['stderr_hex']))
         self.assertEqual(assignment['files']['work/seen']['content'], 'Y2xpLWVmZmVjdAo=')
         self.assertEqual(terminator['stdout_hex'], b'opened\ngoal|-z\n'.hex())
         self.assertEqual([unknown['status'], assignment['status'], terminator['status']], [2, 2, 0])
+        expected_errors = {
+            'missing-short': b': option requires an argument -- f',
+            'unknown-short': b': invalid option -- z',
+            'invalid-then-assignment': b': invalid option -- z',
+            'failed-gnu-source-stops-following-sources': b': invalid option -- z',
+            'unknown-short-posixly-correct': b': illegal option -- z',
+            'ambiguous-long': b": option '--w' is ambiguous",
+            'ambiguous-long-attached-value': b": option '--w=value' is ambiguous",
+        }
+        for name, expected in expected_errors.items():
+            self.assertTrue(bytes.fromhex(first_runs[name]['stderr_hex']).splitlines()[0].endswith(expected))
+            self.assertEqual(first_runs[name]['status'], 2)
+        inherited = first_runs['failed-gnu-source-stops-following-sources']
+        self.assertEqual(bytes.fromhex(inherited['stderr_hex']).splitlines()[0], b': invalid option -- z')
+        self.assertNotIn('work/seen', inherited['files'])
+        self.assertEqual(first_runs['invalid-then-assignment']['files']['work/seen']['content'], 'Y2xpLWVmZmVjdAo=')
+        baseline = {model.id: model for model in usage.models()}
+        self.assertEqual(baseline['missing-short'].errors, b"{argv}: option requires an argument -- 'f'\n")
+        self.assertIn(b'; possibilities:', baseline['ambiguous-long'].errors)
         for row in report['results']:
             first, second, candidate_run = row['observations']
             self.assertEqual(first, second)

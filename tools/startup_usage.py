@@ -44,6 +44,7 @@ class Model:
     seen: bytes | None = None
     goal: bytes | None = None
     french: bool = False
+    posixly_correct: bytes | None = None
 
 
 def empty(option):
@@ -257,6 +258,8 @@ def observe(model, binary, invoke, reset, locale, engine, make_host):
         'MAKEFLAGS': model.makeflags, 'GNUMAKEFLAGS': model.gnumakeflags,
         'TMPDIR': str(temporary),
     }
+    if model.posixly_correct is not None:
+        env['POSIXLY_CORRECT'] = model.posixly_correct
     if model.french:
         env |= locale['environment'] | {'LC_ALL': 'fr_FR.UTF-8'}
     expected_out = b'opened\ngoal|' + model.goal + b'\n' if model.goal else b''

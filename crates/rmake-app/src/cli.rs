@@ -87,7 +87,7 @@ pub(crate) enum UsageIssue {
     Empty(&'static [u8]),
     Jobs,
     MissingShort(u8),
-    UnknownShort(u8),
+    UnknownShort { letter: u8, posixly_correct: bool },
     MissingLong(Vec<u8>),
     UnexpectedLong(Vec<u8>),
     UnknownLong(Vec<u8>),
@@ -106,6 +106,9 @@ impl UsageIssue {
     pub(crate) fn getopt_line(&self, invocation: &[u8], localized: bool) -> Option<Vec<u8>> {
         use rmake_core::messages::Argument::{Bytes, Character};
 
+        // The pinned GNU Make build compiles its bundled getopt on musl.
+        let bundled_getopt = cfg!(target_env = "musl");
+        let localized = localized && !bundled_getopt;
         let short = |key, letter| {
             crate::usage::getopt(key, &[Bytes(invocation), Character(letter)], localized)
         };
@@ -120,9 +123,26 @@ impl UsageIssue {
         Some(match self {
             Self::Empty(_) | Self::Jobs => return None,
             Self::MissingShort(letter) => {
-                short(c"%s: option requires an argument -- '%c'\n", *letter)
+                let key = if bundled_getopt {
+                    c"%s: option requires an argument -- %c\n"
+                } else {
+                    c"%s: option requires an argument -- '%c'\n"
+                };
+                short(key, *letter)
             }
-            Self::UnknownShort(letter) => short(c"%s: invalid option -- '%c'\n", *letter),
+            Self::UnknownShort {
+                letter,
+                posixly_correct,
+            } => {
+                let key = if !bundled_getopt {
+                    c"%s: invalid option -- '%c'\n"
+                } else if *posixly_correct {
+                    c"%s: illegal option -- %c\n"
+                } else {
+                    c"%s: invalid option -- %c\n"
+                };
+                short(key, *letter)
+            }
             Self::MissingLong(name) => long(c"%s: option '%s%s' requires an argument\n", name),
             Self::UnexpectedLong(name) => {
                 long(c"%s: option '%s%s' doesn't allow an argument\n", name)
@@ -133,6 +153,9 @@ impl UsageIssue {
                     .iter()
                     .filter(|candidate| candidate.starts_with(name));
                 if let (Some(first), Some(second)) = (names.next(), names.next()) {
+                    if bundled_getopt {
+                        return Some(long(c"%s: option '%s%s' is ambiguous\n", arg));
+                    }
                     let mut result = long(c"%s: option '%s%s' is ambiguous; possibilities:", arg);
                     for candidate in [first, second].into_iter().chain(names) {
                         result.extend_from_slice(b" '");
@@ -258,6 +281,7 @@ pub(crate) struct Decoder {
     end_options: bool,
     offset: usize,
     track_jobs: bool,
+    getopt_posixly_correct: bool,
     pub(crate) jobs_changed: bool,
     evals_seen: std::collections::HashSet<Vec<u8>>,
 }
@@ -300,6 +324,8 @@ impl Decoder {
             options,
             offset,
             track_jobs,
+            getopt_posixly_correct: cfg!(target_env = "musl")
+                && std::env::var_os("POSIXLY_CORRECT").is_some(),
             ..Self::default()
         }
     }
@@ -840,7 +866,10 @@ impl Decoder {
                         }
                         option => {
                             if STARTUP {
-                                usage.push(UsageIssue::UnknownShort(option));
+                                usage.push(UsageIssue::UnknownShort {
+                                    letter: option,
+                                    posixly_correct: self.getopt_posixly_correct,
+                                });
                             }
                         }
                     }
