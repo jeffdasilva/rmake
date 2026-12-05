@@ -715,6 +715,12 @@ impl Hash for ImplicitRuleKey<'_> {
     }
 }
 
+#[derive(Default)]
+struct AssignmentBinding {
+    lexical: Option<usize>,
+    flags: Option<ConditionalFlagBinding>,
+}
+
 #[derive(Clone)]
 struct TargetRead {
     target: Vec<u8>,
@@ -3243,7 +3249,7 @@ impl Database {
         location: &Location,
         evaluation_location: &Location,
         context: &mut ExpansionContext<'_>,
-    ) -> Result<(Vec<u8>, Option<ConditionalFlagBinding>), ParseError> {
+    ) -> Result<(Vec<u8>, AssignmentBinding), ParseError> {
         let name = self.expand(spec.name, location, context)?;
         if name.is_empty() {
             self.retain_native_reader_error(location, context);
@@ -3275,8 +3281,8 @@ impl Database {
         location: &Location,
         evaluation_location: &Location,
         context: &mut ExpansionContext<'_>,
-    ) -> Result<Option<ConditionalFlagBinding>, ParseError> {
-        self.define_with_flag_binding(
+    ) -> Result<AssignmentBinding, ParseError> {
+        self.define_with_binding(
             spec,
             origin,
             Some(location),
@@ -3302,24 +3308,27 @@ impl Database {
         definition: Option<&Location>,
         context: ExpansionContext<'_>,
     ) -> Result<(), ExpandError> {
-        self.define_with_flag_binding(spec, origin, definition, context)
+        self.define_with_binding(spec, origin, definition, context)
             .map(|_| ())
     }
 
-    fn define_with_flag_binding(
+    fn define_with_binding(
         &mut self,
         spec: AssignmentSpec<'_>,
         origin: Origin,
         definition: Option<&Location>,
         mut context: ExpansionContext<'_>,
-    ) -> Result<Option<ConditionalFlagBinding>, ExpandError> {
+    ) -> Result<AssignmentBinding, ExpandError> {
         if spec.kind == Assignment::Conditional
-            && self
+            && let Some(index) = self
                 .evaluation_bindings
                 .iter()
-                .any(|frame| frame.contains_key(spec.name))
+                .rposition(|frame| frame.contains_key(spec.name))
         {
-            return Ok(None);
+            return Ok(AssignmentBinding {
+                lexical: Some(index),
+                ..AssignmentBinding::default()
+            });
         }
         let lookup_scope = if matches!(spec.kind, Assignment::Append | Assignment::Conditional) {
             self.evaluation_scope.as_mut().map(|scope| {
@@ -3352,25 +3361,23 @@ impl Database {
             None
         };
         // Eval appends read the visible base and write to the global table.
-        let (append_base, append_from_lexical) = if spec.kind == Assignment::Append {
+        let (append_base, lexical_append_frame) = if spec.kind == Assignment::Append {
             let lexical = self
                 .evaluation_bindings
                 .iter()
+                .enumerate()
                 .rev()
-                .find_map(|frame| frame.get(spec.name))
-                .cloned();
-            let append_from_lexical = lexical.is_some();
-            let append_base = lexical.or_else(|| {
-                lookup_scope.as_ref().and_then(|scope| {
+                .find_map(|(index, frame)| frame.get(spec.name).map(|binding| (index, binding)));
+            if let Some((index, binding)) = lexical {
+                (Some(std::cell::RefCell::new(binding.clone())), Some(index))
+            } else {
+                let append_base = lookup_scope.as_ref().and_then(|scope| {
                     scope.scoped_append(spec.name, live_makeflags, self.target_read.is_some())
-                })
-            });
-            (
-                append_base.map(std::cell::RefCell::new),
-                append_from_lexical,
-            )
+                });
+                (append_base.map(std::cell::RefCell::new), None)
+            }
         } else {
-            (None, false)
+            (None, None)
         };
         // A conditional or empty append can retain a scoped binding, which
         // does not own the global recipe prefix setter.
@@ -3379,9 +3386,7 @@ impl Database {
                 || lookup_scope
                     .as_ref()
                     .is_some_and(|scope| scope.has_local_binding(spec.name)));
-        let mut retained_recipe_prefix = scoped_recipe_prefix
-            && (spec.kind == Assignment::Conditional
-                || (spec.kind == Assignment::Append && spec.value.is_empty()));
+        let mut empty_append = spec.kind == Assignment::Append && spec.value.is_empty();
         if live_makeflags && spec.kind == Assignment::Append && !spec.value.is_empty() {
             self.variables.strip_makeflags_assignments(origin);
         }
@@ -3438,14 +3443,14 @@ impl Database {
                     } else {
                         self.expand_with(bytes, context)
                     };
-                    if scoped_recipe_prefix
-                        && spec.kind == Assignment::Append
+                    if spec.kind == Assignment::Append
+                        && (scoped_recipe_prefix || lexical_append_frame.is_some())
                         && result.as_ref().is_ok_and(Vec::is_empty)
                     {
-                        retained_recipe_prefix = true;
+                        empty_append = true;
                     }
                     if let Some(base) = &append_base
-                        && !append_from_lexical
+                        && lexical_append_frame.is_none()
                         && let Some(value) = self.evaluation_scope.as_ref().and_then(|scope| {
                             scope.scoped_append(
                                 spec.name,
@@ -3464,6 +3469,8 @@ impl Database {
             result
         };
         result?;
+        let retained_recipe_prefix =
+            scoped_recipe_prefix && (spec.kind == Assignment::Conditional || empty_append);
         if spec.name == b".RECIPEPREFIX"
             && !self.recipe_prefix_setter_removed
             && !retained_recipe_prefix
@@ -3490,9 +3497,11 @@ impl Database {
                 && self.target_read.is_none()
                 && self.evaluation_bindings.is_empty();
             self.reset_assigned_flags(origin, None, ordinary_file_assignment, context.reborrow())?;
-            return Ok(flag_binding);
         }
-        Ok(None)
+        Ok(AssignmentBinding {
+            lexical: lexical_append_frame.filter(|_| empty_append),
+            flags: flag_binding.filter(|_| replay_flags),
+        })
     }
 
     /// An option payload is one assignment token, not a Makefile statement:
@@ -7267,11 +7276,16 @@ impl Database {
         kind: Assignment,
         private: bool,
         export: Option<bool>,
-        flag_binding: Option<ConditionalFlagBinding>,
+        binding: AssignmentBinding,
     ) {
         if !private && export.is_none() {
             return;
         }
+        if let Some(index) = binding.lexical {
+            self.evaluation_bindings[index].apply_assignment_qualifiers(&name, private, export);
+            return;
+        }
+        let flag_binding = binding.flags;
         // Flag replay can publish a new current binding. Apply qualifiers to
         // the outer binding selected before that publication.
         if let Some(ConditionalFlagBinding::Outer(layer)) = flag_binding {

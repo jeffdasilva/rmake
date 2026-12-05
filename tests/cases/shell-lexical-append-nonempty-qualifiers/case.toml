@@ -1,0 +1,12 @@
+id = "shell-lexical-append-nonempty-qualifiers"
+requirement = "variables.export-bindings"
+candidate = "required"
+description = "A nonempty lexical append applies qualifiers to its new global binding."
+provenance = "Original Makefile compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "inside=[loop]/[]\nnested=[loop]/[]\noutside=[loop tail]/[]\n"
+stderr = ""
