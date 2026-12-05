@@ -92,6 +92,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                                            'native-remade-module-reloads-callbacks',
                                            'native-registration-internal-dot-read',
                                            'native-registration-body-highbyte-read',
+                                           'native-source-include-null-19',
+                                           'native-source-include-empty-19',
                                        ))
         self.assertIs(report['native'], native_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
@@ -287,6 +289,7 @@ class MuslNativeModelsTests(unittest.TestCase):
             'native-fatal-scope-success', 'native-fatal-scope-recipe-foreach',
             'native-remade-include-reruns-setup', 'native-remade-module-reloads-callbacks',
             'native-registration-internal-dot-read', 'native-registration-body-highbyte-read',
+            'native-source-include-null-19', 'native-source-include-empty-19',
         ])
         selected = {model.id: model for model in models}
         shared = {model.id: model for model in smoke.native_modules.models()}
@@ -305,6 +308,11 @@ class MuslNativeModelsTests(unittest.TestCase):
         self.assertEqual(raw_registration.expected['exit_code'], 2)
         self.assertEqual(bytes.fromhex(raw_registration.expected['stderr_hex']),
                          b'Makefile:1: *** Invalid function name: native\xff.  Stop.\n')
+        for kind, prefix in (('null', b'make'), ('empty', b':19')):
+            model = selected[f'native-source-include-{kind}-19']
+            self.assertEqual(model.expected['exit_code'], 0)
+            self.assertEqual(bytes.fromhex(model.expected['stderr_hex']),
+                             b'child.mk:2: child-warn\n' + prefix + b': restored-warn\n')
         for model in models:
             with self.subTest(model=model.id):
                 original = shared[model.id]

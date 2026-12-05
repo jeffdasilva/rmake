@@ -185,6 +185,10 @@ Builtin recipes have a separate ownership marker. A user source named
 The [source-location models](../tests/native/source-provenance.toml) cover setup
 locations, immediate and deferred warnings, include restoration, unchanged
 module reloads and user suffix recipes.
+The dynamic musl smoke gate checks this distinction after a physical include.
+The child warning uses its own source location, then the resumed evaluation
+uses the program prefix for a NULL filename and the line number for an empty
+filename.
 
 ## Acceptance and remaining work
 
