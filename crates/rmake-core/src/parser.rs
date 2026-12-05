@@ -5417,6 +5417,16 @@ impl Database {
         self.expand_entry_with::<false>(bytes, context)
     }
 
+    /// Expand an invocation source with full reader effects and an unlocated
+    /// outer diagnostic context.
+    pub fn expand_at_invocation_with(
+        &mut self,
+        bytes: &[u8],
+        context: ExpansionContext<'_>,
+    ) -> Result<Vec<u8>, ExpandError> {
+        crate::variables::expand_database::<false>(self, bytes, context, true)
+    }
+
     /// Select an internal binding silently, while evaluating its value with
     /// ordinary effects and diagnostics in the complete active context.
     pub fn expand_variable_with(
@@ -5439,7 +5449,7 @@ impl Database {
             self.evaluation_scope = Some(scope);
             result
         } else {
-            crate::variables::expand_database::<NAMED>(self, bytes, context)
+            crate::variables::expand_database::<NAMED>(self, bytes, context, false)
         }
     }
 
