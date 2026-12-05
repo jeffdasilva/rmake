@@ -4731,7 +4731,7 @@ impl Database {
         result
     }
 
-    fn evaluation_lexical_binding(&self, name: &[u8]) -> Option<&Variable> {
+    pub(crate) fn evaluation_lexical_binding(&self, name: &[u8]) -> Option<&Variable> {
         self.evaluation_bindings
             .iter()
             .rev()

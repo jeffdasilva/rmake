@@ -1,0 +1,12 @@
+id = "recursive-nested-unrelated-lexical-overrides"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "Use the global override suffix when the nested lexical frame binds a different name."
+provenance = "Original recursive control based on the GNU Make 4.4.1 override lookup."
+args = ["-rR", "--no-print-directory", "X=cli", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "parent overrides=[Y=from-nested] payload=[Y=from-nested]\nchild X=[cli]/environment Y=[from-nested]/command line\n"
+stderr = ""
