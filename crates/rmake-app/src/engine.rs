@@ -12007,7 +12007,7 @@ impl Engine {
             .collect();
         let history = self.database.database_history();
         let vpath_history = placement == ImplicitPlacement::Root
-            && self.ordinary_implicit_vpath_directory().is_some();
+            && self.ordinary_implicit_vpath_directories().is_some();
         let single_child_input = if history.is_some()
             && placement == ImplicitPlacement::Root
             && parent.single_stem_input
@@ -12171,29 +12171,31 @@ impl Engine {
             && self.gpath_dirs.is_empty()
     }
 
-    fn ordinary_implicit_vpath_directory(&self) -> Option<&[u8]> {
-        let [directory] = self.vpath_dirs.as_slice() else {
-            return None;
-        };
-        (self.serial_implicit_history_allowed()
+    fn ordinary_implicit_vpath_directories(&self) -> Option<&[Vec<u8>]> {
+        let directories = self.vpath_dirs.as_slice();
+        (!directories.is_empty()
+            && self.serial_implicit_history_allowed()
             && !self.database.has_vpaths()
             && self.gpath_dirs.is_empty()
             && self.shuffle.preserves_order()
-            && directory != b"."
-            && directory != b".."
-            && self.plain_implicit_basename(directory))
-        .then_some(directory.as_slice())
+            && directories.iter().all(|directory| {
+                directory != b"." && directory != b".." && self.plain_implicit_basename(directory)
+            }))
+        .then_some(directories)
     }
 
     fn deferred_implicit_vpath_key_is_vacant(&self, target: &[u8]) -> bool {
-        self.ordinary_implicit_vpath_directory()
-            .is_some_and(|directory| {
-                let searched = searched_name(directory, target);
-                self.database.file_records.contains(target)
-                    && !self.database.file_records.contains(&searched)
-                    && !self.file_traversals.has_outcome(&searched)
-                    && !self.aliases.contains_source_or_destination(&searched)
-            })
+        self.database.file_records.contains(target)
+            && self
+                .ordinary_implicit_vpath_directories()
+                .is_some_and(|directories| {
+                    directories.iter().all(|directory| {
+                        let searched = searched_name(directory, target);
+                        !self.database.file_records.contains(&searched)
+                            && !self.file_traversals.has_outcome(&searched)
+                            && !self.aliases.contains_source_or_destination(&searched)
+                    })
+                })
     }
 
     fn local_inferred_intermediate(&self, target: &[u8]) -> bool {
@@ -12610,7 +12612,7 @@ impl Engine {
                     && self.shuffle.preserves_order()
                     && self.database.database_history().is_some()
                     && (self.plain_implicit_history_allowed()
-                        || self.ordinary_implicit_vpath_directory().is_some())
+                        || self.ordinary_implicit_vpath_directories().is_some())
                     && self.plain_implicit_basename(target)
                     && {
                         let mut names = HashSet::new();
@@ -12985,7 +12987,7 @@ impl Engine {
                                             && (self.plain_implicit_history_allowed()
                                                 || (!child.recorded_vpath_input
                                                     && self
-                                                        .ordinary_implicit_vpath_directory()
+                                                        .ordinary_implicit_vpath_directories()
                                                         .is_some()))
                                             && let Some(history) = self.database.database_history()
                                             && let Some(input) =
@@ -14298,12 +14300,14 @@ impl Engine {
             let database_assumed_old_vpath_leaf = observed_time.is_some()
                 && parent.is_some_and(|parent| self.intermediates.contains(parent.target))
                 && self
-                    .ordinary_implicit_vpath_directory()
-                    .is_some_and(|directory| {
-                        target
-                            .strip_prefix(directory)
-                            .and_then(|tail| tail.strip_prefix(b"/"))
-                            .is_some_and(|leaf| !leaf.is_empty() && !leaf.contains(&b'/'))
+                    .ordinary_implicit_vpath_directories()
+                    .is_some_and(|directories| {
+                        directories.iter().any(|directory| {
+                            target
+                                .strip_prefix(directory.as_slice())
+                                .and_then(|tail| tail.strip_prefix(b"/"))
+                                .is_some_and(|leaf| !leaf.is_empty() && !leaf.contains(&b'/'))
+                        })
                     })
                 && self
                     .assumptions

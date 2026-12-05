@@ -1601,3 +1601,65 @@ records = ["all: xl | yl"]
 seen_hex = "786c7c796c0a"
 flags = ["-p", "--shuffle=identity"]
 directory_identity = true
+
+[[case]]
+id = "multiple-vpath-first-startup"
+makefile = '''
+VPATH := source other
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+flags = ["-p"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_vpath_neighbor = true
+
+[[case]]
+id = "multiple-vpath-first-late"
+makefile = '''
+VPATH := source other
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<)printf built >source/$@ && touch -d @1600000002.123456789 source/$@
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+directory_identity = true
+implicit_intermediate = "materialized"
+implicit_vpath = true
+implicit_vpath_neighbor = true
+
+[[case]]
+id = "multiple-vpath-second-startup"
+makefile = '''
+VPATH := other source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+flags = ["-p"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_vpath_neighbor = true
+
+[[case]]
+id = "multiple-vpath-second-late"
+makefile = '''
+VPATH := other source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<)printf built >source/$@ && touch -d @1600000002.123456789 source/$@
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+directory_identity = true
+implicit_intermediate = "materialized"
+implicit_vpath = true
+implicit_vpath_neighbor = true

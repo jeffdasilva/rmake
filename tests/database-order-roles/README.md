@@ -53,5 +53,11 @@ clocks, the logical prerequisite spelling passed to the parent recipe, and
 the complete database both when the intermediate is absent and when its
 recipe creates it under VPATH.
 
+Four cases use two ordinary VPATH directories and place the seed in either
+the first or the second directory. Startup printing covers an absent
+intermediate, and recipe-selected printing covers a materialized intermediate.
+Both directory identities, search counts, and the materialized file clock are
+checked before the complete database comparison.
+
 Local counterparts cover the absent child and the retained physical timestamp
 when its recipe creates it in the working directory.
