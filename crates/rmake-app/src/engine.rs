@@ -20170,33 +20170,34 @@ impl Engine {
                 if let Some((first, required)) = first_export_include {
                     self.retain_scoped_include_open_times(first, required);
                 }
-                if !export_selected(
-                    &environment_variables,
-                    &self.database.variables,
-                    &self.database.unexports,
-                    b"MAKEFLAGS",
-                    export_all,
-                ) {
-                    child.env_remove("MAKEFLAGS");
-                } else if !child
-                    .get_envs()
-                    .any(|(name, value)| name == "MAKEFLAGS" && value.is_some())
-                {
-                    match self.expand(variables, b"$(MAKEFLAGS)", Some(&recipe.location)) {
-                        Ok(flags) => {
-                            child.env("MAKEFLAGS", OsString::from_vec(flags));
+                // A selected slot has already emitted or skipped MAKEFLAGS.
+                // Later export expansions cannot revise that child entry.
+                if !exports.iter().any(|name| name == b"MAKEFLAGS") {
+                    if export_selected(
+                        &environment_variables,
+                        &self.database.variables,
+                        &self.database.unexports,
+                        b"MAKEFLAGS",
+                        export_all,
+                    ) {
+                        match self.expand(variables, b"$(MAKEFLAGS)", Some(&recipe.location)) {
+                            Ok(flags) => {
+                                child.env("MAKEFLAGS", OsString::from_vec(flags));
+                            }
+                            Err(error) => {
+                                self.recipe_expansion_error(
+                                    target,
+                                    &recipe.location,
+                                    &error,
+                                    &flow,
+                                    ignore,
+                                    output.as_ref(),
+                                );
+                                return Execution::fatal(ran).with_recursion(!flow.has_ordinary());
+                            }
                         }
-                        Err(error) => {
-                            self.recipe_expansion_error(
-                                target,
-                                &recipe.location,
-                                &error,
-                                &flow,
-                                ignore,
-                                output.as_ref(),
-                            );
-                            return Execution::fatal(ran).with_recursion(!flow.has_ordinary());
-                        }
+                    } else {
+                        child.env_remove("MAKEFLAGS");
                     }
                 }
                 // Ordinary export expansion above still has its normal effects.
