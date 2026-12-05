@@ -15,6 +15,7 @@ pub(crate) enum Mode {
     Identity,
     Reverse,
     Seed(u32),
+    Random(u32),
 }
 
 impl Mode {
@@ -32,7 +33,7 @@ impl Mode {
         }
         if eq_ignore_case(&keyword, c"random") {
             let mut random = Random(0);
-            return Ok(Self::Seed(random.next()));
+            return Ok(Self::Random(random.next()));
         }
         unsigned_option(raw)
             .map(Self::Seed)
@@ -44,7 +45,7 @@ impl Mode {
             Self::None => None,
             Self::Identity => Some(b"identity".to_vec()),
             Self::Reverse => Some(b"reverse".to_vec()),
-            Self::Seed(value) => Some(value.to_string().into_bytes()),
+            Self::Seed(value) | Self::Random(value) => Some(value.to_string().into_bytes()),
         }
     }
 }
@@ -105,6 +106,11 @@ impl Planner {
         self.0
             .as_ref()
             .is_some_and(|state| state.mode == Mode::Reverse)
+    }
+    pub fn has_fixed_seed(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|state| matches!(state.mode, Mode::Seed(seed) if seed != 0))
     }
     pub fn has_plan(&self, name: &[u8]) -> bool {
         self.0
@@ -196,7 +202,7 @@ fn children(rule: &Rule) -> impl DoubleEndedIterator<Item = &[u8]> {
 
 impl Enabled {
     fn reseed(&mut self) {
-        if let Mode::Seed(seed) = self.mode {
+        if let Mode::Seed(seed) | Mode::Random(seed) = self.mode {
             self.random = Random(seed);
         }
     }
@@ -204,7 +210,7 @@ impl Enabled {
         let mut order: Vec<_> = (0..len).collect();
         match self.mode {
             Mode::Reverse => order.reverse(),
-            Mode::Seed(_) if len != 0 => {
+            Mode::Seed(_) | Mode::Random(_) if len != 0 => {
                 for slot in 0..len {
                     let partner = self.random.next() as usize % len;
                     order.swap(slot, partner);
@@ -285,5 +291,16 @@ mod tests {
             Mode::parse(b"bad\xff"),
             Err(b"invalid shuffle mode: Invalid value: 'bad\xff'".to_vec())
         );
+    }
+
+    #[test]
+    fn only_nonzero_numeric_shuffle_sets_a_fixed_seed() {
+        let fixed = Mode::parse(b"12345").unwrap();
+        let random = Mode::Random(12345);
+        assert!(matches!(Mode::parse(b"RaNdOm"), Ok(Mode::Random(_))));
+        assert_eq!(fixed.spelling(), random.spelling());
+        assert!(Planner::new(fixed).has_fixed_seed());
+        assert!(!Planner::new(random).has_fixed_seed());
+        assert!(!Planner::new(Mode::parse(b"0").unwrap()).has_fixed_seed());
     }
 }
