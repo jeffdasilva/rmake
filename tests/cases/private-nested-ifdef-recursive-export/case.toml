@@ -1,0 +1,12 @@
+id = "private-nested-ifdef-recursive-export"
+requirement = "variables.export-bindings"
+candidate = "required"
+description = "Nested ifdef in a lexical recipe context skips an inherited private global before selecting export policy."
+provenance = "Original recursive child and lexical recipe eval checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "parent=[target]\nchild=[target] origin=[environment]\n"
+stderr = ""
