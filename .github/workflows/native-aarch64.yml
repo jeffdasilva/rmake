@@ -444,6 +444,8 @@ jobs:
             --case guile-conversion-cons-list-rebound \
             --case guile-conversion-cons-list-control \
             --report "$reports/application-result-cons.json"
+          python3 tools/guile_frontend.py --profile "$profile" --candidate "$candidate" \
+            --suite home --stop-on-unexpected-gnu --report "$reports/application-home.json"
           python3 tools/guile_shell_capture.py --profile "$profile" --candidate "$candidate" \
             --case reader-expand --case reader-eval --case reader-let --case reader-two-workers \
             --report "$reports/application-shell-capture.json"

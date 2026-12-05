@@ -73,7 +73,7 @@ def prepare(specification, row, directory):
 def file_fact(content):
     return {"content": base64.b64encode(content).decode(), "size": len(content), "sha256": hashlib.sha256(content).hexdigest()}
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--candidate", type=Path)
@@ -81,7 +81,9 @@ def main():
     parser.add_argument("--case", action="append", default=[])
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--locale-root", type=Path, default=ROOT / ".tools/locale-data")
-    args = parser.parse_args()
+    parser.add_argument("--stop-on-unexpected-gnu", action="store_true",
+                        help="stop before another execution if either GNU run returns an unexpected status")
+    args = parser.parse_args(argv)
     if args.report.exists():
         raise h.HarnessError("refusing to replace existing evidence")
     profile = read_profile(args.profile)
@@ -155,7 +157,8 @@ def main():
                 filesystem["work/" + str(safe_relative(name))] = {"type": "file", "mode": 0o644, **file_fact(bytes.fromhex(content))}
             record["expected_filesystem"] = filesystem
             actual = []
-            for executable in [oracle, oracle, *([args.candidate] if args.candidate else [])]:
+            binaries = [oracle, oracle, *([args.candidate] if args.candidate else [])]
+            for index, executable in enumerate(binaries):
                 if spec["schema"] == "stdin":
                     h.reset_workspace(case, runtime, executable)
                     # Redirect one original named fixture into the same real
@@ -173,10 +176,18 @@ def main():
                 actual.append(observed)
                 record["observations"].append(dict(h.observation_json(observed), stdout_hex=observed.stdout.hex(), stderr_hex=observed.stderr.hex(),
                                                    errors=errors, filesystem_matches=observed.filesystem == filesystem, differences=difference))
-                if observed.limit or observed.leftover_processes or observed.returncode < 0:
+                process_boundary = observed.limit or observed.leftover_processes or observed.returncode < 0
+                unexpected_gnu = (args.stop_on_unexpected_gnu and index < 2
+                                  and observed.returncode != expected["status"])
+                if process_boundary or unexpected_gnu:
                     record["zero_credit"] = True
                     publish()
-                    raise h.HarnessError("new bound/signal retained; stop without replay")
+                    if process_boundary:
+                        raise h.HarnessError("new bound/signal retained; stop without replay")
+                    raise h.HarnessError(
+                        f"{row['id']}: GNU run {index + 1} returned {observed.returncode}, "
+                        f"expected {expected['status']}; stop without replay"
+                    )
             record["passed"] = all(not item["errors"] and item["filesystem_matches"] and not item["differences"] for item in record["observations"])
             print(row["id"], "PASS" if record["passed"] else "FAIL", flush=True)
             publish()
