@@ -869,6 +869,22 @@ resource failures and musl NLS remain open. See the
   intermediate retained its nanosecond clock, and ordered records preserved
   ordinary and order-only prerequisite roles.
   [Native AArch64 order-only history](https://github.com/jeffdasilva/rmake/actions/runs/47503476238/job/145622456645)
+- PR #1151 matched 96 database observations across 16 native AArch64 cases
+  in debug and release. Twelve cover regular and linked VPATH inputs under
+  `-L`, including the clocks of the symlink, its payload and the
+  materialized intermediate.
+  [Native AArch64 VPATH symlink clocks](https://github.com/jeffdasilva/rmake/actions/runs/47506618244/job/145632234481)
+- PR #1153 matched 108 database observations across 18 native AArch64 cases
+  in debug and release. Twelve cover unrelated `-W` and `-o` operands. The
+  database reports their assigned ages while the operands remain absent
+  from the filesystem.
+  [Native AArch64 unrelated assumed ages](https://github.com/jeffdasilva/rmake/actions/runs/47507049964/job/145633635836)
+- PR #1156 matched 126 database observations across 21 native AArch64 cases
+  in debug and release. Twelve cover an assumed-old VPATH seed with missing
+  and materialized intermediates, and six cover the assumed-new control.
+  The assumed-old seed retains its implicit-search and secondary flags and
+  its physical timestamp.
+  [Native AArch64 searched assumed ages](https://github.com/jeffdasilva/rmake/actions/runs/47507937034/job/145636395931)
 - [Structured debug output](debug-output.md),
   [implicit traversal](../tests/debug-traversal/README.md),
   [verbose decisions](../tests/debug-verbose/README.md) and the

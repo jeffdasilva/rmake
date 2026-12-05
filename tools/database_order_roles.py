@@ -49,10 +49,14 @@ class Model:
     implicit_link_seed: bool = False
     implicit_vpath_neighbor: bool = False
     implicit_vpath_directory: str = 'source'
+    implicit_vpath_absolute: bool = False
 
     @property
     def intermediate_directory(self) -> Path:
         return Path(self.implicit_vpath_directory) if self.implicit_vpath else Path('.')
+
+    def expand_workspace_path(self, value: bytes, work: Path) -> bytes:
+        return value.replace(b'<workspace>', os.fsencode(work)) if self.implicit_vpath_absolute else value
 
 
 def models() -> list[Model]:
@@ -68,7 +72,8 @@ def models() -> list[Model]:
                     row.get('implicit_local_seed', False),
                     row.get('implicit_link_seed', False),
                     row.get('implicit_vpath_neighbor', False),
-                    row.get('implicit_vpath_directory', 'source'))
+                    row.get('implicit_vpath_directory', 'source'),
+                    row.get('implicit_vpath_absolute', False))
               for row in raw['case']]
     ids = [model.id for model in result]
     if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-z0-9-]+', name) for name in ids):
@@ -87,8 +92,8 @@ def models() -> list[Model]:
             raise harness.HarnessError('the local seed model requires a VPATH directory')
         if model.implicit_link_seed and (not model.implicit_vpath or '-L' not in model.flags):
             raise harness.HarnessError('the linked seed model requires VPATH and symlink clock checking')
-        if model.implicit_vpath_neighbor and not model.implicit_vpath:
-            raise harness.HarnessError('the additional search directory model requires VPATH')
+        if (model.implicit_vpath_neighbor or model.implicit_vpath_absolute) and not model.implicit_vpath:
+            raise harness.HarnessError('additional or absolute search directories require VPATH')
         if model.implicit_vpath and not re.fullmatch(r'(?:\./)?[a-z0-9-]+(?:/[a-z0-9-]+)*',
                                                     model.implicit_vpath_directory):
             raise harness.HarnessError('implicit VPATH directory must be a relative fixture path')
@@ -129,7 +134,7 @@ def fixture(model: Model, path: Path) -> harness.Case:
 
 
 def validate_stdout(
-    model: Model, output: bytes, start: int, end: int, directory: tuple[int, int] | None,
+    model: Model, output: bytes, start: int, end: int, work: Path, directory: tuple[int, int] | None,
     extra_directories: tuple[tuple[bytes, int, int, bytes], ...] = (),
 ) -> bytes:
     clocks = list(CLOCK.finditer(output))
@@ -165,7 +170,11 @@ def validate_stdout(
                         if line.startswith((b'demo.out: ', b'demo.mid: ', b'demo.aux: ')) or line == b'report:')
     else:
         records = tuple(line for line in body.splitlines() if line.startswith((b'all:', b'unused:')))
-    if records != model.records:
+    expected = tuple(model.expand_workspace_path(record, work) for record in model.records)
+    # An absolute name hashes differently in each temporary workspace. The
+    # complete database comparison still checks row order within that workspace.
+    matches = sorted(records) == sorted(expected) if model.implicit_vpath_absolute else records == expected
+    if not matches:
         raise harness.HarnessError(f'prerequisite roles or recorded declaration order differ: {records!r}')
     if model.implicit_intermediate == 'materialized' and not model.implicit_vpath:
         _, _, child = body.partition(b'\ndemo.mid: demo.seed\n')
@@ -193,7 +202,7 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
             os.utime(work / name, ns=(stamp, stamp), follow_symlinks=False)
     roots = {name: runtime / name for name in ('work', 'home', 'tmp')}
     expected = harness.snapshot(roots)
-    effects = {'work/seen': model.seen} if model.seen is not None else {}
+    effects = {'work/seen': model.expand_workspace_path(model.seen, work)} if model.seen is not None else {}
     if model.implicit_intermediate == 'materialized' and model.implicit_vpath:
         name = (model.intermediate_directory / 'demo.mid').as_posix()
         effects['work/' + name] = b'built'
@@ -213,14 +222,20 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
     elif model.implicit_vpath:
         count = 4 if model.implicit_intermediate == 'materialized' else 3
         count += int(model.implicit_link_seed)
-        expected_directories.append(('vpath_directory_identity', model.implicit_vpath_directory,
+        path = model.implicit_vpath_directory
+        if model.implicit_vpath_absolute:
+            path = str(work / path)
+        expected_directories.append(('vpath_directory_identity', path,
                                      f'{count} files, no impossibilities.'.encode()))
         if model.implicit_vpath_neighbor:
             expected_directories.append(('vpath_neighbor_identity', 'other', b'3 files, no impossibilities.'))
     directory_records = [(field, path, state, (work / path).stat())
                          for field, path, state in expected_directories]
     start = database.libc_time()
-    argv = [str(runtime / 'bin/make'), *case.args]
+    arguments = case.args
+    if model.implicit_vpath_absolute:
+        arguments = tuple(arg.replace('<workspace>', str(work)) for arg in arguments)
+    argv = [str(runtime / 'bin/make'), *arguments]
     output, error, status, limit, leftovers = harness.capture(argv, work, harness.clean_environment(runtime), case.timeout)
     end = database.libc_time()
     filesystem = harness.snapshot(roots)
@@ -251,7 +266,7 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
             result['file_mtime_ns'] = actual_clocks
             if actual_clocks != clocks:
                 raise harness.HarnessError('implicit prerequisite or intermediate clock differs from expected')
-        stable = validate_stdout(model, output, start, end, directory, tuple(extra_directories))
+        stable = validate_stdout(model, output, start, end, work, directory, tuple(extra_directories))
         result['positioned_stdout_sha256'] = hashlib.sha256(stable).hexdigest()
     except (harness.HarnessError, ValueError) as error:
         result['error'] = str(error)

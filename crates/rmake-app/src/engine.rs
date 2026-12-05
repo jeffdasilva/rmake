@@ -3814,6 +3814,8 @@ impl Engine {
                 .iter()
                 .map(std::path::PathBuf::as_path)
                 .chain(default_file);
+            // Retain named open errors by read occurrence for the skip reports.
+            let mut named_open_errors = HashMap::new();
             for (index, file) in files.enumerate() {
                 let spelling = file.as_os_str().as_bytes();
                 let expand_tilde =
@@ -3885,6 +3887,11 @@ impl Engine {
                                 }),
                             },
                         );
+                        let detail = match err.raw_os_error() {
+                            Some(code) => IncludeError::Errno(code),
+                            None => IncludeError::Bytes(detail),
+                        };
+                        named_open_errors.insert(self.database.makefiles.len(), detail);
                         self.database.makefiles.push(Makefile {
                             name: name.to_vec(),
                             optional: false,
@@ -4240,25 +4247,31 @@ impl Engine {
                 .makefiles
                 .iter()
                 .cloned()
-                .map(|makefile| (makefile, false))
+                .enumerate()
+                .map(|(index, mut makefile)| {
+                    let skip = self.special(b".PHONY", &makefile.name, false)
+                        || self
+                            .database
+                            .rules
+                            .get(&makefile.name)
+                            .and_then(|rule| rule.double_colon.as_ref())
+                            .is_some_and(|branches| {
+                                branches.iter().any(|rule| {
+                                    rule.dependencies.is_empty() && rule.recipes.is_some()
+                                })
+                            });
+                    if skip && let Some(detail) = named_open_errors.remove(&index) {
+                        makefile.read_error = Some(detail);
+                    }
+                    (makefile, skip)
+                })
                 .collect();
             for range in startup_remake_ranges {
                 read_files[range].rotate_right(1);
             }
             read_files
                 .retain(|(makefile, _)| stdin_name.as_deref() != Some(makefile.name.as_slice()));
-            for (makefile, skip) in &mut read_files {
-                *skip = self.special(b".PHONY", &makefile.name, false)
-                    || self
-                        .database
-                        .rules
-                        .get(&makefile.name)
-                        .and_then(|rule| rule.double_colon.as_ref())
-                        .is_some_and(|branches| {
-                            branches
-                                .iter()
-                                .any(|rule| rule.dependencies.is_empty() && rule.recipes.is_some())
-                        });
+            for (makefile, skip) in &read_files {
                 if *skip {
                     crate::debug::emit(
                         &self.output,
@@ -12180,7 +12193,10 @@ impl Engine {
             && self.shuffle.preserves_order()
             && directories.iter().all(|directory| {
                 let path = directory.strip_suffix(b"/").unwrap_or(directory);
-                let path = path.strip_prefix(b"./").unwrap_or(path);
+                let path = path
+                    .strip_prefix(b"./")
+                    .or_else(|| path.strip_prefix(b"/"))
+                    .unwrap_or(path);
                 !self.aliases.contains_source_or_destination(directory)
                     && path.split(|&byte| byte == b'/').all(|name| {
                         !name.is_empty()

@@ -1,0 +1,12 @@
+id = "named-required-unskipped-open-error"
+requirement = "includes.remake"
+candidate = "required"
+description = "Report the initial named-source open error once when no remake rule exists."
+provenance = "Original control derived from GNU Make 4.4.1's named makefile reader and remake chain."
+args = ["-rR", "--no-print-directory", "-f", "missing.mk", "-f", "base.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "make: missing.mk: No such file or directory\nmake: *** No rule to make target 'missing.mk'.  Stop.\n"
