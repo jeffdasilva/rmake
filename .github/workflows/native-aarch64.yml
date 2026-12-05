@@ -163,6 +163,11 @@ jobs:
               --case late-print-after-vpath-inferred-prerequisite-materialized \
               --case late-print-after-local-inferred-prerequisite \
               --case late-print-after-local-inferred-prerequisite-materialized \
+              --case implicit-order-only-two-inferred-late \
+              --case implicit-order-only-inferred-child-late \
+              --case implicit-order-only-single-both-late \
+              --case order-only-vpath-both-missing \
+              --case order-only-vpath-both-materialized \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?

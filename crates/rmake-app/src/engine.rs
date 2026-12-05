@@ -13038,7 +13038,7 @@ impl Engine {
                         && !candidate.rule.terminal
                         && candidate.rule.dependencies.len() == 1
                         && candidate.stem_dependencies.contains(&0)
-                        && matches!(dependencies.as_slice(), [input] if !input.order_only && !input.hidden);
+                        && matches!(dependencies.as_slice(), [input] if !input.hidden);
                     let mut selected = std::mem::take(&mut candidate.rule);
                     // A pattern barrier cannot cross into the target's explicit prerequisites.
                     Self::trim_implicit_waits(&mut dependencies);

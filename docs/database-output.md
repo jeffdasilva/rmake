@@ -123,6 +123,12 @@ control where the first prerequisite already has a declared rule. GNU Make
 4.4.1 `src/implicit.c` (`pattern_search`) was consulted for the distinct
 child search and attachment operations.
 
+Order-only inputs retain the same lookup history when an implicit rule
+attaches an inferred child. The comparisons cover rules with two inputs,
+single-input chains, and both absent and materialized intermediates found
+through ordinary VPATH. The database preserves the prerequisite roles,
+lookup totals, and the physical clock of the materialized intermediate.
+
 ## Recording and rendering
 
 `crates/rmake-core/src/database.rs` contains the pure borrowed renderer and
