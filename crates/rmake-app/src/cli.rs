@@ -932,9 +932,7 @@ impl Options {
         let mut inherited_options = Self::default();
         for flags in [gnumakeflags, makeflags].into_iter().flatten() {
             let mut tokens = Vec::new();
-            if Self::append_flags(&mut tokens, flags.as_bytes()) {
-                tokens.push(OsString::new());
-            }
+            Self::append_flags(&mut tokens, flags.as_bytes());
             let count = tokens.len();
             inherited_options = Self::parse_continued_with::<String>(
                 tokens,
@@ -1020,7 +1018,7 @@ impl Options {
         self
     }
 
-    fn append_flags(combined: &mut Vec<OsString>, flags: &[u8]) -> bool {
+    fn append_flags(combined: &mut Vec<OsString>, flags: &[u8]) {
         let raw = flags;
         let mut decoded = Vec::with_capacity(raw.len());
         let mut pos = 0;
@@ -1031,7 +1029,7 @@ impl Options {
             }
             pos += 1;
         }
-        Self::append_expanded_flags(combined, &decoded)
+        Self::append_expanded_flags(combined, &decoded);
     }
 
     pub(crate) fn replay_published_load_limit(&mut self, flags: &[u8]) {
@@ -1047,8 +1045,8 @@ impl Options {
 
     // Expanded file flags have already consumed their make-dollar quoting.
     // GNU skips C whitespace once at the start, then separates only SP/TAB.
-    // Report an empty final word separately for inherited startup decoding.
-    pub(crate) fn append_expanded_flags(combined: &mut Vec<OsString>, mut bytes: &[u8]) -> bool {
+    // A trailing separator leaves an empty final word in the flag source.
+    pub(crate) fn append_expanded_flags(combined: &mut Vec<OsString>, mut bytes: &[u8]) {
         while bytes
             .first()
             .is_some_and(|byte| matches!(byte, b' ' | b'\t'..=b'\r'))
@@ -1071,8 +1069,7 @@ impl Options {
             }
             i += 1;
         }
-        let empty_tail = token.is_empty() && !tokens.is_empty();
-        if !token.is_empty() {
+        if !token.is_empty() || !tokens.is_empty() {
             tokens.push(token);
         }
         if let Some(first) = tokens.first_mut()
@@ -1084,7 +1081,6 @@ impl Options {
         // Keep every marker until decoding. `--` can be an operand, and
         // only the first unconsumed marker ends the options for this source.
         combined.extend(tokens.into_iter().map(OsString::from_vec));
-        empty_tail
     }
 
     /// Decode changed file bindings after reading. Existing switches persist;

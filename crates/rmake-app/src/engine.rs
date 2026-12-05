@@ -477,6 +477,7 @@ struct Outcome {
     search_after_update: bool,
     completion: CompletionTime,
     database_result: DatabaseResult,
+    database_assumed_old_vpath_leaf: bool,
     debug_time_changed: bool,
     // A serial peer completed with its owner before its own diagnostic visit.
     debug_serial_group_peer: bool,
@@ -12006,7 +12007,7 @@ impl Engine {
             .collect();
         let history = self.database.database_history();
         let vpath_history = placement == ImplicitPlacement::Root
-            && self.ordinary_implicit_vpath_directory().is_some();
+            && self.ordinary_implicit_vpath_directories().is_some();
         let single_child_input = if history.is_some()
             && placement == ImplicitPlacement::Root
             && parent.single_stem_input
@@ -12170,29 +12171,38 @@ impl Engine {
             && self.gpath_dirs.is_empty()
     }
 
-    fn ordinary_implicit_vpath_directory(&self) -> Option<&[u8]> {
-        let [directory] = self.vpath_dirs.as_slice() else {
-            return None;
-        };
-        (self.serial_implicit_history_allowed()
+    fn ordinary_implicit_vpath_directories(&self) -> Option<&[Vec<u8>]> {
+        let directories = self.vpath_dirs.as_slice();
+        (!directories.is_empty()
+            && self.serial_implicit_history_allowed()
             && !self.database.has_vpaths()
             && self.gpath_dirs.is_empty()
-            && !self.shuffle.enabled()
-            && directory != b"."
-            && directory != b".."
-            && self.plain_implicit_basename(directory))
-        .then_some(directory.as_slice())
+            && self.shuffle.preserves_order()
+            && directories.iter().all(|directory| {
+                let path = directory.strip_suffix(b"/").unwrap_or(directory);
+                let path = path.strip_prefix(b"./").unwrap_or(path);
+                !self.aliases.contains_source_or_destination(directory)
+                    && path.split(|&byte| byte == b'/').all(|name| {
+                        !name.is_empty()
+                            && !matches!(name, b"." | b"..")
+                            && self.plain_implicit_basename(name)
+                    })
+            }))
+        .then_some(directories)
     }
 
     fn deferred_implicit_vpath_key_is_vacant(&self, target: &[u8]) -> bool {
-        self.ordinary_implicit_vpath_directory()
-            .is_some_and(|directory| {
-                let searched = searched_name(directory, target);
-                self.database.file_records.contains(target)
-                    && !self.database.file_records.contains(&searched)
-                    && !self.file_traversals.has_outcome(&searched)
-                    && !self.aliases.contains_source_or_destination(&searched)
-            })
+        self.database.file_records.contains(target)
+            && self
+                .ordinary_implicit_vpath_directories()
+                .is_some_and(|directories| {
+                    directories.iter().all(|directory| {
+                        let searched = searched_name(directory, target);
+                        !self.database.file_records.contains(&searched)
+                            && !self.file_traversals.has_outcome(&searched)
+                            && !self.aliases.contains_source_or_destination(&searched)
+                    })
+                })
     }
 
     fn local_inferred_intermediate(&self, target: &[u8]) -> bool {
@@ -12606,10 +12616,10 @@ impl Engine {
                     && candidate.rule.secondary.is_none()
                     && candidate.rule.group.is_none()
                     && !candidate.rule.terminal
-                    && !self.shuffle.enabled()
+                    && self.shuffle.preserves_order()
                     && self.database.database_history().is_some()
                     && (self.plain_implicit_history_allowed()
-                        || self.ordinary_implicit_vpath_directory().is_some())
+                        || self.ordinary_implicit_vpath_directories().is_some())
                     && self.plain_implicit_basename(target)
                     && {
                         let mut names = HashSet::new();
@@ -12880,8 +12890,21 @@ impl Engine {
                                     continue;
                                 }
                                 if let ImplicitPresence::Search(path) = presence {
-                                    recorded_vpath_input |=
-                                        self.database.file_records.contains(&path);
+                                    if self.database.file_records.contains(&path) {
+                                        // An invocation-age entry can precede the first search.
+                                        let assumed =
+                                            self.assumptions.as_ref().is_some_and(|files| {
+                                                let age = files.published_age(&path);
+                                                files.is_old_time(age)
+                                                    || (files.is_new_time(age)
+                                                        && !self.ignores_file_rules(&path))
+                                            });
+                                        let only_assumed = assumed
+                                            && !self.database.rules.contains_key(&path)
+                                            && !self.file_traversals.has_outcome(&path)
+                                            && !self.aliases.contains_source_or_destination(&path);
+                                        recorded_vpath_input |= !only_assumed;
+                                    }
                                     if let Some(label) = &debug_label {
                                         let known = self.implicit_known_file(name);
                                         if known {
@@ -12971,7 +12994,7 @@ impl Engine {
                                             && (self.plain_implicit_history_allowed()
                                                 || (!child.recorded_vpath_input
                                                     && self
-                                                        .ordinary_implicit_vpath_directory()
+                                                        .ordinary_implicit_vpath_directories()
                                                         .is_some()))
                                             && let Some(history) = self.database.database_history()
                                             && let Some(input) =
@@ -14275,15 +14298,37 @@ impl Engine {
         if self.ignores_file_rules(target) {
             // An old alias still suppresses recipes after the search has
             // retained a physical timestamp for dependents.
-            let time = self
+            let observed_time = self
                 .path_observations
                 .remove(target)
                 .flatten()
-                .and_then(|(_, time)| time)
-                .or_else(|| self.assumed_time(target));
+                .and_then(|(_, time)| time);
+            let assumed_time = self.assumed_time(target);
+            let database_assumed_old_vpath_leaf = observed_time.is_some()
+                && parent.is_some_and(|parent| self.intermediates.contains(parent.target))
+                && self
+                    .ordinary_implicit_vpath_directories()
+                    .is_some_and(|directories| {
+                        directories.iter().any(|directory| {
+                            let spelling = directory.strip_suffix(b"/").unwrap_or(directory);
+                            target
+                                .strip_prefix(spelling)
+                                .and_then(|tail| tail.strip_prefix(b"/"))
+                                .is_some_and(|leaf| !leaf.is_empty() && !leaf.contains(&b'/'))
+                        })
+                    })
+                && self
+                    .assumptions
+                    .as_ref()
+                    .is_some_and(|files| files.is_old_time(assumed_time))
+                && !self.database.rules.contains_key(target)
+                && !self.special(b".NOTINTERMEDIATE", target, true)
+                && !self.database.rules.contains_key(b".DEFAULT".as_slice())
+                && self.database.implicit_candidates(target).is_empty();
             let outcome = Outcome {
-                time,
+                time: observed_time.or(assumed_time),
                 completion: CompletionTime::Preserve,
+                database_assumed_old_vpath_leaf,
                 ..Outcome::default()
             };
             self.file_traversals.set_outcome(target, outcome);

@@ -1,0 +1,12 @@
+id = "default-selection-dot-suffix-with-directory-recursive"
+requirement = "options.default-goal-spelling"
+candidate = "required"
+description = "A dot-leading registered single suffix remains eligible as a default goal when it includes a directory separator."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "selected=[.cfg/marker] level=[1]\nmake[1]: Nothing to be done for '.cfg/marker'.\n"
+stderr = ""

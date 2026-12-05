@@ -776,6 +776,12 @@ cover a clean recipe and an ordinary lexical recipe failure with status 2.
 All 12 selected observations retain exact streams, scope markers and files.
 [Dynamic musl warnings and finalizers job](https://github.com/jeffdasilva/rmake/actions/runs/47504046587/job/145624220257)
 
+The signed dynamic musl job for PR #1148 also matched both GNU runs on the
+undefined-variable warnings in `C` and `fr_FR.UTF-8`. Each of the six retained
+observations emitted the C warning text with an empty private application
+catalog directory.
+[Dynamic musl warning job](https://github.com/jeffdasilva/rmake/actions/runs/47505517452/job/145628785374)
+
 The native gate also exercises localized parser diagnostics, adopted
 stdin cleanup, and temporary-file write errors on both builds.
 Localized built-in arity reports preserve each evaluated argument effect before
@@ -952,6 +958,17 @@ The hosted dynamic musl build also matched both GNU observations when a
 native callback returned byte `FF` in the C locale. The retained observations
 include the callback output, `.LOADED`, and the ordered marker file.
 [Dynamic musl raw callback run](https://github.com/jeffdasilva/rmake/actions/runs/46872949841/job/143431624549)
+
+The signed x86-64 dynamic musl job for PR #1148 passed 39 ordinary cases and
+19 native cases. It retained raw observations for 20 ordinary cases. The
+36 independently checked native observations cover 12 cases for finalizer
+scope, include and module remake, callback registration, null and empty
+source returns, allocation and return values, and reentrant expansion. The
+module-remake case recorded the replacement module and its reloaded callbacks.
+The fatal recipe scope and high-byte registration cases returned the expected
+status 2. The other ten selected native cases returned status 0.
+[Dynamic musl module job](https://github.com/jeffdasilva/rmake/actions/runs/47505517452/job/145628785374) ·
+[Signed merge revision](https://github.com/jeffdasilva/rmake/commit/6ea26060bc936d451a0eb5c3c28a726c7876cc18)
 
 The optional Guile application needs broader asynchronous entry points, value
 conversions, error backtraces and resource acceptance. The reference-variable
@@ -1151,6 +1168,21 @@ Cargo gained one. The two dependency entries retained their original sizes
 and modification times. This identifies the writer and selected artifact
 for the observed #1113 build.
 [Hosted Cargo trace](https://github.com/jeffdasilva/rmake/actions/runs/47497201400/job/145602864500)
+
+The hosted development job for PR #1127 used the frozen executable at
+`/home/runner/work/_temp/rmake-development.5FmP2M/rmake`. The five identity
+records, including both sides of the self-host catalog build, agree on
+device `64512`, inode `5060033`, and SHA-256
+`2e7f4f032efb0159084c6dcdae69535bd7bf340af0e045a93c5a485ed65946ad`.
+The opening and final records show mode `0555`, and the gates exited with
+status 0. Seven development and self-host catalog, developer-flow and
+process-limit reports recorded that digest. The separate release self-host
+process-limit control recorded SHA-256
+`f6d369080cd212246d85b1587cbb922054ef107d6597514f4321cb479b93aec8`.
+The cause of the #1076 digest difference and the writers in #1093, #1095
+and #1102 remain open.
+[Frozen development job](https://github.com/jeffdasilva/rmake/actions/runs/47501326389/job/145616746833) ·
+[Signed merge revision](https://github.com/jeffdasilva/rmake/commit/3759e0ad86a3fd9f7dfb48aca85806aed98698d8)
 
 The hosted AArch64 glibc and x86-64 dynamic musl gates check these phases and
 the checksum for pinned xxHash 0.8.3. AArch64 glibc also runs both pinned Lua

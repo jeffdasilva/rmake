@@ -2640,13 +2640,27 @@ impl VariableStore {
         if (!self.file_locals && !during_target_read) || self.global_layer(index) {
             return None;
         }
+        Some((index, Self::scoped_append_snapshot(value, strip_flags)))
+    }
+
+    pub(crate) fn scoped_append_at(
+        &self,
+        layer: usize,
+        name: &[u8],
+        strip_flags: bool,
+    ) -> Option<Variable> {
+        let value = self.bindings_at_layer(layer)?.get(name)?;
+        Some(Self::scoped_append_snapshot(value, strip_flags))
+    }
+
+    fn scoped_append_snapshot(value: &Variable, strip_flags: bool) -> Variable {
         let mut value = value.clone();
         if strip_flags
             && let Some(boundary) = value.value.windows(4).position(|part| part == b" -- ")
         {
             value.value.truncate(boundary);
         }
-        Some((index, value))
+        value
     }
 
     #[allow(clippy::too_many_arguments)]

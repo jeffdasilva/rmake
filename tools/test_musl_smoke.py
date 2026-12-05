@@ -2,6 +2,7 @@
 # Copyright 2026 Jeff DaSilva
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
+import hashlib
 import io
 from itertools import product
 import json
@@ -11,9 +12,74 @@ import signal
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+import urllib.error
+from unittest.mock import call, patch
 
 import musl_smoke as smoke
+
+
+class MuslDownloadTests(unittest.TestCase):
+    url = 'https://example.invalid/source/revision'
+    filename = 'libucontext-revision.tar.gz'
+
+    def test_terminal_http_error_names_the_pinned_input(self):
+        failure = urllib.error.HTTPError(self.url, 500, 'Internal Server Error', {}, None)
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(smoke.urllib.request, 'build_opener') as build_opener,
+            patch.object(smoke.oracle.time, 'sleep') as sleep,
+        ):
+            destination = Path(temporary) / self.filename
+            opener = build_opener.return_value
+            opener.open.side_effect = failure
+            with self.assertRaises(smoke.oracle.OracleError) as raised:
+                smoke.fetch(destination, self.url, '0' * 64, 8)
+            self.assertFalse(destination.exists())
+        self.assertEqual(str(raised.exception),
+                         f'pinned download failed for {self.filename} ({self.url}): {failure}')
+        self.assertIs(raised.exception.__cause__, failure)
+        self.assertEqual(opener.open.call_args_list, [call(self.url, timeout=30)] * 3)
+        self.assertEqual(sleep.call_args_list, [call(1), call(2)])
+
+    def test_first_retry_can_publish_a_verified_download(self):
+        body = b'archive'
+        digest = hashlib.sha256(body).hexdigest()
+        failure = urllib.error.HTTPError(self.url, 500, 'Internal Server Error', {}, None)
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(smoke.urllib.request, 'build_opener') as build_opener,
+            patch.object(smoke.oracle.time, 'sleep') as sleep,
+        ):
+            destination = Path(temporary) / self.filename
+            opener = build_opener.return_value
+            response = opener.open.return_value
+            response.__enter__.return_value.read.return_value = body
+            opener.open.side_effect = (failure, response)
+            smoke.fetch(destination, self.url, digest, len(body))
+            self.assertEqual(destination.read_bytes(), body)
+        self.assertEqual(opener.open.call_args_list, [call(self.url, timeout=30)] * 2)
+        sleep.assert_called_once_with(1)
+        response.__enter__.return_value.read.assert_called_once_with(len(body) + 1)
+
+    def test_digest_and_size_failures_stay_terminal(self):
+        body = b'archive'
+        for limit, digest in ((len(body), '0' * 64), (len(body) - 1, hashlib.sha256(body).hexdigest())):
+            with (
+                self.subTest(limit=limit),
+                tempfile.TemporaryDirectory() as temporary,
+                patch.object(smoke.urllib.request, 'build_opener') as build_opener,
+                patch.object(smoke.oracle.time, 'sleep') as sleep,
+            ):
+                destination = Path(temporary) / self.filename
+                opener = build_opener.return_value
+                response = opener.open.return_value.__enter__.return_value
+                response.read.return_value = body
+                with self.assertRaisesRegex(smoke.oracle.OracleError, 'pinned download size/digest mismatch'):
+                    smoke.fetch(destination, self.url, digest, limit)
+                self.assertFalse(destination.exists())
+                opener.open.assert_called_once_with(self.url, timeout=30)
+                response.read.assert_called_once_with(limit + 1)
+                sleep.assert_not_called()
 
 
 class MuslOrdinaryCasesTests(unittest.TestCase):

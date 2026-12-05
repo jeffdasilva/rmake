@@ -380,9 +380,7 @@ impl Plan {
                         error
                     })?;
                 let mut incoming = Vec::new();
-                if Options::append_expanded_flags(&mut incoming, &value) {
-                    incoming.push(OsString::new());
-                }
+                Options::append_expanded_flags(&mut incoming, &value);
                 // Empty sources retain expansion effects without another parse.
                 if !incoming.is_empty() {
                     let count = incoming.len();

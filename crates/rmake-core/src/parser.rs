@@ -1638,10 +1638,10 @@ impl Database {
     /// Default-goal selection skips single- and double-suffix rule names using
     /// the suffix metadata already present when the declaration is read. This
     /// recognition does not convert the declaration into an implicit rule.
-    fn is_suffix_rule_name(&self, target: &[u8]) -> bool {
+    fn suffix_excludes_default_goal(&self, target: &[u8]) -> bool {
         self.rules.get(b".SUFFIXES".as_slice()).is_some_and(|rule| {
             rule.dependencies.iter().any(|suffix| {
-                target == suffix.name
+                (!suffix.name.starts_with(b".") && target == suffix.name)
                     || target
                         .strip_prefix(suffix.name.as_slice())
                         .is_some_and(|remaining| {
@@ -3464,14 +3464,12 @@ impl Database {
                     {
                         empty_append = true;
                     }
+                    // The RHS can introduce a nearer binding. Refresh the
+                    // layer selected before expansion to retain its current value.
                     if let Some(base) = &append_base
-                        && matches!(append_owner, Some(ScopedAssignmentBinding::FileLayer(_)))
-                        && let Some((_, value)) = self.evaluation_scope.as_ref().and_then(|scope| {
-                            scope.scoped_append(
-                                spec.name,
-                                live_makeflags,
-                                self.target_read.is_some(),
-                            )
+                        && let Some(ScopedAssignmentBinding::FileLayer(layer)) = append_owner
+                        && let Some(value) = self.evaluation_scope.as_ref().and_then(|scope| {
+                            scope.scoped_append_at(layer, spec.name, live_makeflags)
                         })
                     {
                         *base.borrow_mut() = value;
@@ -6798,7 +6796,7 @@ impl Database {
                     break;
                 }
                 if (target.starts_with(b".") && !target.contains(&b'/'))
-                    || self.is_suffix_rule_name(target)
+                    || self.suffix_excludes_default_goal(target)
                     || declaration.patterns.contains_key(target.as_slice())
                 {
                     continue;

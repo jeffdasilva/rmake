@@ -133,6 +133,10 @@ The ordinary VPATH models also exercise symlink-clock selection and assumed
 times on unrelated command-line names. The retained database keeps the
 expected lookup totals and materialized intermediate timestamps.
 
+Identity shuffle preserves prerequisite order while retaining the selected
+shuffle mode in the database. The comparisons cover startup and late
+database selection for local and VPATH implicit inputs.
+
 ## Recording and rendering
 
 `crates/rmake-core/src/database.rs` contains the pure borrowed renderer and
