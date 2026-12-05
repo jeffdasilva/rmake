@@ -21422,6 +21422,70 @@ mod tests {
     use super::*;
     use rmake_core::variables::Flavor;
 
+    #[test]
+    fn nested_recipe_export_respects_private_global_and_lexical_bindings() {
+        let name = b"X_PRIVATE_WITNESS";
+        let nested_export = "$(let LOCAL,scope,$(eval $$(eval export X_PRIVATE_WITNESS)))\
+                             $(origin X_PRIVATE_WITNESS)|$(X_PRIVATE_WITNESS)";
+        let lexical_export = "$(let X_PRIVATE_WITNESS,lexical,\
+                               $(eval private X_PRIVATE_WITNESS ?= suppressed)\
+                               $(eval $$(eval export X_PRIVATE_WITNESS))\
+                               $(origin X_PRIVATE_WITNESS)|$(X_PRIVATE_WITNESS))";
+        for (source, expression, expanded, stored, export) in [
+            (
+                b"private X_PRIVATE_WITNESS := original\nall: ;\n".as_slice(),
+                nested_export,
+                b"undefined|".as_slice(),
+                b"".as_slice(),
+                Some(true),
+            ),
+            (
+                b"private X_PRIVATE_WITNESS := original\nall: ;\n".as_slice(),
+                lexical_export,
+                b"automatic|lexical".as_slice(),
+                b"original".as_slice(),
+                None,
+            ),
+            (
+                b"X_PRIVATE_WITNESS := original\nall: ;\n".as_slice(),
+                nested_export,
+                b"file|original".as_slice(),
+                b"original".as_slice(),
+                Some(true),
+            ),
+        ] {
+            let launch = Engine::invocation(
+                ["-rR", "-j1", "-p"].into_iter().map(OsString::from),
+                b"rmake",
+                OsStr::new("rmake"),
+                None,
+                None,
+            )
+            .unwrap();
+            let mut engine =
+                Engine::from_invocation(launch, b"rmake".to_vec(), OsStr::new("rmake")).unwrap();
+            engine.database.read(source, b"Makefile").unwrap();
+            let mut variables = engine.target_variables(b"all").unwrap();
+            let location = Location {
+                file: b"Makefile".as_slice().into(),
+                line: 3,
+            };
+            let result = engine
+                .with_scoped_expansion(
+                    Some(&location),
+                    ScopedExpansionSite::RecipeBody,
+                    |database, context| {
+                        database.expand_in(&mut variables, expression.as_bytes(), context)
+                    },
+                )
+                .unwrap();
+            assert_eq!(result, expanded, "{expression}");
+            let global = engine.database.variables.get(name).unwrap();
+            assert_eq!(global.raw_value(), stored, "{expression}");
+            assert_eq!(global.export_policy(), export, "{expression}");
+        }
+    }
+
     fn optional_failure_test_engine() -> Engine {
         let launch = Engine::invocation(
             ["-rR", "-k"].into_iter().map(OsString::from),

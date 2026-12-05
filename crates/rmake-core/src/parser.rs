@@ -4799,14 +4799,6 @@ impl Database {
         })
     }
 
-    fn is_direct_ordinary_recipe_eval(
-        &self,
-        physical_source: bool,
-        context: &ExpansionContext<'_>,
-    ) -> bool {
-        self.evaluation_depth == 1 && self.is_ordinary_recipe_eval(physical_source, context)
-    }
-
     fn is_ordinary_recipe_eval(
         &self,
         physical_source: bool,
@@ -5046,12 +5038,13 @@ impl Database {
         let (normal, order) = crate::filenames::split_order(&value);
         let mut dependencies = Vec::new();
         for (text, order_only) in [(normal.as_ref(), false), (order.unwrap_or_default(), true)] {
-            for name in self.rule_filenames(text, context)? {
+            for (name, wait_barrier) in self.prepared_filenames::<true>(text, context, false)? {
+                let literal_wait = !wait_barrier && name == b".WAIT".as_slice();
                 dependencies.push(Dependency {
                     name: name.into_owned(),
                     order_only,
                     hidden: true,
-                    literal_wait: false,
+                    literal_wait,
                 });
             }
         }
@@ -6365,14 +6358,17 @@ impl Database {
                         continue;
                     }
                     let global = self.variables.get(name);
-                    // A private global can still occupy the definition slot
-                    // when the scoped lookup misses.
+                    // The visible lookup skips a private global inherited by
+                    // a recipe. An unrelated lexical frame does not change
+                    // which global slot a missing export operand defines.
                     let hidden_global = !visible
                         && global.is_some_and(|binding| binding.is_private())
-                        && self.ordinary_eval_file_scope(context).is_some()
-                        && (self.include_depth != 0
-                            || self
-                                .is_direct_ordinary_recipe_eval(evaluated_at.is_none(), context));
+                        && if self.include_depth != 0 {
+                            self.ordinary_eval_file_scope(context).is_some()
+                        } else {
+                            self.is_ordinary_recipe_eval(evaluated_at.is_none(), context)
+                                && self.active_eval_file_scope(context).is_some()
+                        };
                     if global.is_none() || hidden_global {
                         self.variables
                             .define_at(name, b"", Assignment::Simple, Origin::File, &location)
@@ -7225,8 +7221,7 @@ impl Database {
                             .then(|| crate::filenames::without_dot_prefix(&name));
                         // GNU recognizes the barrier before stripping dot prefixes or globbing.
                         let literal_wait = !implicit
-                            && !grouped
-                            && (observed_literal_wait || normalized == Some(b".WAIT".as_slice()));
+                            && (normalized == Some(b".WAIT".as_slice()) || observed_literal_wait);
                         let name = if let Some(stem) = &stem {
                             let original = normalized.unwrap_or(&name);
                             let pattern = Pattern::new(original);

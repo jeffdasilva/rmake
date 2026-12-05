@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "wait-grouped-glob-physical-prerequisite"
+requirement = "parallel.execution"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-s", "-j1", "all"]
+timeout_seconds = 4
+description = "A grouped rule's wildcard match for a newer physical .WAIT file drives recipe freshness and automatic variables."
+provenance = "Modeled from two pinned GNU Make 4.4.1 observations of the same grouped wildcard and automatic variables."
+
+[expected]
+exit_code = 0
+stdout = "all:.WAIT:.WAIT:.WAIT\n"
+stderr = ""

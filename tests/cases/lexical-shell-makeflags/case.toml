@@ -1,0 +1,12 @@
+id = "lexical-shell-makeflags"
+requirement = "functions.shell"
+candidate = "required"
+description = "Expand recursive flags when preparing a shell environment in the frame that published them."
+provenance = "Original lexical shell case checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "-j1", "--no-print-directory", "X=cli", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "make payload=[Y=from-frame] shell payload=[Y=from-frame]\n"
+stderr = ""

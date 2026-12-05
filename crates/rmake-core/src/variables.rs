@@ -4955,7 +4955,12 @@ impl Expansion<'_, '_> {
         self.shell(&command, false)
     }
 
-    fn shell_export_expanding(&self, name: &[u8], layer: usize) -> bool {
+    fn shell_export_expanding(&self, name: &[u8], layer: Option<usize>) -> bool {
+        let Some(layer) = layer else {
+            return self
+                .active_keys()
+                .any(|(active, layer)| active == name && layer.is_none());
+        };
         let table = self.store.history_for_layer(layer);
         self.active.iter().any(|(active, active_layer)| {
             active == name
@@ -5038,29 +5043,16 @@ impl Expansion<'_, '_> {
         for (name, layer) in selected {
             // An earlier export expansion can change the default export policy.
             let export_all = export_all_enabled(&self.store);
-            let Some(layer) = layer else {
-                let Some(variable) = self.lexical_environment_binding(&name) else {
-                    environment.push((name, EnvironmentValue::Remove));
-                    continue;
-                };
-                let value = if variable.export_policy().unwrap_or_else(|| {
-                    Self::shell_export_default(&name, variable.origin, export_all)
-                }) {
-                    EnvironmentValue::Set {
-                        value: variable.value.clone(),
-                        origin: variable.origin,
-                    }
-                } else {
-                    EnvironmentValue::Remove
-                };
-                environment.push((name, value));
-                continue;
+            let current;
+            let binding = if let Some(layer) = layer {
+                current = self.store.for_environment();
+                current
+                    .bindings_at_layer(layer)
+                    .and_then(|table| table.get(name.as_slice()))
+            } else {
+                self.lexical_environment_binding(&name)
             };
-            let current = self.store.for_environment();
-            let Some(variable) = current
-                .bindings_at_layer(layer)
-                .and_then(|table| table.get(name.as_slice()))
-            else {
+            let Some(variable) = binding else {
                 environment.push((name, EnvironmentValue::Remove));
                 continue;
             };
@@ -5071,7 +5063,6 @@ impl Expansion<'_, '_> {
                 environment.push((name, EnvironmentValue::Remove));
                 continue;
             }
-            let variable = variable.clone();
             // MAKEFLAGS keeps its expansion semantics when inherited.
             let imported_raw = name != b"MAKEFLAGS"
                 && matches!(
@@ -5084,23 +5075,22 @@ impl Expansion<'_, '_> {
                 && variable.flavor == Flavor::Recursive
                 && self.shell_export_expanding(&name, layer)
             {
+                let definition = variable.definition.clone();
                 self.context
-                    .recursive_shell_export(variable.definition.as_deref(), &name);
+                    .recursive_shell_export(definition.as_deref(), &name);
                 environment.push((name, EnvironmentValue::Original));
                 continue;
             }
-            let value = if imported_raw {
-                variable.value
-            } else {
-                self.environment_variable(&name, &variable, layer)?
+            let origin = variable.origin;
+            let value = match layer {
+                _ if imported_raw => variable.value.clone(),
+                Some(layer) => self.environment_variable(&name, &variable.clone(), layer)?,
+                None if variable.flavor == Flavor::Recursive => {
+                    self.selected_variable(&name, &variable.clone(), None, None)?
+                }
+                None => variable.value.clone(),
             };
-            environment.push((
-                name,
-                EnvironmentValue::Set {
-                    value,
-                    origin: variable.origin,
-                },
-            ));
+            environment.push((name, EnvironmentValue::Set { value, origin }));
         }
         Ok(environment)
     }
