@@ -137,7 +137,7 @@ def validate_stdout(
     body = output[output.index(header) + len(header):output.index(footer)]
     if model.implicit_intermediate is not None:
         records = tuple(line for line in body.splitlines()
-                        if line.startswith((b'demo.out: ', b'demo.mid: ')) or line == b'report:')
+                        if line.startswith((b'demo.out: ', b'demo.mid: ', b'demo.aux: ')) or line == b'report:')
     else:
         records = tuple(line for line in body.splitlines() if line.startswith((b'all:', b'unused:')))
     if records != model.records:

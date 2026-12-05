@@ -12030,7 +12030,12 @@ impl Engine {
                     || children.iter().any(|child| child.sibling_history_prepared)
             })
             .cloned();
+        let searched_siblings = placement == ImplicitPlacement::Root
+            && self.ordinary_implicit_vpath_directory().is_some();
         for child in &children {
+            if searched_siblings && child.sibling_history_prepared && child.searched_stem_input {
+                self.deferred_implicit_vpath.insert(child.name.clone());
+            }
             self.retain_implicit_selection_history(child, ImplicitPlacement::Descendant);
         }
         // Process candidate inputs in reverse order when their owner accepts.
@@ -12606,7 +12611,8 @@ impl Engine {
                     && !candidate.rule.terminal
                     && !self.shuffle.enabled()
                     && self.database.database_history().is_some()
-                    && self.plain_implicit_history_allowed()
+                    && (self.plain_implicit_history_allowed()
+                        || (all_stem_inputs && self.ordinary_implicit_vpath_directory().is_some()))
                     && self.plain_implicit_basename(target)
                     && {
                         let mut names = HashSet::new();
@@ -12966,7 +12972,12 @@ impl Engine {
                                                     && dependencies.len() == index
                                                     && plan.is_empty()))
                                             && child.prepared_scope.is_none()
-                                            && self.plain_implicit_history_allowed()
+                                            && (self.plain_implicit_history_allowed()
+                                                || (all_stem_inputs
+                                                    && child.searched_stem_input
+                                                    && self
+                                                        .ordinary_implicit_vpath_directory()
+                                                        .is_some()))
                                             && let Some(history) = self.database.database_history()
                                             && let Some(input) =
                                                 self.plain_implicit_child_input(target, &child)
