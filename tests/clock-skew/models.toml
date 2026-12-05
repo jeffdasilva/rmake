@@ -83,6 +83,7 @@ all: input ; @$(file >seen,$@:$?):
 '''
 inputs = { "referent" = -200000000000000000, "input" = 0 }
 symlinks = { "all" = ["referent", -1600000001500000000] }
+unchanged_filesystem = true
 args = ["-s", "-j1", "-L", "all"]
 exit_code = 0
 output = '''
@@ -99,6 +100,7 @@ all: input ; @$(file >seen,$@:$?):
 '''
 inputs = { "referent" = -1600000001500000000, "input" = 0 }
 symlinks = { "all" = ["referent", -200000000000000000] }
+unchanged_filesystem = true
 args = ["-s", "-j1", "-L", "all"]
 exit_code = 0
 output = '''
