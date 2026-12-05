@@ -477,6 +477,7 @@ struct Outcome {
     search_after_update: bool,
     completion: CompletionTime,
     database_result: DatabaseResult,
+    database_assumed_old_vpath_leaf: bool,
     debug_time_changed: bool,
     // A serial peer completed with its owner before its own diagnostic visit.
     debug_serial_group_peer: bool,
@@ -12881,13 +12882,15 @@ impl Engine {
                                 }
                                 if let ImplicitPresence::Search(path) = presence {
                                     if self.database.file_records.contains(&path) {
-                                        // Retain preparation for a path known only from -W.
-                                        let assumed_new =
+                                        // An invocation-age entry can precede the first search.
+                                        let assumed =
                                             self.assumptions.as_ref().is_some_and(|files| {
-                                                files.is_new_time(files.published_age(&path))
+                                                let age = files.published_age(&path);
+                                                files.is_old_time(age)
+                                                    || (files.is_new_time(age)
+                                                        && !self.ignores_file_rules(&path))
                                             });
-                                        let only_assumed = assumed_new
-                                            && !self.ignores_file_rules(&path)
+                                        let only_assumed = assumed
                                             && !self.database.rules.contains_key(&path)
                                             && !self.file_traversals.has_outcome(&path)
                                             && !self.aliases.contains_source_or_destination(&path);
@@ -14286,15 +14289,34 @@ impl Engine {
         if self.ignores_file_rules(target) {
             // An old alias still suppresses recipes after the search has
             // retained a physical timestamp for dependents.
-            let time = self
+            let observed_time = self
                 .path_observations
                 .remove(target)
                 .flatten()
-                .and_then(|(_, time)| time)
-                .or_else(|| self.assumed_time(target));
+                .and_then(|(_, time)| time);
+            let assumed_time = self.assumed_time(target);
+            let database_assumed_old_vpath_leaf = observed_time.is_some()
+                && parent.is_some_and(|parent| self.intermediates.contains(parent.target))
+                && self
+                    .ordinary_implicit_vpath_directory()
+                    .is_some_and(|directory| {
+                        target
+                            .strip_prefix(directory)
+                            .and_then(|tail| tail.strip_prefix(b"/"))
+                            .is_some_and(|leaf| !leaf.is_empty() && !leaf.contains(&b'/'))
+                    })
+                && self
+                    .assumptions
+                    .as_ref()
+                    .is_some_and(|files| files.is_old_time(assumed_time))
+                && !self.database.rules.contains_key(target)
+                && !self.special(b".NOTINTERMEDIATE", target, true)
+                && !self.database.rules.contains_key(b".DEFAULT".as_slice())
+                && self.database.implicit_candidates(target).is_empty();
             let outcome = Outcome {
-                time,
+                time: observed_time.or(assumed_time),
                 completion: CompletionTime::Preserve,
+                database_assumed_old_vpath_leaf,
                 ..Outcome::default()
             };
             self.file_traversals.set_outcome(target, outcome);

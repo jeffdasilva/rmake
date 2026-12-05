@@ -443,6 +443,10 @@ impl Engine {
         } else {
             self.file_traversals.outcome(name)
         };
+        if outcome.is_some_and(|outcome| outcome.database_assumed_old_vpath_leaf) {
+            view.implicit_tried = true;
+            view.secondary = true;
+        }
         let observed = self.path_observations.get(name);
         let times = self.database_times.borrow();
         // Sequential branches keep separate update results, then share the
