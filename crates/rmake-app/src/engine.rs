@@ -12880,8 +12880,19 @@ impl Engine {
                                     continue;
                                 }
                                 if let ImplicitPresence::Search(path) = presence {
-                                    recorded_vpath_input |=
-                                        self.database.file_records.contains(&path);
+                                    if self.database.file_records.contains(&path) {
+                                        // Retain preparation for a path known only from -W.
+                                        let assumed_new =
+                                            self.assumptions.as_ref().is_some_and(|files| {
+                                                files.is_new_time(files.published_age(&path))
+                                            });
+                                        let only_assumed = assumed_new
+                                            && !self.ignores_file_rules(&path)
+                                            && !self.database.rules.contains_key(&path)
+                                            && !self.file_traversals.has_outcome(&path)
+                                            && !self.aliases.contains_source_or_destination(&path);
+                                        recorded_vpath_input |= !only_assumed;
+                                    }
                                     if let Some(label) = &debug_label {
                                         let known = self.implicit_known_file(name);
                                         if known {

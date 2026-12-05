@@ -176,6 +176,7 @@ jobs:
               --case vpath-symlink-clock-link-materialized \
               --case vpath-unrelated-assume-new-missing \
               --case vpath-unrelated-assume-old-materialized \
+              --case vpath-searched-seed-assume-new-materialized \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?
