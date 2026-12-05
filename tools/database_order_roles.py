@@ -113,7 +113,7 @@ def models() -> list[Model]:
                                                     model.implicit_vpath_directory):
             raise harness.HarnessError('implicit VPATH directory must be a relative fixture path')
         if model.implicit_target_directory and (
-            not model.implicit_vpath or not re.fullmatch(r'[a-z0-9-]+', model.implicit_target_directory)
+            not model.implicit_vpath or not re.fullmatch(r'[\w-]+', model.implicit_target_directory)
         ):
             raise harness.HarnessError('implicit target directory must name a relative VPATH fixture directory')
         if model.implicit_vpath_states:
@@ -205,7 +205,8 @@ def validate_stdout(
     body = output[output.index(header) + len(header):output.index(footer)]
     if model.implicit_intermediate is not None:
         prefix = Path(model.implicit_target_directory)
-        targets = tuple(os.fsencode(prefix / name) + b': ' for name in ('demo.out', 'demo.mid', 'demo.aux'))
+        targets = tuple(os.fsencode(prefix / name) + b': '
+                        for name in ('demo.out', 'demo.mid', 'demo.aux', 'demo.tail'))
         records = tuple(line for line in body.splitlines()
                         if line.startswith(targets) or line == b'report:')
     else:

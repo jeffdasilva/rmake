@@ -52,6 +52,8 @@ child with a VPATH prerequisite. They check the searched directory and file
 clocks, the logical prerequisite spelling passed to the parent recipe, and
 the complete database both when the intermediate is absent and when its
 recipe creates it under VPATH.
+An interior `.WAIT` between two inferred normal or order-only prerequisites
+appears in the database declaration and leaves the automatic variables unchanged.
 
 Four cases use two ordinary VPATH directories and place the seed in either
 the first or the second directory. Startup printing covers an absent
@@ -96,6 +98,10 @@ Four cases find a declared VPATH seed under `-o` or `-W`. The database
 marks it secondary, records the deferred lookup and preserves the seed's
 physical timestamp with absent and materialized intermediates. The declared
 recipe stays unrun in every case.
+
+Three cases check a UTF-8 directory prefix in inherited and explicit
+patterns. The fixtures check the original prerequisite and recipe bytes,
+the joined directory identities, and ordinary and order-only roles.
 
 Local counterparts cover the absent child and the retained physical timestamp
 when its recipe creates it in the working directory.

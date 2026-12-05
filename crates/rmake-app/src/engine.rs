@@ -12337,9 +12337,9 @@ impl Engine {
             && name.split(|&byte| byte == b'/').all(|part| {
                 !matches!(part, b"" | b"." | b"..")
                     && self.plain_implicit_basename(part)
-                    && part
-                        .iter()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte))
+                    && part.iter().all(|byte| {
+                        !byte.is_ascii() || byte.is_ascii_alphanumeric() || b"._-".contains(byte)
+                    })
             })
     }
 
@@ -12729,8 +12729,10 @@ impl Engine {
                 if stem_too_long {
                     continue;
                 }
-                let all_stem_inputs =
-                    candidate.stem_dependencies.len() == candidate.rule.dependencies.len();
+                let ordered_vpath_wait = self
+                    .ordered_vpath_wait(&candidate.rule.dependencies, &candidate.stem_dependencies);
+                let all_stem_inputs = ordered_vpath_wait
+                    || candidate.stem_dependencies.len() == candidate.rule.dependencies.len();
                 let mixed_stem_index = match candidate.stem_dependencies.as_slice() {
                     [index] if candidate.rule.dependencies.len() == 2 => Some(*index),
                     _ => None,
@@ -12758,10 +12760,12 @@ impl Engine {
                     && {
                         let mut names = HashSet::new();
                         candidate.rule.dependencies.iter().all(|dependency| {
+                            if dependency.is_wait_barrier() {
+                                return ordered_vpath_wait;
+                            }
                             let name = dependency.name.as_slice();
                             !dependency.hidden
                                 && !name.is_empty()
-                                && !dependency.is_wait_barrier()
                                 && self.plain_implicit_history_name(name, sibling_history_prefix)
                                 && !name
                                     .iter()
@@ -12769,6 +12773,7 @@ impl Engine {
                                 && names.insert(name)
                         })
                     };
+                let record_wait_sibling_history = record_sibling_history && ordered_vpath_wait;
                 let mut plan = Vec::new();
                 let mut explicit_names = Vec::new();
                 let mut intermediate_names = Vec::new();
@@ -12865,17 +12870,11 @@ impl Engine {
                                 },
                             )?)
                         } else {
-                            // ONEWORD parsing preserves blanks and pipes from a
-                            // stem, but still expands newly introduced globs.
-                            let start = part
-                                .iter()
-                                .position(|byte| !matches!(byte, b' ' | b'\t'..=b'\r'))
-                                .unwrap_or(part.len());
-                            if start == part.len() {
-                                ImplicitFilenames::Expanded(Vec::new())
-                            } else {
-                                self.implicit_filename(&part[start..], occurrence.order_only, None)?
-                            }
+                            self.implicit_prerequisite_filename(
+                                part,
+                                occurrence,
+                                record_wait_sibling_history,
+                            )?
                         };
                         let (single, expanded) = match names {
                             ImplicitFilenames::Single(name) => (Some(name), Vec::new()),
@@ -12991,8 +12990,13 @@ impl Engine {
                                 Some(published) => published.declaration.as_ref(),
                                 None => self.database.rules.get(target),
                             };
-                            let explicit = (self.has_file_record(name)
-                                && self.record_is_target(name))
+                            let known_record =
+                                if record_wait_sibling_history && dependency.is_wait_barrier() {
+                                    self.database.file_records.contains(name)
+                                } else {
+                                    self.has_file_record(name)
+                                };
+                            let explicit = (known_record && self.record_is_target(name))
                                 || declaration.is_some_and(|rule| {
                                     rule.dependencies.iter().enumerate().any(|(index, dep)| {
                                         dep.name == *name
@@ -13304,6 +13308,49 @@ impl Engine {
             context.define_literal(name, &value, Origin::Automatic)?;
         }
         Ok(context)
+    }
+
+    fn ordered_vpath_wait(&self, dependencies: &[Dependency], stem_dependencies: &[usize]) -> bool {
+        let wait = match (dependencies, stem_dependencies) {
+            ([first, wait, last], [0, 2])
+                if !first.order_only && !wait.order_only && !last.order_only =>
+            {
+                wait
+            }
+            ([normal, first, wait, last], [0, 1, 3])
+                if !normal.order_only && first.order_only && wait.order_only && last.order_only =>
+            {
+                wait
+            }
+            _ => return false,
+        };
+        wait.is_wait_barrier()
+            && !wait.hidden
+            && self.shuffle.preserves_order()
+            && self.single_ordinary_vpath_history_allowed()
+    }
+
+    // Keep temporary filename construction outside the recursive search frame.
+    fn implicit_prerequisite_filename(
+        &mut self,
+        part: &[u8],
+        occurrence: &Dependency,
+        record_wait_sibling_history: bool,
+    ) -> Result<ImplicitFilenames, ExpandError> {
+        if record_wait_sibling_history && occurrence.is_wait_barrier() {
+            // The marker separates prerequisites without naming a file.
+            return Ok(ImplicitFilenames::Single(occurrence.clone()));
+        }
+        // ONEWORD parsing preserves blanks and pipes from a stem, but still
+        // expands newly introduced globs.
+        let start = part
+            .iter()
+            .position(|byte| !matches!(byte, b' ' | b'\t'..=b'\r'))
+            .unwrap_or(part.len());
+        if start == part.len() {
+            return Ok(ImplicitFilenames::Expanded(Vec::new()));
+        }
+        self.implicit_filename(&part[start..], occurrence.order_only, None)
     }
 
     fn implicit_filename(

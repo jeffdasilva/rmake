@@ -1169,6 +1169,39 @@ implicit_intermediate = "missing"
 implicit_vpath = true
 
 [[case]]
+id = "vpath-inferred-normal-interior-wait"
+makefile = '''
+VPATH := source
+%.out: %.mid .WAIT %.aux ; @$(file >>seen,out=$<|$^|$+|$|):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+%.aux: %.seed ; @$(file >>seen,aux=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid .WAIT demo.aux", "report:", "demo.aux: source/demo.seed", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6175783d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69647c64656d6f2e6d69642064656d6f2e6175787c64656d6f2e6d69642064656d6f2e6175787c0a7265706f72740a"
+flags = ["-s"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+
+[[case]]
+id = "vpath-inferred-order-only-interior-wait"
+makefile = '''
+VPATH := source
+%.out: %.aux | %.mid .WAIT %.tail ; @$(file >>seen,out=$<|$^|$+|$|):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+%.aux: %.seed ; @$(file >>seen,aux=$<):
+%.tail: %.seed ; @$(file >>seen,tail=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.aux | demo.mid .WAIT demo.tail", "report:", "demo.tail: source/demo.seed", "demo.aux: source/demo.seed", "demo.mid: source/demo.seed"]
+seen_hex = "6175783d736f757263652f64656d6f2e736565640a6d69643d736f757263652f64656d6f2e736565640a7461696c3d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6175787c64656d6f2e6175787c64656d6f2e6175787c64656d6f2e6d69642064656d6f2e7461696c0a7265706f72740a"
+flags = ["-s"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+
+[[case]]
 id = "vpath-inferred-siblings-normal-materialized"
 makefile = '''
 VPATH := source
@@ -2325,3 +2358,50 @@ flags = ["-W", "source/demo.seed"]
 directory_identity = true
 implicit_intermediate = "materialized"
 implicit_vpath = true
+
+[[case]]
+id = "vpath-implicit-utf8-inherited-prefix-startup"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(file >>seen,report):
+'''
+records = ["report:", "café/demo.mid: source/café/demo.seed", "café/demo.out: café/demo.mid"]
+seen_hex = "6d69643d736f757263652f636166c3a92f64656d6f2e736565640a6f75743d636166c3a92f64656d6f2e6d69640a7265706f72740a"
+flags = ["-p"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "café"
+
+[[case]]
+id = "vpath-implicit-utf8-explicit-prefix-late"
+makefile = '''
+VPATH := source
+café/%.out: café/%.mid ; @$(file >>seen,out=$<):
+café/%.mid: café/%.seed ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["report:", "café/demo.mid: source/café/demo.seed", "café/demo.out: café/demo.mid"]
+seen_hex = "6d69643d736f757263652f636166c3a92f64656d6f2e736565640a6f75743d636166c3a92f64656d6f2e6d69640a7265706f72740a"
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "café"
+
+[[case]]
+id = "vpath-implicit-utf8-explicit-order-only-siblings"
+makefile = '''
+VPATH := source
+café/%.out: café/%.aux | café/%.mid ; @$(file >>seen,out=$^|$|):
+café/%.mid: café/%.seed ; @$(file >>seen,mid=$<):
+café/%.aux: café/%.seed ; @$(file >>seen,aux=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["report:", "café/demo.mid: source/café/demo.seed", "café/demo.aux: source/café/demo.seed", "café/demo.out: café/demo.aux | café/demo.mid"]
+seen_hex = "6175783d736f757263652f636166c3a92f64656d6f2e736565640a6d69643d736f757263652f636166c3a92f64656d6f2e736565640a6f75743d636166c3a92f64656d6f2e6175787c636166c3a92f64656d6f2e6d69640a7265706f72740a"
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "café"
