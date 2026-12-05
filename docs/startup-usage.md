@@ -21,7 +21,7 @@ decoding. Unsynchronized startup usage writes directly to stderr. An
 unrecognized option alone does not start directory reporting under `-w`.
 Make-owned option value diagnostics use the directory policy at the argument.
 
-`make test-startup-usage` checks 88 original cases in C and French, including
+`make test-startup-usage` checks 89 original cases in C and French, including
 ordered effects, startup source boundaries, raw argument bytes, zero and empty
 job counts, directory normalization and full stderr. An empty shuffle operand
 prints the full usage output. Later explicit assignments can still run in the
@@ -72,6 +72,8 @@ locale it prints short option letters without quotes, uses `illegal option`
 when `POSIXLY_CORRECT` is present, and prints the full ambiguous long option
 without a list of possibilities. The musl profile compares these diagnostics,
 including an inherited error with an empty invocation name.
+For a missing operand, bundled Getopt preserves the abbreviated option
+spelling. The glibc diagnostic uses the canonical name.
 
 `make test-startup-usage` includes ten comparisons with an original native
 constructor and a test-owned libc catalog. The cases cover C, French

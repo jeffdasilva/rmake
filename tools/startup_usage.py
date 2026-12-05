@@ -61,6 +61,8 @@ def models():
         yield Model('empty-' + name[2:].decode(), (name + b'=',), empty(opt))
     yield Model('missing-short', (b'-f',), b"{argv}: option requires an argument -- 'f'\n")
     yield Model('missing-long', (b'--include-dir',), b"{argv}: option '--include-dir' requires an argument\n")
+    yield Model('missing-abbreviated-long', (b'--include-d',),
+                b"{argv}: option '--include-dir' requires an argument\n")
     yield Model('unknown-short', (b'-z',), SHORT)
     yield Model('unknown-long', (b'--absent',), LONG)
     yield Model('lexical-usage-directory-c', (b'-w', b'--absent', CLI), LONG,

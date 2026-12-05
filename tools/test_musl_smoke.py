@@ -159,7 +159,8 @@ class MuslStartupUsageTests(unittest.TestCase):
     def test_c_locale_usage_preserves_complete_records_for_the_verified_pair(self):
         names = (
             'unknown-raw-long', 'empty-directory-then-assignment', 'literal-option-looking-goal',
-            'missing-short', 'unknown-short', 'invalid-then-assignment',
+            'missing-short', 'missing-abbreviated-long', 'missing-abbreviated-long-after-assignment',
+            'unknown-short', 'invalid-then-assignment',
             'failed-gnu-source-stops-following-sources', 'unknown-short-posixly-correct',
             'ambiguous-long', 'ambiguous-long-attached-value',
         )
@@ -204,6 +205,8 @@ class MuslStartupUsageTests(unittest.TestCase):
         self.assertEqual([unknown['status'], assignment['status'], terminator['status']], [2, 2, 0])
         expected_errors = {
             'missing-short': b': option requires an argument -- f',
+            'missing-abbreviated-long': b": option '--include-d' requires an argument",
+            'missing-abbreviated-long-after-assignment': b": option '--makef' requires an argument",
             'unknown-short': b': invalid option -- z',
             'invalid-then-assignment': b': invalid option -- z',
             'failed-gnu-source-stops-following-sources': b': invalid option -- z',
@@ -218,8 +221,12 @@ class MuslStartupUsageTests(unittest.TestCase):
         self.assertEqual(bytes.fromhex(inherited['stderr_hex']).splitlines()[0], b': invalid option -- z')
         self.assertNotIn('work/seen', inherited['files'])
         self.assertEqual(first_runs['invalid-then-assignment']['files']['work/seen']['content'], 'Y2xpLWVmZmVjdAo=')
+        self.assertEqual(first_runs['missing-abbreviated-long-after-assignment']['files']['work/seen']['content'],
+                         'Y2xpLWVmZmVjdAo=')
         baseline = {model.id: model for model in usage.models()}
         self.assertEqual(baseline['missing-short'].errors, b"{argv}: option requires an argument -- 'f'\n")
+        self.assertEqual(baseline['missing-abbreviated-long'].errors,
+                         b"{argv}: option '--include-dir' requires an argument\n")
         self.assertIn(b'; possibilities:', baseline['ambiguous-long'].errors)
         for row in report['results']:
             first, second, candidate_run = row['observations']

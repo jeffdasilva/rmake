@@ -296,6 +296,10 @@ def startup_usage_models():
     return [
         *(models[name] for name in STARTUP_USAGE_CASES),
         replace(models['missing-short'], errors=b'{argv}: option requires an argument -- f\n'),
+        replace(models['missing-abbreviated-long'], errors=b"{argv}: option '--include-d' requires an argument\n"),
+        replace(models['missing-abbreviated-long'], id='missing-abbreviated-long-after-assignment',
+                args=(startup_usage.CLI, b'--makef'), errors=b"{argv}: option '--makef' requires an argument\n",
+                seen=b'cli-effect\n'),
         replace(models['unknown-short'], errors=unknown_short),
         replace(models['invalid-then-assignment'], errors=unknown_short),
         replace(models['failed-gnu-source-stops-following-sources'], errors=b': invalid option -- z\n'),

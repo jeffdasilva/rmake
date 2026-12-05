@@ -408,7 +408,15 @@ impl Decoder {
                     )
                 {
                     if STARTUP {
-                        usage.push(UsageIssue::MissingLong(name.to_vec()));
+                        let spelling = if cfg!(target_env = "musl")
+                            && let Some((_, original)) =
+                                expanded_long.take_if(|(index, _)| *index == argument_index)
+                        {
+                            original
+                        } else {
+                            name.to_vec()
+                        };
+                        usage.push(UsageIssue::MissingLong(spelling));
                         pause!(None);
                     }
                     i += 1;
@@ -606,7 +614,9 @@ impl Decoder {
                                 }
                                 let span = (track_jobs
                                     && name != b"--temp-stdin"
-                                    && expanded_long != Some(argument_index))
+                                    && expanded_long
+                                        .as_ref()
+                                        .is_none_or(|(index, _)| *index != argument_index))
                                 .then_some(FileArgument {
                                     argument: argument_index,
                                     consumed: i - argument_index + 1,
@@ -690,8 +700,8 @@ impl Decoder {
                             if let Some(expanded) = expand_unique_long_option(arg) {
                                 // Retry the same argument before any operand
                                 // receiver or definition can observe it.
-                                expanded_long = Some(i);
-                                args[i] = expanded;
+                                let original = std::mem::replace(&mut args[i], expanded);
+                                expanded_long = Some((i, original));
                                 continue;
                             }
                             if !STARTUP && !GNU_LONG_OPTIONS.contains(&name) {
