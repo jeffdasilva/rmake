@@ -12179,7 +12179,14 @@ impl Engine {
             && self.gpath_dirs.is_empty()
             && self.shuffle.preserves_order()
             && directories.iter().all(|directory| {
-                directory != b"." && directory != b".." && self.plain_implicit_basename(directory)
+                let path = directory.strip_suffix(b"/").unwrap_or(directory);
+                let path = path.strip_prefix(b"./").unwrap_or(path);
+                !self.aliases.contains_source_or_destination(directory)
+                    && path.split(|&byte| byte == b'/').all(|name| {
+                        !name.is_empty()
+                            && !matches!(name, b"." | b"..")
+                            && self.plain_implicit_basename(name)
+                    })
             }))
         .then_some(directories)
     }
@@ -14303,8 +14310,9 @@ impl Engine {
                     .ordinary_implicit_vpath_directories()
                     .is_some_and(|directories| {
                         directories.iter().any(|directory| {
+                            let spelling = directory.strip_suffix(b"/").unwrap_or(directory);
                             target
-                                .strip_prefix(directory.as_slice())
+                                .strip_prefix(spelling)
                                 .and_then(|tail| tail.strip_prefix(b"/"))
                                 .is_some_and(|leaf| !leaf.is_empty() && !leaf.contains(&b'/'))
                         })

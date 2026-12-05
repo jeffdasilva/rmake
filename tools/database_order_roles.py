@@ -48,10 +48,11 @@ class Model:
     implicit_local_seed: bool = False
     implicit_link_seed: bool = False
     implicit_vpath_neighbor: bool = False
+    implicit_vpath_directory: str = 'source'
 
     @property
     def intermediate_directory(self) -> Path:
-        return Path('source') if self.implicit_vpath else Path('.')
+        return Path(self.implicit_vpath_directory) if self.implicit_vpath else Path('.')
 
 
 def models() -> list[Model]:
@@ -66,7 +67,8 @@ def models() -> list[Model]:
                     row.get('implicit_vpath', False),
                     row.get('implicit_local_seed', False),
                     row.get('implicit_link_seed', False),
-                    row.get('implicit_vpath_neighbor', False))
+                    row.get('implicit_vpath_neighbor', False),
+                    row.get('implicit_vpath_directory', 'source'))
               for row in raw['case']]
     ids = [model.id for model in result]
     if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-z0-9-]+', name) for name in ids):
@@ -87,6 +89,9 @@ def models() -> list[Model]:
             raise harness.HarnessError('the linked seed model requires VPATH and symlink clock checking')
         if model.implicit_vpath_neighbor and not model.implicit_vpath:
             raise harness.HarnessError('the additional search directory model requires VPATH')
+        if model.implicit_vpath and not re.fullmatch(r'(?:\./)?[a-z0-9-]+(?:/[a-z0-9-]+)*',
+                                                    model.implicit_vpath_directory):
+            raise harness.HarnessError('implicit VPATH directory must be a relative fixture path')
     return result
 
 
@@ -203,15 +208,15 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
     if model.absolute_directory_state is not None:
         prerequisite = work / ABSOLUTE_PREREQUISITE
         os.utime(prerequisite, ns=(FIXED_NS, FIXED_NS))
-        expected_directories.append(('absolute_directory_identity', prerequisite.parent,
+        expected_directories.append(('absolute_directory_identity', str(prerequisite.parent),
                                      ABSOLUTE_DIRECTORY_STATES[model.absolute_directory_state]))
     elif model.implicit_vpath:
         count = 4 if model.implicit_intermediate == 'materialized' else 3
         count += int(model.implicit_link_seed)
-        expected_directories.append(('vpath_directory_identity', model.intermediate_directory,
+        expected_directories.append(('vpath_directory_identity', model.implicit_vpath_directory,
                                      f'{count} files, no impossibilities.'.encode()))
         if model.implicit_vpath_neighbor:
-            expected_directories.append(('vpath_neighbor_identity', Path('other'), b'3 files, no impossibilities.'))
+            expected_directories.append(('vpath_neighbor_identity', 'other', b'3 files, no impossibilities.'))
     directory_records = [(field, path, state, (work / path).stat())
                          for field, path, state in expected_directories]
     start = database.libc_time()
@@ -236,7 +241,7 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
             after = (work / path).stat()
             if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
                 raise harness.HarnessError('prerequisite directory changed during database capture')
-            result[field] = {'path': str(path), 'device': before.st_dev, 'inode': before.st_ino}
+            result[field] = {'path': path, 'device': before.st_dev, 'inode': before.st_ino}
             extra_directories.append((os.fsencode(path), before.st_dev, before.st_ino, state))
         if model.absolute_directory_state is not None:
             if (work / ABSOLUTE_PREREQUISITE).stat().st_mtime_ns != FIXED_NS:

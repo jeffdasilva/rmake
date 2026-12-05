@@ -183,6 +183,9 @@ jobs:
               --case identity-shuffle-vpath-siblings-materialized \
               --case multiple-vpath-first-startup \
               --case multiple-vpath-second-late \
+              --case relative-vpath-trailing-slash-startup \
+              --case relative-vpath-nested-late \
+              --case relative-vpath-dot-prefixed-assume-old \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?
