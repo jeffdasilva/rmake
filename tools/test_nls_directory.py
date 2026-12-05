@@ -1,10 +1,39 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Jeff DaSilva
 import base64
+import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import conformance as h
 import nls_directory as gate
+
+
+class DirectoryCampaignTests(unittest.TestCase):
+    def test_unexpected_gnu_status_is_retained_before_stopping(self):
+        oracle = Path("reference")
+        catalog = Path(__file__)
+        profile = {"profile_id": "mock"}
+        locale = {"environment": {}}
+        fault = h.Observation(b"", b"diagnostic bytes \xff\n", 2, None, {})
+        with tempfile.TemporaryDirectory() as temporary:
+            report = Path(temporary) / "report.json"
+            with (
+                patch.object(gate.nls, "prepare_reference", return_value=(oracle, profile, catalog, locale)),
+                patch.object(gate.h, "executable_identity", return_value={}),
+                patch.object(gate.directory, "SOURCES"),
+                patch.object(gate.directory, "prepare", return_value=(None, [], {})),
+                patch.object(gate, "observe", return_value=fault) as observe,
+            ):
+                with self.assertRaisesRegex(h.HarnessError, "GNU returned 2, expected 0; stop without replay"):
+                    gate.main(["--case", "nls-directory-c-depth-zero", "--candidate", "candidate",
+                               "--stop-on-unexpected-gnu", "--report", str(report)])
+                observe.assert_called_once()
+            retained = json.loads(report.read_bytes())
+        self.assertFalse(retained["passed"])
+        self.assertEqual(retained["records"][0]["observations"], [gate.directory.evidence(fault)])
 
 
 class FifoCreationPidTests(unittest.TestCase):

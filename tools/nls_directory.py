@@ -224,6 +224,8 @@ def main(argv=None):
     parser.add_argument("--locale-root", type=Path, default=ROOT / ".tools/locale-data")
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--case", action="append", default=[])
+    parser.add_argument("--stop-on-unexpected-gnu", action="store_true",
+                        help="stop before another execution if either GNU run returns an unexpected status")
     args = parser.parse_args(argv)
     data, rows = load_rows(args.case)
     oracle, oracle_profile, catalog, locale = nls.prepare_reference(
@@ -272,13 +274,18 @@ def main(argv=None):
             if candidate:
                 binaries.append(candidate)
             observed = []
-            for binary in binaries:
+            for index, binary in enumerate(binaries):
                 value = observe(case, runtime, binary, row["launch"], row.get("stdin_umask"))
                 observed.append(value)
                 record["observations"].append(directory.evidence(value))
                 publish()
                 if value.limit or value.leftover_processes or value.returncode < 0:
                     raise h.HarnessError("new NLS directory bound or signal retained; stop without replay")
+                expected_status = model.expected["exit_code"]
+                if args.stop_on_unexpected_gnu and index < 2 and value.returncode != expected_status:
+                    raise h.HarnessError(
+                        f"{model.id}: GNU returned {value.returncode}, expected {expected_status}; stop without replay"
+                    )
                 if source_effect and path == COPIED_STDIN:
                     value, sampled = identify_copied_stdin(value, runtime)
                     record["copied_stdin_observations"].append(sampled)
