@@ -81,6 +81,10 @@ timestamp under reverse traversal.
 Four cases cover a directory-qualified target and its inferred intermediate
 under a single VPATH directory. Startup and late printing exercise both
 inherited and explicit pattern prefixes and check the physical directories.
+Two late-printing cases check directory-qualified siblings. The inherited
+prefix case has two normal prerequisites, and the explicit prefix case
+uses one normal and one order-only prerequisite. Both verify recipe order,
+automatic variables, and the complete database.
 
 Two cases find a declared VPATH seed whose recipe is suppressed by `-o`.
 The database marks it secondary, records the deferred lookup and preserves

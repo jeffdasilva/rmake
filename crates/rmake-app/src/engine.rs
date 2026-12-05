@@ -12037,12 +12037,12 @@ impl Engine {
         {
             let retain_vpath = vpath_history && !child.recorded_vpath_input;
             if retain_vpath || self.plain_implicit_history_allowed() {
-                let allow_directory_prefix = retain_vpath
-                    && parent.name.contains(&b'/')
-                    && self.shuffle.preserves_order()
-                    && self.single_ordinary_vpath_history_allowed();
-                let input =
-                    self.plain_implicit_child_input(&parent.name, child, allow_directory_prefix);
+                let prefix = if retain_vpath {
+                    self.implicit_history_directory_prefix(&parent.name)
+                } else {
+                    b""
+                };
+                let input = self.plain_implicit_child_input(&parent.name, child, prefix);
                 if retain_vpath && input.is_some() {
                     self.deferred_implicit_vpath.insert(child.name.clone());
                 }
@@ -12285,11 +12285,38 @@ impl Engine {
             && !self.aliases.contains_source_or_destination(name)
     }
 
+    fn implicit_history_directory_prefix<'a>(&self, target: &'a [u8]) -> &'a [u8] {
+        let prefix = rmake_core::implicit::directory_prefix(target);
+        if !prefix.is_empty()
+            && self.shuffle.preserves_order()
+            && self.single_ordinary_vpath_history_allowed()
+        {
+            prefix
+        } else {
+            b""
+        }
+    }
+
+    fn plain_implicit_history_name(&self, name: &[u8], prefix: &[u8]) -> bool {
+        if prefix.is_empty() {
+            return self.plain_implicit_basename(name);
+        }
+        rmake_core::implicit::directory_prefix(name) == prefix
+            && !self.aliases.contains_source_or_destination(name)
+            && name.split(|&byte| byte == b'/').all(|part| {
+                !matches!(part, b"" | b"." | b"..")
+                    && self.plain_implicit_basename(part)
+                    && part
+                        .iter()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte))
+            })
+    }
+
     fn plain_implicit_child_input<'a>(
         &self,
         parent: &[u8],
         child: &'a ImplicitSelection,
-        allow_directory_prefix: bool,
+        prefix: &[u8],
     ) -> Option<(&'a [u8], &'a [u8], &'a [u8])> {
         let [input] = child.rule.dependencies.as_slice() else {
             return None;
@@ -12297,24 +12324,10 @@ impl Engine {
         if !child.single_stem_input || self.database.file_records.contains(&child.name) {
             return None;
         }
-        let names = [parent, &child.name, &input.name];
-        let ordinary_names = names.iter().all(|name| self.plain_implicit_basename(name));
-        let qualified_names = allow_directory_prefix && {
-            let prefix = rmake_core::implicit::directory_prefix(parent);
-            !prefix.is_empty()
-                && names.into_iter().all(|name| {
-                    rmake_core::implicit::directory_prefix(name) == prefix
-                        && !self.aliases.contains_source_or_destination(name)
-                        && name.split(|&byte| byte == b'/').all(|part| {
-                            !matches!(part, b"" | b"." | b"..")
-                                && self.plain_implicit_basename(part)
-                                && part.iter().all(|byte| {
-                                    byte.is_ascii_alphanumeric() || b"._-".contains(byte)
-                                })
-                        })
-                })
-        };
-        if !ordinary_names && !qualified_names {
+        if ![parent, &child.name, &input.name]
+            .into_iter()
+            .all(|name| self.plain_implicit_history_name(name, prefix))
+        {
             return None;
         }
         if self.database.file_records.contains(&input.name)
@@ -12691,6 +12704,12 @@ impl Engine {
                     [index] if candidate.rule.dependencies.len() == 2 => Some(*index),
                     _ => None,
                 };
+                let sibling_history_prefix =
+                    if chain && all_stem_inputs && candidate.rule.dependencies.len() == 2 {
+                        self.implicit_history_directory_prefix(target)
+                    } else {
+                        b""
+                    };
                 let record_sibling_history = chain
                     && session.graph_root
                     && !intermediate
@@ -12704,7 +12723,7 @@ impl Engine {
                     && self.database.database_history().is_some()
                     && ((self.plain_implicit_history_allowed() && self.shuffle.preserves_order())
                         || self.ordinary_implicit_vpath_history_allowed())
-                    && self.plain_implicit_basename(target)
+                    && self.plain_implicit_history_name(target, sibling_history_prefix)
                     && {
                         let mut names = HashSet::new();
                         candidate.rule.dependencies.iter().all(|dependency| {
@@ -12712,7 +12731,7 @@ impl Engine {
                             !dependency.hidden
                                 && !name.is_empty()
                                 && !dependency.is_wait_barrier()
-                                && self.plain_implicit_basename(name)
+                                && self.plain_implicit_history_name(name, sibling_history_prefix)
                                 && !name
                                     .iter()
                                     .any(|byte| byte.is_ascii_whitespace() || b"*?[".contains(byte))
@@ -13084,8 +13103,11 @@ impl Engine {
                                                     && self
                                                         .ordinary_implicit_vpath_history_allowed()))
                                             && let Some(history) = self.database.database_history()
-                                            && let Some(input) = self
-                                                .plain_implicit_child_input(target, &child, false)
+                                            && let Some(input) = self.plain_implicit_child_input(
+                                                target,
+                                                &child,
+                                                sibling_history_prefix,
+                                            )
                                         {
                                             Self::prepare_implicit_child_history(history, input);
                                             child.sibling_history_prepared = true;
