@@ -3,7 +3,7 @@
 
 //! Selected filename patterns from GNU Make's bundled matcher on x86-64 musl.
 use crate::posix;
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 
 pub(super) enum Matcher {
     Host(posix::Matcher),
@@ -122,6 +122,14 @@ impl Matcher {
                     .is_some_and(|byte| !literals.contains(byte))
                     && class.matches(name)
             }
+        }
+    }
+
+    pub(super) fn matches_bytes(&self, name: &[u8]) -> bool {
+        match self {
+            Self::Host(matcher) => matcher.matches_bytes(name),
+            Self::Never => false,
+            _ => CString::new(name).is_ok_and(|name| self.matches(&name)),
         }
     }
 }
