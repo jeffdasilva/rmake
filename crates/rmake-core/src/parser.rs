@@ -4682,7 +4682,7 @@ impl Database {
                 .as_ref()
                 .expect("active target declaration")
                 .global_lexical
-                .restore_export_policies(&previous_bindings);
+                .restore_binding_qualifiers(&previous_bindings);
         }
         self.evaluation_bindings = previous_bindings;
         self.evaluation_scope = previous_scope;

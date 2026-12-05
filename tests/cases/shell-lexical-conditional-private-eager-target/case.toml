@@ -1,0 +1,16 @@
+id = "shell-lexical-conditional-private-eager-target"
+requirement = "variables.export-bindings"
+candidate = "required"
+description = "An eager target declaration retains a suppressed conditional's private flag on the lexical binding it owns."
+provenance = "Original Makefile compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "owned"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+outer=[local]/[local]
+nested=[local]/[global]
+cap=[global] outside=[global]/[global]
+'''
+stderr = ""

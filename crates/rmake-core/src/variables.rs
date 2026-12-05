@@ -3997,15 +3997,16 @@ impl DeclarationLexical {
         )
     }
 
-    pub(crate) fn restore_export_policies(&self, frames: &[LocalFrame]) {
+    pub(crate) fn restore_binding_qualifiers(&self, frames: &[LocalFrame]) {
         debug_assert_eq!(self.0.len(), frames.len());
-        // The reader retains its live values and frame order. Only export
-        // metadata can change on these inherited bindings during the read.
+        // The reader keeps its live values and frame order. A target read
+        // can update export policy and privacy on these inherited bindings.
         for (bindings, frame) in self.0.iter().zip(frames) {
             for (name, variable) in frame.iter() {
                 let captured = bindings
                     .get(name.as_slice())
                     .expect("captured lexical binding");
+                variable.scope.private.set(captured.is_private());
                 variable.scope.export.set(captured.scope.export.get());
             }
         }
