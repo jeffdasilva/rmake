@@ -849,6 +849,19 @@ resource failures and musl NLS remain open. See the
 
 - [Database output](database-output.md) records execution history, search aliases,
   table/string events and native numeric formatting.
+- The `c6d1f6dc3` x86-64 glibc release matched both pinned GNU observations in
+  four C-locale `--debug=v,m` cases. When all three default names exist,
+  `GNUmakefile` wins. When just `makefile` and `Makefile` exist,
+  `makefile` wins. With all
+  defaults missing, optional remaking precedes the expected status 2
+  when no goal was requested. With a `MAKEFILES` preload and a goal,
+  optional remaking precedes the successful recipe. Streams and filesystem
+  effects match in all twelve observations. The release SHA-256 is
+  `5ec855b2eae062bd155088e3a58cdc91083c1fa0b9cfd109d840095812e7a07d`
+  and the raw receipt SHA-256 is
+  `5e270d50538fccbb33c533a70611360b78fd88d700d5ded13203056d06bfb8e2`.
+  In GNU 4.4.1, the reader selects the first matching directory entry
+  before opening it, so a dangling default does not trigger a lower-name retry.
 - The hosted AArch64 glibc job for PR #1077 checked a late database dump
   that records the inferred prerequisites `alpha` and `atom` in that order.
   Both builds matched both GNU observations on exit status, stderr and the
@@ -917,6 +930,13 @@ resource failures and musl NLS remain open. See the
   complete database, recipe trace, exit status, stderr, directory
   identities and filesystem effects within each build.
   [Native AArch64 reverse-shuffle VPATH history](https://github.com/jeffdasilva/rmake/actions/runs/47511705732/job/145648247888)
+- The signed AArch64 job for PR #1171 at `8b04af338` matched 222
+  database observations across 37 cases in debug and release. Twelve cover two
+  directory-qualified implicit chains. Inherited prefix selection preserved
+  `build/demo` as the stem, while an explicit prefix selected `demo`. Both
+  GNU runs and rmake matched the ordered file and prerequisite rows, recipe
+  effects, four directory identities and fixed file timestamps.
+  [Native AArch64 directory-qualified VPATH](https://github.com/jeffdasilva/rmake/actions/runs/47512158443/job/145649708204)
 - [Structured debug output](debug-output.md),
   [implicit traversal](../tests/debug-traversal/README.md),
   [verbose decisions](../tests/debug-verbose/README.md) and the

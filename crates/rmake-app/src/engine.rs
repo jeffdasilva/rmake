@@ -13041,10 +13041,8 @@ impl Engine {
                                             })
                                     })
                                 });
-                            if dependency.is_wait_barrier() || explicit {
+                            if explicit && !dependency.is_wait_barrier() {
                                 crate::debug::emit(&self.output, attempt);
-                            }
-                            if explicit {
                                 crate::debug::emit(
                                     &self.output,
                                     crate::debug::Event::OughtToExist(
