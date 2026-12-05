@@ -1,0 +1,12 @@
+id = "named-required-phony-open-errors-reverse"
+requirement = "includes.remake"
+candidate = "required"
+description = "Replay deferred errors for required named sources skipped as phony in reverse reader order."
+provenance = "Original independently expected ordinary GNU Make 4.4.1 status-2 model."
+args = ["-rR", "--no-print-directory", "-f", "first.mk", "-f", "base.mk", "-f", "second.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "make: first.mk: No such file or directory\nmake: second.mk: No such file or directory\nmake: second.mk: No such file or directory\nmake: first.mk: No such file or directory\n"
