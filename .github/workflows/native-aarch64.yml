@@ -43,7 +43,7 @@ jobs:
               observed = oracle.probe_variables(candidate)["MAKE_HOST"]
               assert observed == expected, (kind, observed, expected)
           PY
-      - name: Check prerequisite restarts and startup preload effects
+      - name: Check selected language, prerequisite, and restart behavior
         timeout-minutes: 2
         env:
           PYTHONPATH: tools
@@ -71,6 +71,10 @@ jobs:
               ("recursive-nested-unrelated-lexical-overrides", "recursive-unrelated-lexical-overrides"),
               ("recursive-nested-empty-lexical-overrides", "recursive-empty-lexical-overrides"),
               ("expanded-vertical-tab-only-reader-line", "expanded-vertical-tab-reader-line"),
+              ("lexical-shell-makeflags", "lexical-shell-makeflags"),
+              ("wait-grouped-dot-prefixed-prerequisite", "grouped-direct-wait-file"),
+              ("wait-grouped-glob-physical-prerequisite", "grouped-wildcard-wait-file"),
+              ("extra-prereqs-physical-wait", "hidden-wait-file"),
           )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
