@@ -203,6 +203,8 @@ jobs:
               --case vpath-declared-seed-assume-new-materialized \
               --case reverse-shuffle-vpath-two-global-roots \
               --case reverse-shuffle-vpath-selective-suffix \
+              --case vpath-implicit-utf8-explicit-order-only-siblings \
+              --case vpath-inferred-order-only-interior-wait \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?

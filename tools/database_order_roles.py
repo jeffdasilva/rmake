@@ -113,7 +113,7 @@ def models() -> list[Model]:
                                                     model.implicit_vpath_directory):
             raise harness.HarnessError('implicit VPATH directory must be a relative fixture path')
         if model.implicit_target_directory and (
-            not model.implicit_vpath or not re.fullmatch(r'[a-z0-9-]+', model.implicit_target_directory)
+            not model.implicit_vpath or not re.fullmatch(r'[\w-]+', model.implicit_target_directory)
         ):
             raise harness.HarnessError('implicit target directory must name a relative VPATH fixture directory')
         if model.implicit_vpath_states:

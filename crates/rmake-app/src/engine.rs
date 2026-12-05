@@ -12337,9 +12337,9 @@ impl Engine {
             && name.split(|&byte| byte == b'/').all(|part| {
                 !matches!(part, b"" | b"." | b"..")
                     && self.plain_implicit_basename(part)
-                    && part
-                        .iter()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte))
+                    && part.iter().all(|byte| {
+                        !byte.is_ascii() || byte.is_ascii_alphanumeric() || b"._-".contains(byte)
+                    })
             })
     }
 
@@ -12879,21 +12879,12 @@ impl Engine {
                                     None
                                 },
                             )?)
-                        } else if record_wait_sibling_history && occurrence.is_wait_barrier() {
-                            // The marker separates prerequisites without naming a file.
-                            ImplicitFilenames::Single(occurrence.clone())
                         } else {
-                            // ONEWORD parsing preserves blanks and pipes from a
-                            // stem, but still expands newly introduced globs.
-                            let start = part
-                                .iter()
-                                .position(|byte| !matches!(byte, b' ' | b'\t'..=b'\r'))
-                                .unwrap_or(part.len());
-                            if start == part.len() {
-                                ImplicitFilenames::Expanded(Vec::new())
-                            } else {
-                                self.implicit_filename(&part[start..], occurrence.order_only, None)?
-                            }
+                            self.implicit_prerequisite_filename(
+                                part,
+                                occurrence,
+                                record_wait_sibling_history,
+                            )?
                         };
                         let (single, expanded) = match names {
                             ImplicitFilenames::Single(name) => (Some(name), Vec::new()),
@@ -13327,6 +13318,29 @@ impl Engine {
             context.define_literal(name, &value, Origin::Automatic)?;
         }
         Ok(context)
+    }
+
+    // Keep temporary filename construction outside the recursive search frame.
+    fn implicit_prerequisite_filename(
+        &mut self,
+        part: &[u8],
+        occurrence: &Dependency,
+        record_wait_sibling_history: bool,
+    ) -> Result<ImplicitFilenames, ExpandError> {
+        if record_wait_sibling_history && occurrence.is_wait_barrier() {
+            // The marker separates prerequisites without naming a file.
+            return Ok(ImplicitFilenames::Single(occurrence.clone()));
+        }
+        // ONEWORD parsing preserves blanks and pipes from a stem, but still
+        // expands newly introduced globs.
+        let start = part
+            .iter()
+            .position(|byte| !matches!(byte, b' ' | b'\t'..=b'\r'))
+            .unwrap_or(part.len());
+        if start == part.len() {
+            return Ok(ImplicitFilenames::Expanded(Vec::new()));
+        }
+        self.implicit_filename(&part[start..], occurrence.order_only, None)
     }
 
     fn implicit_filename(

@@ -99,5 +99,9 @@ marks it secondary, records the deferred lookup and preserves the seed's
 physical timestamp with absent and materialized intermediates. The declared
 recipe stays unrun in every case.
 
+Three cases check a UTF-8 directory prefix in inherited and explicit
+patterns. The fixtures check the original prerequisite and recipe bytes,
+the joined directory identities, and ordinary and order-only roles.
+
 Local counterparts cover the absent child and the retained physical timestamp
 when its recipe creates it in the working directory.
