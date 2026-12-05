@@ -5132,7 +5132,8 @@ impl Database {
 
     /// A file-located global override can supply its own command operands.
     /// Simple values can contain literal reference spellings. Recursive values
-    /// can select a trailing reference after a literal flag prefix.
+    /// can select a trailing reference after a literal flag prefix. In POSIX
+    /// mode the hidden reference can also be followed by literal operands.
     pub fn has_authored_makeflags_override_reference(&self) -> bool {
         !self.rules_frozen
             && self.evaluation_scope.is_none()
@@ -5146,10 +5147,26 @@ impl Database {
                         .is_some_and(|location| !location.file.is_null())
                     && match binding.flavor() {
                         Flavor::Simple => Self::has_command_overrides_reference(raw),
-                        Flavor::Recursive => raw
-                            .strip_suffix(PUBLIC_COMMAND_OVERRIDES_REFERENCE)
-                            .or_else(|| raw.strip_suffix(HIDDEN_COMMAND_OVERRIDES_REFERENCE))
-                            .is_some_and(|prefix| !prefix.contains(&b'$')),
+                        Flavor::Recursive => {
+                            let hidden = HIDDEN_COMMAND_OVERRIDES_REFERENCE;
+                            if let Some(prefix) = raw
+                                .strip_suffix(PUBLIC_COMMAND_OVERRIDES_REFERENCE)
+                                .or_else(|| raw.strip_suffix(hidden))
+                            {
+                                !prefix.contains(&b'$')
+                            } else {
+                                self.posix
+                                    && raw
+                                        .windows(hidden.len())
+                                        .position(|bytes| bytes == hidden)
+                                        .is_some_and(|start| {
+                                            let tail = &raw[start + hidden.len()..];
+                                            !raw[..start].contains(&b'$')
+                                                && matches!(tail.first(), Some(b' ' | b'\t'))
+                                                && !tail.contains(&b'$')
+                                        })
+                            }
+                        }
                     }
             })
     }
