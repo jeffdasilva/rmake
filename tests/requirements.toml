@@ -759,10 +759,12 @@ id = "includes.search"
 title = "Included makefile search and recursive path options"
 status = "fixture-ready"
 candidate_status = "partial"
-candidate_required = 62
+candidate_required = 64
 reference = "https://www.gnu.org/software/make/manual/html_node/Include.html"
-fixture_count = 62
+fixture_count = 64
 cases = [
+  "optional-home-dot-include-owner",
+  "nested-home-dot-include-owner",
   "include-search-normalizes-failed-existing-record",
   "include-search-absolute-no-search",
   "include-search-after-reset",

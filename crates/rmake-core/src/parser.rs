@@ -5705,26 +5705,17 @@ impl Database {
         name
     }
 
-    fn enter_exact_include_source(&mut self, name: &[u8]) {
+    fn enter_include_source<'a>(&mut self, name: &'a [u8]) -> &'a [u8] {
+        // A search directory or HOME expansion can supply a leading dot
+        // prefix after the include operand was normalized.
+        if name.starts_with(b"./") {
+            return self.enter_makefile_source(name);
+        }
         if let Some(history) = &self.database_history {
             history.intern(name);
         }
         self.file_records.enter_prerequisite(name);
-    }
-
-    fn enter_resolved_include_source<'a>(
-        &mut self,
-        requested: &[u8],
-        selected: &'a [u8],
-    ) -> &'a [u8] {
-        // Search can add a dot prefix to the requested path. Reuse an existing
-        // normalized record even when the selected file could not be opened.
-        if selected.starts_with(b"./") && selected != requested {
-            self.enter_makefile_source(selected)
-        } else {
-            self.enter_exact_include_source(selected);
-            selected
-        }
+        name
     }
 
     fn append_makefile_list_at(
@@ -5823,7 +5814,7 @@ impl Database {
                     };
                     match result {
                         Ok(included) => {
-                            let name = self.enter_resolved_include_source(&path, &included.name);
+                            let name = self.enter_include_source(&included.name);
                             context.include_open_result(name, true);
                             let source: SourceName = path.as_slice().into();
                             let record = self.makefiles.len();
@@ -5854,7 +5845,7 @@ impl Database {
                                 None,
                                 self.include_depth >= 128,
                             );
-                            if !optional && name != path {
+                            if !optional && included.name != path && name != path {
                                 self.makefiles[record].interrupted_source_spelling =
                                     Some(child.source_name.clone());
                                 child.searched_record = Some(record);
@@ -5862,16 +5853,12 @@ impl Database {
                             frames.push(child);
                         }
                         Err((resolved_name, detail)) => {
-                            let name = if let Some(name) = resolved_name {
-                                let selected = self.enter_resolved_include_source(&path, &name);
-                                if selected == name {
-                                    name
-                                } else {
-                                    selected.to_vec()
-                                }
+                            let name = resolved_name.unwrap_or(path);
+                            let selected = self.enter_include_source(&name);
+                            let name = if selected == name {
+                                name
                             } else {
-                                self.enter_exact_include_source(&path);
-                                path
+                                selected.to_vec()
                             };
                             context.include_open_result(&name, false);
                             self.makefiles.push(Makefile {
