@@ -20014,7 +20014,6 @@ impl Engine {
                 for (name, variable) in environment_variables.definitions() {
                     if environment_variables.resolve_export_policy(name).is_some()
                         || (export_all
-                            && name != b"SHELL"
                             && !matches!(variable.origin(), Origin::Default | Origin::Automatic)
                             && automatic_export_name(name))
                     {
