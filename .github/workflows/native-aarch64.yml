@@ -198,6 +198,9 @@ jobs:
               --case vpath-declared-seed-assume-old-materialized \
               --case vpath-implicit-inherited-prefix-normal-siblings \
               --case vpath-implicit-explicit-prefix-order-only-siblings \
+              --case vpath-implicit-directory-absolute-root-startup \
+              --case vpath-implicit-directory-selective-root-late \
+              --case vpath-declared-seed-assume-new-materialized \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?

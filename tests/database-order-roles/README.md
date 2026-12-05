@@ -89,9 +89,10 @@ Eight singleton cases check startup and late printing through nested,
 absolute, multiple, and selective search paths. They also check each
 searched directory's identity and scan state.
 
-Two cases find a declared VPATH seed whose recipe is suppressed by `-o`.
-The database marks it secondary, records the deferred lookup and preserves
-the seed's physical timestamp with absent and materialized intermediates.
+Four cases find a declared VPATH seed under `-o` or `-W`. The database
+marks it secondary, records the deferred lookup and preserves the seed's
+physical timestamp with absent and materialized intermediates. The declared
+recipe stays unrun in every case.
 
 Local counterparts cover the absent child and the retained physical timestamp
 when its recipe creates it in the working directory.

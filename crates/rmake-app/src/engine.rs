@@ -13002,14 +13002,14 @@ impl Engine {
                                         let assumed_before_search =
                                             self.assumptions.as_ref().is_some_and(|files| {
                                                 let age = files.published_age(&path);
-                                                let old = files.is_old_time(age);
-                                                (old || (files.is_new_time(age)
-                                                    && !self.ignores_file_rules(&path)))
+                                                (files.is_old_time(age)
+                                                    || (files.is_new_time(age)
+                                                        && !self.ignores_file_rules(&path)))
                                                     && (!self.database.rules.contains_key(&path)
-                                                        || (old && self
+                                                        || self
                                                             .declared_vpath_leaf_history_allowed(
                                                                 &path,
-                                                            )))
+                                                            ))
                                             });
                                         let unvisited_assumed_input = assumed_before_search
                                             && !self.file_traversals.has_outcome(&path)
