@@ -83,7 +83,10 @@ jobs:
                       (reports / f"{report_prefix}-aarch64-{kind}.json").write_text(
                           json.dumps(report, indent=2) + "\n", encoding="utf-8")
                       if row["mismatches"]:
-                          failed.append(f"{kind} {case.id}: {', '.join(row['mismatches'])}")
+                          failure = f"{kind} {case.id}: {', '.join(row['mismatches'])}"
+                          if "unexpected_gnu" in row:
+                              raise SystemExit(failure)
+                          failed.append(failure)
                       else:
                           print(f"PASS {kind} {case.id}", flush=True)
           if failed:
