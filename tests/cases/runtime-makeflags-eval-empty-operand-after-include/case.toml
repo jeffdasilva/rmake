@@ -1,0 +1,12 @@
+id = "runtime-makeflags-eval-empty-operand-after-include"
+requirement = "runtime.flags"
+candidate = "required"
+description = "Retain the nonfatal empty eval argument after an earlier definition and include option."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "flags=[rR -Iinc --no-print-directory] before=[kept] choice=[found]\ngoal\n"
+stderr = "make: the '-E' option requires a non-empty string argument\n"

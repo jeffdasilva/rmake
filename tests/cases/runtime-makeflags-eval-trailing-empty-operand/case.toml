@@ -1,0 +1,12 @@
+id = "runtime-makeflags-eval-trailing-empty-operand"
+requirement = "runtime.flags"
+candidate = "required"
+description = "Preserve the empty eval operand produced by a trailing space during live flag decoding."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "flags=[rR --no-print-directory]\ngoal\n"
+stderr = "make: the '-E' option requires a non-empty string argument\n"
