@@ -6743,7 +6743,8 @@ impl Database {
                 })
             });
             let Some(delimiter) = delimiter else {
-                let message = if prefix == b'\t' && line.bytes.starts_with(b"        ") {
+                let live_prefix = self.recipe_prefix();
+                let message = if live_prefix == b'\t' && line.bytes.starts_with(b"        ") {
                     Message::MissingSeparator { tabs: true }
                 } else if [b"ifeq".as_slice(), b"ifneq"].iter().any(|word| {
                     text.strip_prefix(*word)
