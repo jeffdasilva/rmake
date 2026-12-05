@@ -21,6 +21,13 @@ pub(super) enum Matcher {
 
 impl Matcher {
     pub(super) fn new(pattern: &[u8]) -> Option<Self> {
+        // musl's FNM_PERIOD check looks at the first pattern byte. Expose
+        // the dot here when the pattern explicitly matches it by escaping it.
+        let pattern = if pattern.starts_with(b"\\.") {
+            &pattern[1..]
+        } else {
+            pattern
+        };
         let host = || posix::Matcher::new(pattern).map(Self::Host);
         let Some(open) = first_unquoted_bracket(pattern) else {
             return host();

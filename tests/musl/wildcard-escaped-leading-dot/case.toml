@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "wildcard-escaped-leading-dot"
+requirement = "functions.filesystem"
+candidate = "required"
+description = "Bundled wildcard syntax treats an escaped leading dot as explicit."
+provenance = "Original directory fixture with bounded wildcards and literal controls."
+args = ["-rR", "-s", "--no-print-directory"]
+timeout_seconds = 3
+
+[expected]
+exit_code = 0
+stdout = """
+escaped=[names/.rc names/.run]
+plain=[names/.rc names/.run]
+wildcard-only=[names/rule]
+escaped-literal=[]
+"""
+stderr = ""

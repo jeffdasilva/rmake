@@ -66,7 +66,7 @@ PRELOAD_HOME_CASES = (
     'preload-source-home-eval-include-restart',
 )
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
-MUSL_ORDINARY_CASES = ('wildcard-mixed-posix-class', MUSL_ARCHIVE_UTF8_CASE)
+MUSL_ORDINARY_CASES = ('wildcard-mixed-posix-class', 'wildcard-escaped-leading-dot', MUSL_ARCHIVE_UTF8_CASE)
 RAW_ORDINARY_CASES = (
     *LIVE_EXPORT_CASES, *MUSL_ORDINARY_CASES, *LANGUAGE_RESTART_CASES,
     *RUNTIME_FLAG_CASES, *LATE_PHONY_INCLUDE_CASES,
