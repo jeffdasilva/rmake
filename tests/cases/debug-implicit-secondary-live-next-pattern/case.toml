@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "debug-implicit-secondary-live-next-pattern"
+requirement = "rules.implicit"
+candidate = "required"
+args = ["-rR", "-s", "-j1", "--no-print-directory", "x.out"]
+timeout_seconds = 4
+description = "Report the next pattern and its literal prerequisite after a rejected pattern enables implicit debugging."
+provenance = "Original exact C-locale stream and filesystem model independently observed twice on pinned GNU Make 4.4.1."
+
+[expected]
+exit_code = 0
+stdout = """  Trying implicit prerequisite 'missing.in'.
+  Not found 'missing.in'.
+  Trying pattern rule 'x.%: fixed.in' with stem 'out'.
+  Trying rule prerequisite 'fixed.in'.
+  Found 'fixed.in'.
+ Found implicit rule 'x.%: fixed.in' for 'x.out'.
+  Looking for an implicit rule for 'fixed.in'.
+  No implicit rule found for 'fixed.in'.
+Must remake target 'x.out'.
+Successfully remade target file 'x.out'.
+"""
+stderr = ""
