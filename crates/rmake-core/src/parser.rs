@@ -6121,6 +6121,8 @@ impl Database {
                 } else {
                     None
                 };
+                // The define name can change the prefix used by its body.
+                let body_prefix = self.recipe_prefix();
                 let mut body = Vec::new();
                 let mut depth = 1;
                 // A continued header advances the outer reader after the body.
@@ -6141,7 +6143,7 @@ impl Database {
                         ));
                     }
                     let Some(ParserLine { logical: part, .. }) = reader
-                        .next_line(prefix, ignored_rule_context, false)
+                        .next_line(body_prefix, ignored_rule_context, false)
                         .map_err(|message| {
                             source_read_error_at(source_name.clone(), message, context)
                         })?
@@ -6196,7 +6198,7 @@ impl Database {
                         }
                         continue;
                     }
-                    if part.bytes.first() != Some(&prefix) {
+                    if part.bytes.first() != Some(&body_prefix) {
                         if body_directive(&part.bytes, b"define").is_some() {
                             depth += 1;
                         }
