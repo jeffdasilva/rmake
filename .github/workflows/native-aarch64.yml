@@ -227,6 +227,8 @@ jobs:
             --case nls-c-vpath-recipe-origin-explicit \
             --case nls-fr-vpath-recipe-origin-builtin \
             --case nls-fr-vpath-recipe-origin-explicit \
+            --case nls-fr-builtin-recipe-signal-latin1-serial \
+            --case nls-fr-builtin-recipe-signal-latin1-ignored-pipe \
             --case nls-shuffle-output-fr-explicit-target \
             --case nls-shuffle-output-fr-inherited-target \
             --case nls-load-numeric-native-separator \
