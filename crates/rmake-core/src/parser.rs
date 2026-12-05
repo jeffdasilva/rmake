@@ -3430,7 +3430,18 @@ impl Database {
                     .as_ref()
                     .is_some_and(|scope| scope.has_local_binding(spec.name)));
         let mut empty_append = spec.kind == Assignment::Append && spec.value.is_empty();
-        if live_makeflags && spec.kind == Assignment::Append && !spec.value.is_empty() {
+        let has_expansion_syntax = spec.value.contains(&b'$');
+        let strip_flag_suffix = live_makeflags && spec.kind == Assignment::Append && !empty_append;
+        // A simple append reads the complete stored payload during RHS
+        // expansion and keeps it when that expansion produces no bytes.
+        let defer_flag_suffix = strip_flag_suffix
+            && append_base.is_none()
+            && has_expansion_syntax
+            && self
+                .variables
+                .get(spec.name)
+                .is_some_and(|variable| variable.flavor() == Flavor::Simple);
+        if strip_flag_suffix && !defer_flag_suffix {
             self.variables.strip_makeflags_assignments(origin);
         }
         // Literal RHS bytes cannot invoke eval or read scoped bindings. Keep
@@ -3439,7 +3450,7 @@ impl Database {
         let result = if append_base.is_none()
             && lookup_scope.is_none()
             && spec.kind != Assignment::Shell
-            && !spec.value.contains(&b'$')
+            && !has_expansion_syntax
         {
             self.variables.define_with(
                 spec.name,
@@ -3486,6 +3497,9 @@ impl Database {
                     } else {
                         self.expand_with(bytes, context)
                     };
+                    if defer_flag_suffix && result.as_ref().is_ok_and(|value| !value.is_empty()) {
+                        self.variables.strip_makeflags_assignments(origin);
+                    }
                     if spec.kind == Assignment::Append
                         && (scoped_recipe_prefix || append_owner.is_some())
                         && result.as_ref().is_ok_and(Vec::is_empty)
@@ -4799,18 +4813,20 @@ impl Database {
         })
     }
 
+    fn is_ordinary_recipe_reader(context: &ExpansionContext<'_>) -> bool {
+        !context.preparing_shell_environment
+            && context
+                .target_reads
+                .as_deref()
+                .is_some_and(|reads| reads.is_ordinary_recipe_body())
+    }
+
     fn is_ordinary_recipe_eval(
         &self,
         physical_source: bool,
         context: &ExpansionContext<'_>,
     ) -> bool {
-        !physical_source
-            && self.include_depth == 0
-            && !context.preparing_shell_environment
-            && context
-                .target_reads
-                .as_deref()
-                .is_some_and(|reads| reads.is_ordinary_recipe_body())
+        !physical_source && self.include_depth == 0 && Self::is_ordinary_recipe_reader(context)
     }
 
     fn condition(
@@ -4850,12 +4866,7 @@ impl Database {
                 {
                     self.variables.database_lookup(name)
                 } else if (self.evaluation_bindings.is_empty()
-                    || (included_file
-                        && !context.preparing_shell_environment
-                        && context
-                            .target_reads
-                            .as_deref()
-                            .is_some_and(|reads| reads.is_ordinary_recipe_body()))
+                    || (included_file && Self::is_ordinary_recipe_reader(context))
                     || self.is_ordinary_recipe_eval(physical_source, context))
                     && let Some(scope) = self.active_eval_file_scope(context)
                 {
@@ -6364,7 +6375,10 @@ impl Database {
                     let hidden_global = !visible
                         && global.is_some_and(|binding| binding.is_private())
                         && if self.include_depth != 0 {
-                            self.ordinary_eval_file_scope(context).is_some()
+                            (self.evaluation_bindings.is_empty()
+                                || (evaluated_at.is_none()
+                                    && Self::is_ordinary_recipe_reader(context)))
+                                && self.active_eval_file_scope(context).is_some()
                         } else {
                             self.is_ordinary_recipe_eval(evaluated_at.is_none(), context)
                                 && self.active_eval_file_scope(context).is_some()

@@ -201,6 +201,13 @@ NUL boundaries, rebinding and cancellation.
   of the reader and goal output. Both GNU Make 4.4.1 runs and rmake matched
   the streams, status 0 and complete filesystem within each build.
   [Native AArch64 lexical flags and reader whitespace](https://github.com/jeffdasilva/rmake/actions/runs/47527547935/job/145697346135)
+- The signed AArch64 glibc job for PR #1214 at `b0cf41218` retained 24
+  observations across four cases in debug and release. The shell received
+  the active lexical `MAKEFLAGS` payload. The prerequisite cases exercised
+  direct and wildcard grouped `.WAIT` filenames and a hidden physical
+  `.WAIT` file. Both GNU runs and rmake matched the streams, status and
+  filesystem in each build.
+  [Native AArch64 shell exports and physical prerequisites](https://github.com/jeffdasilva/rmake/actions/runs/47531581665/job/145709745122)
 - [Variable metadata](variable-metadata.md), [POSIX mode](posix-mode.md),
   [late built-in disabling](late-builtins.md) and
   [byte-preserving child environments](environment-vectors.md).
@@ -487,7 +494,7 @@ covers mixed required and optional failure policies.
   observations for two fixed serial `-L` cases in debug and release. In one
   case the link had an mtime of `-1500000000` ns. In the other the referent
   had that mtime. Both GNU Make 4.4.1 runs and rmake matched the ordered
-  range, future-time and clock-skew diagnostics on stdout, empty stderr,
+  range, future-time and clock-skew diagnostics in the merged stream,
   status 0 and the complete filesystem within each build. The exact input
   clocks matched their authored nanosecond values before capture and after exit.
   [Native AArch64 symlink clocks across the epoch](https://github.com/jeffdasilva/rmake/actions/runs/47528720079/job/145700929521)

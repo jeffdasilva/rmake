@@ -127,6 +127,39 @@ class ClockSkewTests(unittest.TestCase):
         self.assertEqual(launches, 4)
         self.assertEqual(report['cases'], [{'case': name, 'errors': []} for name in SYMLINK_CASES])
 
+    def test_rebuilt_target_checks_both_physical_clocks_in_each_mode(self):
+        models = tomllib.loads((clock.FIXTURE / 'models.toml').read_text())['cases']
+        [model] = [row for row in models if row['id'] == 'regular-target-rebuilt-before-epoch']
+        self.models = [model]
+        for guarded, unchanged_run, expected_launches in (
+            (False, None, 2), (True, None, 3),
+            (False, 2, 2), (True, 1, 1),
+        ):
+            with (
+                self.subTest(guarded=guarded, unchanged_run=unchanged_run),
+                patch.object(clock.harness, 'capture') as capture,
+                redirect_stdout(io.StringIO()),
+            ):
+                def rebuild(argv, work, environment, timeout, *, merged):
+                    if capture.call_count != unchanged_run:
+                        clock.stamp(work / 'all', model['final_mtimes']['all'])
+                    return self.capture()
+
+                capture.side_effect = rebuild
+                report = clock.check(self.models, self.identities, self.root / 'artifacts',
+                                     stop_on_unexpected_gnu=guarded)
+                self.assertEqual(capture.call_count, expected_launches)
+                [case] = report['cases']
+                self.assertEqual(bool(case['errors']), unchanged_run is not None)
+                if guarded:
+                    first = case['observations']['gnu-1']
+                    self.assertEqual(first['input_mtime_ns']['all'], -1500000000)
+                    self.assertEqual(first['expected_final_mtime_ns']['all'], -2750000000)
+                    self.assertEqual(first['final_input_mtime_ns']['all'],
+                                     -1500000000 if unchanged_run else -2750000000)
+                    if unchanged_run:
+                        self.assertEqual(case['unexpected_gnu'], {'run': 1})
+
     def test_link_or_referent_mtime_change_is_detected_without_a_content_change(self):
         for name in ('all', 'referent'):
             def change_time(argv, work, environment, timeout, *, merged):

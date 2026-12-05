@@ -60,6 +60,26 @@ make: warning:  Clock skew detected.  Your build may be incomplete.
 '''
 
 [[cases]]
+id = "regular-target-rebuilt-before-epoch"
+makefile = '''
+Makefile: ;
+.PHONY: force
+all: force
+	@/usr/bin/python3 -c 'import os,stat,sys; fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW); s=os.fstat(fd); assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==os.getuid() and s.st_mtime_ns==-1500000000; os.utime(fd,ns=(s.st_atime_ns,-2750000000)); assert os.fstat(fd).st_mtime_ns==-2750000000; os.close(fd); print("ran",file=sys.stderr,flush=True)' "$@"
+'''
+inputs = { "all" = [-1600000001500000000, "6f7264696e617279206f776e6564207461726765742062797465730a"] }
+final_mtimes = { "all" = -1600000002750000000 }
+args = ["-s", "-j1", "all"]
+exit_code = 0
+output = '''
+make: all: Timestamp out of range; substituting 2514-05-30 01:53:03.999999999
+make: Warning: File 'all' has modification time 15579869183 s in the future
+ran
+make: all: Timestamp out of range; substituting 2514-05-30 01:53:03.999999999
+make: warning:  Clock skew detected.  Your build may be incomplete.
+'''
+
+[[cases]]
 id = "directory-target-before-epoch"
 makefile = '''
 Makefile: ;

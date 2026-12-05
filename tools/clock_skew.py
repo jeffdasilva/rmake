@@ -88,6 +88,13 @@ def observe(model, case, workspace, executable, *, record=None):
         expected = {name: EPOCH_NS + offset for name, offset in offsets.items()}
         actual = {}
         record.update(expected_mtime_ns=expected, input_mtime_ns=actual)
+        final_offsets = model.get('final_mtimes', {})
+        if final_offsets:
+            if final_offsets.keys() - expected.keys():
+                raise harness.HarnessError('final timestamps refer to undeclared inputs')
+            record['expected_final_mtime_ns'] = {
+                **expected, **{name: EPOCH_NS + offset for name, offset in final_offsets.items()}
+            }
         read_input_mtimes(work, expected, actual)
         if actual != expected:
             wrong = [name for name in expected if actual[name] != expected[name]]
@@ -105,7 +112,7 @@ def observe(model, case, workspace, executable, *, record=None):
     files = harness.snapshot(roots)
     if record is not None:
         record['filesystem'] = files
-        if 'expected_filesystem' in record:
+        if 'expected_filesystem' in record or 'expected_final_mtime_ns' in record:
             final = record['final_input_mtime_ns'] = {}
             read_input_mtimes(work, record['expected_mtime_ns'], final)
     return harness.Observation(out, err, status, limit, files, leftovers)
@@ -118,6 +125,17 @@ def clock_read_errors(model, observation):
         if base64.b64decode(recorded) != expected:
             return ['oracle disagrees with expected clock read count']
     return []
+
+
+def final_clock_errors(record):
+    if record is None or 'expected_final_mtime_ns' not in record:
+        return []
+    final = record['final_input_mtime_ns']
+    wrong = [
+        name for name, stamp in record['expected_final_mtime_ns'].items()
+        if final[name] != stamp
+    ]
+    return [f'final input timestamps differ from model: {wrong}'] if wrong else []
 
 
 def compare_guarded(model, fixture, workspace, preload, identities):
@@ -138,11 +156,12 @@ def compare_guarded(model, fixture, workspace, preload, identities):
             row['errors'] = [f'{label}: {error}']
             row['observation_error'] = label
             break
-        errors = []
+        errors = final_clock_errors(record)
         if 'expected_filesystem' in record:
             if observed.filesystem != record['expected_filesystem']:
                 errors.append('filesystem changed in a model with no recipe effects')
-            if record['final_input_mtime_ns'] != record['expected_mtime_ns']:
+            if ('expected_final_mtime_ns' not in record
+                    and record['final_input_mtime_ns'] != record['expected_mtime_ns']):
                 errors.append('input timestamps changed in a model with no recipe effects')
         if role == 'oracle':
             errors += harness.expectation_errors(case, observed) + clock_read_errors(model, observed)
@@ -174,10 +193,15 @@ def check(models, identities, artifacts, *, stop_on_unexpected_gnu=False):
                 row = compare_guarded(model, fixture, workspace, preload, identities)
             else:
                 case = materialize(model, fixture, preload)
-                reference = observe(model, case, workspace, Path(identities['oracle']['path']))
-                candidate = observe(model, case, workspace, Path(identities['candidate']['path']))
+                reference_clocks = {} if 'final_mtimes' in model else None
+                candidate_clocks = {} if 'final_mtimes' in model else None
+                reference = observe(model, case, workspace, Path(identities['oracle']['path']),
+                                    record=reference_clocks)
+                candidate = observe(model, case, workspace, Path(identities['candidate']['path']),
+                                    record=candidate_clocks)
                 errors = harness.expectation_errors(case, reference)
                 errors += harness.differences(reference, candidate) + clock_read_errors(model, reference)
+                errors += final_clock_errors(reference_clocks) + final_clock_errors(candidate_clocks)
                 row = {'case': case.id, 'errors': errors}
                 if errors:
                     artifact = harness.save_artifact(artifacts, case, workspace, identities,

@@ -1,0 +1,12 @@
+id = "simple-makeflags-expanded-empty-append"
+requirement = "variables.flag-payloads"
+candidate = "required"
+description = "An expanded-empty append preserves the authored flag payload during RHS evaluation and the following include."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 4
+
+[expected]
+exit_code = 0
+stdout = "append sees=[-s -- X=from-flags]\ninclude sees=[-s -- X=from-flags] flavor=simple\n"
+stderr = ""
