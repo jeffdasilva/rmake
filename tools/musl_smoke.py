@@ -115,6 +115,8 @@ NATIVE_GUARDED_CASES = (
     'native-fatal-scope-recipe-foreach',
     'native-remade-include-reruns-setup',
     'native-remade-module-reloads-callbacks',
+    'native-registration-internal-dot-read',
+    'native-registration-body-highbyte-read',
 )
 # The pinned musl loader keeps images mapped after dlclose. A reload can
 # repeat setup, while constructors and finalizers run once per mapped image.

@@ -90,6 +90,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                                            'native-fatal-scope-recipe-foreach',
                                            'native-remade-include-reruns-setup',
                                            'native-remade-module-reloads-callbacks',
+                                           'native-registration-internal-dot-read',
+                                           'native-registration-body-highbyte-read',
                                        ))
         self.assertIs(report['native'], native_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
@@ -272,7 +274,7 @@ class MuslStartupUsageTests(unittest.TestCase):
 
 
 class MuslNativeModelsTests(unittest.TestCase):
-    def test_pruned_reload_models_have_separate_musl_lifetimes(self):
+    def test_native_models_preserve_authored_inputs_and_musl_reload_lifetimes(self):
         previous = (
             'native-setup-result-negative-one',
             'native-setup-result-negative-one-optional-explicit-and-repeat',
@@ -284,6 +286,7 @@ class MuslNativeModelsTests(unittest.TestCase):
             *previous, *pruned, 'native-raw-byte-result',
             'native-fatal-scope-success', 'native-fatal-scope-recipe-foreach',
             'native-remade-include-reruns-setup', 'native-remade-module-reloads-callbacks',
+            'native-registration-internal-dot-read', 'native-registration-body-highbyte-read',
         ])
         selected = {model.id: model for model in models}
         shared = {model.id: model for model in smoke.native_modules.models()}
@@ -297,6 +300,11 @@ class MuslNativeModelsTests(unittest.TestCase):
         self.assertEqual(failure.expected['exit_code'], 2)
         self.assertEqual(success.seen, b'anchor\nbody\nscope=[||file|global||]\n')
         self.assertEqual(failure.seen, b'anchor\nscope=[all|dep|automatic|local||]\n')
+        raw_registration = selected['native-registration-body-highbyte-read']
+        self.assertEqual(os.fsencode(raw_registration.environment['PROBE_REG_NAME']), b'native\xff')
+        self.assertEqual(raw_registration.expected['exit_code'], 2)
+        self.assertEqual(bytes.fromhex(raw_registration.expected['stderr_hex']),
+                         b'Makefile:1: *** Invalid function name: native\xff.  Stop.\n')
         for model in models:
             with self.subTest(model=model.id):
                 original = shared[model.id]

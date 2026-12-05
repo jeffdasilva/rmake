@@ -73,6 +73,9 @@ Direct calls check minimum arity after eager argument effects.
 dispatch and passes every argument even when the registered direct-call maximum
 is smaller. Callback expansion and evaluation retain lexical, call, target and
 automatic-variable context. A NULL eval location inherits the active caller.
+The dynamic musl smoke gate checks a successful registration with an internal
+dot and rejection of a name containing byte `FF`. It retains the rejected name
+in the diagnostic and the setup effects completed before the error.
 
 Successful setup appends the raw module name to `.LOADED` with normal origin
 precedence. When a load occurs in a lexical or target scope, the active raw
