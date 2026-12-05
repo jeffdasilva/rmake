@@ -60,6 +60,22 @@ make: warning:  Clock skew detected.  Your build may be incomplete.
 '''
 
 [[cases]]
+id = "directory-target-before-epoch"
+makefile = '''
+Makefile: ;
+all: input ; @$(file >seen,$@:$?):
+'''
+inputs = { "all/kept" = [0, "6f7264696e61727920747261636b6564206368696c640a"], "input" = [0, "63757272656e7420696e7075740a"] }
+directory_times = { "all" = -1600000001500000000 }
+args = ["-s", "-j1", "all"]
+exit_code = 0
+output = '''
+make: all: Timestamp out of range; substituting 2514-05-30 01:53:03.999999999
+make: Warning: File 'all' has modification time 15579869183 s in the future
+make: warning:  Clock skew detected.  Your build may be incomplete.
+'''
+
+[[cases]]
 id = "symlink-target-link-before-epoch"
 makefile = '''
 Makefile: ;

@@ -50,6 +50,11 @@ def materialize(model, directory, preload):
         path.symlink_to(referent)
         stamp(path, offset)
     harness.validate_fixture(directory)
+    for name, offset in model.get('directory_times', {}).items():
+        path = input_path(directory, name)
+        if path.is_symlink() or not path.is_dir():
+            raise harness.HarnessError(f'clock fixture directory does not exist: {name}')
+        stamp(path, offset)
     environment = {'LD_PRELOAD': str(preload), 'RMAKE_TEST_CLOCK': model.get('clock', 'fixed')}
     if 'clock_reads' in model:
         environment['RMAKE_TEST_CLOCK_TRACE'] = '1'

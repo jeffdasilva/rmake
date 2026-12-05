@@ -61,7 +61,7 @@ pub fn observe(name: &[u8], symlinks: bool) -> Observation {
     observe_with_conversion(name, symlinks, |_, time| time)
 }
 
-/// Convert regular file and link timestamps before selecting the newest.
+/// Convert regular file, directory, and link timestamps before selecting the newest.
 pub fn observe_with_conversion(
     name: &[u8],
     symlinks: bool,
@@ -71,7 +71,7 @@ pub fn observe_with_conversion(
     match retry(|| std::fs::metadata(OsStr::from_bytes(name))) {
         Ok(metadata) => {
             result.time = metadata.modified().ok().map(|time| {
-                if metadata.is_file() {
+                if metadata.is_file() || metadata.is_dir() {
                     convert(name, time)
                 } else {
                     time
