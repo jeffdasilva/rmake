@@ -12256,11 +12256,26 @@ impl Engine {
             && matches!(self.vpath_dirs.as_slice(), [directory] if self.plain_implicit_basename(directory))
     }
 
+    fn one_or_two_ordinary_global_vpath_roots(&self) -> bool {
+        match self.vpath_dirs.as_slice() {
+            [directory] => self.plain_implicit_basename(directory),
+            [first, second] => {
+                first != second
+                    && self.plain_implicit_basename(first)
+                    && self.plain_implicit_basename(second)
+            }
+            _ => false,
+        }
+    }
+
     fn fixed_seed_implicit_vpath_history_allowed(&self) -> bool {
         self.shuffle.has_fixed_seed()
             && self.serial_implicit_history_allowed()
             && self.gpath_dirs.is_empty()
-            && self.single_ordinary_vpath_history_allowed()
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && !self.database.has_vpaths()
+            && self.one_or_two_ordinary_global_vpath_roots()
             && self
                 .vpath_dirs
                 .iter()
@@ -12281,15 +12296,7 @@ impl Engine {
             return false;
         }
         if !self.database.has_vpaths() {
-            return match self.vpath_dirs.as_slice() {
-                [directory] => self.plain_implicit_basename(directory),
-                [first, second] => {
-                    first != second
-                        && self.plain_implicit_basename(first)
-                        && self.plain_implicit_basename(second)
-                }
-                _ => false,
-            };
+            return self.one_or_two_ordinary_global_vpath_roots();
         }
         self.vpath_dirs.is_empty()
             && self.database.vpath_group_count() == 1

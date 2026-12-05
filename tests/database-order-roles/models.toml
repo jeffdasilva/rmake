@@ -1219,6 +1219,24 @@ implicit_intermediate = "missing"
 implicit_vpath = true
 
 [[case]]
+id = "seeded-vpath-inferred-mixed-siblings-two-global-roots"
+makefile = '''
+VPATH := other source
+%.out: %.aux | %.mid %.tail ; @$(file >>seen,out=$<|$^|$+|$|):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+%.aux: %.seed ; @$(file >>seen,aux=$<):
+%.tail: %.seed ; @$(file >>seen,tail=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.aux | demo.mid demo.tail", "report:", "demo.tail: source/demo.seed", "demo.aux: source/demo.seed", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6175783d736f757263652f64656d6f2e736565640a7461696c3d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6175787c64656d6f2e6175787c64656d6f2e6175787c64656d6f2e6d69642064656d6f2e7461696c0a7265706f72740a"
+flags = ["-s", "--shuffle=12345"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_vpath_neighbor = true
+
+[[case]]
 id = "vpath-inferred-siblings-normal-materialized"
 makefile = '''
 VPATH := source
