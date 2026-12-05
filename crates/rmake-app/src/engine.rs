@@ -6400,13 +6400,15 @@ impl Engine {
                                 .outcome(name)
                                 .is_some_and(|outcome| outcome.remake_failure.is_optional())
                         });
-                        if grouped_before.is_some() {
-                            // The completed group refreshes this peer's physical
-                            // clock even after a failed optional recipe.
+                        let after = if grouped_before.is_some() {
+                            // The completed group refreshes the peer's physical
+                            // clock even when its prior age was assumed.
                             self.release_assumed_new(name);
-                        }
+                            self.name_time(&makefile.name)
+                        } else {
+                            self.modified(&makefile.name)
+                        };
                         let before = grouped_before.or(*before);
-                        let after = self.modified(&makefile.name);
                         changed |= after.is_some() && after != before;
                         *refresh_timestamp = false;
                     }
@@ -7924,9 +7926,6 @@ impl Engine {
         read_files: &'a [(Makefile, bool)],
     ) -> HashMap<&'a [u8], SystemTime> {
         let mut times = HashMap::new();
-        if !self.options.old_files.is_empty() {
-            return times;
-        }
         let mut earlier_optional_peers = HashSet::new();
         for (file, skip) in read_files {
             if *skip {
@@ -7934,11 +7933,12 @@ impl Engine {
             }
             let name = file.name.as_slice();
             if file.optional {
-                if let Some(group) = self
-                    .database
-                    .rules
-                    .get(name)
-                    .and_then(|rule| rule.group.as_ref())
+                if !self.ignores_file_rules(name)
+                    && let Some(group) = self
+                        .database
+                        .rules
+                        .get(name)
+                        .and_then(|rule| rule.group.as_ref())
                 {
                     earlier_optional_peers.extend(group.targets.iter().map(Vec::as_slice));
                 }
