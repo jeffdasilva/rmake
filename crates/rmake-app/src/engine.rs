@@ -11002,8 +11002,35 @@ impl Engine {
                 detail: &detail,
             }));
         }
-        self.retain_database_time(name, observed.time);
-        observed.time
+        let time = if observed
+            .time
+            .is_some_and(|time| time < SystemTime::UNIX_EPOCH)
+            && observed.regular_file
+        {
+            Some(self.pre_epoch_file_time(name))
+        } else {
+            observed.time
+        };
+        self.retain_database_time(name, time);
+        time
+    }
+
+    fn pre_epoch_file_time(&self, name: &[u8]) -> SystemTime {
+        // GNU stores seconds in the upper 34 bits of its unsigned timestamp.
+        let maximum = Duration::new((1 << 34) - 1, 999_999_999);
+        let time = SystemTime::UNIX_EPOCH + maximum;
+        // Associate the diagnostic with the retained file timestamp so repeat
+        // reads of a current file do not emit the same warning again.
+        if self.database_times.borrow().get(name) != Some(&Some(time)) {
+            let replacement = rmake_linux::clock::file_time(time).unwrap_or_else(|_| {
+                format!("{}.{:09}", maximum.as_secs(), maximum.subsec_nanos()).into_bytes()
+            });
+            self.stderr(&crate::messages::system(Message::TimestampOutOfRange {
+                name,
+                replacement: &replacement,
+            }));
+        }
+        time
     }
 
     fn archive_time(
@@ -13637,15 +13664,15 @@ impl Engine {
                 (normal.as_ref(), order_only),
                 (order.unwrap_or_default(), true),
             ] {
-                for name in self
+                for (name, wait_barrier) in self
                     .database
                     .secondary_prerequisite_filenames(text, &mut context)?
                 {
                     Dependency {
+                        literal_wait: name == b".WAIT".as_slice() && !wait_barrier,
                         name: name.into_owned(),
                         order_only: role,
                         hidden: false,
-                        literal_wait: false,
                     }
                     .append_to_partition(&mut expanded, &mut pending_wait);
                 }

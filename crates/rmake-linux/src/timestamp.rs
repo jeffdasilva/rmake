@@ -19,6 +19,7 @@ pub struct Issue {
 #[derive(Default)]
 pub struct Observation {
     pub time: Option<SystemTime>,
+    pub regular_file: bool,
     pub issues: Vec<Issue>,
 }
 
@@ -60,7 +61,10 @@ impl Observation {
 pub fn observe(name: &[u8], symlinks: bool) -> Observation {
     let mut result = Observation::default();
     match retry(|| std::fs::metadata(OsStr::from_bytes(name))) {
-        Ok(metadata) => result.time = metadata.modified().ok(),
+        Ok(metadata) => {
+            result.time = metadata.modified().ok();
+            result.regular_file = metadata.is_file();
+        }
         Err(error) if missing(&error) => {}
         Err(error) => {
             result.issue(b"stat: ", name, error);
@@ -76,6 +80,8 @@ pub fn observe(name: &[u8], symlinks: bool) -> Observation {
     if !link.file_type().is_symlink() {
         return result;
     }
+    // The link walk combines physical timestamps before returning them.
+    result.regular_file = false;
     // Ordinary files returned before allocating a walk pathname. A real link
     // walk keeps one owned spelling, reused for relative targets.
     let mut path = name.to_vec();
