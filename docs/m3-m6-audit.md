@@ -764,6 +764,11 @@ retained all three raw observations with exact streams and filesystem.
 [Dynamic musl escaped-dot job](https://github.com/jeffdasilva/rmake/actions/runs/47501846452/job/145617437319) ·
 [Dynamic musl archive-class job](https://github.com/jeffdasilva/rmake/actions/runs/47502234736/job/145618604723)
 
+The next dynamic musl wildcard report matched both GNU runs when a plain
+character class is followed by an unclosed bracket. The three observations
+also preserve the escaped and balanced controls and all nine filesystem entries.
+[Dynamic musl compound wildcard job](https://github.com/jeffdasilva/rmake/actions/runs/47502906094/job/145620702262)
+
 The native gate also exercises localized parser diagnostics, adopted
 stdin cleanup, and temporary-file write errors on both builds.
 Localized built-in arity reports preserve each evaluated argument effect before
@@ -845,6 +850,12 @@ resource failures and musl NLS remain open. See the
   positioned clock and directory identity fields. Exit status, stderr,
   recorded file times and the complete filesystem also matched the models.
   [Native AArch64 intermediate history run](https://github.com/jeffdasilva/rmake/actions/runs/46918668078/job/143593672915)
+- PR #1139 retained 60 native AArch64 database observations for ten cases in
+  both builds. The complete streams matched within each build after checking
+  the positioned clock and directory fields. The materialized VPATH
+  intermediate retained its nanosecond clock, and ordered records preserved
+  ordinary and order-only prerequisite roles.
+  [Native AArch64 order-only history](https://github.com/jeffdasilva/rmake/actions/runs/47503476238/job/145622456645)
 - [Structured debug output](debug-output.md),
   [implicit traversal](../tests/debug-traversal/README.md),
   [verbose decisions](../tests/debug-verbose/README.md) and the
@@ -1011,6 +1022,12 @@ include six causal recipe releases. Both pressure cases captured the
 candidate's `EMFILE` fallback, using the independently checked 64-descriptor
 fixture and complete workspace records.
 [Native AArch64 eventfd pressure](https://github.com/jeffdasilva/rmake/actions/runs/47502615571/job/145619791912)
+
+The native AArch64 Guile release matched both GNU observations for the pipe
+and FIFO parallel recipe-drain cases. Each of the six releases retained two
+live owned recipe children and verified jobserver transport. GNU waited in
+`wait4` and rmake waited in `ppoll`.
+[Native AArch64 parallel Guile drains](https://github.com/jeffdasilva/rmake/actions/runs/47504703597/job/145626241228)
 
 The full application and component gates use the x86-64 glibc SDK.
 

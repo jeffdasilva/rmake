@@ -1253,3 +1253,95 @@ seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6f75743d736f757263652f6465
 directory_identity = true
 implicit_intermediate = "missing"
 implicit_vpath = true
+
+[[case]]
+id = "vpath-local-single-ordinary-missing"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$^|$|):
+%.mid: %.local ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: demo.local"]
+seen_hex = "6d69643d64656d6f2e6c6f63616c0a6f75743d64656d6f2e6d69647c0a7265706f72740a"
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_local_seed = true
+
+[[case]]
+id = "vpath-local-single-parent-order-only-missing"
+makefile = '''
+VPATH := source
+%.out: | %.mid ; @$(file >>seen,out=$^|$|):
+%.mid: %.local ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: | demo.mid", "report:", "demo.mid: demo.local"]
+seen_hex = "6d69643d64656d6f2e6c6f63616c0a6f75743d7c64656d6f2e6d69640a7265706f72740a"
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_local_seed = true
+
+[[case]]
+id = "vpath-local-single-child-order-only-missing"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$^|$|):
+%.mid: | %.local ; @$(file >>seen,mid=$|):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: | demo.local"]
+seen_hex = "6d69643d64656d6f2e6c6f63616c0a6f75743d64656d6f2e6d69647c0a7265706f72740a"
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_local_seed = true
+
+[[case]]
+id = "vpath-local-single-ordinary-materialized"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$^|$|):
+%.mid: %.local ; @$(file >>seen,mid=$<)printf built >source/$@ && touch -d @1600000002.123456789 source/$@
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: demo.local"]
+seen_hex = "6d69643d64656d6f2e6c6f63616c0a6f75743d64656d6f2e6d69647c0a7265706f72740a"
+directory_identity = true
+implicit_intermediate = "materialized"
+implicit_vpath = true
+implicit_local_seed = true
+
+[[case]]
+id = "vpath-local-sibling-normal-missing"
+makefile = '''
+VPATH := source
+%.out: %.mid %.aux ; @$(file >>seen,out=$^|$|):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+%.aux: %.local ; @$(file >>seen,aux=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid demo.aux", "report:", "demo.aux: demo.local", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6175783d64656d6f2e6c6f63616c0a6f75743d64656d6f2e6d69642064656d6f2e6175787c0a7265706f72740a"
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_local_seed = true
+
+[[case]]
+id = "vpath-local-sibling-order-only-materialized"
+makefile = '''
+VPATH := source
+%.out: %.aux | %.mid ; @$(file >>seen,out=$^|$|):
+%.mid: %.seed ; @$(file >>seen,mid=$<)printf built >source/$@ && touch -d @1600000002.123456789 source/$@
+%.aux: %.local ; @$(file >>seen,aux=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.aux | demo.mid", "report:", "demo.mid: source/demo.seed", "demo.aux: demo.local"]
+seen_hex = "6175783d64656d6f2e6c6f63616c0a6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6175787c64656d6f2e6d69640a7265706f72740a"
+directory_identity = true
+implicit_intermediate = "materialized"
+implicit_vpath = true
+implicit_local_seed = true

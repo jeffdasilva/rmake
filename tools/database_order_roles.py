@@ -45,6 +45,7 @@ class Model:
     absolute_directory_state: str | None = None
     implicit_intermediate: str | None = None
     implicit_vpath: bool = False
+    implicit_local_seed: bool = False
 
     @property
     def intermediate_directory(self) -> Path:
@@ -60,7 +61,8 @@ def models() -> list[Model]:
                     tuple(row.get('flags', [])), row.get('status', 0), row.get('existing', False),
                     row.get('explicit_goal', True), row.get('directory_identity', False),
                     row.get('absolute_directory_state'), row.get('implicit_intermediate'),
-                    row.get('implicit_vpath', False))
+                    row.get('implicit_vpath', False),
+                    row.get('implicit_local_seed', False))
               for row in raw['case']]
     ids = [model.id for model in result]
     if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-z0-9-]+', name) for name in ids):
@@ -75,6 +77,8 @@ def models() -> list[Model]:
             or model.implicit_intermediate not in ('missing', 'materialized')
         ):
             raise harness.HarnessError('implicit intermediate fixture needs a checked directory and a known outcome')
+        if model.implicit_local_seed and not model.implicit_vpath:
+            raise harness.HarnessError('the local seed model requires a VPATH directory')
     return result
 
 
@@ -83,6 +87,8 @@ def fixture(model: Model, path: Path) -> harness.Case:
     goals = ('all',) if model.explicit_goal else ()
     if model.implicit_intermediate is not None:
         inputs = {(model.intermediate_directory / 'demo.seed').as_posix(): b'seed\n'}
+        if model.implicit_local_seed:
+            inputs['demo.local'] = b'local seed\n'
         args = ('-rR', '--no-print-directory', '-j1')
         goals = ('demo.out', 'report')
     elif model.absolute_directory_state is None:
@@ -160,6 +166,8 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
     if model.implicit_intermediate is not None:
         clocks = {'Makefile': FIXED_NS + 123_456_789,
                   (model.intermediate_directory / 'demo.seed').as_posix(): FIXED_NS + 1_123_456_789}
+        if model.implicit_local_seed:
+            clocks['demo.local'] = FIXED_NS
         for name, stamp in clocks.items():
             os.utime(work / name, ns=(stamp, stamp))
     roots = {name: runtime / name for name in ('work', 'home', 'tmp')}

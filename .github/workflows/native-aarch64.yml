@@ -170,6 +170,8 @@ jobs:
               --case order-only-vpath-both-materialized \
               --case vpath-inferred-siblings-normal-missing \
               --case vpath-inferred-siblings-order-only-materialized \
+              --case vpath-local-single-ordinary-materialized \
+              --case vpath-local-sibling-order-only-materialized \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?

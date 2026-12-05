@@ -1667,7 +1667,7 @@ struct ImplicitSelection {
     explicit_names: Vec<Vec<u8>>,
     intermediate_names: Vec<Vec<u8>>,
     single_stem_input: bool,
-    searched_stem_input: bool,
+    recorded_vpath_input: bool,
     sibling_history_prepared: bool,
 }
 
@@ -12005,16 +12005,17 @@ impl Engine {
             .map(|child| (child.name.as_slice(), child))
             .collect();
         let history = self.database.database_history();
+        let vpath_history = placement == ImplicitPlacement::Root
+            && self.ordinary_implicit_vpath_directory().is_some();
         let single_child_input = if history.is_some()
             && placement == ImplicitPlacement::Root
             && parent.single_stem_input
             && let [child] = children.as_slice()
         {
-            let searched =
-                child.searched_stem_input && self.ordinary_implicit_vpath_directory().is_some();
-            if searched || self.plain_implicit_history_allowed() {
+            let retain_vpath = vpath_history && !child.recorded_vpath_input;
+            if retain_vpath || self.plain_implicit_history_allowed() {
                 let input = self.plain_implicit_child_input(&parent.name, child);
-                if searched && input.is_some() {
+                if retain_vpath && input.is_some() {
                     self.deferred_implicit_vpath.insert(child.name.clone());
                 }
                 input
@@ -12030,10 +12031,8 @@ impl Engine {
                     || children.iter().any(|child| child.sibling_history_prepared)
             })
             .cloned();
-        let searched_siblings = placement == ImplicitPlacement::Root
-            && self.ordinary_implicit_vpath_directory().is_some();
         for child in &children {
-            if searched_siblings && child.sibling_history_prepared && child.searched_stem_input {
+            if vpath_history && child.sibling_history_prepared {
                 self.deferred_implicit_vpath.insert(child.name.clone());
             }
             self.retain_implicit_selection_history(child, ImplicitPlacement::Descendant);
@@ -12316,7 +12315,7 @@ impl Engine {
             explicit_names: _,
             intermediate_names,
             single_stem_input: _,
-            searched_stem_input: _,
+            recorded_vpath_input: _,
             sibling_history_prepared: _,
         } = selection;
         let descendant = placement == ImplicitPlacement::Descendant;
@@ -12632,7 +12631,7 @@ impl Engine {
                 let mut explicit_names = Vec::new();
                 let mut intermediate_names = Vec::new();
                 let mut dependencies: Vec<Dependency> = Vec::new();
-                let mut searched_input = false;
+                let mut recorded_vpath_input = false;
                 let mut valid = true;
                 let mut order_only = false;
                 let mut stem_set = false;
@@ -12883,9 +12882,8 @@ impl Engine {
                                     continue;
                                 }
                                 if let ImplicitPresence::Search(path) = presence {
-                                    searched_input |=
-                                        self.ordinary_implicit_vpath_directory().is_some()
-                                            && !self.database.file_records.contains(&path);
+                                    recorded_vpath_input |=
+                                        self.database.file_records.contains(&path);
                                     if let Some(label) = &debug_label {
                                         let known = self.implicit_known_file(name);
                                         if known {
@@ -12973,7 +12971,7 @@ impl Engine {
                                                     && plan.is_empty()))
                                             && child.prepared_scope.is_none()
                                             && (self.plain_implicit_history_allowed()
-                                                || (child.searched_stem_input
+                                                || (!child.recorded_vpath_input
                                                     && self
                                                         .ordinary_implicit_vpath_directory()
                                                         .is_some()))
@@ -13061,7 +13059,7 @@ impl Engine {
                         intermediate_names,
                         prepared_scope: search.intermediate_scope.take().map(Box::new),
                         single_stem_input,
-                        searched_stem_input: single_stem_input && searched_input,
+                        recorded_vpath_input,
                         sibling_history_prepared: false,
                     };
                     if intermediate {
@@ -21833,7 +21831,7 @@ mod tests {
                     intermediate_names: Vec::new(),
                     prepared_scope: None,
                     single_stem_input: false,
-                    searched_stem_input: false,
+                    recorded_vpath_input: false,
                     sibling_history_prepared: false,
                 },
                 children: Vec::new(),
