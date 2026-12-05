@@ -4169,6 +4169,7 @@ pub(crate) fn expand_database<const NAMED: bool>(
     db: &mut crate::parser::Database,
     input: &[u8],
     context: ExpansionContext<'_>,
+    invocation: bool,
 ) -> Result<Vec<u8>, ExpandError> {
     let inherited_active = db.evaluation_active.clone();
     let bindings = std::mem::take(&mut db.evaluation_bindings);
@@ -4181,7 +4182,7 @@ pub(crate) fn expand_database<const NAMED: bool>(
         logical_depth: 0,
         machine_nesting: 0,
         context,
-        binding_context: None,
+        binding_context: invocation.then_some(None),
     };
     let result = if NAMED {
         expansion.variable(input)

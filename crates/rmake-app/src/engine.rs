@@ -2743,7 +2743,17 @@ impl Engine {
         bytes: &[u8],
         location: Option<&Location>,
     ) -> Result<Vec<u8>, ExpandError> {
-        let result = self.database.expand_with(
+        self.expand_global_using(bytes, location, Database::expand_with)
+    }
+
+    fn expand_global_using(
+        &mut self,
+        bytes: &[u8],
+        location: Option<&Location>,
+        expand: impl FnOnce(&mut Database, &[u8], ExpansionContext<'_>) -> Result<Vec<u8>, ExpandError>,
+    ) -> Result<Vec<u8>, ExpandError> {
+        let result = expand(
+            &mut self.database,
             bytes,
             runtime_context(
                 location,

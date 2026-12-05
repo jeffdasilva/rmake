@@ -888,8 +888,28 @@ impl Engine {
                     self.database.variables.database_lookup(EVAL_FLAGS_NAME);
                 }
             }
-            let value = if let Some(prefix) = unchanged_makeflags.filter(|_| changed) {
-                Some(prefix.to_vec())
+            let value = if let Some(prefix) = unchanged_makeflags {
+                let prefix = changed.then(|| prefix.to_vec());
+                // The retained public suffix still expands during flag replay
+                // even when the option prefix does not need another decode.
+                if self.command_replay
+                    && binding.is_some_and(|binding| {
+                        binding.flavor() == Flavor::Recursive
+                            && binding
+                                .raw_value()
+                                .ends_with(PUBLIC_COMMAND_OVERRIDES_REFERENCE)
+                    })
+                {
+                    let overrides = self
+                        .expand_global_using(
+                            b"$(MAKEOVERRIDES)",
+                            None,
+                            Database::expand_at_invocation_with,
+                        )
+                        .map_err(|error| self.expansion_error(None, &error))?;
+                    command_overrides = Some(overrides);
+                }
+                prefix
             } else if !unchanged {
                 let reference = self.database.command_overrides_reference();
                 let public_overrides = reference == PUBLIC_COMMAND_OVERRIDES_REFERENCE;
