@@ -148,6 +148,10 @@ state even when the finalizer reopens descriptor 1. Captures in an earlier
 For a direct `$(error ...)`, finalizers can read the active source location,
 target variables, and lexical bindings from the failing expansion. Ordinary
 child failure and successful completion use the normal exit context.
+The x86-64 dynamic musl smoke gate checks a successful exit and a recipe error
+inside `foreach`. The finalizer records the global binding after success and the
+target, prerequisite and loop binding after the error, alongside the matching
+diagnostic location.
 After a missing separator in a physical reader frame, a finalizer's diagnostic
 uses that frame's file and line, including for a nested include or `MAKEFILES`
 preload.

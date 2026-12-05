@@ -85,7 +85,10 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             reference, candidate = root / 'make', root / 'rmake'
             report = smoke.cases(root, reference, candidate, root / 'cc')
         native.assert_called_once_with(smoke.native_smoke_models(), reference, candidate, str(root / 'cc'),
-                                       root / 'native', guarded_gnu_model_ids=('native-raw-byte-result',))
+                                       root / 'native', guarded_gnu_model_ids=(
+                                           'native-raw-byte-result', 'native-fatal-scope-success',
+                                           'native-fatal-scope-recipe-foreach',
+                                       ))
         self.assertIs(report['native'], native_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
@@ -276,13 +279,21 @@ class MuslNativeModelsTests(unittest.TestCase):
         models = smoke.native_smoke_models()
         self.assertEqual([model.id for model in models], [
             *previous, *('native-pruned-remake-reload-' + name for name in pruned), 'native-raw-byte-result',
+            'native-fatal-scope-success', 'native-fatal-scope-recipe-foreach',
         ])
         shared = {model.id: model for model in smoke.native_modules.models()}
-        self.assertEqual(models[-1], shared['native-raw-byte-result'])
-        self.assertIn(b'raw\xff,tail', models[-1].files['Makefile'])
-        self.assertEqual(bytes.fromhex(models[-1].expected['stdout_hex']),
+        raw, success, failure = models[-3:]
+        self.assertEqual(raw, shared['native-raw-byte-result'])
+        self.assertIn(b'raw\xff,tail', raw.files['Makefile'])
+        self.assertEqual(bytes.fromhex(raw.expected['stdout_hex']),
                          b'RESULT=[argc=2[raw\xff][tail]]\nLOADED=[probe_api.so]\n')
-        for model in models[:-1]:
+        self.assertEqual(success, shared['native-fatal-scope-success'])
+        self.assertEqual(failure, shared['native-fatal-scope-recipe-foreach'])
+        self.assertEqual(success.expected['exit_code'], 0)
+        self.assertEqual(failure.expected['exit_code'], 2)
+        self.assertEqual(success.seen, b'anchor\nbody\nscope=[||file|global||]\n')
+        self.assertEqual(failure.seen, b'anchor\nscope=[all|dep|automatic|local||]\n')
+        for model in models[:-3]:
             with self.subTest(model=model.id):
                 original = shared[model.id]
                 if model.id in previous:
