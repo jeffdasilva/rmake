@@ -1638,10 +1638,10 @@ impl Database {
     /// Default-goal selection skips single- and double-suffix rule names using
     /// the suffix metadata already present when the declaration is read. This
     /// recognition does not convert the declaration into an implicit rule.
-    fn is_suffix_rule_name(&self, target: &[u8]) -> bool {
+    fn suffix_excludes_default_goal(&self, target: &[u8]) -> bool {
         self.rules.get(b".SUFFIXES".as_slice()).is_some_and(|rule| {
             rule.dependencies.iter().any(|suffix| {
-                target == suffix.name
+                (!suffix.name.starts_with(b".") && target == suffix.name)
                     || target
                         .strip_prefix(suffix.name.as_slice())
                         .is_some_and(|remaining| {
@@ -6796,7 +6796,7 @@ impl Database {
                     break;
                 }
                 if (target.starts_with(b".") && !target.contains(&b'/'))
-                    || self.is_suffix_rule_name(target)
+                    || self.suffix_excludes_default_goal(target)
                     || declaration.patterns.contains_key(target.as_slice())
                 {
                     continue;

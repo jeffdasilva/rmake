@@ -1,0 +1,12 @@
+id = "default-selection-dot-suffix-pair-with-directory-control"
+requirement = "options.default-goal-spelling"
+candidate = "required"
+description = "A target combining two registered suffixes remains ineligible as a default."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "selected=[fallback] level=[0]\nfallback\n"
+stderr = ""
