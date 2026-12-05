@@ -35,8 +35,12 @@ class OutputValidationTests(unittest.TestCase):
     def test_inventory_inputs_and_every_raw_observation(self):
         family = next(r for r in tomllib.loads((ROOT / 'tests/requirements.toml').read_text())['requirements']
                       if r['id'] == 'options.output-validation-order')
-        self.assertEqual((family['fixture_count'], family['candidate_required']), (818, 818))
-        self.assertEqual(set(family['cases']), set(self.records))
+        nested_reader_cases = {
+            'live-output-validation-nested-before-long-mode',
+            'live-output-validation-nested-before-valid-long-mode',
+        }
+        self.assertEqual((family['fixture_count'], family['candidate_required']), (820, 820))
+        self.assertEqual(set(family['cases']), set(self.records) | nested_reader_cases)
         self.assertEqual(self.proof['baseline_mismatches'], 553)
         self.assertEqual(sum(bool(r['baseline']['candidate_differences']) for r in self.records.values()), 553)
         for row in self.records.values():

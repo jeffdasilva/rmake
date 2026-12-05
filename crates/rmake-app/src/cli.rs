@@ -1131,6 +1131,8 @@ impl Options {
         value.contains(&b'~')
             || Self::may_contain_include_option(value)
             || Self::may_contain_debug_option(value)
+            || (value.contains(&b'$')
+                && (value.contains(&b'O') || Self::may_contain_long_option(value, b'o')))
     }
 
     fn may_contain_include_option(value: &[u8]) -> bool {
@@ -1160,8 +1162,8 @@ impl Options {
         })
     }
 
-    /// Select a stream whose include operands or terminal debug error must
-    /// follow the same cursor as its variable definitions.
+    /// Select a stream whose include operands, debug validation, or output
+    /// mode changes must follow the same cursor as its variable definitions.
     pub(crate) fn owned_flag_decoder(&self, value: &[u8]) -> Result<Option<Decoder>, String> {
         let stored_tilde = self
             .include_directories
@@ -1191,7 +1193,14 @@ impl Options {
         };
         if !stored_tilde
             && !include
-            && !inspected.is_some_and(|options| options.debug.has_invalid_request())
+            && !inspected.is_some_and(|options| {
+                options.debug.has_invalid_request()
+                    || (options.output_sync.is_some()
+                        && options
+                            .assignments
+                            .iter()
+                            .any(|argument| argument.contains(&b'$')))
+            })
         {
             return Ok(None);
         }
