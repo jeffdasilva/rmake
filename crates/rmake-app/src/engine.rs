@@ -12612,8 +12612,7 @@ impl Engine {
                         let mut names = HashSet::new();
                         candidate.rule.dependencies.iter().all(|dependency| {
                             let name = dependency.name.as_slice();
-                            !dependency.order_only
-                                && !dependency.hidden
+                            !dependency.hidden
                                 && !name.is_empty()
                                 && !dependency.is_wait_barrier()
                                 && self.plain_implicit_basename(name)

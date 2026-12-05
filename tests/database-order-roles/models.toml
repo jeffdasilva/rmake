@@ -898,3 +898,95 @@ records = ["all: xl n"]
 seen_hex = "726f6f747c786c206e0a"
 flags = ["-p"]
 directory_identity = true
+
+[[case]]
+id = "implicit-order-only-two-inferred-startup"
+makefile = '''
+al%: x% | y% ; @$(file >seen,$^|$|):
+x%: o%d ; @:
+y%: o%d ; @:
+'''
+records = ["all: xl | yl"]
+seen_hex = "786c7c796c0a"
+flags = ["-p"]
+directory_identity = true
+
+[[case]]
+id = "implicit-order-only-two-inferred-late"
+makefile = '''
+al%: x% | y% ; @$(eval MAKEFLAGS += -p)$(file >seen,$^|$|):
+x%: o%d ; @:
+y%: o%d ; @:
+'''
+records = ["all: MFLAGS = -prRs --no-print-directory", "all: MAKEFLAGS = prRs --no-print-directory", "all: xl | yl"]
+seen_hex = "786c7c796c0a"
+directory_identity = true
+
+[[case]]
+id = "implicit-order-only-two-inferred-reversed-startup"
+makefile = '''
+al%: y% | x% ; @$(file >seen,$^|$|):
+x%: o%d ; @:
+y%: o%d ; @:
+'''
+records = ["all: yl | xl"]
+seen_hex = "796c7c786c0a"
+flags = ["-p"]
+directory_identity = true
+
+[[case]]
+id = "implicit-order-only-two-inferred-reversed-late"
+makefile = '''
+al%: y% | x% ; @$(eval MAKEFLAGS += -p)$(file >seen,$^|$|):
+x%: o%d ; @:
+y%: o%d ; @:
+'''
+records = ["all: MFLAGS = -prRs --no-print-directory", "all: MAKEFLAGS = prRs --no-print-directory", "all: yl | xl"]
+seen_hex = "796c7c786c0a"
+directory_identity = true
+
+[[case]]
+id = "implicit-order-only-literal-child-startup"
+makefile = '''
+al%: x% | n ; @$(file >seen,$^|$|):
+x%: o%d ; @:
+y%: o%d ; @:
+'''
+records = ["all: xl | n"]
+seen_hex = "786c7c6e0a"
+flags = ["-p"]
+directory_identity = true
+
+[[case]]
+id = "implicit-order-only-literal-child-late"
+makefile = '''
+al%: x% | n ; @$(eval MAKEFLAGS += -p)$(file >seen,$^|$|):
+x%: o%d ; @:
+y%: o%d ; @:
+'''
+records = ["all: MFLAGS = -prRs --no-print-directory", "all: MAKEFLAGS = prRs --no-print-directory", "all: xl | n"]
+seen_hex = "786c7c6e0a"
+directory_identity = true
+
+[[case]]
+id = "implicit-order-only-inferred-child-startup"
+makefile = '''
+al%: n | x% ; @$(file >seen,$^|$|):
+x%: o%d ; @:
+y%: o%d ; @:
+'''
+records = ["all: n | xl"]
+seen_hex = "6e7c786c0a"
+flags = ["-p"]
+directory_identity = true
+
+[[case]]
+id = "implicit-order-only-inferred-child-late"
+makefile = '''
+al%: n | x% ; @$(eval MAKEFLAGS += -p)$(file >seen,$^|$|):
+x%: o%d ; @:
+y%: o%d ; @:
+'''
+records = ["all: MFLAGS = -prRs --no-print-directory", "all: MAKEFLAGS = prRs --no-print-directory", "all: n | xl"]
+seen_hex = "6e7c786c0a"
+directory_identity = true
