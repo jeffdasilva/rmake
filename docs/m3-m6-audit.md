@@ -885,6 +885,28 @@ resource failures and musl NLS remain open. See the
   The assumed-old seed retains its implicit-search and secondary flags and
   its physical timestamp.
   [Native AArch64 searched assumed ages](https://github.com/jeffdasilva/rmake/actions/runs/47507937034/job/145636395931)
+- The signed AArch64 job for PR #1159 at `defbd02ab` matched 150
+  database observations across 25 cases in debug and release. The 24
+  focused observations cover two identity-shuffle cases and two ordinary
+  VPATH cases with the seed in the first or second search directory.
+  Both GNU runs and rmake matched the complete database, prerequisite
+  roles, exit status, stderr, fixed file clocks and filesystem effects.
+  [Native AArch64 identity shuffle and multiple VPATH roots](https://github.com/jeffdasilva/rmake/actions/runs/47509022630/job/145639758124)
+- The signed AArch64 job for the repaired PR #1164 at `87f4f49b4`
+  matched 180 database observations across 30 cases in debug and release.
+  Twelve cover absolute VPATH at startup and an assumed-old seed found
+  in the second root. Eighteen cover the inherited trailing-slash,
+  nested and dot-prefixed relative spellings. In each hosted workspace,
+  the complete database matched both GNU runs in row order after
+  independent verification of the opening and closing clocks and the
+  directory identities. The raw results also match the expected exit
+  status, stderr, file timestamps and filesystem effects.
+  [Native AArch64 relative and absolute VPATH](https://github.com/jeffdasilva/rmake/actions/runs/47511114748/job/145646359539)
+- Eight local randomized workspaces exercised all four absolute VPATH
+  cases with the debug build, for 32 case comparisons and 96 observations.
+  Three cases displayed their prerequisite rows in two orders across
+  workspaces. Each complete database matched both GNU observations in
+  the order printed within its own workspace.
 - [Structured debug output](debug-output.md),
   [implicit traversal](../tests/debug-traversal/README.md),
   [verbose decisions](../tests/debug-verbose/README.md) and the
