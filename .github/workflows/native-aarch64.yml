@@ -444,6 +444,9 @@ jobs:
             --case guile-conversion-cons-list-rebound \
             --case guile-conversion-cons-list-control \
             --report "$reports/application-result-cons.json"
+          python3 tools/guile_shell_capture.py --profile "$profile" --candidate "$candidate" \
+            --case reader-expand --case reader-eval --case reader-let --case reader-two-workers \
+            --report "$reports/application-shell-capture.json"
           env -u RMAKE_GUILE_COMPONENT_CASE TMPDIR="$target" \
             python3 tools/guile_profile_exec.py --profile "$profile" -- \
             python3 tools/rust.py cargo test --release --locked -p rmake-linux --features guile \
