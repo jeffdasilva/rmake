@@ -12729,18 +12729,8 @@ impl Engine {
                 if stem_too_long {
                     continue;
                 }
-                let ordered_vpath_wait = matches!(
-                    candidate.rule.dependencies.as_slice(),
-                    [normal, first, wait, last]
-                        if !normal.order_only
-                            && first.order_only
-                            && wait.order_only
-                            && last.order_only
-                            && wait.is_wait_barrier()
-                            && !wait.hidden
-                ) && candidate.stem_dependencies == [0, 1, 3]
-                    && self.shuffle.preserves_order()
-                    && self.single_ordinary_vpath_history_allowed();
+                let ordered_vpath_wait = self
+                    .ordered_vpath_wait(&candidate.rule.dependencies, &candidate.stem_dependencies);
                 let all_stem_inputs = ordered_vpath_wait
                     || candidate.stem_dependencies.len() == candidate.rule.dependencies.len();
                 let mixed_stem_index = match candidate.stem_dependencies.as_slice() {
@@ -13318,6 +13308,26 @@ impl Engine {
             context.define_literal(name, &value, Origin::Automatic)?;
         }
         Ok(context)
+    }
+
+    fn ordered_vpath_wait(&self, dependencies: &[Dependency], stem_dependencies: &[usize]) -> bool {
+        let wait = match (dependencies, stem_dependencies) {
+            ([first, wait, last], [0, 2])
+                if !first.order_only && !wait.order_only && !last.order_only =>
+            {
+                wait
+            }
+            ([normal, first, wait, last], [0, 1, 3])
+                if !normal.order_only && first.order_only && wait.order_only && last.order_only =>
+            {
+                wait
+            }
+            _ => return false,
+        };
+        wait.is_wait_barrier()
+            && !wait.hidden
+            && self.shuffle.preserves_order()
+            && self.single_ordinary_vpath_history_allowed()
     }
 
     // Keep temporary filename construction outside the recursive search frame.

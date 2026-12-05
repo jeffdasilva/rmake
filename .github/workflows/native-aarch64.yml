@@ -205,6 +205,7 @@ jobs:
               --case reverse-shuffle-vpath-selective-suffix \
               --case vpath-implicit-utf8-explicit-order-only-siblings \
               --case vpath-inferred-order-only-interior-wait \
+              --case vpath-inferred-normal-interior-wait \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?
