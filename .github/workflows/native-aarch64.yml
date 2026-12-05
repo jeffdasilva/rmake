@@ -223,7 +223,7 @@ jobs:
             esac
           done
           exit "$failed"
-      - name: Check implicit wait prerequisite diagnostics
+      - name: Check wait prerequisite diagnostics
         timeout-minutes: 2
         run: |
           for kind in debug release; do
@@ -231,6 +231,10 @@ jobs:
               --case implicit-wait-marker-and-literal-prerequisites \
               --candidate "target/$kind/rmake" \
               --report "artifacts/implicit-aarch64/wait-prerequisites-$kind.json"
+            python3 tools/debug_traversal.py \
+              --case static-pattern-dot-prefixed-wait-prerequisite \
+              --candidate "target/$kind/rmake" \
+              --report "artifacts/implicit-aarch64/static-wait-prerequisite-$kind.json"
           done
       - name: Check C, C.UTF-8 and French locale behavior
         timeout-minutes: 3

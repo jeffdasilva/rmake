@@ -173,6 +173,14 @@ def models():
                 markers=(b"Trying pattern rule '%.out: %.in .WAIT sub/.WAIT' with stem 'x'.",
                          b"Trying rule prerequisite 'sub/.WAIT'.", b"'sub/.WAIT' ought to exist."),
                 absent=(b"Trying rule prerequisite '.WAIT'.", b"'.WAIT' ought to exist."))
+    yield Model('static-pattern-dot-prefixed-wait-prerequisite',
+                b'Makefile: ;\nall: a%: ./.WAIT ; @$(file >seen,$<|$^|$+|$?|$||$*):\n',
+                args=(b'-s', b'-j1', b'--debug=v', b'all'),
+                files={b'all': b'current target\n', b'.WAIT': b'fixed input\n'},
+                newer_inputs=(b'.WAIT',), created={b'seen': b'.WAIT|.WAIT|.WAIT|.WAIT||ll\n'},
+                markers=(b" Prerequisite '.WAIT' is newer than target 'all'.",
+                         b"Successfully remade target file 'all'."))
+
     yield Model('secondary-literal', b'.SECONDEXPANSION:\nS = a.src\n%.out: $$(S)' + COPY,
                 files={b'a.src': SOURCE}, created={b'a.out': SOURCE})
 
