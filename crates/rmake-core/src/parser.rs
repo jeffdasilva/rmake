@@ -358,7 +358,7 @@ pub struct Dependency {
     pub order_only: bool,
     /// Participates in traversal and freshness, but not recipe/secondary autos.
     pub hidden: bool,
-    /// A dot-prefixed prerequisite normalized to the filename .WAIT.
+    /// A prerequisite resolving to the filename .WAIT.
     pub literal_wait: bool,
 }
 
@@ -2607,7 +2607,7 @@ impl Database {
         &mut self,
         bytes: &'a [u8],
         context: &mut ExpansionContext<'_>,
-        wait_barriers: bool,
+        skip_wait_history: bool,
     ) -> Result<impl Iterator<Item = (Cow<'a, [u8]>, bool)> + use<'a, ARCHIVES>, ExpandError> {
         let scan = bytes
             .iter()
@@ -2624,7 +2624,7 @@ impl Database {
                 let mut names = Vec::new();
                 let mut size = 0usize;
                 for (mut name, emit, offset) in crate::filenames::sequence_events(bytes, ARCHIVES) {
-                    let wait_barrier = wait_barriers && name == b".WAIT";
+                    let wait_barrier = name == b".WAIT";
                     let skip = name.len() - crate::filenames::without_dot_prefix(&name).len();
                     name.drain(..skip);
                     if session {
@@ -2675,21 +2675,21 @@ impl Database {
             if let Some(history) = &database_history {
                 if let Some(names) = &names {
                     for (name, wait_barrier) in names {
-                        if !wait_barrier {
+                        if !skip_wait_history || !wait_barrier {
                             history.intern(name);
                         }
                     }
                 } else {
                     for name in crate::filenames::words(bytes) {
-                        if !wait_barriers || name != b".WAIT".as_slice() {
+                        if !skip_wait_history || name != b".WAIT".as_slice() {
                             history.intern(crate::filenames::without_dot_prefix(&name));
                         }
                     }
                 }
             }
             let simple_names =
-                crate::filenames::words(if scan { b"" } else { bytes }).map(move |name| {
-                    let wait_barrier = wait_barriers && name == b".WAIT".as_slice();
+                crate::filenames::words(if scan { b"" } else { bytes }).map(|name| {
+                    let wait_barrier = name == b".WAIT".as_slice();
                     let name = match name {
                         Cow::Borrowed(bytes) => {
                             Cow::Borrowed(crate::filenames::without_dot_prefix(bytes))
@@ -2723,7 +2723,18 @@ impl Database {
         location: &Location,
         context: &mut ExpansionContext<'_>,
     ) -> Result<impl Iterator<Item = Cow<'a, [u8]>> + use<'a>, ParseError> {
-        self.rule_filenames(bytes, &mut context.at(Some(location)))
+        Ok(self
+            .parsed_filename_events(bytes, location, context)?
+            .map(|(name, _)| name))
+    }
+
+    fn parsed_filename_events<'a>(
+        &mut self,
+        bytes: &'a [u8],
+        location: &Location,
+        context: &mut ExpansionContext<'_>,
+    ) -> Result<impl Iterator<Item = (Cow<'a, [u8]>, bool)> + use<'a>, ParseError> {
+        self.prepared_filenames::<true>(bytes, &mut context.at(Some(location)), false)
             .map_err(|error| ParseError {
                 unlocated: error.is_unlocated(),
                 location: error
@@ -6976,8 +6987,11 @@ impl Database {
         } else {
             let mut names = Vec::new();
             for (text, order_only) in [(normal, false), (order, true)] {
-                for name in self.parsed_rule_filenames(text, closing_location, context)? {
-                    names.push((name, order_only));
+                for (name, wait_barrier) in
+                    self.parsed_filename_events(text, closing_location, context)?
+                {
+                    let literal_wait = name == b".WAIT".as_slice() && !wait_barrier;
+                    names.push((name, order_only, literal_wait));
                 }
             }
             Some(names)
@@ -7187,17 +7201,19 @@ impl Database {
                         .as_ref()
                         .into_iter()
                         .flatten()
-                        .map(|(name, order_only)| (Cow::Borrowed(name.as_ref()), *order_only))
+                        .map(|(name, order_only, literal_wait)| {
+                            (Cow::Borrowed(name.as_ref()), *order_only, *literal_wait)
+                        })
                         .chain(
                             crate::filenames::words(if observed_prereqs { b"" } else { normal })
-                                .map(|name| (name, false)),
+                                .map(|name| (name, false, false)),
                         )
                         .chain(
                             crate::filenames::words(if observed_prereqs { b"" } else { order })
-                                .map(|name| (name, true)),
+                                .map(|name| (name, true, false)),
                         );
                     let mut pending_wait = None;
-                    for (name, order_only) in names {
+                    for (name, order_only, observed_literal_wait) in names {
                         let wait_marker = name.as_ref() == b".WAIT";
                         let history = self
                             .database_history
@@ -7207,9 +7223,10 @@ impl Database {
                         // introduce leading dot components of its own.
                         let normalized = (!observed_prereqs && name.starts_with(b"./"))
                             .then(|| crate::filenames::without_dot_prefix(&name));
-                        // GNU recognizes the barrier before stripping dot prefixes.
-                        let literal_wait =
-                            normalized == Some(b".WAIT".as_slice()) && !implicit && !grouped;
+                        // GNU recognizes the barrier before stripping dot prefixes or globbing.
+                        let literal_wait = !implicit
+                            && !grouped
+                            && (observed_literal_wait || normalized == Some(b".WAIT".as_slice()));
                         let name = if let Some(stem) = &stem {
                             let original = normalized.unwrap_or(&name);
                             let pattern = Pattern::new(original);
