@@ -1,0 +1,12 @@
+id = "shell-rhs-retains-stronger-origin"
+requirement = "variables.rhs-effects"
+candidate = "required"
+description = "Run a shell assignment once while retaining a stronger destination set by nested eval."
+provenance = "Original serial shell control based on GNU Make 4.4.1's post-command origin check."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "rhs=[blocked]/override\nread=[held]/override/simple status=[0] runs=[ran]\nchild=[held]\n"
+stderr = ""
