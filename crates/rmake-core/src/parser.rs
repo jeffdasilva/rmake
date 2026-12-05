@@ -3337,6 +3337,12 @@ impl Database {
                 .iter()
                 .rposition(|frame| frame.contains_key(spec.name))
         {
+            if spec.name == b"MAKEFLAGS"
+                && context.has_makeflags()
+                && self.evaluation_bindings[index].has_special_makeflags()
+            {
+                self.reset_assigned_flags(origin, None, false, context.reborrow())?;
+            }
             return Ok(AssignmentBinding {
                 retained: Some(ScopedAssignmentBinding::Lexical(index)),
                 ..AssignmentBinding::default()
@@ -3383,7 +3389,10 @@ impl Database {
                 .find_map(|(index, frame)| frame.get(spec.name).map(|binding| (index, binding)));
             if let Some((index, binding)) = lexical {
                 (
-                    Some(binding.clone()),
+                    Some(VariableStore::scoped_append_snapshot(
+                        binding,
+                        live_makeflags,
+                    )),
                     Some(ScopedAssignmentBinding::Lexical(index)),
                 )
             } else if let Some((layer, binding)) = lookup_scope.as_ref().and_then(|scope| {
@@ -3505,7 +3514,9 @@ impl Database {
         let retained = append_owner.filter(|_| empty_append);
         let replay_flags = live_makeflags
             && match retained {
-                Some(ScopedAssignmentBinding::Lexical(_)) => false,
+                Some(ScopedAssignmentBinding::Lexical(index)) => {
+                    self.evaluation_bindings[index].has_special_makeflags()
+                }
                 Some(ScopedAssignmentBinding::FileLayer(layer)) => self
                     .evaluation_scope
                     .as_ref()
@@ -3598,7 +3609,10 @@ impl Database {
         let authored_override = origin == Origin::Override
             && named_target.is_none()
             && self.has_authored_makeflags_override_reference();
-        let encoded_overrides = self.variables.get(b"MAKEFLAGS").is_some_and(|variable| {
+        let flags = self
+            .evaluation_lexical_binding(b"MAKEFLAGS")
+            .or_else(|| self.variables.get(b"MAKEFLAGS"));
+        let encoded_overrides = flags.is_some_and(|variable| {
             let raw = variable.raw_value();
             // Under -e the file assignment can leave the original canonical
             // value in place. The live setter decodes that public suffix at

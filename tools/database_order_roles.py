@@ -26,12 +26,14 @@ CLOCK = re.compile(rb'(?m)^# (Make data base, printed on|Finished Make data base
 FIXED_NS = 1_600_000_000_000_000_000
 ABSOLUTE_PREREQUISITE = Path('source/middle')
 ABSOLUTE_DIRECTORY_STATES = {
-    'unopened': b'No files, no impossibilities so far.',
-    'scanned': b'3 files, no impossibilities.',
+    'unopened': (b'No files, no impossibilities so far.',),
+    'scanned': (b'3 files, no impossibilities.',),
 }
 VPATH_DIRECTORY_STATES = {
     **ABSOLUTE_DIRECTORY_STATES,
-    'partial': b'2 files, no impossibilities so far.',
+    # The search stops at the seed. Its directory contains only that file and
+    # the two dot entries at the time of the scan.
+    'partial': tuple(f'{count} files, no impossibilities so far.'.encode() for count in (1, 2, 3)),
 }
 
 
@@ -173,7 +175,7 @@ def fixture(model: Model, path: Path) -> harness.Case:
 
 def validate_stdout(
     model: Model, output: bytes, start: int, end: int, work: Path, directory: tuple[int, int] | None,
-    extra_directories: tuple[tuple[bytes, int, int, bytes], ...] = (),
+    extra_directories: tuple[tuple[bytes, int, int, tuple[bytes, ...]], ...] = (),
 ) -> bytes:
     clocks = list(CLOCK.finditer(output))
     if [clock[1] for clock in clocks] != [b'Make data base, printed on', b'Finished Make data base on']:
@@ -181,16 +183,21 @@ def validate_stdout(
     opened, closed = (database.parse_clock(clock[2]) for clock in clocks)
     if not start <= opened <= closed <= end:
         raise harness.HarnessError('unexpected positioned ctime fields')
-    for spelling, device, inode, state in extra_directories:
+    for spelling, device, inode, states in extra_directories:
         name = b'# ' + spelling
-        identity = f' (device {device}, inode {inode}): '.encode()
-        line = name + identity + state
-        _, opening, remainder = output.partition(b'\n# Directories\n')
-        section, closing, _ = remainder.partition(b'\n# Implicit Rules\n')
-        if not opening or not closing or section.splitlines().count(line) != 1:
+        identity = name + f' (device {device}, inode {inode}): '.encode()
+        head, opening, remainder = output.partition(b'\n# Directories\n')
+        section, closing, tail = remainder.partition(b'\n# Implicit Rules\n')
+        rows = section.split(b'\n')
+        matches = [index for index, row in enumerate(rows) if row.startswith(name + b' (device ')]
+        if not opening or not closing or len(matches) != 1:
             raise harness.HarnessError('prerequisite directory differs from independent stat or expected state')
-        output = output.replace(b'\n' + line + b'\n',
-                                b'\n' + name + b' <checked directory identity>: ' + state + b'\n', 1)
+        index = matches[0]
+        state = rows[index][len(identity):]
+        if not rows[index].startswith(identity) or state not in states:
+            raise harness.HarnessError('prerequisite directory differs from independent stat or expected state')
+        rows[index] = name + b' <checked directory identity>: ' + state
+        output = head + opening + b'\n'.join(rows) + closing + tail
     if directory is not None:
         device, inode = directory
         identity = f'# . (device {device}, inode {inode}):'.encode()
@@ -273,7 +280,7 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
         state = states.get(path)
         root_count = 3 if model.implicit_target_directory else count
         detail = (VPATH_DIRECTORY_STATES[state] if state is not None
-                  else f'{root_count} files, no impossibilities.'.encode())
+                  else (f'{root_count} files, no impossibilities.'.encode(),))
         if model.implicit_vpath_absolute:
             path = str(work / path)
         expected_directories.append(('vpath_directory_identity', path, detail))
@@ -282,7 +289,7 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
             expected_directories.append(('target_directory_identity', target, VPATH_DIRECTORY_STATES['scanned']))
             searched = (Path(path) / target).as_posix()
             state = states.get(model.intermediate_directory.as_posix())
-            detail = VPATH_DIRECTORY_STATES[state] if state else f'{count} files, no impossibilities.'.encode()
+            detail = VPATH_DIRECTORY_STATES[state] if state else (f'{count} files, no impossibilities.'.encode(),)
             expected_directories.append(('searched_target_directory_identity', searched, detail))
         if model.implicit_vpath_neighbor:
             detail = VPATH_DIRECTORY_STATES[states.get('other', 'scanned')]

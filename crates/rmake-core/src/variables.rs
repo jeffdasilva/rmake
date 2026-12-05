@@ -1509,22 +1509,8 @@ impl VariableStore {
         flags: &[u8],
         environment_override: bool,
     ) -> Result<(), ExpandError> {
-        let value = if let Some(complex) = flags.strip_prefix(b" ") {
-            complex.to_vec()
-        } else if flags.is_empty() {
-            Vec::new()
-        } else {
-            [b"-".as_slice(), flags].concat()
-        };
-        self.define_runtime_metadata(
-            b"MFLAGS",
-            &value,
-            if environment_override {
-                Origin::EnvironmentOverride
-            } else {
-                Origin::Environment
-            },
-        )
+        let (value, origin) = mflags_metadata(flags, environment_override);
+        self.define_runtime_metadata(b"MFLAGS", &value, origin)
     }
 
     /// Preserve startup table occupancy independently of metadata surfaces that
@@ -2653,7 +2639,7 @@ impl VariableStore {
         Some(Self::scoped_append_snapshot(value, strip_flags))
     }
 
-    fn scoped_append_snapshot(value: &Variable, strip_flags: bool) -> Variable {
+    pub(crate) fn scoped_append_snapshot(value: &Variable, strip_flags: bool) -> Variable {
         let mut value = value.clone();
         if strip_flags
             && let Some(boundary) = value.value.windows(4).position(|part| part == b" -- ")
@@ -3908,6 +3894,63 @@ impl LocalFrame {
         self.values.get(name).map(|binding| &binding.variable)
     }
 
+    pub(crate) fn has_special_makeflags(&self) -> bool {
+        self.get(b"MAKEFLAGS")
+            .is_some_and(|binding| binding.scope.special_makeflags.get())
+    }
+
+    pub(crate) fn update_mflags(
+        &mut self,
+        flags: &[u8],
+        environment_override: bool,
+    ) -> Result<(), ExpandError> {
+        let (value, origin) = mflags_metadata(flags, environment_override);
+        self.define_runtime_metadata(b"MFLAGS", value, origin, environment_override)
+    }
+
+    pub(crate) fn define_runtime_metadata(
+        &mut self,
+        name: &[u8],
+        value: Vec<u8>,
+        origin: Origin,
+        environment_override: bool,
+    ) -> Result<(), ExpandError> {
+        let special_makeflags = name == b"MAKEFLAGS";
+        let mut scope = ScopeMetadata::default();
+        if let Some(binding) = self.get_mut(name) {
+            let old_origin = if environment_override && binding.origin == Origin::Environment {
+                Origin::EnvironmentOverride
+            } else {
+                binding.origin
+            };
+            if old_origin > origin {
+                binding.origin = old_origin;
+                if special_makeflags {
+                    binding.scope.special_makeflags.set(true);
+                }
+                return Ok(());
+            }
+            scope = binding.scope.clone();
+        }
+        if value.len() > MAX_OUTPUT {
+            return Err(ExpandError::ExpansionLimit);
+        }
+        if special_makeflags {
+            scope.special_makeflags.set(true);
+        }
+        self.insert(
+            name.to_vec(),
+            Variable {
+                value,
+                flavor: Flavor::Recursive,
+                origin,
+                definition: None,
+                scope,
+            },
+        );
+        Ok(())
+    }
+
     fn environment_binding(&self, name: &[u8], local: bool) -> Option<&Variable> {
         self.get(name)
             .filter(|variable| local || !variable.is_private())
@@ -3986,6 +4029,22 @@ impl LocalFrame {
             visit(name);
         }
     }
+}
+
+fn mflags_metadata(flags: &[u8], environment_override: bool) -> (Vec<u8>, Origin) {
+    let value = if let Some(complex) = flags.strip_prefix(b" ") {
+        complex.to_vec()
+    } else if flags.is_empty() {
+        Vec::new()
+    } else {
+        [b"-".as_slice(), flags].concat()
+    };
+    let origin = if environment_override {
+        Origin::EnvironmentOverride
+    } else {
+        Origin::Environment
+    };
+    (value, origin)
 }
 
 /// A suspended reader's lexical layers, shared by its nested target reads.

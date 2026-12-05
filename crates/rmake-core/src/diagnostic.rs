@@ -827,7 +827,13 @@ impl<'a> ExpansionContext<'a> {
             result.origin = metadata.origin;
             result.environment_override = metadata.environment_override;
         }
-        database.update_mflags(&result.value, result.environment_override, named_target)?;
+        // The triggering assignment can write globally. The canonical flags
+        // belong to the current variable set and leave with a lexical frame.
+        if let Some(frame) = database.evaluation_bindings.last_mut() {
+            frame.update_mflags(&result.value, result.environment_override)?;
+        } else {
+            database.update_mflags(&result.value, result.environment_override, named_target)?;
+        }
         if result.eval_reference {
             result
                 .value
@@ -852,6 +858,14 @@ impl<'a> ExpansionContext<'a> {
             .as_mut()
             .unwrap_or(&mut database.variables);
         variables.set_environment_override(result.environment_override);
+        if let Some(frame) = database.evaluation_bindings.last_mut() {
+            return frame.define_runtime_metadata(
+                b"MAKEFLAGS",
+                result.value,
+                result.origin,
+                result.environment_override,
+            );
+        }
         variables.with_flag_destination(named_target, |variables| {
             variables.define_runtime_metadata(b"MAKEFLAGS", &result.value, result.origin)
         })
