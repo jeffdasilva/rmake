@@ -201,6 +201,8 @@ jobs:
               --case vpath-implicit-directory-absolute-root-startup \
               --case vpath-implicit-directory-selective-root-late \
               --case vpath-declared-seed-assume-new-materialized \
+              --case reverse-shuffle-vpath-two-global-roots \
+              --case reverse-shuffle-vpath-selective-suffix \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?

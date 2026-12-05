@@ -77,6 +77,9 @@ Three late-printing cases use reverse shuffle with a single VPATH directory.
 They compare recipe order, normal and order-only automatic variables, and
 the complete database. The materialized intermediate retains its precise
 timestamp under reverse traversal.
+Two more reverse cases check lookup history with two global VPATH directories
+and a selective suffix rule. They retain the distinction between traversal
+order and the declaration order in automatic variables.
 
 Four cases cover a directory-qualified target and its inferred intermediate
 under a single VPATH directory. Startup and late printing exercise both

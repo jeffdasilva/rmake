@@ -12208,9 +12208,8 @@ impl Engine {
             .database_vpaths()
             .flat_map(|path| path.directories);
         // Implicit lookup uses declaration order under reverse traversal.
-        // Retain that history for a single ordinary global VPATH directory.
         let reverse_history =
-            self.shuffle.is_reverse() && self.single_ordinary_vpath_history_allowed();
+            self.shuffle.is_reverse() && self.reverse_implicit_vpath_history_allowed();
         self.serial_implicit_history_allowed()
             && self.gpath_dirs.is_empty()
             && (self.shuffle.preserves_order() || reverse_history)
@@ -12239,6 +12238,34 @@ impl Engine {
     fn single_ordinary_global_vpath(&self) -> bool {
         !self.database.has_vpaths()
             && matches!(self.vpath_dirs.as_slice(), [directory] if self.plain_implicit_basename(directory))
+    }
+
+    fn reverse_implicit_vpath_history_allowed(&self) -> bool {
+        if self.assumptions.is_some() || self.options.check_symlink_times {
+            return false;
+        }
+        if !self.database.has_vpaths() {
+            return match self.vpath_dirs.as_slice() {
+                [directory] => self.plain_implicit_basename(directory),
+                [first, second] => {
+                    first != second
+                        && self.plain_implicit_basename(first)
+                        && self.plain_implicit_basename(second)
+                }
+                _ => false,
+            };
+        }
+        self.vpath_dirs.is_empty()
+            && self.database.vpath_group_count() == 1
+            && self.database.database_vpaths().next().is_some_and(|path| {
+                matches!(path.directories, [directory] if self.plain_implicit_basename(directory))
+                    && path.pattern.strip_prefix(b"%").is_some_and(|literal| {
+                        // Verify that the leading percent matches an empty stem.
+                        literal.strip_prefix(b".").is_some_and(|suffix| {
+                            !suffix.is_empty() && suffix.iter().all(u8::is_ascii_alphanumeric)
+                        }) && self.database.vpath_directories(literal).next().is_some()
+                    })
+            })
     }
 
     fn implicit_vpath_directories<'a>(
