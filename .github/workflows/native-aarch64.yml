@@ -464,6 +464,9 @@ jobs:
           python3 tools/guile_eventfd_pressure.py --profile "$profile" --candidate "$candidate" \
             --case normal-detached --case allocation-plain --case allocation-detached \
             --report "$reports/application-eventfd-pressure.json"
+          python3 tools/guile_detached_parallel.py --profile "$profile" --candidate "$candidate" \
+            --case pipe-drain-expand --case fifo-drain-expand \
+            --report "$reports/application-parallel-drain.json"
           env -u RMAKE_GUILE_COMPONENT_CASE TMPDIR="$target" \
             python3 tools/guile_profile_exec.py --profile "$profile" -- \
             python3 tools/rust.py cargo test --release --locked -p rmake-linux --features guile \

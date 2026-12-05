@@ -12,12 +12,17 @@ import sys
 import tempfile
 
 import conformance as h
+import guile_detached as detached
 import guile_frontend as g
 
 ROOT = Path(__file__).resolve().parents[1]
 PLAN = ROOT / 'tests/guile-parallel-detached/models.json'
 PLAN_SHA256 = '6bd22432ef2b486fdb0ff4907e0cc1bf0b8359585a11af1979ac3177eb020cdd'
 PYTHON = Path('/usr/bin/python3').resolve()
+PROC = Path('/proc')
+AARCH64_DRAIN_WAITS = {number: name for name, number in detached.AARCH64_GNU.items()
+                      if name in ('wait4', 'waitid')}
+AARCH64_CASES = {'pipe-drain-expand', 'fifo-drain-expand'}
 
 
 def fd_flags(fdinfo):
@@ -63,7 +68,7 @@ def live_workers(proc, pid):
     selected = {}
     expected = {'alpha', 'beta'}
     for child in (proc / 'task' / str(pid) / 'children').read_text().split():
-        path = Path('/proc') / child
+        path = PROC / child
         try:
             arguments = (path / 'cmdline').read_bytes().split(b'\0')
             fields = (path / 'stat').read_text().rsplit(')', 1)[1].split()
@@ -83,7 +88,7 @@ def live_workers(proc, pid):
     return selected if set(selected) == expected else None
 
 
-def wait_kind(raw, style, reader_fds, oracle):
+def wait_kind(raw, style, reader_fds, oracle, *, machine='x86_64'):
     fields = raw.split()
     if len(fields) != 9 or not fields[0].isdigit():
         return None
@@ -91,6 +96,13 @@ def wait_kind(raw, style, reader_fds, oracle):
     try:
         one, two, three, four, five, _ = (int(x, 0) for x in fields[1:7])
     except ValueError:
+        return None
+    if machine == 'aarch64':
+        if oracle:
+            return detached.blocking_wait(raw, AARCH64_DRAIN_WAITS)
+        # A NULL timeout blocks indefinitely. The observer checks the thread is sleeping.
+        if number == detached.AARCH64_RMAKE['ppoll'] and one and two >= 2:
+            return 'ppoll'
         return None
     if number == 7 and one and two >= 2 and three & 0xffffffff:
         return 'poll'
@@ -111,14 +123,14 @@ def wait_kind(raw, style, reader_fds, oracle):
     return None
 
 
-def watcher(runtime, row, oracle):
+def watcher(runtime, row, oracle, *, machine='x86_64'):
     work = runtime / 'work'
     record = {'last_observation': None, 'released': None}
 
     def observe(pid, _stdout):
         if record['released'] is not None:
             return
-        proc = Path('/proc') / str(pid)
+        proc = PROC / str(pid)
         try:
             auth = (work / 'transport.auth').read_bytes()
             details = {
@@ -135,49 +147,57 @@ def watcher(runtime, row, oracle):
                     or details['callback_done'] or details['gamma_started']
                     or details['gamma_queued'] != (row['wait'] == 'reserve')):
                 return
+            if machine == 'aarch64':
+                thread_stat = (proc / 'task' / str(pid) / 'stat').read_text().strip()
+                details.update({'leading_thread_tid': pid, 'raw_leading_thread_stat': thread_stat})
+                state = thread_stat.rpartition(') ')[2].split()
+                if not state or state[0] != 'S':
+                    return
             jobs = live_workers(proc, pid)
             pair = transport(proc, runtime, row['style'], auth, pid)
             details.update({'live_workers': jobs, 'transport': pair})
             if not jobs or not pair:
                 return
-            kind = wait_kind(details['wait'], row['style'], pair['read_fds'], oracle)
+            kind = wait_kind(details['wait'], row['style'], pair['read_fds'], oracle, machine=machine)
             if not kind:
                 return
             if oracle:
                 waits_for_child = kind in ('wait4', 'waitid')
                 if waits_for_child != (row['wait'] == 'drain'):
                     return
-            details.update({'live_workers': jobs, 'transport': pair, 'wait_kind': kind})
-            record['released'] = details
+            details['wait_kind'] = kind
             tmp = work / 'observer.tmp'
             tmp.write_bytes(b'go\n')
             tmp.chmod(0o644)
             tmp.rename(work / 'callback.release')
+            record['released'] = details
         except OSError as error:
             record['last_error'] = str(error)
 
     return observe, record
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', type=Path, required=True)
     parser.add_argument('--candidate', type=Path)
     parser.add_argument('--case', action='append')
     parser.add_argument('--report', type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.report.exists():
         parser.error('refusing to replace retained evidence')
-    if os.uname().machine != 'x86_64' or not sys.platform.startswith('linux'):
-        parser.error('parallel wait observer requires Linux x86-64')
+    host = os.uname()
+    if host.machine not in ('x86_64', 'aarch64') or not sys.platform.startswith('linux'):
+        parser.error('parallel wait observer requires Linux x86-64 or AArch64')
     if h.sha256_file(PLAN) != PLAN_SHA256:
         parser.error('parallel wait model digest changed')
     profile = g.read_profile(args.profile)
     reference = Path(profile['binary']['path'])
     plan = json.loads(PLAN.read_bytes())
-    selected = [row for row in plan['cases'] if not args.case or row['id'] in args.case]
+    selected = [row for row in plan['cases'] if (not args.case or row['id'] in args.case)
+                and (host.machine == 'x86_64' or row['id'] in AARCH64_CASES)]
     if len(plan['cases']) != 10 or not selected or (args.case and set(args.case) != {row['id'] for row in selected}):
-        parser.error('unknown parallel detached worker model')
+        parser.error('unknown parallel detached worker model for this host')
     engines = [reference, reference]
     if args.candidate:
         engines.append(args.candidate.resolve())
@@ -186,7 +206,11 @@ def main():
     environment['GNUMAKEFLAGS'] = ''
     report = {'profile_sha256': h.sha256_file(args.profile), 'plan_sha256': h.sha256_file(PLAN),
               'observer_sha256': h.sha256_file(Path(__file__)), 'affinity': sorted(os.sched_getaffinity(0)),
-              'engines': [h.executable_identity(engine) for engine in dict.fromkeys(engines)], 'cases': []}
+              'wait_decoder_sha256': h.sha256_file(Path(detached.__file__)),
+              'host_machine': host.machine, 'kernel_release': host.release,
+              'engines': [profile['binary'] if host.machine == 'aarch64' and engine == reference
+                          else h.executable_identity(engine, environment=environment)
+                          for engine in dict.fromkeys(engines)], 'cases': [], 'passed': False}
 
     def save():
         interim = args.report.with_suffix('.next.json')
@@ -200,7 +224,7 @@ def main():
         roots = {name: runtime / name for name in ('work', 'home', 'tmp')}
         work = roots['work']
         for row in selected:
-            case_report = {'id': row['id'], 'runs': []}
+            case_report = {'id': row['id'], 'runs': [], 'passed': False}
             report['cases'].append(case_report)
             source = root / g.safe_relative(row['id'])
             source.mkdir()
@@ -211,13 +235,13 @@ def main():
                     os.utime(target, (1_600_000_000, 1_600_000_000))
             case = h.Case(source, row['id'], 'guile.detached.parallel', 'required',
                           tuple(row['args']), 4, environment, {})
-            for engine in engines:
+            for index, engine in enumerate(engines):
                 h.reset_workspace(case, runtime, engine)
                 desired = h.snapshot(roots)
                 expected = row['expected']
                 for name, content in expected['changed'].items():
                     desired['work/' + name].update(g.file_fact(content.encode()))
-                observe, witnessed = watcher(runtime, row, engine == reference)
+                observe, witnessed = watcher(runtime, row, engine == reference, machine=host.machine)
                 stdout, stderr, status, limit, leftovers = h.capture(
                     [str(runtime / 'bin/make'), *case.args], work, h.clean_environment(runtime, environment),
                     case.timeout, observe=observe)
@@ -241,7 +265,7 @@ def main():
                                             'differences': differences, 'expected_filesystem': desired,
                                             'witness': witnessed})
                 save()
-                if limit or leftovers or status < 0:
+                if limit or leftovers or status < 0 or (index < 2 and status != wanted.returncode):
                     print(row['id'], 'UNQUALIFIED', differences, flush=True)
                     return 1
             case_report['passed'] = all(not run['differences'] for run in case_report['runs'])
