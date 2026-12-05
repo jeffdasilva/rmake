@@ -310,16 +310,16 @@ doctor:
 	$(PYTHON) tools/oracle.py verify --binary "$(ORACLE)"
 
 build:
-ifneq ($(and $(filter environment,$(origin GITHUB_RUN_ID)),$(filter environment,$(origin GITHUB_RUN_ATTEMPT)),$(wildcard .tools/ci-candidate-identity-$(GITHUB_RUN_ID)-$(GITHUB_RUN_ATTEMPT))),)
-ifeq ($(MAKECMDGOALS) $(CONFORMANCE_REPORT_VARIANT) $(CATALOG_COVERAGE_CASE),test-catalog-coverage selfhost partial-language-fallback)
+# Match Cargo's selected source path against the surrounding inode snapshots.
+ifeq ($(if $(and $(filter environment,$(origin GITHUB_RUN_ID)),\
+                 $(filter environment,$(origin GITHUB_RUN_ATTEMPT)),\
+                 $(wildcard .tools/ci-candidate-identity-$(GITHUB_RUN_ID)-$(GITHUB_RUN_ATTEMPT))),$(MAKECMDGOALS) $(CONFORMANCE_REPORT_VARIANT) $(CATALOG_COVERAGE_CASE)),\
+      test-catalog-coverage selfhost partial-language-fallback)
 	-@$(PYTHON) tools/candidate_identity.py before-catalog-build "$(CANDIDATE)"
-endif
-endif
-	+$(CARGO) build --workspace --locked
-ifneq ($(and $(filter environment,$(origin GITHUB_RUN_ID)),$(filter environment,$(origin GITHUB_RUN_ATTEMPT)),$(wildcard .tools/ci-candidate-identity-$(GITHUB_RUN_ID)-$(GITHUB_RUN_ATTEMPT))),)
-ifeq ($(MAKECMDGOALS) $(CONFORMANCE_REPORT_VARIANT) $(CATALOG_COVERAGE_CASE),test-catalog-coverage selfhost partial-language-fallback)
+	+CARGO_LOG=cargo_util::paths=debug $(CARGO) build --workspace --locked
 	-@$(PYTHON) tools/candidate_identity.py after-catalog-build "$(CANDIDATE)"
-endif
+else
+	+$(CARGO) build --workspace --locked
 endif
 
 release:
