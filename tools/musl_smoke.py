@@ -69,6 +69,7 @@ MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
 MUSL_ORDINARY_CASES = (
     'wildcard-mixed-posix-class',
     'wildcard-escaped-leading-dot',
+    'wildcard-unclosed-compound-class',
     MUSL_ARCHIVE_UTF8_CASE,
     'archive-mixed-posix-class',
 )

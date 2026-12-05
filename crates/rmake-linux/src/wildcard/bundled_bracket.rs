@@ -29,6 +29,7 @@ impl Matcher {
             pattern
         };
         let host = || posix::Matcher::new(pattern).map(Self::Host);
+        let never = || (!pattern.contains(&0)).then_some(Self::Never);
         let Some(open) = first_unquoted_bracket(pattern) else {
             return host();
         };
@@ -41,6 +42,9 @@ impl Matcher {
             }
             if let Some(adjusted) = quoted_hyphen_pattern(pattern, open) {
                 return posix::Matcher::new(&adjusted).map(Self::Host);
+            }
+            if has_unclosed_class_after_plain_class(class) {
+                return never();
             }
             return host();
         }
@@ -74,7 +78,6 @@ impl Matcher {
             let adjusted = [&pattern[..members_start], &[*first, b']'], suffix].concat();
             return posix::Matcher::new(&adjusted).map(Self::Host);
         }
-        let never = || (!pattern.contains(&0)).then_some(Self::Never);
         let Some(tail) = class.strip_prefix(b"]") else {
             return if class.contains(&b']') {
                 host()
@@ -143,6 +146,24 @@ fn first_unquoted_bracket(pattern: &[u8]) -> Option<usize> {
         index += if byte == b'\\' { 2 } else { 1 };
     }
     None
+}
+
+fn has_unclosed_class_after_plain_class(mut class: &[u8]) -> bool {
+    while let Some(close) = class.iter().position(|&byte| byte == b']') {
+        if close == 0 || !class[..close].iter().all(u8::is_ascii_alphanumeric) {
+            return false;
+        }
+        let suffix = &class[close + 1..];
+        let Some(open) = first_unquoted_bracket(suffix) else {
+            return false;
+        };
+        class = &suffix[open + 1..];
+    }
+    // GNU rejects an unclosed class after literal-member classes. Musl
+    // instead matches the opening bracket as a literal.
+    class
+        .iter()
+        .all(|&byte| byte.is_ascii_alphanumeric() || matches!(byte, b'*' | b'?'))
 }
 
 fn posix_class_after_literals(pattern: &[u8], open: usize, members: &[u8]) -> Option<Matcher> {

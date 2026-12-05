@@ -39,10 +39,11 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         ))
         self.assertEqual(smoke.MUSL_ORDINARY_CASES, (
             'wildcard-mixed-posix-class', 'wildcard-escaped-leading-dot',
+            'wildcard-unclosed-compound-class',
             'archive-member-byte-width', 'archive-mixed-posix-class',
         ))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 36)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 36)
+        self.assertEqual(len(smoke.ORDINARY_CASES), 37)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 37)
         self.assertEqual(smoke.ORDINARY_CASES[-11:], (
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
