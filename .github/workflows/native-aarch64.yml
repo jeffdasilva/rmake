@@ -68,6 +68,9 @@ jobs:
               ("nested-home-dot-include-owner", "nested-home-dot-include-owner"),
               ("optional-home-dot-include-owner", "optional-home-dot-include-owner"),
               ("searched-include-changes-active-recipe-prefix", "searched-include-recipe-prefix"),
+              ("recursive-nested-unrelated-lexical-overrides", "recursive-unrelated-lexical-overrides"),
+              ("recursive-nested-empty-lexical-overrides", "recursive-empty-lexical-overrides"),
+              ("expanded-vertical-tab-only-reader-line", "expanded-vertical-tab-reader-line"),
           )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
