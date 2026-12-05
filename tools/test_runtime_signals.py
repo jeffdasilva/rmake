@@ -51,6 +51,49 @@ class RuntimeSignalTests(unittest.TestCase):
         (self.root / 'work/b.tail').touch()
         self.assertIn('ordinary vs fatal peer continuation', campaign.anchors(cell, observation, events, self.root))
 
+    def test_staged_sigpipe_then_sigxcpu_allows_only_two_complete_streams(self):
+        cell = campaign.Cell(signal.SIGPIPE, 'parent', second=signal.SIGXCPU)
+        self.assertEqual(cell.id, campaign.REENTRANT_WAIT_CASE)
+        waiting = b'make: *** Waiting for unfinished jobs....\n'
+        deletion = b"make: *** Deleting file 'out'\n"
+        events = ['ready', 'sent', 'acknowledged', 'second-sent']
+        single = conformance.Observation(b'', waiting + deletion, -signal.SIGXCPU, None, {})
+        double = dataclasses.replace(single, stderr=waiting * 2 + deletion)
+        self.assertEqual(campaign.anchors(cell, single, events, self.root), [])
+        self.assertEqual(campaign.anchors(cell, double, events, self.root), [])
+        self.assertEqual(campaign.compare_observations(cell, double, single), [])
+        self.assertEqual(campaign.compare_observations(cell, single, double), [])
+        for stderr in (waiting, deletion + waiting * 2, waiting * 3 + deletion, waiting + deletion * 2):
+            with self.subTest(stderr=stderr):
+                invalid = dataclasses.replace(double, stderr=stderr)
+                self.assertIn('independent exact stream/status anchors',
+                              campaign.anchors(cell, invalid, events, self.root))
+                self.assertIn('stderr', campaign.compare_observations(cell, invalid, single))
+        other = dataclasses.replace(cell, style='fifo')
+        self.assertIn('independent exact stream/status anchors',
+                      campaign.anchors(other, double, events, self.root))
+        self.assertIn('stderr', campaign.compare_observations(other, double, single))
+
+    def test_staged_duplicate_wait_keeps_status_delivery_and_containment_checks(self):
+        cell = campaign.Cell(signal.SIGPIPE, 'parent', second=signal.SIGXCPU)
+        stdout, stderr, status = cell.expected
+        events = ['ready', 'sent', 'acknowledged', 'second-sent']
+        single = conformance.Observation(stdout, stderr, status, None, {})
+        double = dataclasses.replace(single, stderr=campaign.WAITING_FOR_JOBS + stderr)
+        for changes in (dict(returncode=0), dict(stdout=b'extra\n'),
+                        dict(limit='timeout'), dict(leftover_processes=True)):
+            with self.subTest(changes=changes):
+                invalid = dataclasses.replace(double, **changes)
+                self.assertTrue(campaign.anchors(cell, invalid, events, self.root))
+                self.assertTrue(campaign.compare_observations(cell, invalid, single))
+        self.assertIn('exact staged delivery order', campaign.anchors(cell, double, events[:-1], self.root))
+        self.assertIn('exact staged delivery order',
+                      campaign.anchors(cell, double, events[:2] + events[2:][::-1], self.root))
+        changed = dataclasses.replace(double, filesystem={'work/extra': {'type': 'file'}})
+        self.assertEqual(campaign.compare_observations(cell, changed, single), ['filesystem'])
+        (self.root / 'work/out').touch()
+        self.assertIn('target deletion policy', campaign.anchors(cell, double, events, self.root))
+
     def test_external_pool_retains_distinctive_bytes_and_borrowed_identity(self):
         for style in ('fifo', 'pipe'):
             pool = campaign.ExternalPool(self.root, style)
