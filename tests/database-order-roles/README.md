@@ -68,5 +68,10 @@ Four cases expand an absolute VPATH directory from `CURDIR`. They verify
 its original spelling in prerequisites and recipe output for lone and mixed
 search paths, including an assumed-old seed found in the second directory.
 
+Five cases combine selective `vpath` with implicit rules. They check suffix
+matches, a catchall pattern and an unmatched directive alongside general VPATH.
+The database preserves unopened and partial directory scans, including the
+assumed-old seed whose local intermediate remains absent.
+
 Local counterparts cover the absent child and the retained physical timestamp
 when its recipe creates it in the working directory.

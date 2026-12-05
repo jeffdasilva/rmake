@@ -29,6 +29,10 @@ ABSOLUTE_DIRECTORY_STATES = {
     'unopened': b'No files, no impossibilities so far.',
     'scanned': b'3 files, no impossibilities.',
 }
+VPATH_DIRECTORY_STATES = {
+    **ABSOLUTE_DIRECTORY_STATES,
+    'partial': b'2 files, no impossibilities so far.',
+}
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,7 @@ class Model:
     implicit_vpath_neighbor: bool = False
     implicit_vpath_directory: str = 'source'
     implicit_vpath_absolute: bool = False
+    implicit_vpath_states: tuple[tuple[str, str], ...] = ()
 
     @property
     def intermediate_directory(self) -> Path:
@@ -73,7 +78,8 @@ def models() -> list[Model]:
                     row.get('implicit_link_seed', False),
                     row.get('implicit_vpath_neighbor', False),
                     row.get('implicit_vpath_directory', 'source'),
-                    row.get('implicit_vpath_absolute', False))
+                    row.get('implicit_vpath_absolute', False),
+                    tuple(row.get('implicit_vpath_states', {}).items()))
               for row in raw['case']]
     ids = [model.id for model in result]
     if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-z0-9-]+', name) for name in ids):
@@ -97,6 +103,15 @@ def models() -> list[Model]:
         if model.implicit_vpath and not re.fullmatch(r'(?:\./)?[a-z0-9-]+(?:/[a-z0-9-]+)*',
                                                     model.implicit_vpath_directory):
             raise harness.HarnessError('implicit VPATH directory must be a relative fixture path')
+        if model.implicit_vpath_states:
+            directories = {model.implicit_vpath_directory}
+            if model.implicit_vpath_neighbor:
+                directories.add('other')
+            if not model.implicit_vpath or any(
+                directory not in directories or state not in VPATH_DIRECTORY_STATES
+                for directory, state in model.implicit_vpath_states
+            ):
+                raise harness.HarnessError('implicit VPATH directory state must describe a fixture directory')
     return result
 
 
@@ -223,12 +238,16 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
         count = 4 if model.implicit_intermediate == 'materialized' else 3
         count += int(model.implicit_link_seed)
         path = model.implicit_vpath_directory
+        states = dict(model.implicit_vpath_states)
+        state = states.get(path)
+        detail = (VPATH_DIRECTORY_STATES[state] if state is not None
+                  else f'{count} files, no impossibilities.'.encode())
         if model.implicit_vpath_absolute:
             path = str(work / path)
-        expected_directories.append(('vpath_directory_identity', path,
-                                     f'{count} files, no impossibilities.'.encode()))
+        expected_directories.append(('vpath_directory_identity', path, detail))
         if model.implicit_vpath_neighbor:
-            expected_directories.append(('vpath_neighbor_identity', 'other', b'3 files, no impossibilities.'))
+            detail = VPATH_DIRECTORY_STATES[states.get('other', 'scanned')]
+            expected_directories.append(('vpath_neighbor_identity', 'other', detail))
     directory_records = [(field, path, state, (work / path).stat())
                          for field, path, state in expected_directories]
     start = database.libc_time()

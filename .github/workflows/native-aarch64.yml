@@ -188,6 +188,9 @@ jobs:
               --case relative-vpath-dot-prefixed-assume-old \
               --case absolute-vpath-single-startup \
               --case absolute-vpath-second-assume-old \
+              --case selective-vpath-matching-startup \
+              --case selective-vpath-wildcard-late \
+              --case selective-vpath-assume-old \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?
