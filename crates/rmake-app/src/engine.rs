@@ -12177,7 +12177,6 @@ impl Engine {
         (self.serial_implicit_history_allowed()
             && !self.database.has_vpaths()
             && self.gpath_dirs.is_empty()
-            && self.assumptions.is_none()
             && !self.shuffle.enabled()
             && directory != b"."
             && directory != b".."

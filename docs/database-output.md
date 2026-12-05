@@ -129,6 +129,10 @@ single-input chains, and both absent and materialized intermediates found
 through ordinary VPATH. The database preserves the prerequisite roles,
 lookup totals, and the physical clock of the materialized intermediate.
 
+The ordinary VPATH models also exercise symlink-clock selection and assumed
+times on unrelated command-line names. The retained database keeps the
+expected lookup totals and materialized intermediate timestamps.
+
 ## Recording and rendering
 
 `crates/rmake-core/src/database.rs` contains the pure borrowed renderer and
