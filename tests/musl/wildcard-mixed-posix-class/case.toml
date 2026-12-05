@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "wildcard-mixed-posix-class"
+requirement = "functions.filesystem"
+candidate = "required"
+description = "Musl wildcard matching with a literal before or after a POSIX digit class."
+provenance = "Three original wildcard expressions checked against the pinned musl GNU Make 4.4.1 reference."
+args = ["-rR", "-s", "--no-print-directory"]
+timeout_seconds = 3
+
+[expected]
+exit_code = 0
+stdout = "literal-first=[p-3]\nclass-first=[p-3 p-a]\nclass-only=[p-3]\n"
+stderr = ""

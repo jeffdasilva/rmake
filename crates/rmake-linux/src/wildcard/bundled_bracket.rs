@@ -12,6 +12,11 @@ pub(super) enum Matcher {
         closing: posix::Matcher,
         members: Option<posix::Matcher>,
     },
+    PosixClassAfterLiterals {
+        class: posix::Matcher,
+        literals: Vec<u8>,
+        position: usize,
+    },
 }
 
 impl Matcher {
@@ -22,8 +27,11 @@ impl Matcher {
         };
         let class = &pattern[open + 1..];
         // Preserve the native matcher for compound patterns and escapes
-        // other than a simple quoted hyphen.
+        // outside the reviewed bracket forms.
         if class.iter().any(|&byte| matches!(byte, b'[' | b'\\')) {
+            if let Some(matcher) = posix_class_after_literals(pattern, open, class) {
+                return Some(matcher);
+            }
             if let Some(adjusted) = quoted_hyphen_pattern(pattern, open) {
                 return posix::Matcher::new(&adjusted).map(Self::Host);
             }
@@ -97,6 +105,16 @@ impl Matcher {
                         .as_ref()
                         .is_some_and(|matcher| matcher.matches(name))
             }
+            Self::PosixClassAfterLiterals {
+                class,
+                literals,
+                position,
+            } => {
+                name.to_bytes()
+                    .get(*position)
+                    .is_some_and(|byte| !literals.contains(byte))
+                    && class.matches(name)
+            }
         }
     }
 }
@@ -110,6 +128,37 @@ fn first_unquoted_bracket(pattern: &[u8]) -> Option<usize> {
         index += if byte == b'\\' { 2 } else { 1 };
     }
     None
+}
+
+fn posix_class_after_literals(pattern: &[u8], open: usize, members: &[u8]) -> Option<Matcher> {
+    let start = members.iter().position(|&byte| byte == b'[')?;
+    let (literals, class) = members.split_at(start);
+    if literals.is_empty() || !literals.iter().all(u8::is_ascii_alphanumeric) {
+        return None;
+    }
+    let rest = class.strip_prefix(b"[:")?;
+    let end = rest.iter().position(|&byte| byte == b':')?;
+    let (class_name, closing) = rest.split_at(end);
+    let suffix = closing.strip_prefix(b":]]")?;
+    if class_name.is_empty()
+        || !class_name.iter().all(|byte| (b'a'..b'z').contains(byte))
+        || suffix.contains(&b':')
+        || pattern[..open]
+            .iter()
+            .chain(suffix)
+            .any(|byte| matches!(byte, b'*' | b'?' | b'[' | b'\\'))
+    {
+        return None;
+    }
+    // When a literal matches first, the bundled matcher cannot skip the
+    // following POSIX class's closing delimiter. Keep the class match and
+    // exclude the earlier literals at this fixed position.
+    let class_pattern = [&pattern[..=open], class].concat();
+    Some(Matcher::PosixClassAfterLiterals {
+        class: posix::Matcher::new(&class_pattern)?,
+        literals: literals.to_vec(),
+        position: open,
+    })
 }
 
 fn quoted_hyphen_pattern(pattern: &[u8], open: usize) -> Option<Vec<u8>> {
