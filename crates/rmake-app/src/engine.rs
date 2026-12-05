@@ -1443,7 +1443,7 @@ struct RecipeInputs<'a> {
     record_expansion_failure: bool,
     location: Option<&'a Location>,
     dependencies: &'a [Dependency],
-    trace_dependencies: &'a [Dependency],
+    owner_dependencies: &'a [Dependency],
     dropped: &'a HashSet<Vec<u8>>,
     normal_names: &'a HashSet<&'a [u8]>,
 }
@@ -18718,7 +18718,7 @@ impl Engine {
                         record_expansion_failure: branch.is_none() && rule.group.is_none(),
                         location: recipes.first().map(|recipe| &recipe.location),
                         dependencies: &rule.dependencies,
-                        trace_dependencies: &rule.dependencies[..owner_dependency_count],
+                        owner_dependencies: &rule.dependencies[..owner_dependency_count],
                         dropped: &dropped,
                         normal_names: &normal_names,
                     },
@@ -19469,7 +19469,7 @@ impl Engine {
             record_suffix_stem_lookup,
             record_expansion_failure,
             location,
-            trace_dependencies,
+            owner_dependencies,
             dropped,
             ..
         } = inputs;
@@ -19773,7 +19773,7 @@ impl Engine {
                 };
                 prerequisites = if newer.is_empty() {
                     joined(
-                        trace_dependencies
+                        owner_dependencies
                             .iter()
                             .filter(|dependency| {
                                 !dependency.is_wait_barrier()
@@ -19864,6 +19864,11 @@ impl Engine {
         {
             promote_order_only_duplicates(captured, |_| true);
         }
+        let ordinary_group = trace.branch.is_none()
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
+            && !self.parallel_graph()
+            && !MakefileModes::from_options(&self.options).active();
         let Some(head) = self.database.rules.get_mut(target) else {
             return;
         };
@@ -19874,14 +19879,18 @@ impl Engine {
                 .and_then(|branches| branches.get_mut(ordinal)),
             None => Some(head),
         };
-        // Only a direct retained rule with the same occurrence chain can
-        // receive the promotions. A prepared group or transformed chain
-        // has a different owner or occurrence mapping.
-        if let Some(rule) = rule
-            && rule.group.is_none()
-            && rule.secondary.is_none()
-            && rule.dependencies.as_slice() == trace.dependencies
-        {
+        let Some(rule) = rule else {
+            return;
+        };
+        let prepared = if rule.group.is_none() {
+            trace.dependencies
+        } else if ordinary_group && rule.implicit_pattern.is_none() && rule.double_colon.is_none() {
+            // Only the selected file's dependencies enter its automatic variables.
+            trace.owner_dependencies
+        } else {
+            return;
+        };
+        if rule.secondary.is_none() && rule.dependencies.as_slice() == prepared {
             // $< and $+ have already captured the original normal
             // occurrences. The role changes survive for the database dump.
             promote_order_only_duplicates(&mut rule.dependencies, |_| true);
