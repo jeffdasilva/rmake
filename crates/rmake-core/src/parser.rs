@@ -5196,8 +5196,11 @@ impl Database {
                 .get(b".EXPORT_ALL_VARIABLES".as_slice())
                 .is_some_and(|rule| !rule.record_only);
             let phony = self.rules.get(b".PHONY".as_slice()).is_some_and(|rule| {
-                rule.dependencies
+                rule.double_colon
+                    .as_deref()
+                    .unwrap_or(std::slice::from_ref(rule))
                     .iter()
+                    .flat_map(|branch| &branch.dependencies)
                     .any(|dependency| dependency.name == b".EXPORT_ALL_VARIABLES")
             });
             self.export_all |= named || phony;
