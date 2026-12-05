@@ -951,6 +951,13 @@ resource failures and musl NLS remain open. See the
   stream. The pattern-rule label retained the barrier, and the prerequisite
   messages named the literal file.
   [Native AArch64 fixed-seed and implicit wait diagnostics](https://github.com/jeffdasilva/rmake/actions/runs/47518530514/job/145669412955)
+- The signed AArch64 job for PR #1195 at `34c252fd2` passed 50
+  database cases in each build. In six focused observations, seed `12345`
+  resolved all three siblings through the second VPATH root. Both GNU runs
+  and rmake matched the complete database, automatic variables, recipe
+  order and input clocks. The database recorded all three directory rows
+  and 94 string-cache lookups with a 73% hit rate.
+  [Native AArch64 fixed-seed search across two VPATH roots](https://github.com/jeffdasilva/rmake/actions/runs/47521189064/job/145677701691)
 - The pinned x86-64 glibc release at `8226b586e` matched both GNU runs for
   two additional seeds in the one-root sibling case. Seed `256` ran
   `tail`, `mid`, then `aux`. Seed `257` kept the declaration order.
