@@ -2614,10 +2614,10 @@ id = "cli.restart-named-argv"
 title = "Retained named Makefile operands across process restarts"
 status = "fixture-ready"
 candidate_status = "implemented-slice"
-candidate_required = 10
-fixture_count = 10
+candidate_required = 12
+fixture_count = 12
 reference = "docs/stdin-sources.md"
-cases = ["restart-named-argv-abbreviation-before-exact", "restart-named-argv-abbreviation-read-phase-home", "restart-named-argv-literal-control", "restart-named-argv-long-abbreviation-control", "restart-named-argv-long-attached-alias", "restart-named-argv-long-separated", "restart-named-argv-multiple-files", "restart-named-argv-no-restart-control", "restart-named-argv-short-attached-cluster", "restart-named-argv-short-separated"]
+cases = ["restart-named-argv-abbreviation-before-exact", "restart-named-argv-abbreviation-read-phase-home", "restart-named-argv-end-of-options-goal", "restart-named-argv-end-of-options-separated-goals", "restart-named-argv-literal-control", "restart-named-argv-long-abbreviation-control", "restart-named-argv-long-attached-alias", "restart-named-argv-long-separated", "restart-named-argv-multiple-files", "restart-named-argv-no-restart-control", "restart-named-argv-short-attached-cluster", "restart-named-argv-short-separated"]
 
 [[requirements]]
 id = "rules.implicit-final-slash"

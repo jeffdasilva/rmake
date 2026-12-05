@@ -150,10 +150,15 @@ impl Plan {
         if self.restart_files.is_empty() && stdin.is_none() {
             return None;
         }
-        // A long abbreviation supplies a named source but leaves its argv
-        // slot untouched. Each rewritten slot consumes the next source in
-        // reader order. Stdin handoff retains its separate ownership path.
         let files = self.restart_files.values();
+        let names = files.clone().map(|(_, path)| path.as_path());
+        if self.stdin_source.is_none()
+            && let Some(arguments) = crate::stdin_source::restart_named_arguments(&self.args, names)
+        {
+            return Some(arguments);
+        }
+        // Decoded spans keep every replacement in range if raw arguments
+        // lack operands or selected names, and retain the stdin handoff.
         let spans = files.clone().filter_map(|(span, _)| *span);
         let names = files
             .filter(|(span, _)| self.stdin_source.is_none() || span.is_some())
