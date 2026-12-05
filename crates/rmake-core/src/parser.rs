@@ -5680,6 +5680,21 @@ impl Database {
         self.file_records.enter_prerequisite(name);
     }
 
+    fn enter_resolved_include_source<'a>(
+        &mut self,
+        requested: &[u8],
+        selected: &'a [u8],
+    ) -> &'a [u8] {
+        // Search can add a dot prefix to the requested path. Reuse an existing
+        // normalized record even when the selected file could not be opened.
+        if selected.starts_with(b"./") && selected != requested {
+            self.enter_makefile_source(selected)
+        } else {
+            self.enter_exact_include_source(selected);
+            selected
+        }
+    }
+
     fn append_makefile_list_at(
         &mut self,
         filename: &[u8],
@@ -5776,15 +5791,7 @@ impl Database {
                     };
                     match result {
                         Ok(included) => {
-                            // Use the existing file record for a resolved
-                            // dot-prefixed spelling while parsing the requested source.
-                            let name = if included.name.starts_with(b"./") && included.name != path
-                            {
-                                self.enter_makefile_source(&included.name)
-                            } else {
-                                self.enter_exact_include_source(&included.name);
-                                &included.name
-                            };
+                            let name = self.enter_resolved_include_source(&path, &included.name);
                             context.include_open_result(name, true);
                             let source: SourceName = path.as_slice().into();
                             let record = self.makefiles.len();
@@ -5823,8 +5830,17 @@ impl Database {
                             frames.push(child);
                         }
                         Err((resolved_name, detail)) => {
-                            let name = resolved_name.unwrap_or(path);
-                            self.enter_exact_include_source(&name);
+                            let name = if let Some(name) = resolved_name {
+                                let selected = self.enter_resolved_include_source(&path, &name);
+                                if selected == name {
+                                    name
+                                } else {
+                                    selected.to_vec()
+                                }
+                            } else {
+                                self.enter_exact_include_source(&path);
+                                path
+                            };
                             context.include_open_result(&name, false);
                             self.makefiles.push(Makefile {
                                 name,
