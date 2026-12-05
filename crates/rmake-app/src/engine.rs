@@ -49,6 +49,9 @@ use std::time::{Duration, SystemTime};
 
 type FilesystemRuntime = rmake_linux::filesystem::Runtime<crate::output::Controller>;
 
+// GNU stores seconds in the upper 34 bits of its unsigned timestamp.
+const MAX_FILE_TIMESTAMP: Duration = Duration::new((1 << 34) - 1, 999_999_999);
+
 #[cfg(not(feature = "guile"))]
 const FEATURES: &[u8] = b"target-specific order-only second-expansion else-if shortest-stem undefine oneshell nocomment grouped-target extra-prereqs notintermediate shell-export archives jobserver jobserver-fifo output-sync check-symlink load";
 #[cfg(feature = "guile")]
@@ -10993,12 +10996,16 @@ impl Engine {
     }
 
     fn name_time(&self, name: &[u8]) -> Option<SystemTime> {
+        self.observe_name_time(name, false)
+    }
+
+    fn observe_name_time(&self, name: &[u8], after_regular_recipe: bool) -> Option<SystemTime> {
         let observed = rmake_linux::timestamp::observe_with_conversion(
             name,
             self.options.check_symlink_times,
             |spelling, time| {
                 if time < SystemTime::UNIX_EPOCH {
-                    self.pre_epoch_file_time(name, spelling)
+                    self.pre_epoch_file_time(name, spelling, after_regular_recipe)
                 } else {
                     time
                 }
@@ -11016,15 +11023,27 @@ impl Engine {
         observed.time
     }
 
-    fn pre_epoch_file_time(&self, name: &[u8], spelling: &[u8]) -> SystemTime {
-        // GNU stores seconds in the upper 34 bits of its unsigned timestamp.
-        let maximum = Duration::new((1 << 34) - 1, 999_999_999);
-        let time = SystemTime::UNIX_EPOCH + maximum;
-        // Associate the diagnostic with the retained file timestamp so repeat
-        // reads of a current file do not emit the same warning again.
-        if self.database_times.borrow().get(name) != Some(&Some(time)) {
+    fn pre_epoch_file_time(
+        &self,
+        name: &[u8],
+        spelling: &[u8],
+        after_regular_recipe: bool,
+    ) -> SystemTime {
+        let time = SystemTime::UNIX_EPOCH + MAX_FILE_TIMESTAMP;
+        // Cached visits retain the first conversion. A real recipe invalidates
+        // that logical timestamp even when the fresh observation converts to
+        // the same value. Confirm the completed path itself is a regular file.
+        if self.database_times.borrow().get(name) != Some(&Some(time))
+            || (after_regular_recipe
+                && fs::symlink_metadata(os(name)).is_ok_and(|metadata| metadata.is_file()))
+        {
             let replacement = rmake_linux::clock::file_time(time).unwrap_or_else(|_| {
-                format!("{}.{:09}", maximum.as_secs(), maximum.subsec_nanos()).into_bytes()
+                format!(
+                    "{}.{:09}",
+                    MAX_FILE_TIMESTAMP.as_secs(),
+                    MAX_FILE_TIMESTAMP.subsec_nanos()
+                )
+                .into_bytes()
             });
             self.stderr(&crate::messages::system(Message::TimestampOutOfRange {
                 name: spelling,
@@ -11061,10 +11080,15 @@ impl Engine {
     }
 
     fn modified(&self, name: &[u8]) -> Option<SystemTime> {
-        self.observed_modified(name, true)
+        self.observed_modified(name, true, false)
     }
 
-    fn observed_modified(&self, name: &[u8], retain_result: bool) -> Option<SystemTime> {
+    fn observed_modified(
+        &self,
+        name: &[u8],
+        retain_result: bool,
+        after_regular_recipe: bool,
+    ) -> Option<SystemTime> {
         let time = if let Some(time) = self.assumed_time(name) {
             Some(time)
         } else if let Some(cached) = self.archive_completion_times.get(name) {
@@ -11077,7 +11101,7 @@ impl Engine {
             }
         } else {
             // A physical file observation already records its database time.
-            return self.name_time(name);
+            return self.observe_name_time(name, after_regular_recipe);
         };
         if retain_result {
             self.retain_database_time(name, time);
@@ -18581,6 +18605,7 @@ impl Engine {
         }
         let prerequisite_question = outcome.question_outdated;
         let debug_remake = stale && !outcome.failed && !prerequisite_question;
+        let mut recipe_invalidated_time = false;
         let double_without_prerequisites = branch.is_some() && rule.dependencies.is_empty();
         let no_recipe_no_changes = mask.has(crate::debug::Mask::BASIC)
             && !outcome.failed
@@ -18727,6 +18752,9 @@ impl Engine {
                 self.archive_completion_times.remove(target);
                 let implicit_group =
                     rule.grouped_targets().is_some() && rule.implicit_pattern.is_some();
+                let prior_range = before == Some(SystemTime::UNIX_EPOCH + MAX_FILE_TIMESTAMP);
+                let time_was_unchecked =
+                    prior_range && self.database_unchecked_times.borrow().contains(target);
                 let execution = self.execute(
                     target,
                     recipes,
@@ -18751,6 +18779,9 @@ impl Engine {
                         normal_names: &normal_names,
                     },
                 );
+                recipe_invalidated_time = prior_range
+                    && !time_was_unchecked
+                    && self.database_unchecked_times.borrow().contains(target);
                 if execution.pending {
                     crate::debug::emit(
                         &self.output,
@@ -18920,7 +18951,18 @@ impl Engine {
                 && !outcome.completion.preserves()
                 && !self.parallel_jobs.contains_key(target)
             {
-                self.modified(target)
+                let refresh_regular_recipe = recipe_invalidated_time
+                    && !outcome.failed
+                    && outcome.completion == CompletionTime::Refresh
+                    && branch.is_none()
+                    && rule.grouped_targets().is_none()
+                    && rule.implicit_pattern.is_none()
+                    && !rule.default_recipe
+                    && !self.remaking
+                    && !self.parallel_graph()
+                    && !self.options.check_symlink_times
+                    && !MakefileModes::from_options(&self.options).active();
+                self.observed_modified(target, true, refresh_regular_recipe)
             } else {
                 before
             };
@@ -19119,7 +19161,7 @@ impl Engine {
                     completed.time = if phony {
                         None
                     } else {
-                        self.observed_modified(&peer, false)
+                        self.observed_modified(&peer, false, false)
                     };
                     // A failed group can still sample a changed single read peer.
                     // Keep that observation without changing owner refresh policy.
