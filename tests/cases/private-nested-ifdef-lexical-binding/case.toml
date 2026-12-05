@@ -1,0 +1,12 @@
+id = "private-nested-ifdef-lexical-binding"
+requirement = "variables.export-bindings"
+candidate = "required"
+description = "A matching lexical binding still selects the unexport branch during nested recipe eval."
+provenance = "Original recursive child control based on the lexical-first GNU Make 4.4.1 lookup."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "parent=[target]\nchild=[] origin=[undefined]\n"
+stderr = ""

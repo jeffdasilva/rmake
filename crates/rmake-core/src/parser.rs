@@ -4824,7 +4824,7 @@ impl Database {
                             .target_reads
                             .as_deref()
                             .is_some_and(|reads| reads.is_ordinary_recipe_body()))
-                    || self.is_direct_ordinary_recipe_eval(physical_source, context))
+                    || self.is_ordinary_recipe_eval(physical_source, context))
                     && let Some(scope) = self.active_eval_file_scope(context)
                 {
                     // This chain already includes the inherited global table.
