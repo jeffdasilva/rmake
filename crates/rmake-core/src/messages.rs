@@ -70,6 +70,7 @@ pub enum MessageId {
     NothingToBeDone,
     UpToDate,
     LowResolutionTime,
+    TimestampOutOfRange,
     FutureFileTime,
     ClockSkew,
     IntermediatePolicyConflict,
@@ -128,7 +129,7 @@ pub enum MessageId {
 }
 
 impl MessageId {
-    pub const ALL: [Self; 118] = [
+    pub const ALL: [Self; 119] = [
         Self::Stop,
         Self::MissingSeparator,
         Self::MissingSeparatorTabs,
@@ -192,6 +193,7 @@ impl MessageId {
         Self::NothingToBeDone,
         Self::UpToDate,
         Self::LowResolutionTime,
+        Self::TimestampOutOfRange,
         Self::FutureFileTime,
         Self::ClockSkew,
         Self::IntermediatePolicyConflict,
@@ -389,6 +391,10 @@ impl MessageId {
             Self::NothingToBeDone => Message::NothingToBeDone(b"target"),
             Self::UpToDate => Message::UpToDate(b"target"),
             Self::LowResolutionTime => Message::LowResolutionTime(b"target"),
+            Self::TimestampOutOfRange => Message::TimestampOutOfRange {
+                name: b"target",
+                replacement: b"2514-05-30 01:53:03.999999999",
+            },
             Self::FutureFileTime => Message::FutureFileTime {
                 name: b"target",
                 seconds: b"1.5",
@@ -596,6 +602,7 @@ impl MessageId {
             Self::LowResolutionTime => {
                 c"*** Warning: .LOW_RESOLUTION_TIME file '%s' has a high resolution time stamp"
             }
+            Self::TimestampOutOfRange => c"%s: Timestamp out of range; substituting %s",
             Self::FutureFileTime => c"Warning: File '%s' has modification time %s s in the future",
             Self::ClockSkew => c"warning:  Clock skew detected.  Your build may be incomplete.",
             Self::IntermediatePolicyConflict => {
@@ -833,6 +840,10 @@ pub enum Message<'a> {
     NothingToBeDone(&'a [u8]),
     UpToDate(&'a [u8]),
     LowResolutionTime(&'a [u8]),
+    TimestampOutOfRange {
+        name: &'a [u8],
+        replacement: &'a [u8],
+    },
     FutureFileTime {
         name: &'a [u8],
         seconds: &'a [u8],
@@ -1041,6 +1052,7 @@ impl<'a> Message<'a> {
             Self::NothingToBeDone(_) => MessageId::NothingToBeDone,
             Self::UpToDate(_) => MessageId::UpToDate,
             Self::LowResolutionTime(_) => MessageId::LowResolutionTime,
+            Self::TimestampOutOfRange { .. } => MessageId::TimestampOutOfRange,
             Self::FutureFileTime { .. } => MessageId::FutureFileTime,
             Self::ClockSkew => MessageId::ClockSkew,
             Self::IntermediatePolicyConflict => MessageId::IntermediatePolicyConflict,
@@ -1217,6 +1229,10 @@ impl<'a> Message<'a> {
             Self::FutureFileTime { name, seconds } => {
                 push(Argument::Bytes(name));
                 push(Argument::Bytes(seconds));
+            }
+            Self::TimestampOutOfRange { name, replacement } => {
+                push(Argument::Bytes(name));
+                push(Argument::Bytes(replacement));
             }
             Self::CircularDependency {
                 target,
