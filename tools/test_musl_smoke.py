@@ -95,52 +95,63 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                                               'leftover_processes': observed.leftover_processes,
                                               'filesystem': observed.filesystem})
 
-    def test_selected_cases_do_not_repeat_an_abnormal_first_reference(self):
-        for name in smoke.RAW_ORDINARY_CASES:
+    def test_abnormal_reference_retains_executed_runs_and_stops_the_ordinary_suite(self):
+        first = smoke.conformance.Observation(b'first\n', b'', 0, None, {})
+        files = {'work/journal': {'type': 'file', 'mode': 0o644, 'content': 'Qwo='}}
+        for name, number in product((*smoke.RAW_ORDINARY_CASES, 'wildcard-class'), (1, 2)):
             for status, limit, leftovers in (
                 (-signal.SIGSEGV, None, False),
                 (2, None, False),
                 (0, 'timeout', False),
                 (0, None, True),
             ):
-                with self.subTest(name=name, status=status, limit=limit, leftovers=leftovers):
-                    observation = smoke.conformance.Observation(
-                        b'', b'', status, limit, {}, leftovers)
-                    with (
-                        tempfile.TemporaryDirectory() as folder,
-                        patch.object(smoke, 'ORDINARY_CASES', (name, 'wildcard-class')),
-                        patch.object(smoke.conformance, 'execute', return_value=observation) as execute,
-                    ):
-                        root = Path(folder)
-                        reference = root / 'oracle/bin/make'
-                        with self.assertRaisesRegex(smoke.oracle.OracleError, 'abnormal first GNU run'):
-                            smoke.cases(root, reference, root / 'rmake', root / 'cc')
-                        execute.assert_called_once()
-                        case, workspace, binary = execute.call_args.args
-                        self.assertEqual((case.id, workspace, binary), (name, root / 'ordinary', reference))
-
-    def test_selected_cases_do_not_continue_after_an_abnormal_second_reference(self):
-        first = smoke.conformance.Observation(b'', b'', 0, None, {})
-        for name in smoke.RAW_ORDINARY_CASES:
-            for second in (
-                replace(first, returncode=-signal.SIGSEGV),
-                replace(first, returncode=2),
-                replace(first, limit='timeout'),
-                replace(first, leftover_processes=True),
-            ):
+                failure = smoke.conformance.Observation(
+                    b'partial stdout\x00\xff', b'partial stderr\x80', status, limit, files, leftovers)
+                runs = (first, failure) if number == 2 else (failure,)
                 with (
-                    self.subTest(name=name, status=second.returncode, limit=second.limit,
-                                 leftovers=second.leftover_processes),
+                    self.subTest(name=name, number=number, status=status, limit=limit, leftovers=leftovers),
                     tempfile.TemporaryDirectory() as folder,
-                    patch.object(smoke, 'ORDINARY_CASES', (name, 'wildcard-class')),
-                    patch.object(smoke.conformance, 'execute', side_effect=(first, second)) as execute,
+                    patch.object(smoke, 'ORDINARY_CASES', (name, 'wildcard-negated-class')),
+                    patch.object(smoke.conformance, 'execute', side_effect=runs) as execute,
+                    patch.object(smoke, 'utf8_wildcard_case') as wildcard,
+                    redirect_stdout(io.StringIO()),
                 ):
                     root = Path(folder)
                     reference = root / 'make'
-                    with self.assertRaisesRegex(smoke.oracle.OracleError, f'{name}: abnormal second GNU run'):
-                        smoke.cases(root, reference, root / 'rmake', root / 'cc')
+                    report = smoke.cases(root, reference, root / 'rmake', root / 'cc')
                     self.assertEqual([(call.args[0].id, *call.args[1:]) for call in execute.call_args_list],
-                                     [(name, root / 'ordinary', reference)] * 2)
+                                     [(name, root / 'ordinary', reference)] * number)
+                    wildcard.assert_not_called()
+                    self.assertFalse(report['passed'])
+                    self.assertEqual(report['unexpected_gnu'], {'case': name, 'run': number})
+                    [row] = report['ordinary']
+                    self.assertEqual(row['unexpected_gnu'], {'run': number})
+                    self.assertIn(f'abnormal GNU run {number}', row['mismatches'][0])
+                    records = row['observations']
+                    self.assertEqual(tuple(records), tuple(f'gnu-{i}' for i in range(1, number + 1)))
+                    if number == 2:
+                        self.assertEqual(records['gnu-1']['stdout_hex'], b'first\n'.hex())
+                    self.assertEqual(records[f'gnu-{number}'], {
+                        'stdout_hex': failure.stdout.hex(),
+                        'stderr_hex': failure.stderr.hex(),
+                        'returncode': status,
+                        'limit': limit,
+                        'leftover_processes': leftovers,
+                        'filesystem': files,
+                    })
+
+    def test_an_expected_nonzero_exit_still_runs_both_references_and_candidate(self):
+        case = smoke.conformance.load_case(smoke.oracle.ROOT / 'tests/cases/wildcard-class')
+        case = replace(case, expected={'exit_code': 2})
+        intended = smoke.conformance.Observation(b'', b'expected error', 2, None, {})
+        with patch.object(smoke.conformance, 'execute', return_value=intended) as execute:
+            row = smoke.integration.compare_ordinary_case(
+                case, Path('workspace'), Path('make'), Path('rmake'), retain_observations=True)
+
+        self.assertEqual([call.args[2] for call in execute.call_args_list],
+                         list(map(Path, ('make', 'make', 'rmake'))))
+        self.assertEqual(row['mismatches'], [])
+        self.assertNotIn('unexpected_gnu', row)
 
 
 class MuslNativeModelsTests(unittest.TestCase):
@@ -199,6 +210,43 @@ class MuslProjectReportsTests(unittest.TestCase):
             patch.object(smoke.oracle, 'sha256_file', return_value='rmake-digest'),
         ):
             yield reference, candidate, verify, observe
+
+    def test_ordinary_reference_failure_writes_summary_before_any_project(self):
+        cases = smoke.cases
+        completed = 'wildcard-class'
+        failed = smoke.PRELOAD_HOME_CASES[0]
+        manifest = smoke.conformance.load_case(smoke.oracle.ROOT / 'tests/cases' / completed)
+        success = smoke.conformance.Observation(
+            bytes.fromhex(manifest.expected['stdout_hex']), b'', 0, None, {})
+        failure = smoke.conformance.Observation(b'partial\0\xff', b'', -9, 'timeout', {})
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            summary = root / 'profile.json'
+            project = root / 'xxhash.json'
+            with (
+                self.mock_runtime(root) as (reference, candidate, verify, observe),
+                patch.object(smoke, 'cases', wraps=cases),
+                patch.object(smoke, 'ORDINARY_CASES', (completed, failed)),
+                patch.object(smoke.conformance, 'execute',
+                             side_effect=(success, success, success, failure)) as execute,
+                patch.object(smoke, 'project_case') as project_case,
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertFalse(smoke.run(root, summary, 'revision', xxhash_report=project))
+                project_case.assert_not_called()
+                self.assertEqual([call.args[2] for call in execute.call_args_list],
+                                 [reference, reference, candidate, reference])
+                self.assertEqual([call.args for call in verify.call_args_list], [(reference,)])
+                observe.assert_called_once()
+            self.assertFalse(project.exists())
+            report = json.loads(summary.read_bytes())
+            self.assertEqual(report['candidate']['revision'], 'revision')
+            observations = report['cases']
+            self.assertFalse(observations['passed'])
+            self.assertEqual(observations['unexpected_gnu'], {'case': failed, 'run': 1})
+            complete_row, failed_row = observations['ordinary']
+            self.assertEqual(complete_row, {'id': completed, 'mismatches': []})
+            self.assertEqual(failed_row['observations']['gnu-1']['stdout_hex'], failure.stdout.hex())
 
     def test_requested_projects_share_verified_pair_and_contribute_to_acceptance(self):
         with tempfile.TemporaryDirectory() as folder:

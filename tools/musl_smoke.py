@@ -305,6 +305,9 @@ def cases(root, reference, candidate, compiler):
         ordinary.append(row)
         mismatches = row['mismatches']
         print('FAIL' if mismatches else 'PASS', name, ', '.join(mismatches), flush=True)
+        if 'unexpected_gnu' in row:
+            return {'passed': False, 'ordinary': ordinary,
+                    'unexpected_gnu': {'case': name, **row['unexpected_gnu']}}
 
     utf8_wildcard = utf8_wildcard_case(root / 'utf8-wildcard', reference, candidate)
     parser_diagnostics = parser_diagnostic_cases(root / 'parser-diagnostics', reference, candidate, compiler)
@@ -385,6 +388,8 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         ('gzip_fifo', 'gzip-1.14-parallel-fifo', gzip_fifo_report, True),
         ('zstd_pipe', 'zstd-1.5.7-pipe-fallback', zstd_pipe_report, True),
     ):
+        if 'unexpected_gnu' in observations:
+            break
         if destination is None:
             continue
         project = {'report': str(destination), 'passed': False}

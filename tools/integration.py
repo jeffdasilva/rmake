@@ -141,20 +141,30 @@ def raw_observation(value, *, filesystem_complete=True):
 
 
 def compare_ordinary_case(case, workspace, reference, candidate, *, retain_observations):
-    """Compare a trusted fixture and stop raw campaigns on an abnormal GNU run."""
+    """Compare a trusted fixture and retain the executed runs if GNU stops abnormally."""
     reference_observations = []
-    for ordinal in ('first', 'second'):
+    expected_status = case.expected.get('exit_code', 0)
+    for number in (1, 2):
         observed = h.execute(case, workspace, reference)
-        if retain_observations and (
-            observed.returncode != case.expected['exit_code']
+        reference_observations.append(observed)
+        if (
+            observed.returncode != expected_status
             or observed.limit is not None
             or observed.leftover_processes
         ):
-            raise oracle.OracleError(
-                f'{case.id}: abnormal {ordinal} GNU run '
-                f'(status={observed.returncode}, limit={observed.limit}, '
-                f'leftover_processes={observed.leftover_processes})')
-        reference_observations.append(observed)
+            return {
+                'id': case.id,
+                'mismatches': [
+                    f'abnormal GNU run {number} (status={observed.returncode}, '
+                    f'expected_status={expected_status}, limit={observed.limit}, '
+                    f'leftover_processes={observed.leftover_processes})',
+                ],
+                'unexpected_gnu': {'run': number},
+                'observations': {
+                    f'gnu-{index}': raw_observation(run)
+                    for index, run in enumerate(reference_observations, start=1)
+                },
+            }
     first, second = reference_observations
     trial = h.execute(case, workspace, candidate)
     mismatches = (
