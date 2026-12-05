@@ -4,7 +4,8 @@
   "reference_catalog_sha256": "dd9f6c8d75cf94c0f4a01e4ad3ee2b833b4b552f13d0adf461b83a1356ed17a4",
   "fixture_sha256": {
     "producer_native.c": "1e2286d2994c3100586dd3a1a9ebf1609f5c0322e3a68d8dd2c436136f76a6f2",
-    "nls_control.c": "11bfb337c609581d2a01736461a9814c100f6fb980903eaeeaba4b6de28a238e"
+    "nls_control.c": "11bfb337c609581d2a01736461a9814c100f6fb980903eaeeaba4b6de28a238e",
+    "signal_locale.c": "8a1a3ac4bda0b8667a02df57c994da39c655278404262ee9da2618cc74e865b2"
   },
   "rows": [
     {
@@ -296,6 +297,74 @@
         "stdout": "/bin/sh die.sh     x.c   -o x\n",
         "stderr": "make: [<commande interne>: x] @SIGNAL_DETAIL@ (ignorée)\n",
         "seen": "anchor\n"
+      }
+    },
+    {
+      "id": "nls-fr-builtin-recipe-signal-latin1-serial",
+      "args": [
+        "--no-print-directory",
+        "-j1",
+        "CC=/bin/sh die.sh",
+        "all"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "Makefile": "6c6f6164202e2f7369676e616c5f6c6f63616c652e736f0a616c6c3a20780a",
+        "x.c": "696e74206d61696e28766f696429207b2072657475726e20303b207d0a",
+        "die.sh": "6b696c6c202d5445524d2024240a",
+        "signal-catalog/fr/LC_MESSAGES/libc.mo": "de12049500000000020000001c0000002c0000000000000000000000000000003c0000000a0000003d00000028000000480000000a00000071000000005465726d696e6174656400436f6e74656e742d547970653a20746578742f706c61696e3b20636861727365743d5554462d380a00436f6d706cc3a974c3a900"
+      },
+      "modules": [
+        {
+          "source": "signal_locale.c",
+          "filename": "signal_locale.so",
+          "defines": []
+        }
+      ],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "/bin/sh die.sh     x.c   -o x\n",
+        "stderr_hex": "6d616b653a202a2a2a205b3c636f6d6d616e646520696e7465726e653e3a20785d20436f6d706ce974e90a",
+        "seen_hex": "616e63686f720a7369676e616c3d5b436f6d706ce974e95d0a"
+      }
+    },
+    {
+      "id": "nls-fr-builtin-recipe-signal-latin1-ignored-pipe",
+      "args": [
+        "--no-print-directory",
+        "-i",
+        "-j2",
+        "--jobserver-style=pipe",
+        "CC=/bin/sh die.sh",
+        "all"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "Makefile": "6c6f6164202e2f7369676e616c5f6c6f63616c652e736f0a616c6c3a20780a",
+        "x.c": "696e74206d61696e28766f696429207b2072657475726e20303b207d0a",
+        "die.sh": "6b696c6c202d5445524d2024240a",
+        "signal-catalog/fr/LC_MESSAGES/libc.mo": "de12049500000000020000001c0000002c0000000000000000000000000000003c0000000a0000003d00000028000000480000000a00000071000000005465726d696e6174656400436f6e74656e742d547970653a20746578742f706c61696e3b20636861727365743d5554462d380a00436f6d706cc3a974c3a900"
+      },
+      "modules": [
+        {
+          "source": "signal_locale.c",
+          "filename": "signal_locale.so",
+          "defines": []
+        }
+      ],
+      "expected": {
+        "exit_code": 0,
+        "stdout": "/bin/sh die.sh     x.c   -o x\n",
+        "stderr_hex": "6d616b653a205b3c636f6d6d616e646520696e7465726e653e3a20785d20436f6d706ce974e9202869676e6f72c3a965290a",
+        "seen_hex": "616e63686f720a7369676e616c3d5b436f6d706ce974e95d0a"
       }
     },
     {

@@ -139,7 +139,7 @@ def cases(selection):
     debug_options = json.loads((DATA / "debug-options.json").read_bytes())
     suites = (data, structure, producers, loader, include, remake, repeat, replay, low_resolution,
               touch_open, cleanup, wait_notice, intermediate, file_io, output_lock, debug_options)
-    if tuple(len(suite["rows"]) for suite in suites) != (30, 59, 315, 19, 20, 14, 13, 18, 16, 15, 26, 8, 18, 12, 8, 10):
+    if tuple(len(suite["rows"]) for suite in suites) != (30, 59, 317, 19, 20, 14, 13, 18, 16, 15, 26, 8, 18, 12, 8, 10):
         raise h.HarnessError("unexpected NLS model inventory")
     shuffle_option = json.loads((DATA / "shuffle-option.json").read_bytes())
     if len(shuffle_option["rows"]) != 14 or shuffle_option["fixture_sha256"]:
@@ -159,11 +159,13 @@ def cases(selection):
         raise h.HarnessError("unknown exact NLS IDs: " + ", ".join(sorted(unknown)))
     fixtures = {**data["fixture_sha256"]}
     new_fixtures = producers["fixture_sha256"]
-    if set(fixtures) != {"nls_probe.c", "nls_control.c"} or set(new_fixtures) != {"nls_control.c", "producer_native.c"}:
+    if (set(fixtures) != {"nls_probe.c", "nls_control.c"}
+            or set(new_fixtures) != {"nls_control.c", "producer_native.c", "signal_locale.c"}):
         raise h.HarnessError("unexpected owned NLS source inventory")
     if new_fixtures["nls_control.c"] != fixtures["nls_control.c"]:
         raise h.HarnessError("shared NLS fixture identity differs")
     fixtures["producer_native.c"] = new_fixtures["producer_native.c"]
+    fixtures["signal_locale.c"] = new_fixtures["signal_locale.c"]
     loader_fixtures = loader["fixture_sha256"]
     if set(loader_fixtures) != {"nls_control.c", "loader_probe.c"} or loader_fixtures["nls_control.c"] != fixtures["nls_control.c"]:
         raise h.HarnessError("loader fixture inventory or shared source identity differs")
