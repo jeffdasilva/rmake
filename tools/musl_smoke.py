@@ -119,6 +119,10 @@ NATIVE_GUARDED_CASES = (
     'native-registration-body-highbyte-read',
     'native-source-include-null-19',
     'native-source-include-empty-19',
+    'native-allocation-free',
+    'native-null-return',
+    'native-nul-result',
+    'native-expand-reentrant-native',
 )
 # The pinned musl loader keeps images mapped after dlclose. A reload can
 # repeat setup, while constructors and finalizers run once per mapped image.

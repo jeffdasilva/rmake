@@ -94,6 +94,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                                            'native-registration-body-highbyte-read',
                                            'native-source-include-null-19',
                                            'native-source-include-empty-19',
+                                           'native-allocation-free', 'native-null-return',
+                                           'native-nul-result', 'native-expand-reentrant-native',
                                        ))
         self.assertIs(report['native'], native_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
@@ -290,6 +292,8 @@ class MuslNativeModelsTests(unittest.TestCase):
             'native-remade-include-reruns-setup', 'native-remade-module-reloads-callbacks',
             'native-registration-internal-dot-read', 'native-registration-body-highbyte-read',
             'native-source-include-null-19', 'native-source-include-empty-19',
+            'native-allocation-free', 'native-null-return',
+            'native-nul-result', 'native-expand-reentrant-native',
         ])
         selected = {model.id: model for model in models}
         shared = {model.id: model for model in smoke.native_modules.models()}

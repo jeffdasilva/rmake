@@ -54,6 +54,9 @@ and `gmk_eval` to enter the active interpreter. Allocate returned strings with
 `gmk_alloc`. Release an expansion result with `gmk_free` when the module has
 finished using it. Once a registered function returns its result, the
 interpreter owns that buffer.
+The dynamic musl smoke gate covers freeing an expansion result before returning
+a new buffer, returning NULL or a result containing an embedded NUL, and
+returning the result of a nested native call through `gmk_expand`.
 
 The [reader preparation](load-reader.md) describes operand expansion, filename
 handling and setup-symbol syntax before the runtime loads an object. A repeated
