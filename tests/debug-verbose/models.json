@@ -2,6 +2,33 @@
   "schema_version": 1,
   "models": [
     {
+      "id": "trace-changed-older-with-newer-input",
+      "makefile": "Makefile: ;\nall: changed newer\n\t@printf 'parent newer=[%s]\\n' '$?'\nchanged: force\n\t@/usr/bin/python3 -c 'import os,stat,sys; fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW); s=os.fstat(fd); assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==os.getuid(); assert s.st_mtime_ns==1599999998000000000; changed=(1599999980000000000!=s.st_mtime_ns); changed and os.utime(fd,ns=(s.st_atime_ns,1599999980000000000)); assert os.fstat(fd).st_mtime_ns==1599999980000000000; os.close(fd); print(\"child-ran\")' \"$@\"\n.PHONY: force\n",
+      "initial_file_offsets": {
+        "all": 0,
+        "changed": -2,
+        "newer": 2
+      },
+      "args": [
+        "--trace",
+        "-j1",
+        "all"
+      ],
+      "expected": {
+        "C": {
+          "stdout": "Makefile:5: update target 'changed' due to: force\n/usr/bin/python3 -c 'import os,stat,sys; fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW); s=os.fstat(fd); assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_uid==os.getuid(); assert s.st_mtime_ns==1599999998000000000; changed=(1599999980000000000!=s.st_mtime_ns); changed and os.utime(fd,ns=(s.st_atime_ns,1599999980000000000)); assert os.fstat(fd).st_mtime_ns==1599999980000000000; os.close(fd); print(\"child-ran\")' \"changed\"\nchild-ran\nMakefile:3: update target 'all' due to: changed newer\nprintf 'parent newer=[%s]\\n' 'changed newer'\nparent newer=[changed newer]\n",
+          "stderr": "",
+          "returncode": 0
+        }
+      },
+      "mtime_seconds": {
+        "all": 1600000000,
+        "changed": 1599999980,
+        "newer": 1600000002,
+        "Makefile": 1600000000
+      }
+    },
+    {
       "id": "vpath-no-update",
       "makefile": "VPATH = search\nall: source\n\t@:\n",
       "initial_file_offsets": {

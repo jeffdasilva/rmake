@@ -1479,6 +1479,11 @@ struct RecipeEnvironment {
     order: Vec<Vec<u8>>,
 }
 
+struct PrerequisiteChange {
+    debug: bool,
+    automatic: bool,
+}
+
 /// A dependency traversal can yield without holding a recipe slot. Only the
 /// interpreter owns these frames; effects and secondary expansion run once.
 struct RuleState {
@@ -1499,7 +1504,7 @@ struct RuleState {
     #[allow(clippy::box_collection)]
     intermediate_stale: Option<Box<HashSet<usize>>>,
     #[allow(clippy::box_collection)]
-    debug_changed_edges: Option<Box<HashSet<usize>>>,
+    changed_edges: Option<Box<HashMap<usize, PrerequisiteChange>>>,
     waited_for_prerequisites: bool,
     replay_cached_after_recipe: bool,
     last_debug_pass: u64,
@@ -17502,7 +17507,7 @@ impl Engine {
             order,
             inspections: HashMap::new(),
             intermediate_stale: None,
-            debug_changed_edges: None,
+            changed_edges: None,
             waited_for_prerequisites: false,
             replay_cached_after_recipe,
             last_debug_pass: self.debug_pass,
@@ -17987,6 +17992,46 @@ impl Engine {
         self.finish_rule(target, state)
     }
 
+    fn tracks_serial_prerequisite_change(
+        &self,
+        target: &[u8],
+        state: &RuleState,
+        dependency: &Dependency,
+    ) -> bool {
+        let explicit_recipe = |rule: &Rule| {
+            rule.recipes
+                .as_ref()
+                .is_some_and(|commands| !commands.is_empty())
+                && rule.implicit_pattern.is_none()
+                && rule.stem.is_none()
+                && !rule.default_recipe
+                && rule.group.is_none()
+                && rule.double_colon.is_none()
+        };
+        !self.remaking
+            && !self.parallel_graph()
+            && !MakefileModes::from_options(&self.options).active()
+            && !self.options.check_symlink_times
+            && self.vpath_dirs.is_empty()
+            && !self.database.has_vpaths()
+            && self.assumptions.is_none()
+            && !self.shuffle.enabled()
+            && state.group.is_none()
+            && state.branch.is_none()
+            && state.comparison.is_some()
+            && !state.phony
+            && !dependency.order_only
+            && !dependency.hidden
+            && rmake_core::filenames::archive_parts(target).is_none()
+            && rmake_core::filenames::archive_parts(&dependency.name).is_none()
+            && explicit_recipe(&state.rule)
+            && self
+                .database
+                .rules
+                .get(&dependency.name)
+                .is_some_and(explicit_recipe)
+    }
+
     /// An inspection is a per-parent timestamp question, not an actual update
     /// of the missing file. Keep it out of `done` so a different parent can ask
     /// against its own timestamp or require the intermediate to materialize.
@@ -18094,10 +18139,13 @@ impl Engine {
         } else {
             // Only the edge that actually saw an update can report the
             // changed timestamp independently of the final freshness test.
-            let observe_change = first
-                && self.output.debug_mask().has(crate::debug::Mask::BASIC)
-                && !self.file_traversals.has_outcome(dependency);
-            let serial_observation = observe_change && !self.parallel_graph();
+            let first_observation = first && !self.file_traversals.has_outcome(dependency);
+            let observe_debug =
+                first_observation && self.output.debug_mask().has(crate::debug::Mask::BASIC);
+            let serial_observation = observe_debug && !self.parallel_graph();
+            let observe_automatic = first_observation
+                && self.tracks_serial_prerequisite_change(target, state, occurrence);
+            let mut initial_time = None;
             let unknown_archive = self
                 .file_traversals
                 .outcome(dependency)
@@ -18123,7 +18171,7 @@ impl Engine {
                     dependency,
                     Some(parent),
                     state.depth + 1,
-                    None,
+                    observe_automatic.then_some(&mut initial_time),
                     build_visit,
                     None,
                 )
@@ -18180,16 +18228,25 @@ impl Engine {
             } else {
                 self.observe_updated(dependency, child)
             };
-            if observe_change
-                && !pending
+            let debug = observe_debug
                 && child.debug_time_changed
                 && (serial_observation
-                    || (self.parallel_jobs.is_empty() && self.debug_has_logical_time(child)))
-            {
+                    || (self.parallel_jobs.is_empty() && self.debug_has_logical_time(child)));
+            let automatic = !pending
+                && !child.failed
+                && child.ran_refresh()
+                && initial_time
+                    .flatten()
+                    .zip(child.time)
+                    .is_some_and(|(before, after)| {
+                        before != after && Some(after) <= state.comparison
+                    })
+                && fs::symlink_metadata(os(dependency)).is_ok_and(|metadata| metadata.is_file());
+            if !pending && (debug || automatic) {
                 state
-                    .debug_changed_edges
+                    .changed_edges
                     .get_or_insert_default()
-                    .insert(index);
+                    .insert(index, PrerequisiteChange { debug, automatic });
             }
             if first
                 && child.completion == CompletionTime::ArchiveUnknown
@@ -18320,7 +18377,7 @@ impl Engine {
             dropped,
             presentation_drops,
             intermediate_stale,
-            debug_changed_edges,
+            changed_edges,
             deferred_intermediates,
             depth,
             ..
@@ -18481,20 +18538,23 @@ impl Engine {
                 .is_some_and(|edges| edges.contains(&index));
             if !order_only {
                 stale |= inspected_stale;
-                // GNU's serial path retains the missing-middle changed bit;
-                // parallel completion projects $? from the final timestamp.
-                if self.prerequisite_stale(comparison, child)
-                    || (inspected_stale && !self.parallel_graph())
+                let timestamp_stale = self.prerequisite_stale(comparison, child)
+                    || (inspected_stale && !self.parallel_graph());
+                stale |= timestamp_stale;
+                // An actual serial change belongs in $? when the parent runs,
+                // even when the final prerequisite timestamp is still older.
+                let changed = changed_edges
+                    .as_ref()
+                    .and_then(|edges| edges.get(&index))
+                    .is_some_and(|edge| edge.automatic);
+                if (timestamp_stale || changed)
+                    && capture_automatic
+                    && !occurrence.hidden
+                    && visible_normal
+                        .as_ref()
+                        .is_none_or(|names| names.contains(dependency.as_slice()))
                 {
-                    stale = true;
-                    if capture_automatic
-                        && !occurrence.hidden
-                        && visible_normal
-                            .as_ref()
-                            .is_none_or(|names| names.contains(dependency.as_slice()))
-                    {
-                        newer.push(dependency.clone());
-                    }
+                    newer.push(dependency.clone());
                 }
             }
         }
@@ -18554,9 +18614,10 @@ impl Engine {
                 if child.is_none() && !deferred.contains(dependency.as_slice()) {
                     continue;
                 }
-                let changed = debug_changed_edges
+                let changed = changed_edges
                     .as_ref()
-                    .is_some_and(|edges| edges.contains(&index));
+                    .and_then(|edges| edges.get(&index))
+                    .is_some_and(|edge| edge.debug);
                 let inspected_stale = intermediate_stale
                     .as_ref()
                     .is_some_and(|edges| edges.contains(&index));
