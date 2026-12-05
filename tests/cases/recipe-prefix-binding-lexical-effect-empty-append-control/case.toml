@@ -1,0 +1,15 @@
+id = "recipe-prefix-binding-lexical-effect-empty-append-control"
+requirement = "variables.metadata"
+candidate = "required"
+description = "An evaluated empty suffix completes its file effect without activating the imported recipe prefix."
+provenance = "Original Makefile compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[environment]
+".RECIPEPREFIX" = ">"
+
+[expected]
+exit_code = 0
+stdout = "prefix=environment|[>]\ntab\n"
+stderr = ""

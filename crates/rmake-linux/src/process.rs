@@ -226,14 +226,12 @@ pub fn average_load() -> io::Result<f64> {
 
 /// Return an owned diagnostic spelling. Only the interpreter renders statuses;
 /// the libc string is copied before another signal-name lookup can overwrite it.
-pub fn signal_name(number: i32) -> String {
+pub fn signal_name(number: i32) -> Vec<u8> {
     let text = unsafe { strsignal(number) };
     if text.is_null() {
-        return format!("Signal {number}");
+        return format!("Signal {number}").into_bytes();
     }
-    unsafe { CStr::from_ptr(text) }
-        .to_string_lossy()
-        .into_owned()
+    unsafe { CStr::from_ptr(text) }.to_bytes().to_vec()
 }
 
 /// Keep private effects out of standard descriptor slots that a caller closed.

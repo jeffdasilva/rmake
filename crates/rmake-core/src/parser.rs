@@ -3372,6 +3372,16 @@ impl Database {
         } else {
             (None, false)
         };
+        // A conditional or empty append can retain a scoped binding, which
+        // does not own the global recipe prefix setter.
+        let scoped_recipe_prefix = spec.name == b".RECIPEPREFIX"
+            && (append_base.is_some()
+                || lookup_scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.has_local_binding(spec.name)));
+        let mut retained_recipe_prefix = scoped_recipe_prefix
+            && (spec.kind == Assignment::Conditional
+                || (spec.kind == Assignment::Append && spec.value.is_empty()));
         if live_makeflags && spec.kind == Assignment::Append && !spec.value.is_empty() {
             self.variables.strip_makeflags_assignments(origin);
         }
@@ -3428,6 +3438,12 @@ impl Database {
                     } else {
                         self.expand_with(bytes, context)
                     };
+                    if scoped_recipe_prefix
+                        && spec.kind == Assignment::Append
+                        && result.as_ref().is_ok_and(Vec::is_empty)
+                    {
+                        retained_recipe_prefix = true;
+                    }
                     if let Some(base) = &append_base
                         && !append_from_lexical
                         && let Some(value) = self.evaluation_scope.as_ref().and_then(|scope| {
@@ -3448,19 +3464,15 @@ impl Database {
             result
         };
         result?;
-        if spec.name == b".RECIPEPREFIX" && !self.recipe_prefix_setter_removed {
-            let retained_local = (spec.kind == Assignment::Conditional
-                || (spec.kind == Assignment::Append && spec.value.is_empty()))
-                && lookup_scope
-                    .as_ref()
-                    .is_some_and(|scope| scope.has_local_binding(spec.name));
-            if !retained_local {
-                self.recipe_prefix = self
-                    .variables
-                    .get(spec.name)
-                    .and_then(|variable| variable.raw_value().first().copied())
-                    .filter(|byte| *byte != 0);
-            }
+        if spec.name == b".RECIPEPREFIX"
+            && !self.recipe_prefix_setter_removed
+            && !retained_recipe_prefix
+        {
+            self.recipe_prefix = self
+                .variables
+                .get(spec.name)
+                .and_then(|variable| variable.raw_value().first().copied())
+                .filter(|byte| *byte != 0);
         }
         // A conditional can return an ordinary file or pattern binding.
         // The live setter runs only when that selected binding is special.
@@ -4682,7 +4694,7 @@ impl Database {
                 .as_ref()
                 .expect("active target declaration")
                 .global_lexical
-                .restore_export_policies(&previous_bindings);
+                .restore_binding_qualifiers(&previous_bindings);
         }
         self.evaluation_bindings = previous_bindings;
         self.evaluation_scope = previous_scope;

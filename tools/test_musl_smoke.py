@@ -37,21 +37,27 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             'preload-source-home-eval-include',
             'preload-source-home-eval-include-restart',
         ))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 32)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 32)
+        self.assertEqual(smoke.MUSL_ORDINARY_CASES, (
+            'wildcard-mixed-posix-class', 'wildcard-escaped-leading-dot',
+            'archive-member-byte-width', 'archive-mixed-posix-class',
+        ))
+        self.assertEqual(len(smoke.ORDINARY_CASES), 36)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 36)
         self.assertEqual(smoke.ORDINARY_CASES[-11:], (
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
         ))
         self.assertEqual(smoke.RAW_ORDINARY_CASES, (
-            *smoke.LIVE_EXPORT_CASES, *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
+            *smoke.LIVE_EXPORT_CASES, *smoke.MUSL_ORDINARY_CASES,
+            *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
         ))
 
     def test_only_selected_cases_retain_ordered_raw_observations(self):
         scoped, held = smoke.LIVE_EXPORT_CASES
         case_names = (
-            scoped, 'wildcard-class', held, *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
+            scoped, 'wildcard-class', held, *smoke.MUSL_ORDINARY_CASES,
+            *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
         )
         first = smoke.conformance.Observation(
@@ -81,6 +87,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         self.assertIs(report['native'], native_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
+        archive = [call.args[0] for call in execute.call_args_list if call.args[0].id == 'archive-member-byte-width']
+        self.assertEqual([case.environment for case in archive], [{'LC_ALL': 'C.UTF-8'}] * 3)
         rows = {row['id']: row for row in json.loads(json.dumps(report))['ordinary']}
         self.assertEqual(set(rows.pop('wildcard-class')), {'id', 'mismatches'})
         self.assertEqual(set(rows), set(smoke.RAW_ORDINARY_CASES))

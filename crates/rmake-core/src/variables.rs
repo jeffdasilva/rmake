@@ -3997,15 +3997,16 @@ impl DeclarationLexical {
         )
     }
 
-    pub(crate) fn restore_export_policies(&self, frames: &[LocalFrame]) {
+    pub(crate) fn restore_binding_qualifiers(&self, frames: &[LocalFrame]) {
         debug_assert_eq!(self.0.len(), frames.len());
-        // The reader retains its live values and frame order. Only export
-        // metadata can change on these inherited bindings during the read.
+        // The reader keeps its live values and frame order. A target read
+        // can update export policy and privacy on these inherited bindings.
         for (bindings, frame) in self.0.iter().zip(frames) {
             for (name, variable) in frame.iter() {
                 let captured = bindings
                     .get(name.as_slice())
                     .expect("captured lexical binding");
+                variable.scope.private.set(captured.is_private());
                 variable.scope.export.set(captured.scope.export.get());
             }
         }
@@ -4932,9 +4933,6 @@ impl Expansion<'_, '_> {
         // Only the innermost environment scope exposes private bindings.
         let local_private = self.bindings.is_empty();
         let names = snapshot.environment_order_with_lexical(&self.bindings, |name, variable| {
-            if name == b"SHELL" && variable.export_policy().is_none() {
-                return false;
-            }
             snapshot
                 .resolve_export_policy_visible(name, local_private)
                 .unwrap_or_else(|| {
@@ -4992,9 +4990,6 @@ impl Expansion<'_, '_> {
                 environment.push((name, EnvironmentValue::Remove));
                 continue;
             };
-            if name == b"SHELL" && variable.export_policy().is_none() {
-                continue;
-            }
             let export = variable
                 .export_policy()
                 .unwrap_or_else(|| Self::shell_export_default(&name, variable.origin, export_all));

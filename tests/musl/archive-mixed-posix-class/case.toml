@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "archive-mixed-posix-class"
+requirement = "archives.rule-wildcards"
+candidate = "required"
+description = "Musl archive-member globs respect the order of literal and POSIX class members."
+provenance = "Original valid short-name ar with digit members, an alphabetic member and a hidden member."
+args = ["-rR", "-s", "--no-print-directory"]
+timeout_seconds = 3
+
+[expected]
+exit_code = 0
+stdout = """
+literal-first=[lib.a]
+class-first=[lib.a lib.a]
+wildcard-only=[lib.a lib.a lib.a]
+explicit-dot=[lib.a]
+prerequisites=[4]
+"""
+stderr = ""

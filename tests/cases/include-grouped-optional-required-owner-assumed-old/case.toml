@@ -1,0 +1,12 @@
+id = "include-grouped-optional-required-owner-assumed-old"
+requirement = "includes.remake"
+candidate = "required"
+description = "An assumed-old optional group owner is skipped and the required peer reports its own recipe failure."
+provenance = "Original rmake black-box fixture with independently asserted status, source order, effects and nanosecond clocks; no upstream code or tests copied."
+args = ["-rR", "--no-print-directory", "-j1", "-o", "owner.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "READ:\nSOURCE:owner.mk:\nSOURCE:peer.mk:\nSOURCE:third.mk:\n"
+stderr = "make: *** [Makefile:12: peer.mk] Error 1\n"

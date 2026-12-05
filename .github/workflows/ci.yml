@@ -33,12 +33,25 @@ jobs:
         run: make bootstrap
       - name: Run development gates
         if: matrix.gate == 'development'
+        shell: bash
         run: |
+          candidate_dir=$(mktemp -d "$RUNNER_TEMP/rmake-development.XXXXXX")
+          identity_marker=
+          cleanup() {
+            rm -rf -- "$candidate_dir"
+            if [[ -n $identity_marker ]]; then
+              rmdir -- "$identity_marker" || true
+            fi
+          }
+          trap cleanup EXIT
           if [[ ${GITHUB_RUN_ID:-} =~ ^[0-9]+$ && ${GITHUB_RUN_ATTEMPT:-} =~ ^[0-9]+$ && -d .tools && ! -L .tools ]] &&
              mkdir -- ".tools/ci-candidate-identity-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"; then
-            trap 'rmdir -- ".tools/ci-candidate-identity-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" || true' EXIT
+            identity_marker=".tools/ci-candidate-identity-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           fi
-          make ci test-resource-nproc test-resource-nproc-selfhost
+          make build
+          install -m 0555 -T -- target/debug/rmake "$candidate_dir/.rmake"
+          mv -T -- "$candidate_dir/.rmake" "$candidate_dir/rmake"
+          python3 tools/ci_development.py "$candidate_dir/rmake"
       - name: Run optimized M4 and M5 regression gates
         if: matrix.gate == 'optimized'
         run: make test-m5-release test-resource-nproc-release

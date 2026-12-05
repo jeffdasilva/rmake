@@ -354,6 +354,14 @@ literal delimiter bytes in the child's received flags.
   exit status and complete filesystem. The job retained another 12
   observations from the existing restart controls.
   [Native AArch64 preload run](https://github.com/jeffdasilva/rmake/actions/runs/46918668078/job/143593672915)
+- The AArch64 glibc debug and release builds and the x86-64 dynamic musl
+  release build matched both GNU observations when a generated include
+  forced a process restart after a `MAKEFILES` preload. All nine observations
+  retained the three `HOME` expansions, the include search through `-I`,
+  the original preload warning location, and `gen.mk` containing
+  `GEN := ready` followed by a newline.
+  [AArch64 glibc job](https://github.com/jeffdasilva/rmake/actions/runs/47496676763/job/145601258839) ·
+  [Dynamic musl job](https://github.com/jeffdasilva/rmake/actions/runs/47496676694/job/145601258773)
 - An x86-64 glibc comparison with early `-p` also matched both GNU
   observations in both builds for the two `HOME` preload fixtures. The full
   database retained the preload read order and the searched include's
@@ -727,6 +735,19 @@ including raw filename bytes, fixed timestamps and the file written by
 the recipe. The French trace text is localized and the child output that
 resembles a trace line keeps its original bytes.
 [Native AArch64 trace run](https://github.com/jeffdasilva/rmake/actions/runs/46868069426/job/143414611216)
+
+The AArch64 glibc debug and release builds matched both GNU observations
+for seven directory-reporting cases. All 42 raw observations preserved
+recursion depth, French line and target buffering, a live message-locale
+change, and a private message domain with reordered placeholders.
+[Native AArch64 directory framing job](https://github.com/jeffdasilva/rmake/actions/runs/47497679030/job/145604378066)
+
+The x86-64 dynamic musl release build matched both GNU observations for
+12 C-locale startup cases. The 36 raw observations include bundled Getopt
+wording for short options and `POSIXLY_CORRECT`, the raw ambiguous token
+and abbreviated missing operand, and assignments completed before an
+option error. The successful end-marker control builds the goal `-z`.
+[Native dynamic musl startup job](https://github.com/jeffdasilva/rmake/actions/runs/47498499901/job/145606954917)
 
 The native gate also exercises localized parser diagnostics, adopted
 stdin cleanup, and temporary-file write errors on both builds.
@@ -1111,6 +1132,14 @@ files and watched timestamps, and the header rebuild changed the native
 executable's reported version from `1.5.7` to `1.5.8` with the same decompressed
 payload.
 [Native AArch64 Zstandard pipe-fallback run](https://github.com/jeffdasilva/rmake/actions/runs/46891268031/job/143495708176)
+
+The x86-64 dynamic musl job matched both GNU observations on the same
+Zstandard pipe-fallback profile. GNU Make and rmake used the pinned musl
+loader, and the host compiler produced glibc-linked Zstandard executables.
+Verification restored all 16 records and checked the exact fallback warning,
+the unchanged no-op filesystem and timestamps, and both compression round
+trips before and after the header rebuild.
+[Native dynamic musl Zstandard pipe-fallback job](https://github.com/jeffdasilva/rmake/actions/runs/47497002747/job/145602241596)
 
 The [developer-flow gate](../tests/developer-flows/README.md) exercises the actual
 top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,

@@ -1,0 +1,21 @@
+id = "shell-export-all-imported-shell-policy"
+requirement = "variables.export-bindings"
+candidate = "required"
+description = "Export-all preserves the imported SHELL backup until a selected binding explicitly exports SHELL."
+provenance = "Original Makefile compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[environment]
+SHELL = "original-shell"
+
+[expected]
+exit_code = 0
+stdout = '''
+inherited=[original-shell]
+explicit-target=[/bin//sh]
+/bin//sh
+inherited-target=[original-shell]
+original-shell
+'''
+stderr = ""

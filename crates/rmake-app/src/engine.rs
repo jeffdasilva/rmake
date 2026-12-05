@@ -6395,16 +6395,20 @@ impl Engine {
                     }
                     // Other failed sources still use their existing refresh policy.
                     if *refresh_timestamp {
-                        let before = grouped_peer_times
-                            .get(name)
-                            .copied()
-                            .filter(|_| {
-                                self.file_traversals
-                                    .outcome(name)
-                                    .is_some_and(|outcome| outcome.remake_failure.is_optional())
-                            })
-                            .or(*before);
-                        let after = self.modified(&makefile.name);
+                        let grouped_before = grouped_peer_times.get(name).copied().filter(|_| {
+                            self.file_traversals
+                                .outcome(name)
+                                .is_some_and(|outcome| outcome.remake_failure.is_optional())
+                        });
+                        let after = if grouped_before.is_some() {
+                            // The completed group refreshes the peer's physical
+                            // clock even when its prior age was assumed.
+                            self.release_assumed_new(name);
+                            self.name_time(&makefile.name)
+                        } else {
+                            self.modified(&makefile.name)
+                        };
+                        let before = grouped_before.or(*before);
                         changed |= after.is_some() && after != before;
                         *refresh_timestamp = false;
                     }
@@ -7922,12 +7926,6 @@ impl Engine {
         read_files: &'a [(Makefile, bool)],
     ) -> HashMap<&'a [u8], SystemTime> {
         let mut times = HashMap::new();
-        if self.options.check_symlink_times
-            || !self.options.old_files.is_empty()
-            || !self.options.new_files.is_empty()
-        {
-            return times;
-        }
         let mut earlier_optional_peers = HashSet::new();
         for (file, skip) in read_files {
             if *skip {
@@ -7935,11 +7933,12 @@ impl Engine {
             }
             let name = file.name.as_slice();
             if file.optional {
-                if let Some(group) = self
-                    .database
-                    .rules
-                    .get(name)
-                    .and_then(|rule| rule.group.as_ref())
+                if !self.ignores_file_rules(name)
+                    && let Some(group) = self
+                        .database
+                        .rules
+                        .get(name)
+                        .and_then(|rule| rule.group.as_ref())
                 {
                     earlier_optional_peers.extend(group.targets.iter().map(Vec::as_slice));
                 }
@@ -7948,11 +7947,19 @@ impl Engine {
                 && rmake_core::filenames::archive_parts(name).is_none()
                 && let Ok(metadata) = fs::metadata(os(name))
                 && metadata.is_file()
-                && let Ok(time) = metadata.modified()
             {
-                // An earlier remake can rewrite this peer before its own visit.
-                // Keep the comparison separate from graph and database observations.
-                times.entry(name).or_insert(time);
+                // Compare the later refresh with the clock from before any
+                // remake. Keep this observation out of the graph's clock cache.
+                let time = self.assumed_time(name).or_else(|| {
+                    if !self.options.check_symlink_times {
+                        return metadata.modified().ok();
+                    }
+                    let observation = rmake_linux::timestamp::observe(name, true);
+                    observation.time.filter(|_| observation.issues.is_empty())
+                });
+                if let Some(time) = time {
+                    times.entry(name).or_insert(time);
+                }
             }
         }
         times
@@ -9868,17 +9875,16 @@ impl Engine {
         let command_question =
             self.options.question && job.recursive && !job.ignore && error_code == Some(1);
         let error = match result {
-            None if failed_dispatch => Some("Error 127".to_owned()),
+            None if failed_dispatch => Some(b"Error 127".to_vec()),
             None => None,
             Some(Ok(status)) if status.success() || command_question => None,
-            Some(Ok(status)) => Some(
-                status
-                    .code()
-                    .map_or_else(|| signal_status(status), |code| format!("Error {code}")),
-            ),
+            Some(Ok(status)) => Some(status.code().map_or_else(
+                || signal_status(status),
+                |code| format!("Error {code}").into_bytes(),
+            )),
             Some(Err(error)) => {
                 self.stderr(&[job.program.as_slice(), b": ", os_error(&error).as_bytes()].concat());
-                Some("Error 127".to_string())
+                Some(b"Error 127".to_vec())
             }
         };
         if !job.waiting_load {
@@ -9916,7 +9922,8 @@ impl Engine {
                     b"[",
                     &source,
                     &target,
-                    format!("] {error}").as_bytes(),
+                    b"] ",
+                    &error,
                     &ignored,
                     self.shuffle.suffix(),
                 ]
@@ -20014,7 +20021,6 @@ impl Engine {
                 for (name, variable) in environment_variables.definitions() {
                     if environment_variables.resolve_export_policy(name).is_some()
                         || (export_all
-                            && name != b"SHELL"
                             && !matches!(variable.origin(), Origin::Default | Origin::Automatic)
                             && automatic_export_name(name))
                     {
@@ -20503,11 +20509,10 @@ impl Engine {
                             .with_recursion(!flow.has_ordinary())
                     };
                 }
-                Ok(status) => Some(
-                    status
-                        .code()
-                        .map_or_else(|| signal_status(status), |code| format!("Error {code}")),
-                ),
+                Ok(status) => Some(status.code().map_or_else(
+                    || signal_status(status),
+                    |code| format!("Error {code}").into_bytes(),
+                )),
                 Err(err) => {
                     let detail = rmake_linux::filesystem::source_error_detail(&err);
                     self.stderr(&[program.as_slice(), b": ", &detail].concat());
@@ -20564,7 +20569,7 @@ impl Engine {
                             self.report_recipe_executable_recheck(path);
                         }
                     }
-                    Some("Error 127".to_owned())
+                    Some(b"Error 127".to_vec())
                 }
             };
             if let Some(error) = error {
@@ -20596,7 +20601,8 @@ impl Engine {
                             message.push(b'[');
                             message.extend_from_slice(&source);
                             message.extend_from_slice(target);
-                            message.extend_from_slice(format!("] {error}").as_bytes());
+                            message.extend_from_slice(b"] ");
+                            message.extend_from_slice(&error);
                             message.extend_from_slice(&ignored);
                             message.extend_from_slice(self.shuffle.suffix());
                             message
@@ -20882,10 +20888,10 @@ fn has_force_prefix(bytes: &[u8]) -> bool {
     false
 }
 
-fn signal_status(status: std::process::ExitStatus) -> String {
+fn signal_status(status: std::process::ExitStatus) -> Vec<u8> {
     let mut message = rmake_linux::process::signal_name(status.signal().unwrap_or(0));
     if status.core_dumped() {
-        message.push_str(" (core dumped)");
+        message.extend_from_slice(b" (core dumped)");
     }
     message
 }
@@ -21479,11 +21485,11 @@ mod tests {
         ] {
             assert_eq!(
                 signal_status(std::process::ExitStatus::from_raw(signal)),
-                name
+                name.as_bytes()
             );
             assert_eq!(
                 signal_status(std::process::ExitStatus::from_raw(signal | 0x80)),
-                format!("{name} (core dumped)")
+                [name.as_bytes(), b" (core dumped)"].concat()
             );
         }
     }
