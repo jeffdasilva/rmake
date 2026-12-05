@@ -101,6 +101,11 @@ impl Planner {
             .as_ref()
             .is_none_or(|state| state.mode == Mode::Identity)
     }
+    pub fn is_reverse(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|state| state.mode == Mode::Reverse)
+    }
     pub fn has_plan(&self, name: &[u8]) -> bool {
         self.0
             .as_ref()
