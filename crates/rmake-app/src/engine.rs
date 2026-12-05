@@ -6395,15 +6395,17 @@ impl Engine {
                     }
                     // Other failed sources still use their existing refresh policy.
                     if *refresh_timestamp {
-                        let before = grouped_peer_times
-                            .get(name)
-                            .copied()
-                            .filter(|_| {
-                                self.file_traversals
-                                    .outcome(name)
-                                    .is_some_and(|outcome| outcome.remake_failure.is_optional())
-                            })
-                            .or(*before);
+                        let grouped_before = grouped_peer_times.get(name).copied().filter(|_| {
+                            self.file_traversals
+                                .outcome(name)
+                                .is_some_and(|outcome| outcome.remake_failure.is_optional())
+                        });
+                        if grouped_before.is_some() {
+                            // The completed group refreshes this peer's physical
+                            // clock even after a failed optional recipe.
+                            self.release_assumed_new(name);
+                        }
+                        let before = grouped_before.or(*before);
                         let after = self.modified(&makefile.name);
                         changed |= after.is_some() && after != before;
                         *refresh_timestamp = false;
@@ -7922,10 +7924,7 @@ impl Engine {
         read_files: &'a [(Makefile, bool)],
     ) -> HashMap<&'a [u8], SystemTime> {
         let mut times = HashMap::new();
-        if self.options.check_symlink_times
-            || !self.options.old_files.is_empty()
-            || !self.options.new_files.is_empty()
-        {
+        if self.options.check_symlink_times || !self.options.old_files.is_empty() {
             return times;
         }
         let mut earlier_optional_peers = HashSet::new();
@@ -7950,9 +7949,11 @@ impl Engine {
                 && metadata.is_file()
                 && let Ok(time) = metadata.modified()
             {
-                // An earlier remake can rewrite this peer before its own visit.
-                // Keep the comparison separate from graph and database observations.
-                times.entry(name).or_insert(time);
+                // Compare the later refresh with the clock from before any
+                // remake, including a logical -W age for this source.
+                times
+                    .entry(name)
+                    .or_insert_with(|| self.assumed_time(name).unwrap_or(time));
             }
         }
         times
