@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
+from itertools import combinations
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,8 @@ BEFORE_FIRST = ANCHOR + b'read-\n'
 BEFORE_SECOND = BEFORE_FIRST + b'left\n'
 INPUT_TIME = 1_000_000_000_000_000_000
 WORKERS = ('left', 'right')
+WORKER_MARKERS = (('started', b'started\n'), ('release', b'yes\n'), ('done', b'done\n'))
+BUILTIN_NAMED_QUERY = 'explicit-builtin-load-optional-parallel-named-mode-middle-q-pipe-2-slots-high'
 PRIMARY_BARRIERS = (
     b" Considering target file 'Makefile'.\n Still updating file 'Makefile'.\n",
     b" Considering target file 'Makefile'.\n File 'Makefile' was considered already.\n",
@@ -200,9 +203,7 @@ def assumed_source_write_models(worker: bytes, markers: dict[str, bytes]) -> lis
 
 def models(*, duplicate_reads: bool = False, include_load: bool = False) -> list[HeldModel]:
     worker = (SOURCES / 'worker.py').read_bytes()
-    markers = {f'{name}.{suffix}': content for name in WORKERS
-               for suffix, content in (('started', b'started\n'), ('release', b'yes\n'),
-                                       ('done', b'done\n'))}
+    markers = {f'{name}.{suffix}': content for name in WORKERS for suffix, content in WORKER_MARKERS}
     if duplicate_reads:
         return duplicate_models(worker, markers)
     results = []
@@ -4749,6 +4750,77 @@ def release_errors(held: HeldModel, releases: list[dict], runtime: Path) -> list
     return errors
 
 
+def named_query_worker_errors(releases: list[dict]) -> list[str]:
+    identities = []
+    for release in releases:
+        identity = release['workers'][release['name']]
+        if (not isinstance(identity, (tuple, list)) or len(identity) != 2
+                or any(type(value) is not int or value <= 0 for value in identity)
+                or type(release['parent']) is not int or release['parent'] <= 0
+                or identity[0] == release['parent']):
+            return ['held query worker identity']
+        channel = release.get('wchan')
+        syscall = release.get('poll_syscall')
+        if not isinstance(channel, str) or not (
+            channel in WAIT_CHANNELS or syscall in (7, 271)
+            or (syscall == 270 and channel.split('.', 1)[0] == 'poll_schedule_timeout')
+        ):
+            return ['held query parent wait']
+        identities.append(tuple(identity))
+    if len(identities) == 2 and (identities[0] == identities[1] or identities[1][1] < identities[0][1]):
+        return ['held query worker order']
+    return []
+
+
+def assess_held_model(held: HeldModel, case: h.Case, runtime: Path, filesystem: dict,
+                      observations: list[h.Observation],
+                      releases: tuple[list[dict], ...]) -> tuple[dict, list[list[str]]]:
+    model = held.model
+    record = debug.assess(model, case, runtime, filesystem, observations)
+    if model.id != BUILTIN_NAMED_QUERY:
+        return record, [release_errors(held, release, runtime) for release in releases]
+
+    # The queued right recipe either sees -q before it starts or after its
+    # first command writes right.gen. In the latter case GNU removes right.gen
+    # when -q suppresses the remaining command. Both schedules keep load high.
+    right_ran = [[release['name'] for release in sequence] == list(WORKERS) for sequence in releases]
+    alternative = held
+    if any(right_ran):
+        before_second = held.before_first + b'left\n'
+        if held.before_second is not None or model.seen != before_second + b'ordinary---\n':
+            raise h.HarnessError('invalid optional named query fixture baseline')
+        alternate_model = replace(
+            model, seen=before_second + b'right\nordinary---\n',
+            updates={**model.updates, **{f'right.{suffix}': value for suffix, value in WORKER_MARKERS}},
+            expected={**model.expected, 'stderr_template_hex': b"make: *** Deleting file 'right.gen'\n".hex()},
+        )
+        alternative = replace(held, model=alternate_model, before_second=before_second, before_second_stdout=b'')
+        _, alternate_filesystem = debug.prepare(
+            alternate_model, case.path.with_name(case.path.name + '-right-ran'), runtime)
+        alternate = debug.assess(alternate_model, case, runtime, alternate_filesystem, observations)
+        for index, ran in enumerate(right_ran):
+            if ran:
+                for field in ('expected_errors', 'filesystem_errors'):
+                    record[field][index] = alternate[field][index]
+
+    errors = []
+    for ran, sequence in zip(right_ran, releases, strict=True):
+        release_check = release_errors(alternative if ran else held, sequence, runtime)
+        errors.append(release_check or named_query_worker_errors(sequence))
+    comparisons = [
+        {'observations': [first + 1, second + 1], 'same_schedule': right_ran[first] == right_ran[second],
+         'differences': h.differences(observations[first], observations[second])}
+        for first, second in combinations(range(len(observations)), 2)
+    ]
+    record.update(
+        schedules=['right-command-then-query' if ran else 'right-suppressed' for ran in right_ran],
+        schedule_comparisons=comparisons,
+        passed=not any(record['expected_errors']) and not any(record['filesystem_errors']) and not any(errors)
+        and not any(pair['differences'] for pair in comparisons if pair['same_schedule']),
+    )
+    return record, errors
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle', type=Path, default=reference_oracle.PREFIX / 'bin' / 'make')
@@ -4826,9 +4898,8 @@ def main() -> int:
                         bind_fifo_controller(observed, release, runtime)
                         for observed, release in zip(observations, releases, strict=True)
                     ))
-                record = debug.assess(model, case, runtime, filesystem, list(observations))
-                errors = [release_errors(held, release, runtime) + identity_errors
-                          for release, identity_errors in zip(releases, fifo_errors, strict=True)]
+                record, errors = assess_held_model(held, case, runtime, filesystem, list(observations), releases)
+                errors = [error + identity_errors for error, identity_errors in zip(errors, fifo_errors, strict=True)]
                 if held.fifo_controller:
                     record.update(raw_stdout_hex=[observed.stdout.hex() for observed in raw_observations],
                                   raw_releases=raw_releases)
