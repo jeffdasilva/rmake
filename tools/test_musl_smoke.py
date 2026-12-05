@@ -35,10 +35,11 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         self.assertEqual(smoke.PRELOAD_HOME_CASES, (
             'preload-source-home-eval',
             'preload-source-home-eval-include',
+            'preload-source-home-eval-include-restart',
         ))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 31)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 31)
-        self.assertEqual(smoke.ORDINARY_CASES[-10:], (
+        self.assertEqual(len(smoke.ORDINARY_CASES), 32)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 32)
+        self.assertEqual(smoke.ORDINARY_CASES[-11:], (
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
         ))
@@ -202,23 +203,25 @@ class MuslProjectReportsTests(unittest.TestCase):
     def test_requested_projects_share_verified_pair_and_contribute_to_acceptance(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            xxhash, lua, fifo, gzip, summary = (
-                root / name for name in ('xxhash.json', 'lua.json', 'lua-fifo.json', 'gzip-fifo.json', 'profile.json'))
+            xxhash, lua, fifo, gzip, zstd, summary = (
+                root / name for name in (
+                    'xxhash.json', 'lua.json', 'lua-fifo.json', 'gzip-fifo.json', 'zstd-pipe.json', 'profile.json'))
             with (
                 self.mock_runtime(root) as (reference, candidate, verify, observe),
-                patch.object(smoke.integration, 'main', side_effect=(0, 1, 0, 0, 0)) as integration,
+                patch.object(smoke.integration, 'main', side_effect=(0, 1, 0, 0, 0, 0)) as integration,
             ):
                 self.assertFalse(smoke.run(root, summary, 'revision', xxhash_report=xxhash, lua_report=lua,
-                                           lua_fifo_report=fifo, gzip_fifo_report=gzip))
+                                           lua_fifo_report=fifo, gzip_fifo_report=gzip, zstd_pipe_report=zstd))
                 for call, (name, destination) in zip(integration.call_args_list, (
                     ('xxhash-0.8.3', xxhash), ('lua-5.4.9', lua),
                     ('lua-5.4.9-parallel-fifo', fifo), ('gzip-1.14-parallel-fifo', gzip),
+                    ('zstd-1.5.7-pipe-fallback', zstd),
                 ), strict=True):
                     arguments = [
                         '--case', name, '--oracle', str(reference), '--candidate', str(candidate),
                         '--cache', str(root / 'integration-cache'), '--report', str(destination),
                     ]
-                    if destination in (fifo, gzip):
+                    if destination in (fifo, gzip, zstd):
                         arguments.append('--stop-on-unexpected-gnu')
                     self.assertEqual(call.args[0], arguments)
                     self.assertIs(call.kwargs['verify_reference'].func, verify)
@@ -232,6 +235,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                     'lua': {'report': str(lua), 'passed': False},
                     'lua_fifo': {'report': str(fifo), 'passed': True},
                     'gzip_fifo': {'report': str(gzip), 'passed': True},
+                    'zstd_pipe': {'report': str(zstd), 'passed': True},
                 })
 
                 self.assertTrue(smoke.run(root, summary, 'revision', xxhash_report=xxhash))
@@ -239,23 +243,28 @@ class MuslProjectReportsTests(unittest.TestCase):
                     'passed': True,
                     'xxhash': {'report': str(xxhash), 'passed': True},
                 })
-                self.assertEqual(integration.call_count, 5)
+                self.assertEqual(integration.call_count, 6)
                 self.assertEqual(verify.call_count, 4)
                 self.assertEqual(observe.call_count, 4)
 
-    def test_fifo_failure_retains_first_or_second_gnu_result_without_more_probes(self):
+    def test_guarded_failure_retains_first_or_second_gnu_result_without_more_probes(self):
         integration = smoke.integration
-        fifo_profiles = {'lua_fifo': 'lua-5.4.9-parallel-fifo', 'gzip_fifo': 'gzip-1.14-parallel-fifo'}
+        guarded_profiles = {
+            'lua_fifo': 'lua-5.4.9-parallel-fifo',
+            'gzip_fifo': 'gzip-1.14-parallel-fifo',
+            'zstd_pipe': 'zstd-1.5.7-pipe-fallback',
+        }
         profiles = integration.project_profiles(json.loads(integration.MANIFEST.read_bytes()))
         invoke_integration = integration.main
         phases = ('fresh', 'fresh-smoke', 'noop', 'rebuild', 'smoke')
         failure = b'partial \x00\xff', b'bounded exit\n', -9, 'timeout', False
 
-        for (key, profile_id), failing_run in product(fifo_profiles.items(), (1, 2)):
+        for (key, profile_id), failing_run in product(guarded_profiles.items(), (1, 2)):
             with self.subTest(profile=profile_id, failing_run=failing_run), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
-                lua, fifo, gzip, summary = (
-                    root / name for name in ('lua.json', 'lua-fifo.json', 'gzip-fifo.json', 'profile.json'))
+                lua, fifo, gzip, zstd, summary = (
+                    root / name for name in ('lua.json', 'lua-fifo.json', 'gzip-fifo.json', 'zstd-pipe.json', 'profile.json'))
+                destinations = dict(zip(guarded_profiles, (fifo, gzip, zstd), strict=True))
                 project, _ = profiles[profile_id]
                 prepare = ('configure',) if 'configure' in project else ()
                 prior_run = phases if failing_run == 2 else ()
@@ -277,12 +286,15 @@ class MuslProjectReportsTests(unittest.TestCase):
                         stamp = integration.SOURCE_TIME + (1 if phase == 'fresh' else 3)
                         for name in project['watched']:
                             path = cwd / name
+                            path.parent.mkdir(parents=True, exist_ok=True)
                             path.write_bytes(b'!<arch>\n' if path.suffix == '.a' else b'\x7fELF')
                             os.utime(path, ns=(stamp, stamp))
-                    expected = dict.fromkeys(('fresh', 'noop', 'rebuild'), project['expected_build_stdout_hex'])
+                    build_phases = ('fresh', 'noop', 'rebuild')
+                    expected = dict.fromkeys(build_phases, project.get('expected_build_stdout_hex', ''))
                     expected.update({'fresh-smoke': project['header_rebuild']['fresh_smoke_stdout_hex'],
                                      'smoke': project['smoke_stdout_hex']})
-                    return bytes.fromhex(expected.get(phase, '')), b'', 0, None, False
+                    stderr = project.get('expected_build_stderr_hex', '') if phase in build_phases else ''
+                    return bytes.fromhex(expected.get(phase, '')), bytes.fromhex(stderr), 0, None, False
 
                 def run_project(arguments, *, verify_reference):
                     if arguments[1] != profile_id:
@@ -299,21 +311,21 @@ class MuslProjectReportsTests(unittest.TestCase):
                     redirect_stdout(io.StringIO()),
                 ):
                     self.assertFalse(smoke.run(root, summary, 'revision', lua_report=lua,
-                                               lua_fifo_report=fifo, gzip_fifo_report=gzip))
+                                               lua_fifo_report=fifo, gzip_fifo_report=gzip, zstd_pipe_report=zstd))
 
-                scheduled_projects = ['lua-5.4.9', fifo_profiles['lua_fifo']]
-                if key == 'gzip_fifo':
-                    scheduled_projects.append(profile_id)
+                scheduled_projects = ['lua-5.4.9', *guarded_profiles.values()]
+                scheduled_projects = scheduled_projects[:scheduled_projects.index(profile_id) + 1]
                 self.assertEqual([call.args[0][1] for call in run_project.call_args_list], scheduled_projects)
                 self.assertEqual(execute.call_count, len(scheduled))
                 self.assertEqual([call.args for call in verify.call_args_list], [(reference,), (reference,)])
                 observe.assert_called_once()
                 results = json.loads(summary.read_bytes())['cases']
                 self.assertFalse(results[key]['passed'])
-                if key == 'lua_fifo':
-                    self.assertNotIn('gzip_fifo', results)
-                    self.assertFalse(gzip.exists())
-                destination = {'lua_fifo': fifo, 'gzip_fifo': gzip}[key]
+                for later_key, later_profile in guarded_profiles.items():
+                    if later_profile not in scheduled_projects:
+                        self.assertNotIn(later_key, results)
+                        self.assertFalse(destinations[later_key].exists())
+                destination = destinations[key]
                 partial = json.loads(destination.read_bytes())
                 self.assertFalse(Path(partial['runtime_root']).parent.exists())
                 [row] = partial['projects']
@@ -339,6 +351,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             lua = root / 'lua.json'
             fifo = root / 'lua-fifo.json'
             gzip = root / 'gzip-fifo.json'
+            zstd = root / 'zstd-pipe.json'
             argv = ['musl_smoke.py', '--report', str(summary), '--xxhash-report', str(xxhash)]
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
@@ -348,16 +361,25 @@ class MuslProjectReportsTests(unittest.TestCase):
                 with patch.object(sys, 'argv', [*argv, '--lua-report', str(lua)]):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': None, 'gzip_fifo_report': None})
+                                                        'lua_fifo_report': None, 'gzip_fifo_report': None,
+                                                        'zstd_pipe_report': None})
                 lua_and_fifo = [*argv, '--lua-report', str(lua), '--lua-fifo-report', str(fifo)]
                 with patch.object(sys, 'argv', lua_and_fifo):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': None})
-                with patch.object(sys, 'argv', [*lua_and_fifo, '--gzip-fifo-report', str(gzip)]):
+                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': None,
+                                                        'zstd_pipe_report': None})
+                with_gzip = [*lua_and_fifo, '--gzip-fifo-report', str(gzip)]
+                with patch.object(sys, 'argv', with_gzip):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': gzip})
+                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': gzip,
+                                                        'zstd_pipe_report': None})
+                with patch.object(sys, 'argv', [*with_gzip, '--zstd-pipe-report', str(zstd)]):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
+                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': gzip,
+                                                        'zstd_pipe_report': zstd})
 
                 for conflict in (summary, xxhash):
                     with patch.object(sys, 'argv', [*argv, '--lua-report', str(conflict)]), \
@@ -380,7 +402,14 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--gzip-fifo-report must differ', stderr.getvalue())
-                self.assertEqual(run.call_count, 3)
+                for conflict in (summary, xxhash, lua, fifo, gzip):
+                    with patch.object(sys, 'argv', [*with_gzip, '--zstd-pipe-report', str(conflict)]), \
+                         redirect_stderr(io.StringIO()) as stderr, \
+                         self.assertRaises(SystemExit) as error:
+                        smoke.main()
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn('--zstd-pipe-report must differ', stderr.getvalue())
+                self.assertEqual(run.call_count, 4)
 
 
 if __name__ == '__main__':
