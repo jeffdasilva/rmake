@@ -907,6 +907,16 @@ resource failures and musl NLS remain open. See the
   Three cases displayed their prerequisite rows in two orders across
   workspaces. Each complete database matched both GNU observations in
   the order printed within its own workspace.
+- The signed AArch64 job for PR #1169 at `470c6a08e` matched 210
+  database observations across 35 cases in debug and release. Twelve
+  cover reverse shuffle with an absent intermediate and with a
+  materialized order-only intermediate. The materialized case ran the
+  order-only recipe before the normal prerequisite recipe and retained
+  `demo.aux | demo.mid` in the database, along with the fixed nanosecond
+  timestamp of `source/demo.mid`. Both GNU runs and rmake matched the
+  complete database, recipe trace, exit status, stderr, directory
+  identities and filesystem effects within each build.
+  [Native AArch64 reverse-shuffle VPATH history](https://github.com/jeffdasilva/rmake/actions/runs/47511705732/job/145648247888)
 - [Structured debug output](debug-output.md),
   [implicit traversal](../tests/debug-traversal/README.md),
   [verbose decisions](../tests/debug-verbose/README.md) and the
