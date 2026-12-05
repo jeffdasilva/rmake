@@ -45,6 +45,8 @@ class Model:
     absolute_directory_state: str | None = None
     implicit_intermediate: str | None = None
     implicit_vpath: bool = False
+    implicit_local_seed: bool = False
+    implicit_link_seed: bool = False
 
     @property
     def intermediate_directory(self) -> Path:
@@ -60,7 +62,9 @@ def models() -> list[Model]:
                     tuple(row.get('flags', [])), row.get('status', 0), row.get('existing', False),
                     row.get('explicit_goal', True), row.get('directory_identity', False),
                     row.get('absolute_directory_state'), row.get('implicit_intermediate'),
-                    row.get('implicit_vpath', False))
+                    row.get('implicit_vpath', False),
+                    row.get('implicit_local_seed', False),
+                    row.get('implicit_link_seed', False))
               for row in raw['case']]
     ids = [model.id for model in result]
     if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-z0-9-]+', name) for name in ids):
@@ -75,6 +79,10 @@ def models() -> list[Model]:
             or model.implicit_intermediate not in ('missing', 'materialized')
         ):
             raise harness.HarnessError('implicit intermediate fixture needs a checked directory and a known outcome')
+        if model.implicit_local_seed and not model.implicit_vpath:
+            raise harness.HarnessError('the local seed model requires a VPATH directory')
+        if model.implicit_link_seed and (not model.implicit_vpath or '-L' not in model.flags):
+            raise harness.HarnessError('the linked seed model requires VPATH and symlink clock checking')
     return result
 
 
@@ -83,7 +91,9 @@ def fixture(model: Model, path: Path) -> harness.Case:
     goals = ('all',) if model.explicit_goal else ()
     if model.implicit_intermediate is not None:
         inputs = {(model.intermediate_directory / 'demo.seed').as_posix(): b'seed\n'}
-        args = ('-rR', '--no-print-directory', '-j1')
+        if model.implicit_local_seed:
+            inputs['demo.local'] = b'local seed\n'
+        args = ('-rR', '--no-print-directory', '-j1', *model.flags)
         goals = ('demo.out', 'report')
     elif model.absolute_directory_state is None:
         inputs = {name: name.encode() + b'\n' for name in ('n', 'z', 'gate', 'old')}
@@ -99,6 +109,11 @@ def fixture(model: Model, path: Path) -> harness.Case:
         target = path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
+    if model.implicit_link_seed:
+        seed = path / model.intermediate_directory / 'demo.seed'
+        payload = seed.with_name('payload')
+        seed.rename(payload)
+        seed.symlink_to(payload.name)
     return harness.Case(path, model.id, 'database.order-only-duplicate', 'required', (*args, *goals), 15, {}, {})
 
 
@@ -137,7 +152,7 @@ def validate_stdout(
     body = output[output.index(header) + len(header):output.index(footer)]
     if model.implicit_intermediate is not None:
         records = tuple(line for line in body.splitlines()
-                        if line.startswith((b'demo.out: ', b'demo.mid: ')) or line == b'report:')
+                        if line.startswith((b'demo.out: ', b'demo.mid: ', b'demo.aux: ')) or line == b'report:')
     else:
         records = tuple(line for line in body.splitlines() if line.startswith((b'all:', b'unused:')))
     if records != model.records:
@@ -160,8 +175,12 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
     if model.implicit_intermediate is not None:
         clocks = {'Makefile': FIXED_NS + 123_456_789,
                   (model.intermediate_directory / 'demo.seed').as_posix(): FIXED_NS + 1_123_456_789}
+        if model.implicit_local_seed:
+            clocks['demo.local'] = FIXED_NS
+        if model.implicit_link_seed:
+            clocks[(model.intermediate_directory / 'payload').as_posix()] = FIXED_NS + 500_000_000
         for name, stamp in clocks.items():
-            os.utime(work / name, ns=(stamp, stamp))
+            os.utime(work / name, ns=(stamp, stamp), follow_symlinks=False)
     roots = {name: runtime / name for name in ('work', 'home', 'tmp')}
     expected = harness.snapshot(roots)
     effects = {'work/seen': model.seen} if model.seen is not None else {}
@@ -216,13 +235,14 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
             extra_directory = (os.fsencode(path), device, inode,
                                ABSOLUTE_DIRECTORY_STATES[model.absolute_directory_state])
         if clocks:
-            actual_clocks = {name: (work / name).stat().st_mtime_ns for name in clocks}
+            actual_clocks = {name: (work / name).lstat().st_mtime_ns for name in clocks}
             result['file_mtime_ns'] = actual_clocks
             if actual_clocks != clocks:
                 raise harness.HarnessError('implicit prerequisite or intermediate clock differs from expected')
         if vpath_directory is not None:
             result['vpath_directory_identity'] = {'path': path.name, 'device': device, 'inode': inode}
             count = 4 if model.implicit_intermediate == 'materialized' else 3
+            count += int(model.implicit_link_seed)
             extra_directory = (os.fsencode(path.name), device, inode, f'{count} files, no impossibilities.'.encode())
         stable = validate_stdout(model, output, start, end, directory, extra_directory)
         result['positioned_stdout_sha256'] = hashlib.sha256(stable).hexdigest()

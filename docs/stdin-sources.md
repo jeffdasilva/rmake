@@ -11,8 +11,12 @@ the same original argument coordinates. A restart can then replay command
 assignments with a new `MAKE_RESTARTS` while rereading the first selected
 Makefile. Short clusters and separated operands retain their shape, and full
 long forms become attached `-f` operands. GNU leaves abbreviated long forms
-in the original argument vector. Eight ordinary fixtures cover these forms,
-multiple files, and literal and no-restart controls.
+in the original argument vector. Each rewritten ordinary operand consumes
+the next selected source in read order, including sources named by
+abbreviations. GNU scans the original argument text during restart, so a
+file-option spelling after the end-of-options marker can consume a source
+and return as a literal goal. Twelve ordinary fixtures cover those forms,
+read-time HOME expansion, multiple files, and no-restart controls.
 
 Two finite GNU quirks remain observable and receive no safety-exception credit. Restarting an abbreviated `--fi=-` invocation loses its input and leaves its first source file; the initial process's native finalizers do not run across exec. An early signal during a blocked, unpublished stdin copy also leaves its empty source. The tests bind exactly one source before exit through an independent host open/fstat/full-byte observation, then require that same device/inode/mode/full content and the complete final filesystem. They do not discard wildcard filenames or normalize output. Every other selected filesystem is static. This matches observed GNU behavior rather than treating any candidate temporary as acceptable.
 

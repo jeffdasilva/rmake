@@ -1,0 +1,12 @@
+id = "rule-special-modes-after-literal-percent-with-default"
+requirement = "language.posix"
+candidate = "required"
+description = "Reader modes still activate past a literal percent once a default goal is set."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "flags=[-ec] default=[all]\nexpanded prerequisite\nfirst\nheld=[one]\n"
+stderr = ""

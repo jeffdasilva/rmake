@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "musl-nls-undefined-variable"
+requirement = "functions.diagnostics"
+candidate = "required"
+description = "An undefined variable emits one warning and expanded output under the pinned NLS-disabled musl Make configuration."
+provenance = "Original bounded fixture for a deterministic status-zero diagnostic in C and French message locales."
+args = ["-rR", "-s", "--no-print-directory", "--warn-undefined-variables"]
+timeout_seconds = 3
+
+[environment]
+GNUMAKEFLAGS = ""
+
+[expected]
+exit_code = 0
+stdout = "value=[]\n"
+stderr = "Makefile:4: warning: undefined variable 'ABSENT'\n"

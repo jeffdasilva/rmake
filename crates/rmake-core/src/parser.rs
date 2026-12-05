@@ -715,6 +715,18 @@ impl Hash for ImplicitRuleKey<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ScopedAssignmentBinding {
+    Lexical(usize),
+    FileLayer(usize),
+}
+
+#[derive(Default)]
+struct AssignmentBinding {
+    retained: Option<ScopedAssignmentBinding>,
+    flags: Option<ConditionalFlagBinding>,
+}
+
 #[derive(Clone)]
 struct TargetRead {
     target: Vec<u8>,
@@ -3243,7 +3255,7 @@ impl Database {
         location: &Location,
         evaluation_location: &Location,
         context: &mut ExpansionContext<'_>,
-    ) -> Result<(Vec<u8>, Option<ConditionalFlagBinding>), ParseError> {
+    ) -> Result<(Vec<u8>, AssignmentBinding), ParseError> {
         let name = self.expand(spec.name, location, context)?;
         if name.is_empty() {
             self.retain_native_reader_error(location, context);
@@ -3275,8 +3287,8 @@ impl Database {
         location: &Location,
         evaluation_location: &Location,
         context: &mut ExpansionContext<'_>,
-    ) -> Result<Option<ConditionalFlagBinding>, ParseError> {
-        self.define_with_flag_binding(
+    ) -> Result<AssignmentBinding, ParseError> {
+        self.define_with_binding(
             spec,
             origin,
             Some(location),
@@ -3302,24 +3314,27 @@ impl Database {
         definition: Option<&Location>,
         context: ExpansionContext<'_>,
     ) -> Result<(), ExpandError> {
-        self.define_with_flag_binding(spec, origin, definition, context)
+        self.define_with_binding(spec, origin, definition, context)
             .map(|_| ())
     }
 
-    fn define_with_flag_binding(
+    fn define_with_binding(
         &mut self,
         spec: AssignmentSpec<'_>,
         origin: Origin,
         definition: Option<&Location>,
         mut context: ExpansionContext<'_>,
-    ) -> Result<Option<ConditionalFlagBinding>, ExpandError> {
+    ) -> Result<AssignmentBinding, ExpandError> {
         if spec.kind == Assignment::Conditional
-            && self
+            && let Some(index) = self
                 .evaluation_bindings
                 .iter()
-                .any(|frame| frame.contains_key(spec.name))
+                .rposition(|frame| frame.contains_key(spec.name))
         {
-            return Ok(None);
+            return Ok(AssignmentBinding {
+                retained: Some(ScopedAssignmentBinding::Lexical(index)),
+                ..AssignmentBinding::default()
+            });
         }
         let lookup_scope = if matches!(spec.kind, Assignment::Append | Assignment::Conditional) {
             self.evaluation_scope.as_mut().map(|scope| {
@@ -3351,27 +3366,34 @@ impl Database {
         } else {
             None
         };
-        // Eval appends read the visible base and write to the global table.
-        let (append_base, append_from_lexical) = if spec.kind == Assignment::Append {
+        // Eval appends read the visible base. Only a nonempty append replaces
+        // the global definition; qualifiers can still modify a retained base.
+        let (append_base, append_owner) = if spec.kind == Assignment::Append {
             let lexical = self
                 .evaluation_bindings
                 .iter()
+                .enumerate()
                 .rev()
-                .find_map(|frame| frame.get(spec.name))
-                .cloned();
-            let append_from_lexical = lexical.is_some();
-            let append_base = lexical.or_else(|| {
-                lookup_scope.as_ref().and_then(|scope| {
-                    scope.scoped_append(spec.name, live_makeflags, self.target_read.is_some())
-                })
-            });
-            (
-                append_base.map(std::cell::RefCell::new),
-                append_from_lexical,
-            )
+                .find_map(|(index, frame)| frame.get(spec.name).map(|binding| (index, binding)));
+            if let Some((index, binding)) = lexical {
+                (
+                    Some(binding.clone()),
+                    Some(ScopedAssignmentBinding::Lexical(index)),
+                )
+            } else if let Some((layer, binding)) = lookup_scope.as_ref().and_then(|scope| {
+                scope.scoped_append(spec.name, live_makeflags, self.target_read.is_some())
+            }) {
+                (
+                    Some(binding),
+                    Some(ScopedAssignmentBinding::FileLayer(layer)),
+                )
+            } else {
+                (None, None)
+            }
         } else {
-            (None, false)
+            (None, None)
         };
+        let append_base = append_base.map(std::cell::RefCell::new);
         // A conditional or empty append can retain a scoped binding, which
         // does not own the global recipe prefix setter.
         let scoped_recipe_prefix = spec.name == b".RECIPEPREFIX"
@@ -3379,9 +3401,7 @@ impl Database {
                 || lookup_scope
                     .as_ref()
                     .is_some_and(|scope| scope.has_local_binding(spec.name)));
-        let mut retained_recipe_prefix = scoped_recipe_prefix
-            && (spec.kind == Assignment::Conditional
-                || (spec.kind == Assignment::Append && spec.value.is_empty()));
+        let mut empty_append = spec.kind == Assignment::Append && spec.value.is_empty();
         if live_makeflags && spec.kind == Assignment::Append && !spec.value.is_empty() {
             self.variables.strip_makeflags_assignments(origin);
         }
@@ -3438,15 +3458,15 @@ impl Database {
                     } else {
                         self.expand_with(bytes, context)
                     };
-                    if scoped_recipe_prefix
-                        && spec.kind == Assignment::Append
+                    if spec.kind == Assignment::Append
+                        && (scoped_recipe_prefix || append_owner.is_some())
                         && result.as_ref().is_ok_and(Vec::is_empty)
                     {
-                        retained_recipe_prefix = true;
+                        empty_append = true;
                     }
                     if let Some(base) = &append_base
-                        && !append_from_lexical
-                        && let Some(value) = self.evaluation_scope.as_ref().and_then(|scope| {
+                        && matches!(append_owner, Some(ScopedAssignmentBinding::FileLayer(_)))
+                        && let Some((_, value)) = self.evaluation_scope.as_ref().and_then(|scope| {
                             scope.scoped_append(
                                 spec.name,
                                 live_makeflags,
@@ -3464,6 +3484,8 @@ impl Database {
             result
         };
         result?;
+        let retained_recipe_prefix =
+            scoped_recipe_prefix && (spec.kind == Assignment::Conditional || empty_append);
         if spec.name == b".RECIPEPREFIX"
             && !self.recipe_prefix_setter_removed
             && !retained_recipe_prefix
@@ -3474,13 +3496,20 @@ impl Database {
                 .and_then(|variable| variable.raw_value().first().copied())
                 .filter(|byte| *byte != 0);
         }
-        // A conditional can return an ordinary file or pattern binding.
-        // The live setter runs only when that selected binding is special.
+        // An empty append or conditional can return an ordinary binding.
+        // The live setter belongs to the binding that the assignment kept.
+        let retained = append_owner.filter(|_| empty_append);
         let replay_flags = live_makeflags
-            && if spec.kind == Assignment::Conditional {
-                !matches!(flag_binding, Some(ConditionalFlagBinding::Ordinary))
-            } else {
-                !self.canonical_flags_published || self.variables.has_special_makeflags()
+            && match retained {
+                Some(ScopedAssignmentBinding::Lexical(_)) => false,
+                Some(ScopedAssignmentBinding::FileLayer(layer)) => self
+                    .evaluation_scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.has_special_makeflags(layer)),
+                None if spec.kind == Assignment::Conditional => {
+                    !matches!(flag_binding, Some(ConditionalFlagBinding::Ordinary))
+                }
+                None => !self.canonical_flags_published || self.variables.has_special_makeflags(0),
             };
         if replay_flags {
             let ordinary_file_assignment = origin == Origin::File
@@ -3490,9 +3519,11 @@ impl Database {
                 && self.target_read.is_none()
                 && self.evaluation_bindings.is_empty();
             self.reset_assigned_flags(origin, None, ordinary_file_assignment, context.reborrow())?;
-            return Ok(flag_binding);
         }
-        Ok(None)
+        Ok(AssignmentBinding {
+            retained,
+            flags: flag_binding.filter(|_| replay_flags),
+        })
     }
 
     /// An option payload is one assignment token, not a Makefile statement:
@@ -5649,6 +5680,21 @@ impl Database {
         self.file_records.enter_prerequisite(name);
     }
 
+    fn enter_resolved_include_source<'a>(
+        &mut self,
+        requested: &[u8],
+        selected: &'a [u8],
+    ) -> &'a [u8] {
+        // Search can add a dot prefix to the requested path. Reuse an existing
+        // normalized record even when the selected file could not be opened.
+        if selected.starts_with(b"./") && selected != requested {
+            self.enter_makefile_source(selected)
+        } else {
+            self.enter_exact_include_source(selected);
+            selected
+        }
+    }
+
     fn append_makefile_list_at(
         &mut self,
         filename: &[u8],
@@ -5745,15 +5791,7 @@ impl Database {
                     };
                     match result {
                         Ok(included) => {
-                            // Use the existing file record for a resolved
-                            // dot-prefixed spelling while parsing the requested source.
-                            let name = if included.name.starts_with(b"./") && included.name != path
-                            {
-                                self.enter_makefile_source(&included.name)
-                            } else {
-                                self.enter_exact_include_source(&included.name);
-                                &included.name
-                            };
+                            let name = self.enter_resolved_include_source(&path, &included.name);
                             context.include_open_result(name, true);
                             let source: SourceName = path.as_slice().into();
                             let record = self.makefiles.len();
@@ -5792,8 +5830,17 @@ impl Database {
                             frames.push(child);
                         }
                         Err((resolved_name, detail)) => {
-                            let name = resolved_name.unwrap_or(path);
-                            self.enter_exact_include_source(&name);
+                            let name = if let Some(name) = resolved_name {
+                                let selected = self.enter_resolved_include_source(&path, &name);
+                                if selected == name {
+                                    name
+                                } else {
+                                    selected.to_vec()
+                                }
+                            } else {
+                                self.enter_exact_include_source(&path);
+                                path
+                            };
                             context.include_open_result(&name, false);
                             self.makefiles.push(Makefile {
                                 name,
@@ -6707,23 +6754,55 @@ impl Database {
             } else {
                 None
             };
-            // Check the complete declaration before merging any target: a
-            // .SUFFIXES target on this same line has not changed the list yet.
-            if !self.suppress_default_goal
+            // Special modes and the default goal are selected in target order.
+            // A percent stops this scan while default-goal selection is open.
+            let mut choose_default = !self.suppress_default_goal
                 && self
                     .variables
                     .get(b".DEFAULT_GOAL")
-                    .is_none_or(|v| v.raw_value().is_empty())
-                && let Some(target) = declaration
-                    .targets
-                    .iter()
-                    .take_while(|target| !target.contains(&b'%'))
-                    .find(|target| {
-                        (!target.starts_with(b".") || target.contains(&b'/'))
-                            && !self.is_suffix_rule_name(target)
-                            && !declaration.patterns.contains_key(target.as_slice())
-                    })
-            {
+                    .is_none_or(|value| value.raw_value().is_empty());
+            for target in &declaration.targets {
+                if target == b".ONESHELL" {
+                    self.variables.enable_oneshell();
+                    continue;
+                }
+                if target == b".SECONDEXPANSION" {
+                    self.second_expansion = true;
+                    continue;
+                }
+                if !self.posix && target == b".POSIX" {
+                    self.posix = true;
+                    for (name, value) in [
+                        (b".SHELLFLAGS".as_slice(), b"-ec".as_slice()),
+                        (b"CC", b"c99"),
+                        (b"CFLAGS", b"-O1"),
+                        (b"FC", b"fort77"),
+                        (b"FFLAGS", b"-O1"),
+                        (b"SCCSGETFLAGS", b"-s"),
+                        (b"ARFLAGS", b"-rv"),
+                    ] {
+                        self.variables
+                            .define_literal(name, value, Origin::Default)
+                            .map_err(|err| ParseError {
+                                unlocated: err.is_unlocated(),
+                                location: location.clone(),
+                                message: err.diagnostic(),
+                            })?;
+                    }
+                    continue;
+                }
+                if !choose_default {
+                    continue;
+                }
+                if target.contains(&b'%') {
+                    break;
+                }
+                if (target.starts_with(b".") && !target.contains(&b'/'))
+                    || self.is_suffix_rule_name(target)
+                    || declaration.patterns.contains_key(target.as_slice())
+                {
+                    continue;
+                }
                 self.variables
                     .define_literal(b".DEFAULT_GOAL", target, Origin::File)
                     .map_err(|err| ParseError {
@@ -6731,38 +6810,12 @@ impl Database {
                         location: location.clone(),
                         message: err.diagnostic(),
                     })?;
+                // A stronger empty definition can leave selection open.
+                choose_default = self
+                    .variables
+                    .get(b".DEFAULT_GOAL")
+                    .is_none_or(|value| value.raw_value().is_empty());
             }
-            if declaration
-                .targets
-                .iter()
-                .any(|target| target == b".ONESHELL")
-            {
-                self.variables.enable_oneshell();
-            }
-            if !self.posix && declaration.targets.iter().any(|target| target == b".POSIX") {
-                self.posix = true;
-                for (name, value) in [
-                    (b".SHELLFLAGS".as_slice(), b"-ec".as_slice()),
-                    (b"CC", b"c99"),
-                    (b"CFLAGS", b"-O1"),
-                    (b"FC", b"fort77"),
-                    (b"FFLAGS", b"-O1"),
-                    (b"SCCSGETFLAGS", b"-s"),
-                    (b"ARFLAGS", b"-rv"),
-                ] {
-                    self.variables
-                        .define_literal(name, value, Origin::Default)
-                        .map_err(|err| ParseError {
-                            unlocated: err.is_unlocated(),
-                            location: location.clone(),
-                            message: err.diagnostic(),
-                        })?;
-                }
-            }
-            self.second_expansion |= declaration
-                .targets
-                .iter()
-                .any(|target| target == b".SECONDEXPANSION");
             // The immediate prerequisite header loses trailing C whitespace,
             // including bytes preceded by a backslash. Deferred expansion
             // happens later and preserves whitespace it introduces itself.
@@ -7267,16 +7320,31 @@ impl Database {
         kind: Assignment,
         private: bool,
         export: Option<bool>,
-        flag_binding: Option<ConditionalFlagBinding>,
+        binding: AssignmentBinding,
     ) {
         if !private && export.is_none() {
             return;
         }
+        if let Some(retained) = binding.retained {
+            match retained {
+                ScopedAssignmentBinding::Lexical(index) => {
+                    self.evaluation_bindings[index]
+                        .apply_assignment_qualifiers(&name, private, export);
+                }
+                ScopedAssignmentBinding::FileLayer(layer) => {
+                    if let Some(scope) = &self.evaluation_scope {
+                        scope.qualify_binding_at(layer, &name, private, export);
+                    }
+                }
+            }
+            return;
+        }
+        let flag_binding = binding.flags;
         // Flag replay can publish a new current binding. Apply qualifiers to
         // the outer binding selected before that publication.
         if let Some(ConditionalFlagBinding::Outer(layer)) = flag_binding {
             if let Some(scope) = &self.evaluation_scope {
-                scope.qualify_outer_flags(layer, private, export);
+                scope.qualify_binding_at(layer, b"MAKEFLAGS", private, export);
             }
             return;
         }

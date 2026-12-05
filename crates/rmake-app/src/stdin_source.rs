@@ -63,6 +63,53 @@ pub(crate) fn unlink(
     }
 }
 
+/// Collect restart rewrites from original argument text, which can name a
+/// source in an argument that startup decoded as a literal goal.
+pub(crate) fn restart_named_arguments<'a>(
+    original: &[OsString],
+    mut names: impl Iterator<Item = &'a Path>,
+) -> Option<Vec<OsString>> {
+    let mut remaining = original.iter().enumerate();
+    let mut operands = Vec::new();
+    while let Some((argument, raw)) = remaining.next() {
+        let bytes = raw.as_bytes();
+        let (prefix, separate) = if let Some(long) = bytes.strip_prefix(b"--") {
+            if matches!(long, b"file" | b"makefile") {
+                (0, true)
+            } else if long.starts_with(b"file=") || long.starts_with(b"makefile=") {
+                (0, false)
+            } else {
+                continue;
+            }
+        } else if bytes.starts_with(b"-") {
+            let Some(prefix) = bytes.iter().position(|&byte| byte == b'f') else {
+                continue;
+            };
+            (prefix, prefix + 1 == bytes.len())
+        } else if bytes.is_empty() {
+            return None;
+        } else {
+            continue;
+        };
+        let name = names.next()?;
+        let consumed = if separate {
+            remaining.next()?;
+            2
+        } else {
+            1
+        };
+        operands.push((
+            FileArgument {
+                argument,
+                consumed,
+                prefix,
+            },
+            name,
+        ));
+    }
+    Some(restart_arguments(original, operands, None))
+}
+
 pub(crate) fn restart_arguments<'a>(
     original: &[OsString],
     named: impl IntoIterator<Item = (FileArgument, &'a Path)>,

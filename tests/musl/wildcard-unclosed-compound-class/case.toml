@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "wildcard-unclosed-compound-class"
+requirement = "functions.filesystem"
+candidate = "required"
+description = "A second unclosed class rejects the bundled wildcard without rejecting quoted brackets."
+provenance = "Original ordinary filename fixture with bounded unclosed, quoted, and closed class patterns."
+args = ["-rR", "-s", "--no-print-directory"]
+timeout_seconds = 3
+
+[expected]
+exit_code = 0
+stdout = """
+unclosed=[]
+escaped=[p-a[xz-tail p-b[xz-tail]
+closed=[p-axz-tail p-bzz-tail]
+"""
+stderr = ""

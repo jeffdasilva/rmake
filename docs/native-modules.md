@@ -54,6 +54,9 @@ and `gmk_eval` to enter the active interpreter. Allocate returned strings with
 `gmk_alloc`. Release an expansion result with `gmk_free` when the module has
 finished using it. Once a registered function returns its result, the
 interpreter owns that buffer.
+The dynamic musl smoke gate covers freeing an expansion result before returning
+a new buffer, returning NULL or a result containing an embedded NUL, and
+returning the result of a nested native call through `gmk_expand`.
 
 The [reader preparation](load-reader.md) describes operand expansion, filename
 handling and setup-symbol syntax before the runtime loads an object. A repeated
@@ -73,6 +76,9 @@ Direct calls check minimum arity after eager argument effects.
 dispatch and passes every argument even when the registered direct-call maximum
 is smaller. Callback expansion and evaluation retain lexical, call, target and
 automatic-variable context. A NULL eval location inherits the active caller.
+The dynamic musl smoke gate checks a successful registration with an internal
+dot and rejection of a name containing byte `FF`. It retains the rejected name
+in the diagnostic and the setup effects completed before the error.
 
 Successful setup appends the raw module name to `.LOADED` with normal origin
 precedence. When a load occurs in a lexical or target scope, the active raw
@@ -137,6 +143,9 @@ The x86-64 dynamic musl smoke gate covers the phony, unconditional double-colon,
 admitted, and mixed remake cases with marker-only modules. The pinned musl
 loader keeps their images mapped after `dlclose`. An admitted reload can repeat
 setup, while each constructor runs once and each finalizer runs at process exit.
+The smoke gate also checks that a generated include reruns setup at the same
+source location after restart. When a recipe replaces the module, the second
+read calls the new implementation and retains the module name in `.LOADED`.
 
 Dropping the runtime does not prematurely run shared-library finalizers. At
 process exit, the interpreter stays alive while libc invokes module finalizers
@@ -148,6 +157,10 @@ state even when the finalizer reopens descriptor 1. Captures in an earlier
 For a direct `$(error ...)`, finalizers can read the active source location,
 target variables, and lexical bindings from the failing expansion. Ordinary
 child failure and successful completion use the normal exit context.
+The x86-64 dynamic musl smoke gate checks a successful exit and a recipe error
+inside `foreach`. The finalizer records the global binding after success and the
+target, prerequisite and loop binding after the error, alongside the matching
+diagnostic location.
 After a missing separator in a physical reader frame, a finalizer's diagnostic
 uses that frame's file and line, including for a nested include or `MAKEFILES`
 preload.
@@ -175,6 +188,10 @@ Builtin recipes have a separate ownership marker. A user source named
 The [source-location models](../tests/native/source-provenance.toml) cover setup
 locations, immediate and deferred warnings, include restoration, unchanged
 module reloads and user suffix recipes.
+The dynamic musl smoke gate checks this distinction after a physical include.
+The child warning uses its own source location, then the resumed evaluation
+uses the program prefix for a NULL filename and the line number for an empty
+filename.
 
 ## Acceptance and remaining work
 

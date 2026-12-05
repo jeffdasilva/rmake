@@ -1,0 +1,12 @@
+id = "restart-named-argv-end-of-options-separated-goals"
+requirement = "cli.restart-named-argv"
+candidate = "required"
+description = "Observe the goal spelling after restarting a named source with literal long-option goal text."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "--fil=first.mk", "--", "--file", "one"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "read count=[] goals=[--file one] files=[first.mk]\nread count=[1] goals=[-ffirst.mk] files=[first.mk]\n"
+stderr = ""

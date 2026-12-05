@@ -1,0 +1,12 @@
+id = "scoped-include-retains-empty-append-qualifier-owner"
+requirement = "variables.export-bindings"
+candidate = "required"
+description = "An empty append from a recipe include unexports the retained target binding."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "all", "neighbor"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "target=[scoped]/[unset]/[unset]\nneighbor=[global]/[global]\n"
+stderr = ""

@@ -1,0 +1,12 @@
+id = "include-search-normalizes-failed-existing-record"
+requirement = "includes.search"
+candidate = "required"
+description = "Reuse an existing normalized source record after a searched include reports ENOTDIR."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "-I-", "HOME=~", "-I", "~/inc", "HOME=.", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "goal\n"
+stderr = ""

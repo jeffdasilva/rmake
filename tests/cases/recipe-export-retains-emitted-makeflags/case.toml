@@ -1,0 +1,12 @@
+id = "recipe-export-retains-emitted-makeflags"
+requirement = "variables.export-bindings"
+candidate = "required"
+description = "A later scoped export expansion leaves already emitted MAKEFLAGS in the recipe environment."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "all", "neighbor"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "first flags=[-k] actor=[effect]\nsecond flags=[-k] actor=[effect]\nneighbor flags=[rR --no-print-directory]\n"
+stderr = ""

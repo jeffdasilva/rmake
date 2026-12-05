@@ -23,6 +23,10 @@ python3 tools/guile_detached_parallel.py \
     --report artifacts/guile-parallel-detached/comparison.json
 ```
 
-The gate uses the enabled Linux x86-64 profile. Fatal reference races,
-arbitrary detached callbacks between scheduler waits and descriptor
-exhaustion remain separate compatibility cases.
+The full gate uses the enabled Linux x86-64 profile. The native AArch64
+workflow runs `pipe-drain-expand` and `fifo-drain-expand` with the enabled
+release build and retains `application-parallel-drain.json`. Those two models
+require a sleeping leader in GNU `wait4` or `waitid`, or in rmake `ppoll`, with
+both recipe children still alive. Fatal reference races, arbitrary detached
+callbacks between scheduler waits and descriptor exhaustion remain separate
+compatibility cases.

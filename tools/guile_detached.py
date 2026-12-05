@@ -43,7 +43,7 @@ def blocking_wait(raw, accepted, *, allow_timed_ppoll=False):
     return name if not (options & 1) else None
 
 
-def callback_release(work, accepted_syscalls, row, *, machine):
+def callback_release(work, accepted_syscalls, row, *, machine, ready_marker=b'waiting\n'):
     gates = row['gates']
     witness = {'polls_at_ready': 0, 'raw_last_syscall': None, 'releases': []}
     inverse = {number: name for name, number in accepted_syscalls.items()}
@@ -59,7 +59,7 @@ def callback_release(work, accepted_syscalls, row, *, machine):
             return
         gate = gates[len(witness['releases'])]
         ready = work / gate['ready']
-        if not ready.is_file() or ready.read_bytes() != b'waiting\n':
+        if not ready.is_file() or ready.read_bytes() != ready_marker:
             return
         witness['polls_at_ready'] += 1
         proc = PROC / str(pid)

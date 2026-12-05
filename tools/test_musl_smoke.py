@@ -39,10 +39,12 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         ))
         self.assertEqual(smoke.MUSL_ORDINARY_CASES, (
             'wildcard-mixed-posix-class', 'wildcard-escaped-leading-dot',
+            'wildcard-unclosed-compound-class',
             'archive-member-byte-width', 'archive-mixed-posix-class',
+            'musl-nls-undefined-variable-c', 'musl-nls-undefined-variable-french',
         ))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 36)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 36)
+        self.assertEqual(len(smoke.ORDINARY_CASES), 39)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 39)
         self.assertEqual(smoke.ORDINARY_CASES[-11:], (
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
@@ -83,7 +85,18 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             reference, candidate = root / 'make', root / 'rmake'
             report = smoke.cases(root, reference, candidate, root / 'cc')
         native.assert_called_once_with(smoke.native_smoke_models(), reference, candidate, str(root / 'cc'),
-                                       root / 'native', guarded_gnu_model_ids=('native-raw-byte-result',))
+                                       root / 'native', guarded_gnu_model_ids=(
+                                           'native-raw-byte-result', 'native-fatal-scope-success',
+                                           'native-fatal-scope-recipe-foreach',
+                                           'native-remade-include-reruns-setup',
+                                           'native-remade-module-reloads-callbacks',
+                                           'native-registration-internal-dot-read',
+                                           'native-registration-body-highbyte-read',
+                                           'native-source-include-null-19',
+                                           'native-source-include-empty-19',
+                                           'native-allocation-free', 'native-null-return',
+                                           'native-nul-result', 'native-expand-reentrant-native',
+                                       ))
         self.assertIs(report['native'], native_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
@@ -92,6 +105,12 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         rows = {row['id']: row for row in json.loads(json.dumps(report))['ordinary']}
         self.assertEqual(set(rows.pop('wildcard-class')), {'id', 'mismatches'})
         self.assertEqual(set(rows), set(smoke.RAW_ORDINARY_CASES))
+        for name, locale in (('musl-nls-undefined-variable-c', 'C'),
+                             ('musl-nls-undefined-variable-french', 'fr_FR.UTF-8')):
+            expected_environment = {'GNUMAKEFLAGS': '', 'LC_ALL': locale}
+            cases = [call.args[0] for call in execute.call_args_list if call.args[0].id == name]
+            self.assertEqual([case.environment for case in cases], [expected_environment] * 3)
+            self.assertEqual(rows[name]['environment'], expected_environment)
         for row in rows.values():
             with self.subTest(name=row['id']):
                 self.assertIn('returncode', row['mismatches'])
@@ -259,25 +278,49 @@ class MuslStartupUsageTests(unittest.TestCase):
 
 
 class MuslNativeModelsTests(unittest.TestCase):
-    def test_pruned_reload_models_have_separate_musl_lifetimes(self):
+    def test_native_models_preserve_authored_inputs_and_musl_reload_lifetimes(self):
         previous = (
             'native-setup-result-negative-one',
             'native-setup-result-negative-one-optional-explicit-and-repeat',
         )
-        pruned = ('phony', 'double-colon', 'admitted-control', 'mixed')
+        pruned = tuple('native-pruned-remake-reload-' + name
+                       for name in ('phony', 'double-colon', 'admitted-control', 'mixed'))
         models = smoke.native_smoke_models()
         self.assertEqual([model.id for model in models], [
-            *previous, *('native-pruned-remake-reload-' + name for name in pruned), 'native-raw-byte-result',
+            *previous, *pruned, 'native-raw-byte-result',
+            'native-fatal-scope-success', 'native-fatal-scope-recipe-foreach',
+            'native-remade-include-reruns-setup', 'native-remade-module-reloads-callbacks',
+            'native-registration-internal-dot-read', 'native-registration-body-highbyte-read',
+            'native-source-include-null-19', 'native-source-include-empty-19',
+            'native-allocation-free', 'native-null-return',
+            'native-nul-result', 'native-expand-reentrant-native',
         ])
+        selected = {model.id: model for model in models}
         shared = {model.id: model for model in smoke.native_modules.models()}
-        self.assertEqual(models[-1], shared['native-raw-byte-result'])
-        self.assertIn(b'raw\xff,tail', models[-1].files['Makefile'])
-        self.assertEqual(bytes.fromhex(models[-1].expected['stdout_hex']),
+        raw = selected['native-raw-byte-result']
+        success = selected['native-fatal-scope-success']
+        failure = selected['native-fatal-scope-recipe-foreach']
+        self.assertIn(b'raw\xff,tail', raw.files['Makefile'])
+        self.assertEqual(bytes.fromhex(raw.expected['stdout_hex']),
                          b'RESULT=[argc=2[raw\xff][tail]]\nLOADED=[probe_api.so]\n')
-        for model in models[:-1]:
+        self.assertEqual(success.expected['exit_code'], 0)
+        self.assertEqual(failure.expected['exit_code'], 2)
+        self.assertEqual(success.seen, b'anchor\nbody\nscope=[||file|global||]\n')
+        self.assertEqual(failure.seen, b'anchor\nscope=[all|dep|automatic|local||]\n')
+        raw_registration = selected['native-registration-body-highbyte-read']
+        self.assertEqual(os.fsencode(raw_registration.environment['PROBE_REG_NAME']), b'native\xff')
+        self.assertEqual(raw_registration.expected['exit_code'], 2)
+        self.assertEqual(bytes.fromhex(raw_registration.expected['stderr_hex']),
+                         b'Makefile:1: *** Invalid function name: native\xff.  Stop.\n')
+        for kind, prefix in (('null', b'make'), ('empty', b':19')):
+            model = selected[f'native-source-include-{kind}-19']
+            self.assertEqual(model.expected['exit_code'], 0)
+            self.assertEqual(bytes.fromhex(model.expected['stderr_hex']),
+                             b'child.mk:2: child-warn\n' + prefix + b': restored-warn\n')
+        for model in models:
             with self.subTest(model=model.id):
                 original = shared[model.id]
-                if model.id in previous:
+                if model.id not in pruned:
                     self.assertEqual(model, original)
                     continue
                 self.assertNotEqual(model.seen, original.seen)
@@ -329,6 +372,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             project = root / 'xxhash.json'
             with (
                 self.mock_runtime(root) as (reference, candidate, verify, observe),
+                patch.object(smoke, 'build_candidate', return_value=candidate) as build,
                 patch.object(smoke, 'cases', wraps=cases),
                 patch.object(smoke, 'ORDINARY_CASES', (completed, failed)),
                 patch.object(smoke.conformance, 'execute',
@@ -345,6 +389,10 @@ class MuslProjectReportsTests(unittest.TestCase):
             self.assertFalse(project.exists())
             report = json.loads(summary.read_bytes())
             self.assertEqual(report['candidate']['revision'], 'revision')
+            catalog_directory = Path(report['candidate']['catalog_directory'])
+            self.assertEqual(build.call_args.args[-1]['RMAKE_LOCALEDIR'], str(catalog_directory))
+            self.assertEqual(catalog_directory.parent, root)
+            self.assertEqual(list(catalog_directory.iterdir()), [])
             observations = report['cases']
             self.assertFalse(observations['passed'])
             self.assertEqual(observations['unexpected_gnu'], {'case': failed, 'run': 1})

@@ -1,0 +1,12 @@
+id = "append-empty-makeflags-ordinary-lexical-include"
+requirement = "runtime.flags"
+candidate = "required"
+description = "An effectful empty append retains the ordinary lexical MAKEFLAGS without replaying it."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "lexical=[-k]\nglobal=[rR --no-print-directory]\n"
+stderr = ""

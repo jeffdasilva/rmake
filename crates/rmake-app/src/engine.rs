@@ -1667,7 +1667,7 @@ struct ImplicitSelection {
     explicit_names: Vec<Vec<u8>>,
     intermediate_names: Vec<Vec<u8>>,
     single_stem_input: bool,
-    searched_stem_input: bool,
+    recorded_vpath_input: bool,
     sibling_history_prepared: bool,
 }
 
@@ -12005,16 +12005,17 @@ impl Engine {
             .map(|child| (child.name.as_slice(), child))
             .collect();
         let history = self.database.database_history();
+        let vpath_history = placement == ImplicitPlacement::Root
+            && self.ordinary_implicit_vpath_directory().is_some();
         let single_child_input = if history.is_some()
             && placement == ImplicitPlacement::Root
             && parent.single_stem_input
             && let [child] = children.as_slice()
         {
-            let searched =
-                child.searched_stem_input && self.ordinary_implicit_vpath_directory().is_some();
-            if searched || self.plain_implicit_history_allowed() {
+            let retain_vpath = vpath_history && !child.recorded_vpath_input;
+            if retain_vpath || self.plain_implicit_history_allowed() {
                 let input = self.plain_implicit_child_input(&parent.name, child);
-                if searched && input.is_some() {
+                if retain_vpath && input.is_some() {
                     self.deferred_implicit_vpath.insert(child.name.clone());
                 }
                 input
@@ -12031,6 +12032,9 @@ impl Engine {
             })
             .cloned();
         for child in &children {
+            if vpath_history && child.sibling_history_prepared {
+                self.deferred_implicit_vpath.insert(child.name.clone());
+            }
             self.retain_implicit_selection_history(child, ImplicitPlacement::Descendant);
         }
         // Process candidate inputs in reverse order when their owner accepts.
@@ -12173,8 +12177,6 @@ impl Engine {
         (self.serial_implicit_history_allowed()
             && !self.database.has_vpaths()
             && self.gpath_dirs.is_empty()
-            && self.assumptions.is_none()
-            && !self.options.check_symlink_times
             && !self.shuffle.enabled()
             && directory != b"."
             && directory != b".."
@@ -12311,7 +12313,7 @@ impl Engine {
             explicit_names: _,
             intermediate_names,
             single_stem_input: _,
-            searched_stem_input: _,
+            recorded_vpath_input: _,
             sibling_history_prepared: _,
         } = selection;
         let descendant = placement == ImplicitPlacement::Descendant;
@@ -12606,14 +12608,14 @@ impl Engine {
                     && !candidate.rule.terminal
                     && !self.shuffle.enabled()
                     && self.database.database_history().is_some()
-                    && self.plain_implicit_history_allowed()
+                    && (self.plain_implicit_history_allowed()
+                        || self.ordinary_implicit_vpath_directory().is_some())
                     && self.plain_implicit_basename(target)
                     && {
                         let mut names = HashSet::new();
                         candidate.rule.dependencies.iter().all(|dependency| {
                             let name = dependency.name.as_slice();
-                            !dependency.order_only
-                                && !dependency.hidden
+                            !dependency.hidden
                                 && !name.is_empty()
                                 && !dependency.is_wait_barrier()
                                 && self.plain_implicit_basename(name)
@@ -12627,7 +12629,7 @@ impl Engine {
                 let mut explicit_names = Vec::new();
                 let mut intermediate_names = Vec::new();
                 let mut dependencies: Vec<Dependency> = Vec::new();
-                let mut searched_input = false;
+                let mut recorded_vpath_input = false;
                 let mut valid = true;
                 let mut order_only = false;
                 let mut stem_set = false;
@@ -12878,9 +12880,8 @@ impl Engine {
                                     continue;
                                 }
                                 if let ImplicitPresence::Search(path) = presence {
-                                    searched_input |=
-                                        self.ordinary_implicit_vpath_directory().is_some()
-                                            && !self.database.file_records.contains(&path);
+                                    recorded_vpath_input |=
+                                        self.database.file_records.contains(&path);
                                     if let Some(label) = &debug_label {
                                         let known = self.implicit_known_file(name);
                                         if known {
@@ -12967,7 +12968,11 @@ impl Engine {
                                                     && dependencies.len() == index
                                                     && plan.is_empty()))
                                             && child.prepared_scope.is_none()
-                                            && self.plain_implicit_history_allowed()
+                                            && (self.plain_implicit_history_allowed()
+                                                || (!child.recorded_vpath_input
+                                                    && self
+                                                        .ordinary_implicit_vpath_directory()
+                                                        .is_some()))
                                             && let Some(history) = self.database.database_history()
                                             && let Some(input) =
                                                 self.plain_implicit_child_input(target, &child)
@@ -13039,7 +13044,7 @@ impl Engine {
                         && !candidate.rule.terminal
                         && candidate.rule.dependencies.len() == 1
                         && candidate.stem_dependencies.contains(&0)
-                        && matches!(dependencies.as_slice(), [input] if !input.order_only && !input.hidden);
+                        && matches!(dependencies.as_slice(), [input] if !input.hidden);
                     let mut selected = std::mem::take(&mut candidate.rule);
                     // A pattern barrier cannot cross into the target's explicit prerequisites.
                     Self::trim_implicit_waits(&mut dependencies);
@@ -13052,7 +13057,7 @@ impl Engine {
                         intermediate_names,
                         prepared_scope: search.intermediate_scope.take().map(Box::new),
                         single_stem_input,
-                        searched_stem_input: single_stem_input && searched_input,
+                        recorded_vpath_input,
                         sibling_history_prepared: false,
                     };
                     if intermediate {
@@ -19159,7 +19164,7 @@ impl Engine {
             return Execution::fatal(false);
         }
         let recursive_line = recipe_is_recursive;
-        let one_shell = self.database.rules.contains_key(b".ONESHELL".as_slice());
+        let one_shell = self.database.variables.oneshell_enabled();
         let combined;
         let (recipes, has_commands, recursive) = if one_shell {
             let Some(first) = recipes.first() else {
@@ -20163,33 +20168,34 @@ impl Engine {
                 if let Some((first, required)) = first_export_include {
                     self.retain_scoped_include_open_times(first, required);
                 }
-                if !export_selected(
-                    &environment_variables,
-                    &self.database.variables,
-                    &self.database.unexports,
-                    b"MAKEFLAGS",
-                    export_all,
-                ) {
-                    child.env_remove("MAKEFLAGS");
-                } else if !child
-                    .get_envs()
-                    .any(|(name, value)| name == "MAKEFLAGS" && value.is_some())
-                {
-                    match self.expand(variables, b"$(MAKEFLAGS)", Some(&recipe.location)) {
-                        Ok(flags) => {
-                            child.env("MAKEFLAGS", OsString::from_vec(flags));
+                // A selected slot has already emitted or skipped MAKEFLAGS.
+                // Later export expansions cannot revise that child entry.
+                if !exports.iter().any(|name| name == b"MAKEFLAGS") {
+                    if export_selected(
+                        &environment_variables,
+                        &self.database.variables,
+                        &self.database.unexports,
+                        b"MAKEFLAGS",
+                        export_all,
+                    ) {
+                        match self.expand(variables, b"$(MAKEFLAGS)", Some(&recipe.location)) {
+                            Ok(flags) => {
+                                child.env("MAKEFLAGS", OsString::from_vec(flags));
+                            }
+                            Err(error) => {
+                                self.recipe_expansion_error(
+                                    target,
+                                    &recipe.location,
+                                    &error,
+                                    &flow,
+                                    ignore,
+                                    output.as_ref(),
+                                );
+                                return Execution::fatal(ran).with_recursion(!flow.has_ordinary());
+                            }
                         }
-                        Err(error) => {
-                            self.recipe_expansion_error(
-                                target,
-                                &recipe.location,
-                                &error,
-                                &flow,
-                                ignore,
-                                output.as_ref(),
-                            );
-                            return Execution::fatal(ran).with_recursion(!flow.has_ordinary());
-                        }
+                    } else {
+                        child.env_remove("MAKEFLAGS");
                     }
                 }
                 // Ordinary export expansion above still has its normal effects.
@@ -21824,7 +21830,7 @@ mod tests {
                     intermediate_names: Vec::new(),
                     prepared_scope: None,
                     single_stem_input: false,
-                    searched_stem_input: false,
+                    recorded_vpath_input: false,
                     sibling_history_prepared: false,
                 },
                 children: Vec::new(),

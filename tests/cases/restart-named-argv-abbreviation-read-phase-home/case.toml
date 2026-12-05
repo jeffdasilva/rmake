@@ -1,0 +1,12 @@
+id = "restart-named-argv-abbreviation-read-phase-home"
+requirement = "cli.restart-named-argv"
+candidate = "required"
+description = "Use the read-time tilde resolution when an abbreviated source supplies the next rewrite."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "HOME=~", "--fil", "~/first.mk", "-f", "second.mk", "HOME=$(info home restart=[$(MAKE_RESTARTS)])pool", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "home restart=[]\nfirst restart=[] list=[pool/first.mk]\nsecond restart=[] list=[pool/first.mk second.mk]\nhome restart=[]\nhome restart=[1]\nfirst restart=[1] list=[pool/first.mk]\nfirst restart=[1] list=[pool/first.mk generated.mk pool/first.mk]\nhome restart=[1]\n"
+stderr = ""

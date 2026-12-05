@@ -1,0 +1,12 @@
+id = "append-empty-makeflags-canonical-reset-control"
+requirement = "runtime.flags"
+candidate = "required"
+description = "Restore the inherited canonical flags after another target clears keep-going."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "parent", "after"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "setup=[krR --no-print-directory]\nchild=[krR --no-print-directory]\nsibling=[krR --no-print-directory]\nparent=[krR --no-print-directory]\nafter=[krR --no-print-directory -S]\n"
+stderr = ""
