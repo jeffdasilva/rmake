@@ -10,7 +10,7 @@ pub(super) struct Plan {
     args: Vec<OsString>,
     pub(super) stdin_source: Option<rmake_linux::stdin_source::Source>,
     stdin_argument: Option<crate::cli::FileArgument>,
-    restart_files: BTreeMap<usize, (crate::cli::FileArgument, PathBuf)>,
+    restart_files: BTreeMap<usize, (Option<crate::cli::FileArgument>, PathBuf)>,
     stdin_index: Option<usize>,
     environment: Vec<(OsString, OsString)>,
     pub(super) startup_restarts: u32,
@@ -150,10 +150,15 @@ impl Plan {
         if self.restart_files.is_empty() && stdin.is_none() {
             return None;
         }
-        let files = self
-            .restart_files
-            .values()
-            .map(|(span, path)| (*span, path.as_path()));
+        // A long abbreviation supplies a named source but leaves its argv
+        // slot untouched. Each rewritten slot consumes the next source in
+        // reader order. Stdin handoff retains its separate ownership path.
+        let files = self.restart_files.values();
+        let spans = files.clone().filter_map(|(span, _)| *span);
+        let names = files
+            .filter(|(span, _)| self.stdin_source.is_none() || span.is_some())
+            .map(|(_, path)| path.as_path());
+        let files = spans.zip(names);
         Some(crate::stdin_source::restart_arguments(
             &self.args, files, stdin,
         ))
@@ -217,14 +222,20 @@ impl Plan {
             }
         }
         let file = match argument {
-            crate::cli::Argument::File(index, Some(span)) if explicit => Some((index, span)),
+            crate::cli::Argument::File(index, span)
+                if explicit && options.temp_stdin_file != Some(index) =>
+            {
+                Some((index, span))
+            }
             _ => None,
         };
         state.argument(&self.program, options, argument)?;
         if let Some((index, span)) = file {
             let path = &options.files[index];
             if path == std::path::Path::new("-") {
-                self.stdin_argument.get_or_insert(span);
+                if let Some(span) = span {
+                    self.stdin_argument.get_or_insert(span);
+                }
             } else {
                 // Retain the selected filename, including expansions already
                 // performed in the original argument's variable context.

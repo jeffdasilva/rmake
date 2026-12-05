@@ -1,0 +1,12 @@
+id = "restart-named-argv-abbreviation-before-exact"
+requirement = "cli.restart-named-argv"
+candidate = "required"
+description = "Replay an abbreviated first source and a full second source across one remake."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "--fil=first.mk", "-f", "second.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "first restart=[] list=[first.mk]\nsecond restart=[] list=[first.mk second.mk]\nfirst restart=[1] list=[first.mk]\nfirst restart=[1] list=[first.mk generated.mk first.mk]\n"
+stderr = ""
