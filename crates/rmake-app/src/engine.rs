@@ -3310,6 +3310,46 @@ impl Engine {
         );
     }
 
+    fn expand_startup_source(
+        &mut self,
+        spelling: &[u8],
+        remake_ranges: &mut Vec<RangeInclusive<usize>>,
+    ) -> Result<Vec<u8>, ExpandError> {
+        // The source enters the remake queue before HOME can read another
+        // makefile. Retain actual open order in the reader's file records.
+        let remake_start = self.database.makefiles.len();
+        let path = crate::makefiles::expand_source_name(
+            spelling,
+            &mut self.database,
+            runtime_context(
+                None,
+                &mut RuntimeOutput::new(
+                    &self.output,
+                    &self.program,
+                    &self.flag_state.warn_undefined,
+                ),
+            )
+            .with_makeflags(&mut self.flag_state.receiver())
+            .with_filesystem(&mut |effect| self.filesystem.borrow_mut().execute(effect))
+            .with_shell(&|request| {
+                crate::shell::run(
+                    request,
+                    &self.program,
+                    self.makelevel,
+                    &self.output,
+                    self.jobserver.as_ref(),
+                    || self.filesystem.borrow_mut().child_completed(),
+                )
+            })
+            .with_includes(&mut |name| self.include_search.borrow().read(name)),
+        )?;
+        let source_index = self.database.makefiles.len();
+        if remake_start != source_index {
+            remake_ranges.push(remake_start..=source_index);
+        }
+        Ok(path)
+    }
+
     fn read_startup_makefiles(&mut self) -> Result<Vec<RangeInclusive<usize>>, ()> {
         let names = match self.expand_global(b"$(MAKEFILES)", None) {
             Ok(names) => names,
@@ -3320,7 +3360,7 @@ impl Engine {
         };
         // MAKEFILES uses C whitespace with no globbing or backslash decoding.
         // Freeze the expanded list before any preload changes it.
-        let mut preload_remake_ranges = Vec::new();
+        let mut remake_ranges = Vec::new();
         for spelling in c_whitespace_words(&names) {
             if let Some(history) = self.database.database_history() {
                 history.intern(spelling);
@@ -3335,44 +3375,13 @@ impl Engine {
                     no_tilde: false,
                 },
             );
-            // The preload enters the remake queue before HOME can read
-            // another makefile. The reader records actual opens in order.
-            let remake_start = self.database.makefiles.len();
-            let path = match crate::makefiles::expand_preload_name(
-                spelling,
-                &mut self.database,
-                runtime_context(
-                    None,
-                    &mut RuntimeOutput::new(
-                        &self.output,
-                        &self.program,
-                        &self.flag_state.warn_undefined,
-                    ),
-                )
-                .with_makeflags(&mut self.flag_state.receiver())
-                .with_filesystem(&mut |effect| self.filesystem.borrow_mut().execute(effect))
-                .with_shell(&|request| {
-                    crate::shell::run(
-                        request,
-                        &self.program,
-                        self.makelevel,
-                        &self.output,
-                        self.jobserver.as_ref(),
-                        || self.filesystem.borrow_mut().child_completed(),
-                    )
-                })
-                .with_includes(&mut |name| self.include_search.borrow().read(name)),
-            ) {
+            let path = match self.expand_startup_source(spelling, &mut remake_ranges) {
                 Ok(path) => path,
                 Err(error) => {
                     self.expansion_error(None, &error);
                     return Err(());
                 }
             };
-            let preload_index = self.database.makefiles.len();
-            if remake_start != preload_index {
-                preload_remake_ranges.push(remake_start..=preload_index);
-            }
             let name = path.as_slice();
             let input = self.include_search.borrow().read(name);
             let file = match input {
@@ -3449,7 +3458,7 @@ impl Engine {
                 return Err(());
             }
         }
-        Ok(preload_remake_ranges)
+        Ok(remake_ranges)
     }
 
     pub fn run_retained(&mut self) -> u8 {
@@ -3762,7 +3771,7 @@ impl Engine {
             let entry_no_variables = self.options.no_variables;
             self.flag_entry_jobs = self.options.jobs;
             self.flag_state.refresh(&self.options);
-            let preload_remake_ranges = match self.read_startup_makefiles() {
+            let mut startup_remake_ranges = match self.read_startup_makefiles() {
                 Ok(ranges) => ranges,
                 Err(()) => return 2,
             };
@@ -3804,39 +3813,64 @@ impl Engine {
                 .iter()
                 .map(std::path::PathBuf::as_path)
                 .chain(default_file);
-            for file in files {
-                if let Some(history) = self.database.database_history() {
-                    history.intern(file.as_os_str().as_bytes());
-                }
-                let name = file.as_os_str().as_bytes();
-                if let Some(history) = self.database.database_history() {
-                    history.record_file_lookup(name);
-                }
-                if !self.database.file_records.contains(name) {
-                    self.database.file_records.insert(name);
+            for (index, file) in files.enumerate() {
+                let spelling = file.as_os_str().as_bytes();
+                let expand_tilde =
+                    spelling.starts_with(b"~") && self.options.temp_stdin_file != Some(index);
+                if !expand_tilde {
+                    if let Some(history) = self.database.database_history() {
+                        history.intern(spelling);
+                        history.record_file_lookup(spelling);
+                    }
+                    if !self.database.file_records.contains(spelling) {
+                        self.database.file_records.insert(spelling);
+                    }
                 }
                 crate::debug::reader(
                     &self.output,
                     rmake_core::diagnostic::ReaderEvent::Reading {
-                        name: file.as_os_str().as_bytes(),
+                        name: spelling,
                         search: false,
                         optional: false,
                         no_default_goal: false,
                         no_tilde: false,
                     },
                 );
-                let input = rmake_linux::filesystem::open_source(file.as_os_str().as_bytes());
+                let expanded = if expand_tilde {
+                    match self.expand_startup_source(spelling, &mut startup_remake_ranges) {
+                        Ok(path) => Some(path),
+                        Err(error) => {
+                            self.expansion_error(None, &error);
+                            return 2;
+                        }
+                    }
+                } else {
+                    None
+                };
+                let path = expanded.as_deref().unwrap_or(spelling);
+                let input = rmake_linux::filesystem::open_source(path);
+                if let Err(err) = &input {
+                    if rmake_linux::signals::pending().is_some() {
+                        return 2;
+                    }
+                    if source_open_exhausted(err) {
+                        let detail = rmake_linux::filesystem::source_error_detail(err);
+                        self.fatal(None, &detail);
+                        return 2;
+                    }
+                }
+                let name = if expand_tilde {
+                    let name = self.database.enter_makefile_source(path);
+                    if let Some(plan) = &mut self.initial_plan {
+                        plan.select_restart_file(index, name);
+                    }
+                    name
+                } else {
+                    spelling
+                };
                 let input = match input {
                     Ok(input) => input,
                     Err(err) => {
-                        if rmake_linux::signals::pending().is_some() {
-                            return 2;
-                        }
-                        if source_open_exhausted(&err) {
-                            let detail = rmake_linux::filesystem::source_error_detail(&err);
-                            self.fatal(None, &detail);
-                            return 2;
-                        }
                         let detail = rmake_linux::filesystem::source_error_detail(&err);
                         emit_output(
                             &self.output,
@@ -3845,13 +3879,13 @@ impl Engine {
                                 location: None,
                                 message: &crate::messages::system(Message::OsError {
                                     action: b"",
-                                    path: file.as_os_str().as_bytes(),
+                                    path: spelling,
                                     detail: &detail,
                                 }),
                             },
                         );
                         self.database.makefiles.push(Makefile {
-                            name: file.as_os_str().as_bytes().to_vec(),
+                            name: name.to_vec(),
                             optional: false,
                             missing: true,
                             location: None,
@@ -3863,7 +3897,7 @@ impl Engine {
                 };
                 if file != Path::new("-") {
                     self.database.makefiles.push(Makefile {
-                        name: file.as_os_str().as_bytes().to_vec(),
+                        name: name.to_vec(),
                         optional: false,
                         missing: false,
                         location: None,
@@ -3873,10 +3907,10 @@ impl Engine {
                 }
                 if let Err(err) = self.database.variables.append_literal_at(
                     b"MAKEFILE_LIST",
-                    file.as_os_str().as_bytes(),
+                    name,
                     Origin::File,
                     &Location {
-                        file: file.as_os_str().as_bytes().into(),
+                        file: spelling.into(),
                         line: 1,
                     },
                 ) {
@@ -3885,7 +3919,7 @@ impl Engine {
                 }
                 if let Err(err) = self.database.read_input(
                     input,
-                    file.as_os_str().as_bytes(),
+                    spelling,
                     runtime_context(
                         None,
                         &mut RuntimeOutput::new(
@@ -4207,7 +4241,7 @@ impl Engine {
                 .cloned()
                 .map(|makefile| (makefile, false))
                 .collect();
-            for range in preload_remake_ranges {
+            for range in startup_remake_ranges {
                 read_files[range].rotate_right(1);
             }
             read_files

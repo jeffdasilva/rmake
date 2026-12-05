@@ -4,12 +4,13 @@
 //! Initial inherited bindings are expanded before their tokens are decoded.
 //! The prepared database/effect runtime is transferred, never replayed in-place.
 use super::*;
+use std::collections::BTreeMap;
 
 pub(super) struct Plan {
     args: Vec<OsString>,
     pub(super) stdin_source: Option<rmake_linux::stdin_source::Source>,
     stdin_argument: Option<crate::cli::FileArgument>,
-    restart_files: Vec<(crate::cli::FileArgument, std::path::PathBuf)>,
+    restart_files: BTreeMap<usize, (crate::cli::FileArgument, PathBuf)>,
     stdin_index: Option<usize>,
     environment: Vec<(OsString, OsString)>,
     pub(super) startup_restarts: u32,
@@ -83,7 +84,7 @@ impl Plan {
             args,
             stdin_source: None,
             stdin_argument: None,
-            restart_files: Vec::new(),
+            restart_files: BTreeMap::new(),
             stdin_index: None,
             environment,
             startup_restarts: 0,
@@ -149,11 +150,19 @@ impl Plan {
         if self.restart_files.is_empty() && stdin.is_none() {
             return None;
         }
+        let files = self
+            .restart_files
+            .values()
+            .map(|(span, path)| (*span, path.as_path()));
         Some(crate::stdin_source::restart_arguments(
-            &self.args,
-            &self.restart_files,
-            stdin,
+            &self.args, files, stdin,
         ))
+    }
+
+    pub(super) fn select_restart_file(&mut self, index: usize, name: &[u8]) {
+        if let Some((_, path)) = self.restart_files.get_mut(&index) {
+            *path = OsString::from_vec(name.to_vec()).into();
+        }
     }
 
     fn argument(
@@ -219,7 +228,7 @@ impl Plan {
             } else {
                 // Retain the selected filename, including expansions already
                 // performed in the original argument's variable context.
-                self.restart_files.push((span, path.clone()));
+                self.restart_files.insert(index, (span, path.clone()));
             }
         }
         Ok(())

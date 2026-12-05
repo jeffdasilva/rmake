@@ -7,7 +7,7 @@ use crate::output::Controller;
 use rmake_core::messages::Message;
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(crate) fn initialize(output: &Controller, program: &[u8]) {
     use rmake_linux::temporary::Warning;
@@ -63,14 +63,14 @@ pub(crate) fn unlink(
     }
 }
 
-pub(crate) fn restart_arguments(
+pub(crate) fn restart_arguments<'a>(
     original: &[OsString],
-    named: &[(FileArgument, PathBuf)],
-    stdin: Option<(FileArgument, &Path)>,
+    named: impl IntoIterator<Item = (FileArgument, &'a Path)>,
+    stdin: Option<(FileArgument, &'a Path)>,
 ) -> Vec<OsString> {
     let mut files: Vec<_> = named
-        .iter()
-        .map(|(span, path)| (*span, path.as_path(), false))
+        .into_iter()
+        .map(|(span, path)| (span, path, false))
         .chain(stdin.map(|(span, path)| (span, path, true)))
         .collect();
     files.sort_unstable_by_key(|(span, _, _)| span.argument);
@@ -133,7 +133,7 @@ mod tests {
             let arguments: Vec<_> = arguments.into_iter().map(OsString::from).collect();
             let rewritten = restart_arguments(
                 &arguments,
-                &[],
+                [],
                 Some((
                     FileArgument {
                         argument: index,
@@ -178,8 +178,8 @@ mod tests {
             prefix: 2,
         };
         let selected = [
-            (first, "retained/first".into()),
-            (last, "retained/last".into()),
+            (first, Path::new("retained/first")),
+            (last, Path::new("retained/last")),
         ];
         let expected = [
             "-fretained/first",
@@ -191,7 +191,7 @@ mod tests {
             "goal",
         ];
         assert_eq!(
-            restart_arguments(&original, &selected, Some((stdin, Path::new("tmp")))),
+            restart_arguments(&original, selected, Some((stdin, Path::new("tmp")))),
             expected.into_iter().map(OsString::from).collect::<Vec<_>>()
         );
     }
