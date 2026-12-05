@@ -1725,10 +1725,10 @@ id = "variables.rhs-effects"
 title = "Current binding after immediate RHS effects"
 status = "fixture-ready"
 candidate_status = "implemented-slice"
-candidate_required = 16
-fixture_count = 16
+candidate_required = 18
+fixture_count = 18
 reference = "docs/runtime-includes.md"
-cases = ["shell-rhs-clears-blocking-origin", "shell-rhs-retains-stronger-origin", "simple-rhs-clears-blocking-origin", "simple-rhs-retains-stronger-origin", "include-rhs-append-live-empty", "include-rhs-append-live-empty-extra", "include-rhs-append-live-override", "include-rhs-append-live-recursive", "include-rhs-append-live-simple", "include-rhs-environment-live-shell", "include-rhs-environment-live-simple", "include-rhs-immediate-live-override", "include-rhs-shell-live-override", "include-rhs-simple-live-command-weaker", "include-rhs-simple-live-equal-priority", "include-rhs-simple-live-override"]
+cases = ["immediate-rhs-clears-blocking-origin", "immediate-rhs-retains-stronger-origin", "shell-rhs-clears-blocking-origin", "shell-rhs-retains-stronger-origin", "simple-rhs-clears-blocking-origin", "simple-rhs-retains-stronger-origin", "include-rhs-append-live-empty", "include-rhs-append-live-empty-extra", "include-rhs-append-live-override", "include-rhs-append-live-recursive", "include-rhs-append-live-simple", "include-rhs-environment-live-shell", "include-rhs-environment-live-simple", "include-rhs-immediate-live-override", "include-rhs-shell-live-override", "include-rhs-simple-live-command-weaker", "include-rhs-simple-live-equal-priority", "include-rhs-simple-live-override"]
 
 [[requirements]]
 id = "startup.metadata-recursion"
