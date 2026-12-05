@@ -12729,8 +12729,20 @@ impl Engine {
                 if stem_too_long {
                     continue;
                 }
-                let all_stem_inputs =
-                    candidate.stem_dependencies.len() == candidate.rule.dependencies.len();
+                let ordered_vpath_wait = matches!(
+                    candidate.rule.dependencies.as_slice(),
+                    [normal, first, wait, last]
+                        if !normal.order_only
+                            && first.order_only
+                            && wait.order_only
+                            && last.order_only
+                            && wait.is_wait_barrier()
+                            && !wait.hidden
+                ) && candidate.stem_dependencies == [0, 1, 3]
+                    && self.shuffle.preserves_order()
+                    && self.single_ordinary_vpath_history_allowed();
+                let all_stem_inputs = ordered_vpath_wait
+                    || candidate.stem_dependencies.len() == candidate.rule.dependencies.len();
                 let mixed_stem_index = match candidate.stem_dependencies.as_slice() {
                     [index] if candidate.rule.dependencies.len() == 2 => Some(*index),
                     _ => None,
@@ -12758,10 +12770,12 @@ impl Engine {
                     && {
                         let mut names = HashSet::new();
                         candidate.rule.dependencies.iter().all(|dependency| {
+                            if dependency.is_wait_barrier() {
+                                return ordered_vpath_wait;
+                            }
                             let name = dependency.name.as_slice();
                             !dependency.hidden
                                 && !name.is_empty()
-                                && !dependency.is_wait_barrier()
                                 && self.plain_implicit_history_name(name, sibling_history_prefix)
                                 && !name
                                     .iter()
@@ -12769,6 +12783,7 @@ impl Engine {
                                 && names.insert(name)
                         })
                     };
+                let record_wait_sibling_history = record_sibling_history && ordered_vpath_wait;
                 let mut plan = Vec::new();
                 let mut explicit_names = Vec::new();
                 let mut intermediate_names = Vec::new();
@@ -12864,6 +12879,9 @@ impl Engine {
                                     None
                                 },
                             )?)
+                        } else if record_wait_sibling_history && occurrence.is_wait_barrier() {
+                            // The marker separates prerequisites without naming a file.
+                            ImplicitFilenames::Single(occurrence.clone())
                         } else {
                             // ONEWORD parsing preserves blanks and pipes from a
                             // stem, but still expands newly introduced globs.
@@ -12991,8 +13009,13 @@ impl Engine {
                                 Some(published) => published.declaration.as_ref(),
                                 None => self.database.rules.get(target),
                             };
-                            let explicit = (self.has_file_record(name)
-                                && self.record_is_target(name))
+                            let known_record =
+                                if record_wait_sibling_history && dependency.is_wait_barrier() {
+                                    self.database.file_records.contains(name)
+                                } else {
+                                    self.has_file_record(name)
+                                };
+                            let explicit = (known_record && self.record_is_target(name))
                                 || declaration.is_some_and(|rule| {
                                     rule.dependencies.iter().enumerate().any(|(index, dep)| {
                                         dep.name == *name

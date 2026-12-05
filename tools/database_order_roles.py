@@ -205,7 +205,8 @@ def validate_stdout(
     body = output[output.index(header) + len(header):output.index(footer)]
     if model.implicit_intermediate is not None:
         prefix = Path(model.implicit_target_directory)
-        targets = tuple(os.fsencode(prefix / name) + b': ' for name in ('demo.out', 'demo.mid', 'demo.aux'))
+        targets = tuple(os.fsencode(prefix / name) + b': '
+                        for name in ('demo.out', 'demo.mid', 'demo.aux', 'demo.tail'))
         records = tuple(line for line in body.splitlines()
                         if line.startswith(targets) or line == b'report:')
     else:
