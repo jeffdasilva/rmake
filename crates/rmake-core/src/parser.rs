@@ -3496,13 +3496,20 @@ impl Database {
                 .and_then(|variable| variable.raw_value().first().copied())
                 .filter(|byte| *byte != 0);
         }
-        // A conditional can return an ordinary file or pattern binding.
-        // The live setter runs only when that selected binding is special.
+        // An empty append or conditional can return an ordinary binding.
+        // The live setter belongs to the binding that the assignment kept.
+        let retained = append_owner.filter(|_| empty_append);
         let replay_flags = live_makeflags
-            && if spec.kind == Assignment::Conditional {
-                !matches!(flag_binding, Some(ConditionalFlagBinding::Ordinary))
-            } else {
-                !self.canonical_flags_published || self.variables.has_special_makeflags()
+            && match retained {
+                Some(ScopedAssignmentBinding::Lexical(_)) => false,
+                Some(ScopedAssignmentBinding::FileLayer(layer)) => self
+                    .evaluation_scope
+                    .as_ref()
+                    .is_some_and(|scope| scope.has_special_makeflags(layer)),
+                None if spec.kind == Assignment::Conditional => {
+                    !matches!(flag_binding, Some(ConditionalFlagBinding::Ordinary))
+                }
+                None => !self.canonical_flags_published || self.variables.has_special_makeflags(0),
             };
         if replay_flags {
             let ordinary_file_assignment = origin == Origin::File
@@ -3514,7 +3521,7 @@ impl Database {
             self.reset_assigned_flags(origin, None, ordinary_file_assignment, context.reborrow())?;
         }
         Ok(AssignmentBinding {
-            retained: append_owner.filter(|_| empty_append),
+            retained,
             flags: flag_binding.filter(|_| replay_flags),
         })
     }

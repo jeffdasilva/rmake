@@ -1249,9 +1249,9 @@ impl VariableStore {
         Ok(())
     }
 
-    pub(crate) fn has_special_makeflags(&self) -> bool {
-        self.variables
-            .get(b"MAKEFLAGS".as_slice())
+    pub(crate) fn has_special_makeflags(&self, layer: usize) -> bool {
+        self.bindings_at_layer(layer)
+            .and_then(|set| set.get(b"MAKEFLAGS".as_slice()))
             .is_some_and(|binding| binding.scope.special_makeflags.get())
     }
 
