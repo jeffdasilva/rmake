@@ -7179,10 +7179,8 @@ impl Database {
                         let normalized = (!observed_prereqs && name.starts_with(b"./"))
                             .then(|| crate::filenames::without_dot_prefix(&name));
                         // GNU recognizes the barrier before stripping dot prefixes.
-                        let literal_wait = normalized == Some(b".WAIT".as_slice())
-                            && !implicit
-                            && !grouped
-                            && static_pattern.is_none();
+                        let literal_wait =
+                            normalized == Some(b".WAIT".as_slice()) && !implicit && !grouped;
                         let name = if let Some(stem) = &stem {
                             let original = normalized.unwrap_or(&name);
                             let pattern = Pattern::new(original);
