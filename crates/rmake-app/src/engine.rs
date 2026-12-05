@@ -12037,8 +12037,12 @@ impl Engine {
         {
             let retain_vpath = vpath_history && !child.recorded_vpath_input;
             if retain_vpath || self.plain_implicit_history_allowed() {
-                let prefix = if retain_vpath {
-                    self.implicit_history_directory_prefix(&parent.name)
+                let prefix = if retain_vpath
+                    && self.shuffle.preserves_order()
+                    && self.assumptions.is_none()
+                    && !self.options.check_symlink_times
+                {
+                    rmake_core::implicit::directory_prefix(&parent.name)
                 } else {
                     b""
                 };

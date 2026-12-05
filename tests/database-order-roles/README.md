@@ -85,6 +85,9 @@ Two late-printing cases check directory-qualified siblings. The inherited
 prefix case has two normal prerequisites, and the explicit prefix case
 uses one normal and one order-only prerequisite. Both verify recipe order,
 automatic variables, and the complete database.
+Eight singleton cases check startup and late printing through nested,
+absolute, multiple, and selective search paths. They also check each
+searched directory's identity and scan state.
 
 Two cases find a declared VPATH seed whose recipe is suppressed by `-o`.
 The database marks it secondary, records the deferred lookup and preserves

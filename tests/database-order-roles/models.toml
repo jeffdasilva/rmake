@@ -2123,3 +2123,139 @@ directory_identity = true
 implicit_intermediate = "missing"
 implicit_vpath = true
 implicit_target_directory = "build"
+
+[[case]]
+id = "vpath-implicit-directory-nested-root-startup"
+makefile = '''
+VPATH := roots/source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(file >>seen,report):
+'''
+records = ["report:", "build/demo.out: build/demo.mid", "build/demo.mid: roots/source/build/demo.seed"]
+seen_hex = "6d69643d726f6f74732f736f757263652f6275696c642f64656d6f2e736565640a6f75743d6275696c642f64656d6f2e6d69640a7265706f72740a"
+flags = ["-s", "-p"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "build"
+implicit_vpath_directory = "roots/source"
+
+[[case]]
+id = "vpath-implicit-directory-nested-root-late"
+makefile = '''
+VPATH := roots/source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["report:", "build/demo.out: build/demo.mid", "build/demo.mid: roots/source/build/demo.seed"]
+seen_hex = "6d69643d726f6f74732f736f757263652f6275696c642f64656d6f2e736565640a6f75743d6275696c642f64656d6f2e6d69640a7265706f72740a"
+flags = ["-s"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "build"
+implicit_vpath_directory = "roots/source"
+
+[[case]]
+id = "vpath-implicit-directory-absolute-root-startup"
+makefile = '''
+VPATH := $(CURDIR)/source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(file >>seen,report):
+'''
+records = ["report:", "build/demo.out: build/demo.mid", "build/demo.mid: <workspace>/source/build/demo.seed"]
+seen_hex = "6d69643d3c776f726b73706163653e2f736f757263652f6275696c642f64656d6f2e736565640a6f75743d6275696c642f64656d6f2e6d69640a7265706f72740a"
+flags = ["-s", "-p"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "build"
+implicit_vpath_absolute = true
+
+[[case]]
+id = "vpath-implicit-directory-absolute-root-late"
+makefile = '''
+VPATH := $(CURDIR)/source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["report:", "build/demo.out: build/demo.mid", "build/demo.mid: <workspace>/source/build/demo.seed"]
+seen_hex = "6d69643d3c776f726b73706163653e2f736f757263652f6275696c642f64656d6f2e736565640a6f75743d6275696c642f64656d6f2e6d69640a7265706f72740a"
+flags = ["-s"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "build"
+implicit_vpath_absolute = true
+
+[[case]]
+id = "vpath-implicit-directory-two-roots-startup"
+makefile = '''
+VPATH := other source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(file >>seen,report):
+'''
+records = ["report:", "build/demo.out: build/demo.mid", "build/demo.mid: source/build/demo.seed"]
+seen_hex = "6d69643d736f757263652f6275696c642f64656d6f2e736565640a6f75743d6275696c642f64656d6f2e6d69640a7265706f72740a"
+flags = ["-s", "-p"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "build"
+implicit_vpath_neighbor = true
+
+[[case]]
+id = "vpath-implicit-directory-two-roots-late"
+makefile = '''
+VPATH := other source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["report:", "build/demo.out: build/demo.mid", "build/demo.mid: source/build/demo.seed"]
+seen_hex = "6d69643d736f757263652f6275696c642f64656d6f2e736565640a6f75743d6275696c642f64656d6f2e6d69640a7265706f72740a"
+flags = ["-s"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "build"
+implicit_vpath_neighbor = true
+
+[[case]]
+id = "vpath-implicit-directory-selective-root-startup"
+makefile = '''
+vpath %.seed source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(file >>seen,report):
+'''
+records = ["report:", "build/demo.out: build/demo.mid", "build/demo.mid: source/build/demo.seed"]
+seen_hex = "6d69643d736f757263652f6275696c642f64656d6f2e736565640a6f75743d6275696c642f64656d6f2e6d69640a7265706f72740a"
+flags = ["-s", "-p"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "build"
+implicit_vpath_states = { source = "unopened", "source/build" = "partial" }
+
+[[case]]
+id = "vpath-implicit-directory-selective-root-late"
+makefile = '''
+vpath %.seed source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["report:", "build/demo.out: build/demo.mid", "build/demo.mid: source/build/demo.seed"]
+seen_hex = "6d69643d736f757263652f6275696c642f64656d6f2e736565640a6f75743d6275696c642f64656d6f2e6d69640a7265706f72740a"
+flags = ["-s"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "build"
+implicit_vpath_states = { source = "unopened", "source/build" = "partial" }
