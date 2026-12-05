@@ -12668,11 +12668,8 @@ impl Engine {
         let debug_depth = session.debug_depth;
         let compatibility = search.compatibility;
         let archive_search = search.archive;
-        let tracing = self.output.debug_mask().has(crate::debug::Mask::IMPLICIT);
-        // Both archive search phases match without ignoring any directory.
-        let trace_directory =
-            tracing && !archive_search && rmake_core::filenames::archive_parts(target).is_none();
-        if tracing && !session.active.is_empty() {
+        if !session.active.is_empty() && self.output.debug_mask().has(crate::debug::Mask::IMPLICIT)
+        {
             let mut blocked = session.active.clone();
             blocked.sort_unstable();
             for identity in blocked {
@@ -12730,14 +12727,19 @@ impl Engine {
                 {
                     continue;
                 }
-                let debug_label =
-                    tracing.then(|| crate::debug::rule_label(&self.database, candidate.identity));
+                let debug_label = self
+                    .output
+                    .debug_mask()
+                    .has(crate::debug::Mask::IMPLICIT)
+                    .then(|| crate::debug::rule_label(&self.database, candidate.identity));
                 let stem = candidate.rule.stem.as_deref().unwrap_or_default();
                 // The candidate stem already includes any ignored directory.
                 // GNU's stem buffer holds PATH_MAX bytes plus the terminator.
                 let stem_too_long = stem.len() > rmake_linux::filesystem::PATH_MAX;
                 if let Some(label) = &debug_label {
-                    let directory = if trace_directory
+                    // Both archive search phases match without ignoring any directory.
+                    let directory = if !archive_search
+                        && rmake_core::filenames::archive_parts(target).is_none()
                         && candidate
                             .rule
                             .implicit_pattern
@@ -12932,12 +12934,13 @@ impl Engine {
                             }
                             let name = &dependency.name;
                             let event_depth = debug_depth + session.active.len() + 1;
-                            let literal = tracing
-                                && self
-                                    .database
-                                    .implicit_rule_source(candidate.identity)
-                                    .and_then(|(_, source)| source.dependencies.get(index))
-                                    .is_some_and(|declared| declared.name.as_slice() == name);
+                            let literal =
+                                self.output.debug_mask().has(crate::debug::Mask::IMPLICIT)
+                                    && self
+                                        .database
+                                        .implicit_rule_source(candidate.identity)
+                                        .and_then(|(_, source)| source.dependencies.get(index))
+                                        .is_some_and(|declared| declared.name.as_slice() == name);
                             let terminal = candidate.rule.terminal;
                             let stem_derived = candidate.stem_dependencies.contains(&index);
                             // A relative prerequisite with a directory component
