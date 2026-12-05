@@ -126,6 +126,9 @@ def fixture(model: Model, path: Path) -> harness.Case:
             inputs['other/neighbor'] = b'other directory\n'
         args = ('-rR', '--no-print-directory', '-j1', *model.flags)
         goals = ('demo.out', 'report')
+        if '--shuffle=reverse' in model.flags:
+            # Keep the recipe that enables database printing after the implicit goal.
+            goals = goals[::-1]
     elif model.absolute_directory_state is None:
         inputs = {name: name.encode() + b'\n' for name in ('n', 'z', 'gate', 'old')}
         args = ('-rR', '-s', '--no-print-directory', '-f', 'Makefile', *model.flags)

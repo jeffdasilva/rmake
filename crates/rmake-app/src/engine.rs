@@ -12192,9 +12192,16 @@ impl Engine {
             .database
             .database_vpaths()
             .flat_map(|path| path.directories);
+        // Implicit lookup uses declaration order under reverse traversal.
+        // Retain that history for a single ordinary global VPATH directory.
+        let reverse_history = self.shuffle.is_reverse()
+            && !self.database.has_vpaths()
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && matches!(self.vpath_dirs.as_slice(), [directory] if self.plain_implicit_basename(directory));
         self.serial_implicit_history_allowed()
             && self.gpath_dirs.is_empty()
-            && self.shuffle.preserves_order()
+            && (self.shuffle.preserves_order() || reverse_history)
             && (!self.vpath_dirs.is_empty() || self.database.has_vpaths())
             && selective.chain(&self.vpath_dirs).all(|directory| {
                 let path = directory.strip_suffix(b"/").unwrap_or(directory);
@@ -12647,9 +12654,8 @@ impl Engine {
                     && candidate.rule.secondary.is_none()
                     && candidate.rule.group.is_none()
                     && !candidate.rule.terminal
-                    && self.shuffle.preserves_order()
                     && self.database.database_history().is_some()
-                    && (self.plain_implicit_history_allowed()
+                    && ((self.plain_implicit_history_allowed() && self.shuffle.preserves_order())
                         || self.ordinary_implicit_vpath_history_allowed())
                     && self.plain_implicit_basename(target)
                     && {

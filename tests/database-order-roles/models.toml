@@ -1603,6 +1603,53 @@ flags = ["-p", "--shuffle=identity"]
 directory_identity = true
 
 [[case]]
+id = "reverse-shuffle-vpath-single-missing"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+flags = ["--shuffle=reverse"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+
+[[case]]
+id = "reverse-shuffle-vpath-siblings-missing"
+makefile = '''
+VPATH := source
+%.out: %.mid %.aux ; @$(file >>seen,out=$^|$|):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+%.aux: %.seed ; @$(file >>seen,aux=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid demo.aux", "report:", "demo.aux: source/demo.seed", "demo.mid: source/demo.seed"]
+seen_hex = "6175783d736f757263652f64656d6f2e736565640a6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69642064656d6f2e6175787c0a7265706f72740a"
+flags = ["--shuffle=reverse"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+
+[[case]]
+id = "reverse-shuffle-vpath-order-only-materialized"
+makefile = '''
+VPATH := source
+%.out: %.aux | %.mid ; @$(file >>seen,out=$^|$|):
+%.mid: %.seed ; @$(file >>seen,mid=$<)printf built >source/$@ && touch -d @1600000002.123456789 source/$@
+%.aux: %.seed ; @$(file >>seen,aux=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.aux | demo.mid", "report:", "demo.mid: source/demo.seed", "demo.aux: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6175783d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6175787c64656d6f2e6d69640a7265706f72740a"
+flags = ["--shuffle=reverse"]
+directory_identity = true
+implicit_intermediate = "materialized"
+implicit_vpath = true
+
+[[case]]
 id = "multiple-vpath-first-startup"
 makefile = '''
 VPATH := source other

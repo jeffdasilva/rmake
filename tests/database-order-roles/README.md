@@ -73,5 +73,10 @@ matches, a catchall pattern and an unmatched directive alongside general VPATH.
 The database preserves unopened and partial directory scans, including the
 assumed-old seed whose local intermediate remains absent.
 
+Three late-printing cases use reverse shuffle with a single VPATH directory.
+They compare recipe order, normal and order-only automatic variables, and
+the complete database. The materialized intermediate retains its precise
+timestamp under reverse traversal.
+
 Local counterparts cover the absent child and the retained physical timestamp
 when its recipe creates it in the working directory.

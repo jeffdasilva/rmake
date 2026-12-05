@@ -191,6 +191,8 @@ jobs:
               --case selective-vpath-matching-startup \
               --case selective-vpath-wildcard-late \
               --case selective-vpath-assume-old \
+              --case reverse-shuffle-vpath-single-missing \
+              --case reverse-shuffle-vpath-order-only-materialized \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?
