@@ -16,7 +16,10 @@ class OrderedStartupTests(unittest.TestCase):
     def test_phase_matrix_is_required_and_early_metadata_is_absent(self):
         ledger=tomllib.loads((ROOT/'tests/requirements.toml').read_text())
         family=next(r for r in ledger['requirements'] if r['id']=='cli.ordered-startup')
-        self.assertEqual((family['fixture_count'],family['candidate_required']),(126,126))
+        self.assertEqual((family['fixture_count'], family['candidate_required']), (128, 128))
+        for name in ('named-source-residual-tilde', 'named-source-residual-tilde-restart'):
+            self.assertIn(f'ordered-cli-{name}', family['cases'])
+            self.assertEqual(self.case(name).candidate, 'required')
         for profile in ('defaults','r','big-r','r-big-r'):
             for name in ('MAKE_VERSION','MAKE_HOST','MAKE_COMMAND','MAKE','MAKEFILES','CURDIR','atD','atF'):
                 case=self.case('metadata-'+profile+'-'+name)
