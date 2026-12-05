@@ -65,6 +65,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as folder,
             patch.object(smoke, 'ORDINARY_CASES', case_names),
             patch.object(smoke.conformance, 'execute', side_effect=(first, second, trial) * len(case_names)) as execute,
+            patch.object(smoke, 'startup_usage_cases', return_value={'passed': True, 'results': [{'pass': True}]}),
             patch.object(smoke, 'utf8_wildcard_case', return_value={'passed': True}),
             patch.object(smoke, 'parser_diagnostic_cases', return_value={'passed': True}),
             patch.object(smoke.native_modules, 'run_campaign', return_value=native_report) as native,
@@ -152,6 +153,69 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                          list(map(Path, ('make', 'make', 'rmake'))))
         self.assertEqual(row['mismatches'], [])
         self.assertNotIn('unexpected_gnu', row)
+
+
+class MuslStartupUsageTests(unittest.TestCase):
+    def test_c_locale_usage_preserves_complete_records_for_the_verified_pair(self):
+        names = ('unknown-raw-long', 'empty-directory-then-assignment', 'literal-option-looking-goal')
+        self.assertEqual(smoke.STARTUP_USAGE_CASES, names)
+        usage = smoke.startup_usage
+        selected = {model.args: model for model in usage.models() if model.id in names}
+        calls = []
+
+        def capture(argv, cwd, env, _timeout):
+            model = selected[tuple(argv[3:])]
+            self.assertEqual(argv[1:3], ['-rR', '--no-print-directory'])
+            self.assertEqual((env['LC_ALL'], env['LANG']), ('C', 'C'))
+            invocation = Path(argv[0])
+            calls.append((model.id, invocation.readlink()))
+            if model.seen:
+                (cwd / 'seen').write_bytes(model.seen)
+            stdout = b'opened\ngoal|' + model.goal + b'\n' if model.goal else b''
+            stderr = model.errors.replace(b'{argv}', os.fsencode(invocation))
+            if model.usage:
+                stderr += (usage.USAGE + b'full help\n\nThis program built for ' + smoke.MAKE_HOST.encode()
+                           + b'\nReport bugs to <bug-make@gnu.org>\n')
+            return stdout, stderr, model.status, None, False
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(smoke.conformance, 'capture', side_effect=capture),
+            redirect_stdout(io.StringIO()),
+        ):
+            root = Path(folder)
+            reference, candidate = root / 'gnu', root / 'rmake'
+            report = smoke.startup_usage_cases(root / 'usage', reference, candidate)
+            self.assertFalse((root / 'usage/reset').exists())
+
+        self.assertEqual(calls, [(name, engine) for name in names for engine in (reference, reference, candidate)])
+        self.assertTrue(report['passed'])
+        self.assertEqual(tuple(row['id'] for row in report['results']), names)
+        unknown, assignment, terminator = [row['observations'][0] for row in report['results']]
+        self.assertIn(b"unrecognized option '--\xff'\n", bytes.fromhex(unknown['stderr_hex']))
+        self.assertEqual(assignment['files']['work/seen']['content'], 'Y2xpLWVmZmVjdAo=')
+        self.assertEqual(terminator['stdout_hex'], b'opened\ngoal|-z\n'.hex())
+        self.assertEqual([unknown['status'], assignment['status'], terminator['status']], [2, 2, 0])
+        for row in report['results']:
+            first, second, candidate_run = row['observations']
+            self.assertEqual(first, second)
+            self.assertEqual(first, candidate_run)
+            self.assertEqual(set(first['files']) - {'work/seen'}, {'work', 'work/Makefile', 'home', 'tmp'})
+
+    def test_default_usage_runner_preserves_unguarded_comparison(self):
+        usage = smoke.startup_usage
+        model = usage.Model('mock', status=0)
+        observation = {'status': 0, 'limit': None, 'leftover_processes': False, 'model_errors': []}
+        failure = dict(observation, status=-9, limit='timeout', model_errors=[2])
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(usage, 'observe', side_effect=(failure, observation, observation)) as observe,
+            redirect_stdout(io.StringIO()),
+        ):
+            rows = usage.run_models([model], Path('gnu'), Path('rmake'), Path(folder), None, b'host')
+        self.assertEqual(rows, [{'id': 'mock', 'pass': False, 'observations': [failure, observation, observation]}])
+        self.assertEqual([call.args[5] for call in observe.call_args_list],
+                         ['gnu-first', 'gnu-second', 'candidate'])
 
 
 class MuslNativeModelsTests(unittest.TestCase):
@@ -247,6 +311,66 @@ class MuslProjectReportsTests(unittest.TestCase):
             complete_row, failed_row = observations['ordinary']
             self.assertEqual(complete_row, {'id': completed, 'mismatches': []})
             self.assertEqual(failed_row['observations']['gnu-1']['stdout_hex'], failure.stdout.hex())
+
+    def test_startup_usage_reference_failure_preserves_raw_summary_and_stops(self):
+        cases = smoke.cases
+        usage = smoke.startup_usage
+        first_id = smoke.STARTUP_USAGE_CASES[0]
+        for failing_run, (status, limit, leftovers) in product((1, 2), (
+            (-signal.SIGSEGV, None, False), (2, 'timeout', False), (2, None, True), (0, None, False),
+        )):
+            with self.subTest(failing_run=failing_run, status=status, limit=limit, leftovers=leftovers):
+                good = (b'', b'expected usage', 2, None, False)
+                bad = (b'prefix\0\xff', b'error\x80', status, limit, leftovers)
+                captured = iter((good, bad) if failing_run == 2 else (bad,))
+
+                def capture(_argv, cwd, _env, _timeout):
+                    result = next(captured)
+                    if result is bad:
+                        (cwd / 'partial').write_bytes(b'first write\n')
+                    return result
+
+                with tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    summary = root / 'profile.json'
+                    project = root / 'xxhash.json'
+                    with (
+                        self.mock_runtime(root) as (reference, _, verify, runtime_identity),
+                        patch.object(smoke, 'cases', wraps=cases),
+                        patch.object(smoke, 'ORDINARY_CASES', ()),
+                        patch.object(usage.h, 'capture', side_effect=capture) as execute,
+                        patch.object(smoke, 'utf8_wildcard_case') as wildcard,
+                        patch.object(smoke, 'project_case') as project_case,
+                        redirect_stdout(io.StringIO()),
+                    ):
+                        self.assertFalse(smoke.run(root, summary, 'revision', xxhash_report=project))
+                        self.assertEqual(execute.call_count, failing_run)
+                        invoked = [tuple(call.args[0][3:]) for call in execute.call_args_list]
+                        self.assertEqual(invoked, [(b'--\xff',)] * failing_run)
+                        self.assertEqual((root / 'startup-usage/make').readlink(), reference)
+                        wildcard.assert_not_called()
+                        project_case.assert_not_called()
+                        self.assertEqual([call.args for call in verify.call_args_list], [(reference,)])
+                        runtime_identity.assert_called_once()
+
+                    self.assertFalse(project.exists())
+                    self.assertFalse((root / 'startup-usage/reset').exists())
+                    observations = json.loads(summary.read_bytes())['cases']
+                    self.assertFalse(observations['passed'])
+                    self.assertEqual(observations['unexpected_gnu'], {'case': first_id, 'run': failing_run})
+                    report = observations['startup_usage']
+                    self.assertFalse(report['passed'])
+                    [row] = report['results']
+                    self.assertEqual(row['id'], first_id)
+                    self.assertEqual(row['unexpected_gnu'], {'run': failing_run})
+                    self.assertEqual(len(row['observations']), failing_run)
+                    if failing_run == 2:
+                        self.assertEqual(row['observations'][0]['stderr_hex'], good[1].hex())
+                    failure = row['observations'][-1]
+                    self.assertEqual((failure['stdout_hex'], failure['stderr_hex'], failure['status'],
+                                      failure['limit'], failure['leftover_processes']),
+                                     (bad[0].hex(), bad[1].hex(), status, limit, leftovers))
+                    self.assertEqual(failure['files']['work/partial']['content'], 'Zmlyc3Qgd3JpdGUK')
 
     def test_requested_projects_share_verified_pair_and_contribute_to_acceptance(self):
         with tempfile.TemporaryDirectory() as folder:
