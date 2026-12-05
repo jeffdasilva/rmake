@@ -451,6 +451,9 @@ jobs:
           python3 tools/guile_shell_capture.py --profile "$profile" --candidate "$candidate" \
             --case reader-expand --case reader-eval --case reader-let --case reader-two-workers \
             --report "$reports/application-shell-capture.json"
+          python3 tools/guile_detached.py --profile "$profile" --candidate "$candidate" \
+            --case scheme-child-wait --case expand-child-wait --case two-independent-serial-waits \
+            --report "$reports/application-serial-wait.json"
           env -u RMAKE_GUILE_COMPONENT_CASE TMPDIR="$target" \
             python3 tools/guile_profile_exec.py --profile "$profile" -- \
             python3 tools/rust.py cargo test --release --locked -p rmake-linux --features guile \
