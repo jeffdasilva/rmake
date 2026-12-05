@@ -203,6 +203,7 @@ jobs:
               --case vpath-declared-seed-assume-new-materialized \
               --case reverse-shuffle-vpath-two-global-roots \
               --case reverse-shuffle-vpath-selective-suffix \
+              --case seeded-vpath-inferred-mixed-siblings \
               --case vpath-implicit-utf8-explicit-order-only-siblings \
               --case vpath-inferred-order-only-interior-wait \
               --case vpath-inferred-normal-interior-wait \
@@ -216,6 +217,15 @@ jobs:
             esac
           done
           exit "$failed"
+      - name: Check implicit wait prerequisite diagnostics
+        timeout-minutes: 2
+        run: |
+          for kind in debug release; do
+            python3 tools/debug_traversal.py \
+              --case implicit-wait-marker-and-literal-prerequisites \
+              --candidate "target/$kind/rmake" \
+              --report "artifacts/implicit-aarch64/wait-prerequisites-$kind.json"
+          done
       - name: Check C, C.UTF-8 and French locale behavior
         timeout-minutes: 3
         run: |
@@ -525,6 +535,7 @@ jobs:
             artifacts/developer-flows/
             artifacts/evaluation-aarch64/
             artifacts/file-owner-aarch64/
+            artifacts/implicit-aarch64/
             artifacts/guile-aarch64/
             artifacts/locales/aarch64-*.json
             artifacts/integration/
