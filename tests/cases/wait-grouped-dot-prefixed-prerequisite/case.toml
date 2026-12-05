@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "wait-grouped-dot-prefixed-prerequisite"
+requirement = "parallel.execution"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-s", "-j1", "all"]
+timeout_seconds = 4
+description = "A newer physical .WAIT file drives grouped-rule freshness and automatic variables."
+provenance = "Modeled from two pinned GNU Make 4.4.1 observations of the same grouped prerequisite and automatic variables."
+
+[expected]
+exit_code = 0
+stdout = "all:.WAIT:.WAIT:.WAIT\n"
+stderr = ""
