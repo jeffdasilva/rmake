@@ -78,5 +78,9 @@ They compare recipe order, normal and order-only automatic variables, and
 the complete database. The materialized intermediate retains its precise
 timestamp under reverse traversal.
 
+Four cases cover a directory-qualified target and its inferred intermediate
+under a single VPATH directory. Startup and late printing exercise both
+inherited and explicit pattern prefixes and check the physical directories.
+
 Local counterparts cover the absent child and the retained physical timestamp
 when its recipe creates it in the working directory.

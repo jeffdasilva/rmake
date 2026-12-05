@@ -1993,3 +1993,67 @@ directory_identity = true
 implicit_intermediate = "materialized"
 implicit_vpath = true
 implicit_vpath_states = { source = "unopened" }
+
+[[case]]
+id = "vpath-implicit-inherited-prefix-startup"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(file >>seen,report):
+'''
+records = ["report:", "build/demo.out: build/demo.mid", "build/demo.mid: source/build/demo.seed"]
+seen_hex = "6d69643d736f757263652f6275696c642f64656d6f2e736565640a6f75743d6275696c642f64656d6f2e6d69640a7265706f72740a"
+flags = ["-s", "-p"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "build"
+
+[[case]]
+id = "vpath-implicit-inherited-prefix-late"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["report:", "build/demo.out: build/demo.mid", "build/demo.mid: source/build/demo.seed"]
+seen_hex = "6d69643d736f757263652f6275696c642f64656d6f2e736565640a6f75743d6275696c642f64656d6f2e6d69640a7265706f72740a"
+flags = ["-s"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "build"
+
+[[case]]
+id = "vpath-implicit-explicit-prefix-startup"
+makefile = '''
+VPATH := source
+build/%.out: build/%.mid ; @$(file >>seen,out=$<):
+build/%.mid: build/%.seed ; @$(file >>seen,mid=$<):
+report: ; @$(file >>seen,report):
+'''
+records = ["report:", "build/demo.out: build/demo.mid", "build/demo.mid: source/build/demo.seed"]
+seen_hex = "6d69643d736f757263652f6275696c642f64656d6f2e736565640a6f75743d6275696c642f64656d6f2e6d69640a7265706f72740a"
+flags = ["-s", "-p"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "build"
+
+[[case]]
+id = "vpath-implicit-explicit-prefix-late"
+makefile = '''
+VPATH := source
+build/%.out: build/%.mid ; @$(file >>seen,out=$<):
+build/%.mid: build/%.seed ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["report:", "build/demo.out: build/demo.mid", "build/demo.mid: source/build/demo.seed"]
+seen_hex = "6d69643d736f757263652f6275696c642f64656d6f2e736565640a6f75743d6275696c642f64656d6f2e6d69640a7265706f72740a"
+flags = ["-s"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_target_directory = "build"
