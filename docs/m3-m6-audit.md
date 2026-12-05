@@ -192,6 +192,15 @@ NUL boundaries, rebinding and cancellation.
   [Direct lexical selection](https://github.com/jeffdasilva/rmake/pull/1082) ·
   [Nested evaluation](https://github.com/jeffdasilva/rmake/pull/1084) ·
   [Depth-three fixture](../tests/cases/pattern-nested-recursive-3-lexical-shadow/Makefile)
+- The signed AArch64 glibc job for PR #1208 at `068dadbd1` retained 18
+  observations across three cases in debug and release. In the two recursive
+  cases, an unrelated lexical binding and an empty lexical `MAKEOVERRIDES`
+  binding each let the parent display `Y=from-nested` with an empty flag
+  payload. The child received `X=cli` from its environment and left `Y`
+  undefined. A reader line expanding to one vertical tab preserved the order
+  of the reader and goal output. Both GNU Make 4.4.1 runs and rmake matched
+  the streams, status 0 and complete filesystem within each build.
+  [Native AArch64 lexical flags and reader whitespace](https://github.com/jeffdasilva/rmake/actions/runs/47527547935/job/145697346135)
 - [Variable metadata](variable-metadata.md), [POSIX mode](posix-mode.md),
   [late built-in disabling](late-builtins.md) and
   [byte-preserving child environments](environment-vectors.md).
@@ -474,6 +483,14 @@ covers mixed required and optional failure policies.
   Cleanup after a real child error follows the existing policy. Archive and remake
   paths and wider scheduler combinations still need qualification.
   [Database phase models](../tests/database-output/phases.json)
+- The signed AArch64 glibc 2.39 job for PR #1210 at `690aeb030` retained 12
+  observations for two fixed serial `-L` cases in debug and release. In one
+  case the link had an mtime of `-1500000000` ns. In the other the referent
+  had that mtime. Both GNU Make 4.4.1 runs and rmake matched the ordered
+  range, future-time and clock-skew diagnostics on stdout, empty stderr,
+  status 0 and the complete filesystem within each build. The exact input
+  clocks matched their authored nanosecond values before capture and after exit.
+  [Native AArch64 symlink clocks across the epoch](https://github.com/jeffdasilva/rmake/actions/runs/47528720079/job/145700929521)
 - [Old and what-if file records](assumed-files.md) cover logical ages, physical
   timestamp witnesses, recursion, VPATH and Makefile remakes.
 - [Shuffle traversal](shuffle.md) covers ordinary, grouped and double-colon rules,
