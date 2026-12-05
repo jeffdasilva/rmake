@@ -3464,14 +3464,12 @@ impl Database {
                     {
                         empty_append = true;
                     }
+                    // The RHS can introduce a nearer binding. Refresh the
+                    // layer selected before expansion to retain its current value.
                     if let Some(base) = &append_base
-                        && matches!(append_owner, Some(ScopedAssignmentBinding::FileLayer(_)))
-                        && let Some((_, value)) = self.evaluation_scope.as_ref().and_then(|scope| {
-                            scope.scoped_append(
-                                spec.name,
-                                live_makeflags,
-                                self.target_read.is_some(),
-                            )
+                        && let Some(ScopedAssignmentBinding::FileLayer(layer)) = append_owner
+                        && let Some(value) = self.evaluation_scope.as_ref().and_then(|scope| {
+                            scope.scoped_append_at(layer, spec.name, live_makeflags)
                         })
                     {
                         *base.borrow_mut() = value;

@@ -1,0 +1,12 @@
+id = "scoped-include-nonempty-append-refreshes-selected-base"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "An effectful scoped append observes a replacement in the originally selected parent binding."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "parent", "after"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "child=[changed]\nparent=[changed]\nglobal=[changed tail]\n"
+stderr = ""

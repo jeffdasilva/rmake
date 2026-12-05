@@ -1,0 +1,12 @@
+id = "scoped-include-nonempty-append-retains-parent-base"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "An effectful scoped append keeps the originally selected parent base after its RHS creates a child binding."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory", "parent", "after"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "child=[local]\nparent=[inherited]\nglobal=[inherited tail]\n"
+stderr = ""
