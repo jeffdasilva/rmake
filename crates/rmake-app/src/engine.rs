@@ -1443,6 +1443,7 @@ struct RecipeInputs<'a> {
     record_expansion_failure: bool,
     location: Option<&'a Location>,
     dependencies: &'a [Dependency],
+    trace_dependencies: &'a [Dependency],
     dropped: &'a HashSet<Vec<u8>>,
     normal_names: &'a HashSet<&'a [u8]>,
 }
@@ -18256,6 +18257,8 @@ impl Engine {
             }
         }
         let recipe_rule = group.as_ref().map_or(&rule, |group| &group.recipe_rule);
+        // Prerequisite diagnostics describe the selected file's own occurrences.
+        let owner_dependency_count = recipe_rule.dependencies.len().min(rule.dependencies.len());
         let display_rule = presentation_drops.as_ref().map(|positions| {
             let mut display = recipe_rule.clone();
             let mut ordinal = 0;
@@ -18451,11 +18454,6 @@ impl Engine {
             && !outcome.failed
             && !outcome.question_outdated
         {
-            // Peer segments affect the rebuild decision. The trace lists
-            // only the selected file's original prerequisite occurrences.
-            let owner_end = group.as_ref().map_or(rule.dependencies.len(), |group| {
-                group.recipe_rule.dependencies.len()
-            });
             // A deferred intermediate can still be missing when its parent
             // is current. Its inspection did not produce a completion record.
             let deferred: HashSet<_> = deferred_intermediates
@@ -18487,7 +18485,7 @@ impl Engine {
                     }
                 }
                 // A missing peer makes the whole group absent for the trace.
-                if comparison.is_none() || index >= owner_end {
+                if comparison.is_none() || index >= owner_dependency_count {
                     continue;
                 }
                 use crate::debug::Prerequisite;
@@ -18687,6 +18685,7 @@ impl Engine {
                         record_expansion_failure: branch.is_none() && rule.group.is_none(),
                         location: recipes.first().map(|recipe| &recipe.location),
                         dependencies: &rule.dependencies,
+                        trace_dependencies: &rule.dependencies[..owner_dependency_count],
                         dropped: &dropped,
                         normal_names: &normal_names,
                     },
@@ -19437,7 +19436,7 @@ impl Engine {
             record_suffix_stem_lookup,
             record_expansion_failure,
             location,
-            dependencies,
+            trace_dependencies,
             dropped,
             ..
         } = inputs;
@@ -19741,7 +19740,7 @@ impl Engine {
                 };
                 prerequisites = if newer.is_empty() {
                     joined(
-                        dependencies
+                        trace_dependencies
                             .iter()
                             .filter(|dependency| {
                                 !dependency.is_wait_barrier()

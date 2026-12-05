@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "trace-grouped-peer-only-missing-fallback"
+requirement = "cli.trace"
+candidate = "required"
+args = ["-rR", "-s", "-j1", "--no-print-directory", "--trace", "owner"]
+timeout_seconds = 4
+description = "The trace fallback ignores a missing order-only prerequisite declared only for a grouped peer."
+provenance = "Original exact C-locale stream and filesystem model independently observed twice on pinned GNU Make 4.4.1."
+
+[expected]
+exit_code = 0
+stdout_hex = "4d616b6566696c653a333a207570646174652074617267657420276f776e6572272064756520746f3a20756e6b6e6f776e20726561736f6e730a3a0a"
+stderr_hex = ""
