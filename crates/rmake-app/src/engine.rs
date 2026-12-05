@@ -13227,22 +13227,13 @@ impl Engine {
                 }
                 session.active.pop();
                 if valid {
-                    if let Some(label) = &debug_label {
-                        let printed = if archive_search {
-                            rmake_core::filenames::archive_parts(target)
-                                .map_or(target, |(archive, _)| &target[archive.len()..])
-                        } else {
-                            target
-                        };
-                        crate::debug::emit(
-                            &self.output,
-                            crate::debug::Event::FoundRule(
-                                label,
-                                printed,
-                                debug_depth + session.active.len() + 1,
-                            ),
-                        );
-                    }
+                    self.debug_found_implicit_rule(
+                        candidate.identity,
+                        debug_label.as_deref(),
+                        target,
+                        archive_search,
+                        debug_depth + session.active.len() + 1,
+                    );
                     let single_stem_input = candidate.rule.secondary.is_none()
                         && candidate.rule.group.is_none()
                         && !candidate.rule.terminal
@@ -13290,6 +13281,38 @@ impl Engine {
             return self.implicit_search(target, session, search);
         }
         Ok(None)
+    }
+
+    fn debug_found_implicit_rule(
+        &self,
+        identity: usize,
+        label: Option<&[u8]>,
+        target: &[u8],
+        archive_search: bool,
+        depth: usize,
+    ) {
+        // Secondary expansion can enable debugging after the search starts.
+        if !self.output.debug_mask().has(crate::debug::Mask::IMPLICIT) {
+            return;
+        }
+        let live_label;
+        let label = match label {
+            Some(label) => label,
+            None => {
+                live_label = crate::debug::rule_label(&self.database, identity);
+                &live_label
+            }
+        };
+        let printed = if archive_search {
+            rmake_core::filenames::archive_parts(target)
+                .map_or(target, |(archive, _)| &target[archive.len()..])
+        } else {
+            target
+        };
+        crate::debug::emit(
+            &self.output,
+            crate::debug::Event::FoundRule(label, printed, depth),
+        );
     }
 
     fn implicit_variables(
