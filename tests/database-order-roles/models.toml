@@ -40,6 +40,16 @@ records = ["all: MFLAGS = -prRs --no-print-directory", "all: MAKEFLAGS = prRs --
 seen_hex = "76616c7565735b6e5d5b6e5d5b6e5d5b6e5d5b676174655d0a"
 
 [[case]]
+id = "grouped-owner-late-recipe-role-promotion"
+makefile = '''
+Makefile: ;
+all: | n
+all gate &: n ; @$(eval MAKEFLAGS += -p)$(file >seen,$@|$<|$^|$+|$?|$|):
+'''
+records = ["all: MFLAGS = -prRs --no-print-directory", "all: MAKEFLAGS = prRs --no-print-directory", "all: n n"]
+seen_hex = "616c6c7c6e7c6e7c6e7c6e7c0a"
+
+[[case]]
 id = "double-colon-branch-local"
 makefile = '''
 all:: n | n gate ; @printf '%s\n' 'values[$<][$+][$^][$?][$|]' > seen
