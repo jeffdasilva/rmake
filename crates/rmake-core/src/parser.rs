@@ -6121,8 +6121,9 @@ impl Database {
                 } else {
                     None
                 };
-                // The define name can change the prefix used by its body.
+                // The define name can change how its body is read.
                 let body_prefix = self.recipe_prefix();
+                reader.set_posix(self.posix);
                 let mut body = Vec::new();
                 let mut depth = 1;
                 // A continued header advances the outer reader after the body.
