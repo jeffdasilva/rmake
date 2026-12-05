@@ -3954,6 +3954,8 @@ impl Engine {
                     return 2;
                 }
             }
+            // Post-read flag expansion can open sources outside the remake chain.
+            let remake_file_count = self.database.makefiles.len();
             let Ok(command_overrides) = self.read_runtime_flags(restarts, published_load_limit)
             else {
                 return 2;
@@ -4240,12 +4242,13 @@ impl Engine {
                 )
                 .to_vec()
             });
-            // Classify all read makefiles before entering the remake debug mask.
-            let read_file_count = self.database.makefiles.len();
+            // Keep later opens for clock observation without scheduling their remakes.
+            let observed_file_count = self.database.makefiles.len();
             let mut read_files: Vec<_> = self
                 .database
                 .makefiles
                 .iter()
+                .take(remake_file_count)
                 .cloned()
                 .enumerate()
                 .map(|(index, mut makefile)| {
@@ -4299,7 +4302,7 @@ impl Engine {
             // A failed reader open installs a missing time for that file.
             // A later successful open of the same file replaces that state.
             let mut failed_opens = HashSet::new();
-            for file in self.database.makefiles.iter().take(read_file_count) {
+            for file in self.database.makefiles.iter().take(observed_file_count) {
                 if stdin_name.as_deref() == Some(file.name.as_slice()) {
                     continue;
                 }
