@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "debug-implicit-secondary-live-found-rule"
+requirement = "rules.implicit"
+candidate = "required"
+args = ["-rR", "-s", "-j1", "--no-print-directory", "x.out"]
+timeout_seconds = 4
+description = "Report the selected pattern rule when its secondary expansion enables implicit debug output."
+provenance = "Original exact C-locale stream and filesystem model independently observed twice on pinned GNU Make 4.4.1."
+
+[expected]
+exit_code = 0
+stdout = """  Trying implicit prerequisite 'x.in'.
+  Found 'x.in'.
+ Found implicit rule '%.out: $(ENABLE_IMPLICIT) %.in' for 'x.out'.
+  Looking for an implicit rule for 'x.in'.
+  No implicit rule found for 'x.in'.
+Must remake target 'x.out'.
+Successfully remade target file 'x.out'.
+"""
+stderr = ""

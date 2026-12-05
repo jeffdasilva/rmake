@@ -19,9 +19,9 @@ class TraceTests(unittest.TestCase):
 
     def test_required_models_keep_success_and_nonexecuting_boundaries(self):
         family = next(row for row in tomllib.loads((ROOT / 'tests/requirements.toml').read_text())['requirements'] if row['id'] == 'cli.trace')
-        self.assertEqual(family['candidate_required'], 165)
-        self.assertEqual(family['fixture_count'], 165)
-        self.assertEqual(len(set(family['cases'])), 165)
+        self.assertEqual(family['candidate_required'], 166)
+        self.assertEqual(family['fixture_count'], 166)
+        self.assertEqual(len(set(family['cases'])), 166)
         for name in family['cases']:
             case = self.case(name)
             self.assertEqual(case.candidate, 'required')

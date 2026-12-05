@@ -1,0 +1,23 @@
+id = "live-output-validation-nested-before-valid-long-mode"
+requirement = "options.output-validation-order"
+candidate = "required"
+description = "A nested long flag before the outer output-sync option only sees modes selected so far."
+provenance = "Original reader effects checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 5
+output = "merged"
+
+[environment]
+GNUMAKEFLAGS = ""
+MAKEFLAGS = ""
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+reader
+first-mode=[]
+last
+complete-mode=[-Onone]
+goal-mode=[-Onone]
+'''

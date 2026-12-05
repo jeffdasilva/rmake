@@ -1,0 +1,17 @@
+id = "command-replay-authored-override-public-with-tail"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "Replay an authored public override reference followed by a literal assignment."
+provenance = "Original serial authored public replay checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "MARK=from-cli", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+public read mark=[from-cli]/command line
+live mark=[from-public]/override tail=[from-tail]/override
+public run mark=[]/undefined
+goal mark=[from-public]/environment tail=[from-tail]/environment
+'''

@@ -849,6 +849,19 @@ resource failures and musl NLS remain open. See the
 
 - [Database output](database-output.md) records execution history, search aliases,
   table/string events and native numeric formatting.
+- The `c6d1f6dc3` x86-64 glibc release matched both pinned GNU observations in
+  four C-locale `--debug=v,m` cases. When all three default names exist,
+  `GNUmakefile` wins. When just `makefile` and `Makefile` exist,
+  `makefile` wins. With all
+  defaults missing, optional remaking precedes the expected status 2
+  when no goal was requested. With a `MAKEFILES` preload and a goal,
+  optional remaking precedes the successful recipe. Streams and filesystem
+  effects match in all twelve observations. The release SHA-256 is
+  `5ec855b2eae062bd155088e3a58cdc91083c1fa0b9cfd109d840095812e7a07d`
+  and the raw receipt SHA-256 is
+  `5e270d50538fccbb33c533a70611360b78fd88d700d5ded13203056d06bfb8e2`.
+  In GNU 4.4.1, the reader selects the first matching directory entry
+  before opening it, so a dangling default does not trigger a lower-name retry.
 - The hosted AArch64 glibc job for PR #1077 checked a late database dump
   that records the inferred prerequisites `alpha` and `atom` in that order.
   Both builds matched both GNU observations on exit status, stderr and the
@@ -885,6 +898,72 @@ resource failures and musl NLS remain open. See the
   The assumed-old seed retains its implicit-search and secondary flags and
   its physical timestamp.
   [Native AArch64 searched assumed ages](https://github.com/jeffdasilva/rmake/actions/runs/47507937034/job/145636395931)
+- The signed AArch64 job for PR #1159 at `defbd02ab` matched 150
+  database observations across 25 cases in debug and release. The 24
+  focused observations cover two identity-shuffle cases and two ordinary
+  VPATH cases with the seed in the first or second search directory.
+  Both GNU runs and rmake matched the complete database, prerequisite
+  roles, exit status, stderr, fixed file clocks and filesystem effects.
+  [Native AArch64 identity shuffle and multiple VPATH roots](https://github.com/jeffdasilva/rmake/actions/runs/47509022630/job/145639758124)
+- The signed AArch64 job for the repaired PR #1164 at `87f4f49b4`
+  matched 180 database observations across 30 cases in debug and release.
+  Twelve cover absolute VPATH at startup and an assumed-old seed found
+  in the second root. Eighteen cover the inherited trailing-slash,
+  nested and dot-prefixed relative spellings. In each hosted workspace,
+  the complete database matched both GNU runs in row order after
+  independent verification of the opening and closing clocks and the
+  directory identities. The raw results also match the expected exit
+  status, stderr, file timestamps and filesystem effects.
+  [Native AArch64 relative and absolute VPATH](https://github.com/jeffdasilva/rmake/actions/runs/47511114748/job/145646359539)
+- Eight local randomized workspaces exercised all four absolute VPATH
+  cases with the debug build, for 32 case comparisons and 96 observations.
+  Three cases displayed their prerequisite rows in two orders across
+  workspaces. Each complete database matched both GNU observations in
+  the order printed within its own workspace.
+- The signed AArch64 job for PR #1169 at `470c6a08e` matched 210
+  database observations across 35 cases in debug and release. Twelve
+  cover reverse shuffle with an absent intermediate and with a
+  materialized order-only intermediate. The materialized case ran the
+  order-only recipe before the normal prerequisite recipe and retained
+  `demo.aux | demo.mid` in the database, along with the fixed nanosecond
+  timestamp of `source/demo.mid`. Both GNU runs and rmake matched the
+  complete database, recipe trace, exit status, stderr, directory
+  identities and filesystem effects within each build.
+  [Native AArch64 reverse-shuffle VPATH history](https://github.com/jeffdasilva/rmake/actions/runs/47511705732/job/145648247888)
+- The signed AArch64 job for PR #1171 at `8b04af338` matched 222
+  database observations across 37 cases in debug and release. Twelve cover two
+  directory-qualified implicit chains. Inherited prefix selection preserved
+  `build/demo` as the stem, while an explicit prefix selected `demo`. Both
+  GNU runs and rmake matched the ordered file and prerequisite rows, recipe
+  effects, four directory identities and fixed file timestamps.
+  [Native AArch64 directory-qualified VPATH](https://github.com/jeffdasilva/rmake/actions/runs/47512158443/job/145649708204)
+- The signed AArch64 job for PR #1175 at `95f0b941e` matched 240
+  database observations across 40 cases in debug and release. Eighteen
+  cover inherited normal siblings, explicit mixed siblings with order-only
+  prerequisites, and the explicit late singleton control. The complete
+  database rows, recipe order, directory identities and fixed file clocks
+  matched in both builds, alongside the authored filesystem effects.
+  [Native AArch64 directory-qualified sibling history](https://github.com/jeffdasilva/rmake/actions/runs/47513516112/job/145653881718)
+- The signed AArch64 job for PR #1189 at `ed685c9c6` passed 49 database
+  cases in each build. Six focused observations checked the fixed-seed
+  sibling case, including declaration order, recipe effects and independent
+  file clocks. Six implicit `.WAIT` observations matched the full debug
+  stream. The pattern-rule label retained the barrier, and the prerequisite
+  messages named the literal file.
+  [Native AArch64 fixed-seed and implicit wait diagnostics](https://github.com/jeffdasilva/rmake/actions/runs/47518530514/job/145669412955)
+- The signed AArch64 job for PR #1195 at `34c252fd2` passed 50
+  database cases in each build. In six focused observations, seed `12345`
+  resolved all three siblings through the second VPATH root. Both GNU runs
+  and rmake matched the complete database, automatic variables, recipe
+  order and input clocks. The database recorded all three directory rows
+  and 94 string-cache lookups with a 73% hit rate.
+  [Native AArch64 fixed-seed search across two VPATH roots](https://github.com/jeffdasilva/rmake/actions/runs/47521189064/job/145677701691)
+- The pinned x86-64 glibc release at `8226b586e` matched both GNU runs for
+  two additional seeds in the one-root sibling case. Seed `256` ran
+  `tail`, `mid`, then `aux`. Seed `257` kept the declaration order.
+  The complete database rows, automatic variables, recipe effects and file
+  clocks matched in both cases.
+  [Compared revision](https://github.com/jeffdasilva/rmake/commit/8226b586ef1f25e23073758a1ad6509bfbc1aca0)
 - [Structured debug output](debug-output.md),
   [implicit traversal](../tests/debug-traversal/README.md),
   [verbose decisions](../tests/debug-verbose/README.md) and the

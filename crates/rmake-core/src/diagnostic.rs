@@ -827,7 +827,13 @@ impl<'a> ExpansionContext<'a> {
             result.origin = metadata.origin;
             result.environment_override = metadata.environment_override;
         }
-        database.update_mflags(&result.value, result.environment_override, named_target)?;
+        // The triggering assignment can write globally. The canonical flags
+        // belong to the current variable set and leave with a lexical frame.
+        if let Some(frame) = database.evaluation_bindings.last_mut() {
+            frame.update_mflags(&result.value, result.environment_override)?;
+        } else {
+            database.update_mflags(&result.value, result.environment_override, named_target)?;
+        }
         if result.eval_reference {
             result
                 .value
@@ -835,17 +841,31 @@ impl<'a> ExpansionContext<'a> {
         }
         let overrides_name = database.command_overrides_name();
         let overrides_reference = database.command_overrides_reference();
+        let overrides = database
+            .evaluation_lexical_binding(overrides_name)
+            .or_else(|| {
+                database
+                    .evaluation_scope
+                    .as_ref()
+                    .unwrap_or(&database.variables)
+                    .database_lookup(overrides_name)
+            });
+        if overrides.is_some_and(|variable| !variable.raw_value().is_empty()) {
+            result.value.extend_from_slice(overrides_reference);
+        }
         let variables = database
             .evaluation_scope
             .as_mut()
             .unwrap_or(&mut database.variables);
-        if variables
-            .database_lookup(overrides_name)
-            .is_some_and(|variable| !variable.raw_value().is_empty())
-        {
-            result.value.extend_from_slice(overrides_reference);
-        }
         variables.set_environment_override(result.environment_override);
+        if let Some(frame) = database.evaluation_bindings.last_mut() {
+            return frame.define_runtime_metadata(
+                b"MAKEFLAGS",
+                result.value,
+                result.origin,
+                result.environment_override,
+            );
+        }
         variables.with_flag_destination(named_target, |variables| {
             variables.define_runtime_metadata(b"MAKEFLAGS", &result.value, result.origin)
         })

@@ -64,6 +64,10 @@ jobs:
               ("preload-source-home-eval", "preload-home-eval"),
               ("preload-source-home-eval-include", "preload-home-eval-include"),
               ("preload-source-home-eval-include-restart", "preload-home-eval-include-restart"),
+              ("replay-unchanged-flags-overrides-nested-includes", "override-replay-nested-includes"),
+              ("nested-home-dot-include-owner", "nested-home-dot-include-owner"),
+              ("optional-home-dot-include-owner", "optional-home-dot-include-owner"),
+              ("searched-include-changes-active-recipe-prefix", "searched-include-recipe-prefix"),
           )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
@@ -166,6 +170,7 @@ jobs:
               --case implicit-order-only-two-inferred-late \
               --case implicit-order-only-inferred-child-late \
               --case implicit-order-only-single-both-late \
+              --case grouped-owner-late-recipe-role-promotion \
               --case order-only-vpath-both-missing \
               --case order-only-vpath-both-materialized \
               --case vpath-inferred-siblings-normal-missing \
@@ -188,6 +193,26 @@ jobs:
               --case relative-vpath-dot-prefixed-assume-old \
               --case absolute-vpath-single-startup \
               --case absolute-vpath-second-assume-old \
+              --case selective-vpath-matching-startup \
+              --case selective-vpath-wildcard-late \
+              --case selective-vpath-assume-old \
+              --case reverse-shuffle-vpath-single-missing \
+              --case reverse-shuffle-vpath-order-only-materialized \
+              --case vpath-implicit-inherited-prefix-startup \
+              --case vpath-implicit-explicit-prefix-late \
+              --case vpath-declared-seed-assume-old-materialized \
+              --case vpath-implicit-inherited-prefix-normal-siblings \
+              --case vpath-implicit-explicit-prefix-order-only-siblings \
+              --case vpath-implicit-directory-absolute-root-startup \
+              --case vpath-implicit-directory-selective-root-late \
+              --case vpath-declared-seed-assume-new-materialized \
+              --case reverse-shuffle-vpath-two-global-roots \
+              --case reverse-shuffle-vpath-selective-suffix \
+              --case seeded-vpath-inferred-mixed-siblings \
+              --case seeded-vpath-inferred-mixed-siblings-two-global-roots \
+              --case vpath-implicit-utf8-explicit-order-only-siblings \
+              --case vpath-inferred-order-only-interior-wait \
+              --case vpath-inferred-normal-interior-wait \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?
@@ -198,6 +223,19 @@ jobs:
             esac
           done
           exit "$failed"
+      - name: Check wait prerequisite diagnostics
+        timeout-minutes: 2
+        run: |
+          for kind in debug release; do
+            python3 tools/debug_traversal.py \
+              --case implicit-wait-marker-and-literal-prerequisites \
+              --candidate "target/$kind/rmake" \
+              --report "artifacts/implicit-aarch64/wait-prerequisites-$kind.json"
+            python3 tools/debug_traversal.py \
+              --case static-pattern-dot-prefixed-wait-prerequisite \
+              --candidate "target/$kind/rmake" \
+              --report "artifacts/implicit-aarch64/static-wait-prerequisite-$kind.json"
+          done
       - name: Check C, C.UTF-8 and French locale behavior
         timeout-minutes: 3
         run: |
@@ -507,6 +545,7 @@ jobs:
             artifacts/developer-flows/
             artifacts/evaluation-aarch64/
             artifacts/file-owner-aarch64/
+            artifacts/implicit-aarch64/
             artifacts/guile-aarch64/
             artifacts/locales/aarch64-*.json
             artifacts/integration/

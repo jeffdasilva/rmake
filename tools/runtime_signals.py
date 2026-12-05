@@ -26,6 +26,8 @@ NAMES = {signal.SIGHUP: b'Hangup', signal.SIGINT: b'Interrupt',
          signal.SIGTERM: b'Terminated', signal.SIGXCPU: b'CPU time limit exceeded',
          signal.SIGXFSZ: b'File size limit exceeded'}
 PROTECTED = b'Original signal campaign protected bytes.\n'
+WAITING_FOR_JOBS = b'make: *** Waiting for unfinished jobs....\n'
+REENTRANT_WAIT_CASE = 'sigpipe-parent-j1-pipe-changed-then-sigxcpu'
 HELPER = b'''import ctypes
 import os
 from pathlib import Path
@@ -163,7 +165,7 @@ class Cell:
     def expected(self):
         if self.second:
             deletion = b"make: *** Deleting file 'out'\n"
-            waiting = b'make: *** Waiting for unfinished jobs....\n'
+            waiting = WAITING_FOR_JOBS
             first_deletes = self.number in (1, 2, 3, 15)
             second_deletes = self.second in (1, 2, 3, 15)
             error = deletion if first_deletes else waiting
@@ -403,14 +405,34 @@ def capture(cell, root, authentication=None, descriptors=(), pool_reader=None):
     return observation, events
 
 
+def exact_streams(cell, observation):
+    stdout, stderr, status = cell.expected
+    if (observation.stdout, observation.returncode) != (stdout, status):
+        return False
+    # GNU 4.4.1 job.c sets its waiting-message flag after printing. The
+    # intentional second signal can reenter that handler before the flag is set.
+    return (observation.stderr == stderr
+            or (cell.id == REENTRANT_WAIT_CASE and observation.stderr == WAITING_FOR_JOBS + stderr))
+
+
+def compare_observations(cell, reference, candidate):
+    errors = harness.differences(reference, candidate)
+    if (cell.id == REENTRANT_WAIT_CASE and 'stderr' in errors
+            and exact_streams(cell, reference) and exact_streams(cell, candidate)):
+        errors.remove('stderr')
+    return errors
+
+
 def anchors(cell, observation, events, root):
     errors = []
-    if (observation.stdout, observation.stderr, observation.returncode) != cell.expected:
+    if not exact_streams(cell, observation):
         errors.append('independent exact stream/status anchors')
     if observation.limit or observation.leftover_processes: errors.append('process containment')
     if events[:2] != ['ready', 'sent']: errors.append('ready before controlled delivery')
     if cell.delivery == 'parent' and cell.number != 15 and 'acknowledged' not in events:
         errors.append('shutdown acknowledged before releasing child')
+    if cell.id == REENTRANT_WAIT_CASE and events != ['ready', 'sent', 'acknowledged', 'second-sent']:
+        errors.append('exact staged delivery order')
     work = root / 'work'
     if cell.kind == 'pair':
         if (work / 'a').exists() or (work / 'a.tail').exists(): errors.append('failed/cancelled owner cleanup')
@@ -544,7 +566,7 @@ def main():
             root.mkdir(exist_ok=True)
             expected, expected_events, expected_errors = execute(cell, root, fixture, args.oracle.resolve())
             observed, events, errors = execute(cell, root, fixture, candidate)
-            errors += expected_errors + harness.differences(expected, observed)
+            errors += expected_errors + compare_observations(cell, expected, observed)
             row = dict(case=cell.id, repeat=repeat, errors=errors,
                        oracle=dataclasses.asdict(expected), candidate=dataclasses.asdict(observed),
                        oracle_events=expected_events, candidate_events=events)

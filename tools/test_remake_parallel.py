@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Jeff DaSilva
+from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 import os
 import subprocess
@@ -118,3 +120,108 @@ class NamedParentWaitTests(unittest.TestCase):
                 children.write_bytes(b'43')
                 (work / 'right.started').touch()
                 self.assertIsNone(sample())
+
+
+class BuiltinNamedQueryScheduleTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.held, = [model for model in remake_parallel.models(include_load=True)
+                      if model.model.id == remake_parallel.BUILTIN_NAMED_QUERY]
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.runtime = self.root / 'runtime'
+        self.runtime.mkdir()
+        model = self.held.model
+        _, baseline_files = remake_parallel.debug.prepare(model, self.root / 'baseline', self.runtime)
+        continued_model = replace(
+            model, seen=b'anchor\nread-\ntail-expanded\nleft\nright\nordinary---\n',
+            updates={**model.updates, 'right.started': b'started\n',
+                     'right.release': b'yes\n', 'right.done': b'done\n'})
+        _, continued_files = remake_parallel.debug.prepare(continued_model, self.root / 'continued', self.runtime)
+        self.suppressed = remake_parallel.h.Observation(b'', b'', 1, None, baseline_files)
+        self.continued = remake_parallel.h.Observation(
+            b'', b"make: *** Deleting file 'right.gen'\n", 1, None, continued_files)
+        self.left = {'name': 'left', 'parent': 50, 'workers': {'left': (51, 100)},
+                     'wchan': 'poll_schedule_timeout.constprop.0', 'poll_syscall': 270,
+                     'seen_hex': b'anchor\nread-\ntail-expanded\n'.hex(), 'stdout_hex': '',
+                     'load_hex': b'0 0 0 99/100 1\n'.hex(), 'load_trace_hex': b'proc\n'.hex()}
+        self.right = {**self.left, 'name': 'right', 'workers': {'right': (52, 110)},
+                      'wchan': 'do_wait', 'poll_syscall': None,
+                      'seen_hex': b'anchor\nread-\ntail-expanded\nleft\n'.hex()}
+
+    def assess(self, observations, releases, held=None):
+        held = held or self.held
+        with tempfile.TemporaryDirectory(dir=self.root) as directory:
+            case, filesystem = remake_parallel.debug.prepare(
+                held.model, Path(directory) / 'case', self.runtime)
+            return remake_parallel.assess_held_model(
+                held, case, self.runtime, filesystem, observations, releases)
+
+    def test_both_schedules_keep_raw_diffs_and_compare_matching_paths(self):
+        record, errors = self.assess(
+            [self.suppressed, self.continued, self.continued],
+            ([self.left], [self.left, self.right], [self.left, self.right]))
+        self.assertTrue(record['passed'])
+        self.assertEqual(errors, [[], [], []])
+        self.assertEqual(record['oracle_repeat_differences'], ['stderr', 'filesystem'])
+        self.assertEqual(record['candidate_differences'], ['stderr', 'filesystem'])
+        self.assertEqual(record['schedule_comparisons'], [
+            {'observations': [1, 2], 'same_schedule': False, 'differences': ['stderr', 'filesystem']},
+            {'observations': [1, 3], 'same_schedule': False, 'differences': ['stderr', 'filesystem']},
+            {'observations': [2, 3], 'same_schedule': True, 'differences': []},
+        ])
+        self.assertEqual(record['observations'][1]['filesystem'], self.continued.filesystem)
+
+    def test_rejects_incomplete_or_mixed_outcome(self):
+        filesystem = self.continued.filesystem
+        for changed in (
+            replace(self.continued, stderr=b''),
+            replace(self.continued, filesystem=self.suppressed.filesystem),
+            replace(self.continued, filesystem={k: v for k, v in filesystem.items() if k != 'work/right.done'}),
+            replace(self.continued, filesystem={**filesystem, 'work/right.gen': filesystem['work/left.gen']}),
+            replace(self.continued, returncode=-11),
+            replace(self.continued, limit='wall'),
+            replace(self.continued, leftover_processes=True),
+        ):
+            with self.subTest(changed=remake_parallel.h.differences(changed, self.continued)):
+                record, errors = self.assess(
+                    [self.suppressed, changed], ([self.left], [self.left, self.right]))
+                self.assertFalse(record['passed'])
+                self.assertEqual(errors, [[], []])
+        record, _ = self.assess([self.suppressed, self.continued], ([self.left], [self.left]))
+        self.assertFalse(record['passed'])
+        for sequence in ([self.right, self.left], [self.left, self.right, self.right]):
+            record, errors = self.assess([self.suppressed, self.continued], ([self.left], sequence))
+            self.assertFalse(record['passed'])
+            self.assertEqual(errors, [[], ['held release sequence']])
+
+    def test_rejects_changed_release_evidence(self):
+        for index, edits in (
+            (0, {'load_hex': b'0 0 0 0/100 1\n'.hex()}),
+            (1, {'load_trace_hex': ''}),
+            (1, {'parent': 60}),
+            (1, {'workers': {'right': (51, 100)}}),
+            (1, {'workers': {'right': (52, 99)}}),
+            (1, {'workers': {'left': (51, 100), 'right': (52, 110)}}),
+            (1, {'seen_hex': self.left['seen_hex']}),
+            (1, {'stdout_hex': b'unexpected\n'.hex()}),
+            (1, {'wchan': '0', 'poll_syscall': None}),
+        ):
+            with self.subTest(index=index, edits=edits):
+                releases = deepcopy([self.left, self.right])
+                releases[index].update(edits)
+                record, errors = self.assess([self.suppressed, self.continued], ([self.left], releases))
+                self.assertFalse(record['passed'])
+                self.assertEqual(errors[0], [])
+                self.assertTrue(errors[1])
+
+    def test_unrelated_fixture_keeps_strict_single_schedule(self):
+        held = replace(self.held, model=replace(self.held.model, id='other-held-query'))
+        record, errors = self.assess(
+            [self.suppressed, self.continued], ([self.left], [self.left, self.right]), held)
+        self.assertFalse(record['passed'])
+        self.assertNotIn('schedules', record)
+        self.assertEqual(errors, [[], ['held release sequence']])

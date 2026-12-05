@@ -164,8 +164,8 @@ pub struct Recipe {
     /// Stored command text used by the database printer.
     pub bytes: Vec<u8>,
     pub location: Location,
-    /// Remember the prefix used to read this recipe; .ONESHELL needs it after
-    /// expansion even if a later assignment changes .RECIPEPREFIX.
+    /// Prefix saved for this rule before expanding its prerequisites.
+    /// Recipe continuation processing needs it even if .RECIPEPREFIX changes.
     pub prefix: u8,
     /// Installed declarative defaults, independent of source-name spelling.
     pub builtin: bool,
@@ -296,6 +296,7 @@ struct RuleDeclaration {
 struct RuleHeader {
     static_pattern: Option<Pattern>,
     double_colon: bool,
+    recipe_prefix: u8,
 }
 
 impl RuleDeclaration {
@@ -559,6 +560,7 @@ impl std::error::Error for ParseError {}
 pub struct PatternAssignment {
     pattern: Pattern,
     variable: PatternVariable,
+    declaration_order: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -602,6 +604,7 @@ pub struct Database {
     detached_heads: HashMap<crate::file_records::FileRecordId, DetachedTargetHead>,
     detached_history_owners: HashMap<usize, crate::file_records::FileRecordId>,
     pub pattern_assignments: Vec<PatternAssignment>,
+    next_pattern_declaration: usize,
     pub rules: HashMap<Vec<u8>, Rule>,
     /// Names mentioned by explicit declarations, distinct from inferred graph
     /// nodes. Maintained incrementally so implicit search never scans the graph.
@@ -861,7 +864,8 @@ impl Database {
         // More fixed bytes mean a shorter stem, hence higher precedence.
         // Pop in increasing specificity, with declaration order at each rank.
         let order = |assignments: &[PatternAssignment], index: usize| {
-            (assignments[index].pattern.fixed_len(), index)
+            let assignment = &assignments[index];
+            (assignment.pattern.fixed_len(), assignment.declaration_order)
         };
         matching.sort_unstable_by_key(|&index| Reverse(order(&self.pattern_assignments, index)));
         // Most targets have no matching pattern bindings. Do not allocate an
@@ -1252,8 +1256,10 @@ impl Database {
     pub fn database_pattern_variables(
         &self,
     ) -> impl Iterator<Item = (&Pattern, crate::database::PatternVariableView<'_>)> {
-        self.pattern_assignments
-            .iter()
+        let mut declarations: Vec<_> = self.pattern_assignments.iter().collect();
+        declarations.sort_unstable_by_key(|assignment| assignment.declaration_order);
+        declarations
+            .into_iter()
             .map(|declaration| (&declaration.pattern, declaration.variable.database_view()))
     }
 
@@ -3331,6 +3337,12 @@ impl Database {
                 .iter()
                 .rposition(|frame| frame.contains_key(spec.name))
         {
+            if spec.name == b"MAKEFLAGS"
+                && context.has_makeflags()
+                && self.evaluation_bindings[index].has_special_makeflags()
+            {
+                self.reset_assigned_flags(origin, None, false, context.reborrow())?;
+            }
             return Ok(AssignmentBinding {
                 retained: Some(ScopedAssignmentBinding::Lexical(index)),
                 ..AssignmentBinding::default()
@@ -3377,7 +3389,10 @@ impl Database {
                 .find_map(|(index, frame)| frame.get(spec.name).map(|binding| (index, binding)));
             if let Some((index, binding)) = lexical {
                 (
-                    Some(binding.clone()),
+                    Some(VariableStore::scoped_append_snapshot(
+                        binding,
+                        live_makeflags,
+                    )),
                     Some(ScopedAssignmentBinding::Lexical(index)),
                 )
             } else if let Some((layer, binding)) = lookup_scope.as_ref().and_then(|scope| {
@@ -3499,7 +3514,9 @@ impl Database {
         let retained = append_owner.filter(|_| empty_append);
         let replay_flags = live_makeflags
             && match retained {
-                Some(ScopedAssignmentBinding::Lexical(_)) => false,
+                Some(ScopedAssignmentBinding::Lexical(index)) => {
+                    self.evaluation_bindings[index].has_special_makeflags()
+                }
                 Some(ScopedAssignmentBinding::FileLayer(layer)) => self
                     .evaluation_scope
                     .as_ref()
@@ -3592,7 +3609,10 @@ impl Database {
         let authored_override = origin == Origin::Override
             && named_target.is_none()
             && self.has_authored_makeflags_override_reference();
-        let encoded_overrides = self.variables.get(b"MAKEFLAGS").is_some_and(|variable| {
+        let flags = self
+            .evaluation_lexical_binding(b"MAKEFLAGS")
+            .or_else(|| self.variables.get(b"MAKEFLAGS"));
+        let encoded_overrides = flags.is_some_and(|variable| {
             let raw = variable.raw_value();
             // Under -e the file assignment can leave the original canonical
             // value in place. The live setter decodes that public suffix at
@@ -3642,6 +3662,10 @@ impl Database {
             let target = target.as_ref();
             let pattern = Pattern::new(target);
             if pattern.has_wildcard() {
+                // Name or RHS expansion can register another pattern. Record
+                // this declaration's position before running either effect.
+                let declaration_order = self.next_pattern_declaration;
+                self.next_pattern_declaration += 1;
                 let name = self.expand(assignment.spec.name, location, context)?;
                 let value = if assignment.spec.kind == Assignment::Simple && !name.is_empty() {
                     self.expand(assignment.spec.value, location, context)?
@@ -3691,8 +3715,11 @@ impl Database {
                         .clone(),
                     message: error.diagnostic(),
                 })?;
-                self.pattern_assignments
-                    .push(PatternAssignment { pattern, variable });
+                self.pattern_assignments.push(PatternAssignment {
+                    pattern,
+                    variable,
+                    declaration_order,
+                });
                 continue;
             }
             let target = pattern.literal_bytes();
@@ -4731,7 +4758,7 @@ impl Database {
         result
     }
 
-    fn evaluation_lexical_binding(&self, name: &[u8]) -> Option<&Variable> {
+    pub(crate) fn evaluation_lexical_binding(&self, name: &[u8]) -> Option<&Variable> {
         self.evaluation_bindings
             .iter()
             .rev()
@@ -4824,7 +4851,7 @@ impl Database {
                             .target_reads
                             .as_deref()
                             .is_some_and(|reads| reads.is_ordinary_recipe_body()))
-                    || self.is_direct_ordinary_recipe_eval(physical_source, context))
+                    || self.is_ordinary_recipe_eval(physical_source, context))
                     && let Some(scope) = self.active_eval_file_scope(context)
                 {
                     // This chain already includes the inherited global table.
@@ -5132,7 +5159,8 @@ impl Database {
 
     /// A file-located global override can supply its own command operands.
     /// Simple values can contain literal reference spellings. Recursive values
-    /// can select a trailing reference after a literal flag prefix.
+    /// can select a reference after a literal flag prefix. A public reference,
+    /// or a hidden reference in POSIX mode, can precede literal operands.
     pub fn has_authored_makeflags_override_reference(&self) -> bool {
         !self.rules_frozen
             && self.evaluation_scope.is_none()
@@ -5146,10 +5174,29 @@ impl Database {
                         .is_some_and(|location| !location.file.is_null())
                     && match binding.flavor() {
                         Flavor::Simple => Self::has_command_overrides_reference(raw),
-                        Flavor::Recursive => raw
-                            .strip_suffix(PUBLIC_COMMAND_OVERRIDES_REFERENCE)
-                            .or_else(|| raw.strip_suffix(HIDDEN_COMMAND_OVERRIDES_REFERENCE))
-                            .is_some_and(|prefix| !prefix.contains(&b'$')),
+                        Flavor::Recursive => {
+                            let public = PUBLIC_COMMAND_OVERRIDES_REFERENCE;
+                            let hidden = HIDDEN_COMMAND_OVERRIDES_REFERENCE;
+                            if let Some(prefix) = raw
+                                .strip_suffix(public)
+                                .or_else(|| raw.strip_suffix(hidden))
+                            {
+                                !prefix.contains(&b'$')
+                            } else {
+                                std::iter::once(public)
+                                    .chain(self.posix.then_some(hidden))
+                                    .any(|reference| {
+                                        raw.windows(reference.len())
+                                            .position(|bytes| bytes == reference)
+                                            .is_some_and(|start| {
+                                                let tail = &raw[start + reference.len()..];
+                                                !raw[..start].contains(&b'$')
+                                                    && matches!(tail.first(), Some(b' ' | b'\t'))
+                                                    && !tail.contains(&b'$')
+                                            })
+                                    })
+                            }
+                        }
                     }
             })
     }
@@ -5196,8 +5243,11 @@ impl Database {
                 .get(b".EXPORT_ALL_VARIABLES".as_slice())
                 .is_some_and(|rule| !rule.record_only);
             let phony = self.rules.get(b".PHONY".as_slice()).is_some_and(|rule| {
-                rule.dependencies
+                rule.double_colon
+                    .as_deref()
+                    .unwrap_or(std::slice::from_ref(rule))
                     .iter()
+                    .flat_map(|branch| &branch.dependencies)
                     .any(|dependency| dependency.name == b".EXPORT_ALL_VARIABLES")
             });
             self.export_all |= named || phony;
@@ -5414,6 +5464,16 @@ impl Database {
         self.expand_entry_with::<false>(bytes, context)
     }
 
+    /// Expand an invocation source with full reader effects and an unlocated
+    /// outer diagnostic context.
+    pub fn expand_at_invocation_with(
+        &mut self,
+        bytes: &[u8],
+        context: ExpansionContext<'_>,
+    ) -> Result<Vec<u8>, ExpandError> {
+        crate::variables::expand_database::<false>(self, bytes, context, true)
+    }
+
     /// Select an internal binding silently, while evaluating its value with
     /// ordinary effects and diagnostics in the complete active context.
     pub fn expand_variable_with(
@@ -5436,7 +5496,7 @@ impl Database {
             self.evaluation_scope = Some(scope);
             result
         } else {
-            crate::variables::expand_database::<NAMED>(self, bytes, context)
+            crate::variables::expand_database::<NAMED>(self, bytes, context, false)
         }
     }
 
@@ -5671,26 +5731,17 @@ impl Database {
         name
     }
 
-    fn enter_exact_include_source(&mut self, name: &[u8]) {
+    fn enter_include_source<'a>(&mut self, name: &'a [u8]) -> &'a [u8] {
+        // A search directory or HOME expansion can supply a leading dot
+        // prefix after the include operand was normalized.
+        if name.starts_with(b"./") {
+            return self.enter_makefile_source(name);
+        }
         if let Some(history) = &self.database_history {
             history.intern(name);
         }
         self.file_records.enter_prerequisite(name);
-    }
-
-    fn enter_resolved_include_source<'a>(
-        &mut self,
-        requested: &[u8],
-        selected: &'a [u8],
-    ) -> &'a [u8] {
-        // Search can add a dot prefix to the requested path. Reuse an existing
-        // normalized record even when the selected file could not be opened.
-        if selected.starts_with(b"./") && selected != requested {
-            self.enter_makefile_source(selected)
-        } else {
-            self.enter_exact_include_source(selected);
-            selected
-        }
+        name
     }
 
     fn append_makefile_list_at(
@@ -5789,7 +5840,7 @@ impl Database {
                     };
                     match result {
                         Ok(included) => {
-                            let name = self.enter_resolved_include_source(&path, &included.name);
+                            let name = self.enter_include_source(&included.name);
                             context.include_open_result(name, true);
                             let source: SourceName = path.as_slice().into();
                             let record = self.makefiles.len();
@@ -5820,7 +5871,7 @@ impl Database {
                                 None,
                                 self.include_depth >= 128,
                             );
-                            if !optional && name != path {
+                            if !optional && included.name != path && name != path {
                                 self.makefiles[record].interrupted_source_spelling =
                                     Some(child.source_name.clone());
                                 child.searched_record = Some(record);
@@ -5828,16 +5879,12 @@ impl Database {
                             frames.push(child);
                         }
                         Err((resolved_name, detail)) => {
-                            let name = if let Some(name) = resolved_name {
-                                let selected = self.enter_resolved_include_source(&path, &name);
-                                if selected == name {
-                                    name
-                                } else {
-                                    selected.to_vec()
-                                }
+                            let name = resolved_name.unwrap_or(path);
+                            let selected = self.enter_include_source(&name);
+                            let name = if selected == name {
+                                name
                             } else {
-                                self.enter_exact_include_source(&path);
-                                path
+                                selected.to_vec()
                             };
                             context.include_open_result(&name, false);
                             self.makefiles.push(Makefile {
@@ -5939,12 +5986,17 @@ impl Database {
             }
             if line.recipe {
                 if active && !declaration.ignore_recipes {
+                    let recipe_prefix = declaration
+                        .header
+                        .as_ref()
+                        .expect("recipe rule header")
+                        .recipe_prefix;
                     self.add_recipe(
                         declaration,
                         Recipe {
                             bytes: line.bytes[1..].to_vec(),
                             location,
-                            prefix,
+                            prefix: recipe_prefix,
                             builtin: false,
                             source: if prefixed_continuation {
                                 RecipeSource::PrefixedContinuation
@@ -6095,6 +6147,9 @@ impl Database {
                 } else {
                     None
                 };
+                // The define name can change how its body is read.
+                let body_prefix = self.recipe_prefix();
+                reader.set_posix(self.posix);
                 let mut body = Vec::new();
                 let mut depth = 1;
                 // A continued header advances the outer reader after the body.
@@ -6115,7 +6170,7 @@ impl Database {
                         ));
                     }
                     let Some(ParserLine { logical: part, .. }) = reader
-                        .next_line(prefix, ignored_rule_context, false)
+                        .next_line(body_prefix, ignored_rule_context, false)
                         .map_err(|message| {
                             source_read_error_at(source_name.clone(), message, context)
                         })?
@@ -6170,7 +6225,7 @@ impl Database {
                         }
                         continue;
                     }
-                    if part.bytes.first() != Some(&prefix) {
+                    if part.bytes.first() != Some(&body_prefix) {
                         if body_directive(&part.bytes, b"define").is_some() {
                             depth += 1;
                         }
@@ -6634,6 +6689,9 @@ impl Database {
             let source = continued_source.as_deref().unwrap_or(&line.bytes);
             let source_inline =
                 separator::<true>(source, b';').filter(|i| !has_comment(&source[..*i]));
+            // Prerequisite expansion can change which prefix starts the next
+            // recipe line. Continuations still use this rule's saved prefix.
+            let recipe_prefix = self.recipe_prefix();
             let tail = match expanded_recipe_tail {
                 Some(tail) => tail,
                 None => self.expand(
@@ -6825,6 +6883,7 @@ impl Database {
             declaration.header = Some(RuleHeader {
                 static_pattern,
                 double_colon: delimiter.double_colon,
+                recipe_prefix,
             });
             let recipe = source_inline
                 .map(|i| {
@@ -6846,7 +6905,7 @@ impl Database {
                     Recipe {
                         bytes,
                         location,
-                        prefix,
+                        prefix: recipe_prefix,
                         builtin: false,
                         source,
                     },
@@ -7146,11 +7205,8 @@ impl Database {
                         let normalized = (!observed_prereqs && name.starts_with(b"./"))
                             .then(|| crate::filenames::without_dot_prefix(&name));
                         // GNU recognizes the barrier before stripping dot prefixes.
-                        let literal_wait = normalized == Some(b".WAIT".as_slice())
-                            && !implicit
-                            && !grouped
-                            && !double_colon
-                            && static_pattern.is_none();
+                        let literal_wait =
+                            normalized == Some(b".WAIT".as_slice()) && !implicit && !grouped;
                         let name = if let Some(stem) = &stem {
                             let original = normalized.unwrap_or(&name);
                             let pattern = Pattern::new(original);

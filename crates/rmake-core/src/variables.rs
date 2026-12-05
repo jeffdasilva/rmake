@@ -1509,22 +1509,8 @@ impl VariableStore {
         flags: &[u8],
         environment_override: bool,
     ) -> Result<(), ExpandError> {
-        let value = if let Some(complex) = flags.strip_prefix(b" ") {
-            complex.to_vec()
-        } else if flags.is_empty() {
-            Vec::new()
-        } else {
-            [b"-".as_slice(), flags].concat()
-        };
-        self.define_runtime_metadata(
-            b"MFLAGS",
-            &value,
-            if environment_override {
-                Origin::EnvironmentOverride
-            } else {
-                Origin::Environment
-            },
-        )
+        let (value, origin) = mflags_metadata(flags, environment_override);
+        self.define_runtime_metadata(b"MFLAGS", &value, origin)
     }
 
     /// Preserve startup table occupancy independently of metadata surfaces that
@@ -2653,7 +2639,7 @@ impl VariableStore {
         Some(Self::scoped_append_snapshot(value, strip_flags))
     }
 
-    fn scoped_append_snapshot(value: &Variable, strip_flags: bool) -> Variable {
+    pub(crate) fn scoped_append_snapshot(value: &Variable, strip_flags: bool) -> Variable {
         let mut value = value.clone();
         if strip_flags
             && let Some(boundary) = value.value.windows(4).position(|part| part == b" -- ")
@@ -2730,38 +2716,29 @@ impl VariableStore {
                 .get(name)
                 .is_some_and(|old| old.origin == Origin::Environment)
             && origin != Origin::Environment;
+        // Immediate RHS expansion can change the destination. A scoped append
+        // keeps its selected simple base even when that destination changes.
+        let check_origin_after_expansion = matches!(
+            assignment,
+            Assignment::Simple | Assignment::Shell | Assignment::ImmediateRecursive
+        ) || (assignment == Assignment::Append
+            && append_base.is_some_and(|base| base.borrow().flavor == Flavor::Simple));
         if let Some(old) = self.variables.get(name) {
             let old_origin = if promote_environment {
                 Origin::EnvironmentOverride
             } else {
                 old.origin
             };
-            if old_origin > origin {
-                // GNU evaluates immediate assignments even when their result is
-                // discarded. An append is immediate only when its selected
-                // base is simple.
+            if old_origin > origin && !check_origin_after_expansion {
+                // Evaluate the suffix of a losing unscoped append only when
+                // the selected base is simple.
                 let simple_append = assignment == Assignment::Append
-                    && append_base.map_or(
-                        use_stored_append_base && old.flavor == Flavor::Simple,
-                        |base| base.borrow().flavor == Flavor::Simple,
-                    );
-                if simple_append
-                    || matches!(
-                        assignment,
-                        Assignment::Simple | Assignment::ImmediateRecursive | Assignment::Shell
-                    )
-                {
-                    let expanded = expand(
-                        self,
-                        value,
-                        assignment == Assignment::Shell,
-                        context.reborrow(),
-                    )?;
-                    if simple_append
-                        && self.file_locals
-                        && old_origin == Origin::Automatic
-                        && expanded.is_empty()
-                    {
+                    && append_base.is_none()
+                    && use_stored_append_base
+                    && old.flavor == Flavor::Simple;
+                if simple_append {
+                    let expanded = expand(self, value, false, context.reborrow())?;
+                    if self.file_locals && old_origin == Origin::Automatic && expanded.is_empty() {
                         // An empty suffix finishes after lookup and expansion.
                         return Ok(());
                     }
@@ -3917,6 +3894,63 @@ impl LocalFrame {
         self.values.get(name).map(|binding| &binding.variable)
     }
 
+    pub(crate) fn has_special_makeflags(&self) -> bool {
+        self.get(b"MAKEFLAGS")
+            .is_some_and(|binding| binding.scope.special_makeflags.get())
+    }
+
+    pub(crate) fn update_mflags(
+        &mut self,
+        flags: &[u8],
+        environment_override: bool,
+    ) -> Result<(), ExpandError> {
+        let (value, origin) = mflags_metadata(flags, environment_override);
+        self.define_runtime_metadata(b"MFLAGS", value, origin, environment_override)
+    }
+
+    pub(crate) fn define_runtime_metadata(
+        &mut self,
+        name: &[u8],
+        value: Vec<u8>,
+        origin: Origin,
+        environment_override: bool,
+    ) -> Result<(), ExpandError> {
+        let special_makeflags = name == b"MAKEFLAGS";
+        let mut scope = ScopeMetadata::default();
+        if let Some(binding) = self.get_mut(name) {
+            let old_origin = if environment_override && binding.origin == Origin::Environment {
+                Origin::EnvironmentOverride
+            } else {
+                binding.origin
+            };
+            if old_origin > origin {
+                binding.origin = old_origin;
+                if special_makeflags {
+                    binding.scope.special_makeflags.set(true);
+                }
+                return Ok(());
+            }
+            scope = binding.scope.clone();
+        }
+        if value.len() > MAX_OUTPUT {
+            return Err(ExpandError::ExpansionLimit);
+        }
+        if special_makeflags {
+            scope.special_makeflags.set(true);
+        }
+        self.insert(
+            name.to_vec(),
+            Variable {
+                value,
+                flavor: Flavor::Recursive,
+                origin,
+                definition: None,
+                scope,
+            },
+        );
+        Ok(())
+    }
+
     fn environment_binding(&self, name: &[u8], local: bool) -> Option<&Variable> {
         self.get(name)
             .filter(|variable| local || !variable.is_private())
@@ -3995,6 +4029,22 @@ impl LocalFrame {
             visit(name);
         }
     }
+}
+
+fn mflags_metadata(flags: &[u8], environment_override: bool) -> (Vec<u8>, Origin) {
+    let value = if let Some(complex) = flags.strip_prefix(b" ") {
+        complex.to_vec()
+    } else if flags.is_empty() {
+        Vec::new()
+    } else {
+        [b"-".as_slice(), flags].concat()
+    };
+    let origin = if environment_override {
+        Origin::EnvironmentOverride
+    } else {
+        Origin::Environment
+    };
+    (value, origin)
 }
 
 /// A suspended reader's lexical layers, shared by its nested target reads.
@@ -4178,6 +4228,7 @@ pub(crate) fn expand_database<const NAMED: bool>(
     db: &mut crate::parser::Database,
     input: &[u8],
     context: ExpansionContext<'_>,
+    invocation: bool,
 ) -> Result<Vec<u8>, ExpandError> {
     let inherited_active = db.evaluation_active.clone();
     let bindings = std::mem::take(&mut db.evaluation_bindings);
@@ -4190,7 +4241,7 @@ pub(crate) fn expand_database<const NAMED: bool>(
         logical_depth: 0,
         machine_nesting: 0,
         context,
-        binding_context: None,
+        binding_context: invocation.then_some(None),
     };
     let result = if NAMED {
         expansion.variable(input)

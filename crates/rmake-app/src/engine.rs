@@ -24,7 +24,9 @@ use rmake_core::diagnostic::{
 };
 use rmake_core::file_records::FileRecordId;
 use rmake_core::messages::Message;
-use rmake_core::parser::{Database, Dependency, Location, Makefile, Recipe, RecipeSource, Rule};
+use rmake_core::parser::{
+    Database, Dependency, ImplicitCandidate, Location, Makefile, Recipe, RecipeSource, Rule,
+};
 use rmake_core::variables::{
     Assignment, ExpandError, Flavor, Origin, Pattern, TargetScope, Variable, VariableStore,
 };
@@ -455,6 +457,12 @@ impl RemakeFailure {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AssumedOldVpathLeaf {
+    Unruled,
+    DeclaredRecipe,
+}
+
 #[derive(Clone, Copy, Default)]
 struct Outcome {
     time: Option<SystemTime>,
@@ -477,7 +485,7 @@ struct Outcome {
     search_after_update: bool,
     completion: CompletionTime,
     database_result: DatabaseResult,
-    database_assumed_old_vpath_leaf: bool,
+    database_assumed_old_vpath_leaf: Option<AssumedOldVpathLeaf>,
     debug_time_changed: bool,
     // A serial peer completed with its owner before its own diagnostic visit.
     debug_serial_group_peer: bool,
@@ -1435,6 +1443,7 @@ struct RecipeInputs<'a> {
     record_expansion_failure: bool,
     location: Option<&'a Location>,
     dependencies: &'a [Dependency],
+    owner_dependencies: &'a [Dependency],
     dropped: &'a HashSet<Vec<u8>>,
     normal_names: &'a HashSet<&'a [u8]>,
 }
@@ -2735,7 +2744,17 @@ impl Engine {
         bytes: &[u8],
         location: Option<&Location>,
     ) -> Result<Vec<u8>, ExpandError> {
-        let result = self.database.expand_with(
+        self.expand_global_using(bytes, location, Database::expand_with)
+    }
+
+    fn expand_global_using(
+        &mut self,
+        bytes: &[u8],
+        location: Option<&Location>,
+        expand: impl FnOnce(&mut Database, &[u8], ExpansionContext<'_>) -> Result<Vec<u8>, ExpandError>,
+    ) -> Result<Vec<u8>, ExpandError> {
+        let result = expand(
+            &mut self.database,
             bytes,
             runtime_context(
                 location,
@@ -3954,6 +3973,8 @@ impl Engine {
                     return 2;
                 }
             }
+            // Post-read flag expansion can open sources outside the remake chain.
+            let remake_file_count = self.database.makefiles.len();
             let Ok(command_overrides) = self.read_runtime_flags(restarts, published_load_limit)
             else {
                 return 2;
@@ -4240,12 +4261,13 @@ impl Engine {
                 )
                 .to_vec()
             });
-            // Classify all read makefiles before entering the remake debug mask.
-            let read_file_count = self.database.makefiles.len();
+            // Keep later opens for clock observation without scheduling their remakes.
+            let observed_file_count = self.database.makefiles.len();
             let mut read_files: Vec<_> = self
                 .database
                 .makefiles
                 .iter()
+                .take(remake_file_count)
                 .cloned()
                 .enumerate()
                 .map(|(index, mut makefile)| {
@@ -4299,7 +4321,7 @@ impl Engine {
             // A failed reader open installs a missing time for that file.
             // A later successful open of the same file replaces that state.
             let mut failed_opens = HashSet::new();
-            for file in self.database.makefiles.iter().take(read_file_count) {
+            for file in self.database.makefiles.iter().take(observed_file_count) {
                 if stdin_name.as_deref() == Some(file.name.as_slice()) {
                     continue;
                 }
@@ -12019,8 +12041,8 @@ impl Engine {
             .map(|child| (child.name.as_slice(), child))
             .collect();
         let history = self.database.database_history();
-        let vpath_history = placement == ImplicitPlacement::Root
-            && self.ordinary_implicit_vpath_directories().is_some();
+        let vpath_history =
+            placement == ImplicitPlacement::Root && self.ordinary_implicit_vpath_history_allowed();
         let single_child_input = if history.is_some()
             && placement == ImplicitPlacement::Root
             && parent.single_stem_input
@@ -12028,7 +12050,16 @@ impl Engine {
         {
             let retain_vpath = vpath_history && !child.recorded_vpath_input;
             if retain_vpath || self.plain_implicit_history_allowed() {
-                let input = self.plain_implicit_child_input(&parent.name, child);
+                let prefix = if retain_vpath
+                    && self.shuffle.preserves_order()
+                    && self.assumptions.is_none()
+                    && !self.options.check_symlink_times
+                {
+                    rmake_core::implicit::directory_prefix(&parent.name)
+                } else {
+                    b""
+                };
+                let input = self.plain_implicit_child_input(&parent.name, child, prefix);
                 if retain_vpath && input.is_some() {
                     self.deferred_implicit_vpath.insert(child.name.clone());
                 }
@@ -12045,8 +12076,11 @@ impl Engine {
                     || children.iter().any(|child| child.sibling_history_prepared)
             })
             .cloned();
+        let vpath_sibling_history = vpath_history
+            || (placement == ImplicitPlacement::Root
+                && self.fixed_seed_implicit_vpath_history_allowed());
         for child in &children {
-            if vpath_history && child.sibling_history_prepared {
+            if vpath_sibling_history && child.sibling_history_prepared {
                 self.deferred_implicit_vpath.insert(child.name.clone());
             }
             self.retain_implicit_selection_history(child, ImplicitPlacement::Descendant);
@@ -12184,14 +12218,19 @@ impl Engine {
             && self.gpath_dirs.is_empty()
     }
 
-    fn ordinary_implicit_vpath_directories(&self) -> Option<&[Vec<u8>]> {
-        let directories = self.vpath_dirs.as_slice();
-        (!directories.is_empty()
-            && self.serial_implicit_history_allowed()
-            && !self.database.has_vpaths()
+    fn ordinary_implicit_vpath_history_allowed(&self) -> bool {
+        let selective = self
+            .database
+            .database_vpaths()
+            .flat_map(|path| path.directories);
+        // Implicit lookup uses declaration order under reverse traversal.
+        let reverse_history =
+            self.shuffle.is_reverse() && self.reverse_implicit_vpath_history_allowed();
+        self.serial_implicit_history_allowed()
             && self.gpath_dirs.is_empty()
-            && self.shuffle.preserves_order()
-            && directories.iter().all(|directory| {
+            && (self.shuffle.preserves_order() || reverse_history)
+            && (!self.vpath_dirs.is_empty() || self.database.has_vpaths())
+            && selective.chain(&self.vpath_dirs).all(|directory| {
                 let path = directory.strip_suffix(b"/").unwrap_or(directory);
                 let path = path
                     .strip_prefix(b"./")
@@ -12203,22 +12242,99 @@ impl Engine {
                             && !matches!(name, b"." | b"..")
                             && self.plain_implicit_basename(name)
                     })
-            }))
-        .then_some(directories)
+            })
+    }
+
+    fn single_ordinary_vpath_history_allowed(&self) -> bool {
+        self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && self.single_ordinary_global_vpath()
+    }
+
+    fn single_ordinary_global_vpath(&self) -> bool {
+        !self.database.has_vpaths()
+            && matches!(self.vpath_dirs.as_slice(), [directory] if self.plain_implicit_basename(directory))
+    }
+
+    fn one_or_two_ordinary_global_vpath_roots(&self) -> bool {
+        match self.vpath_dirs.as_slice() {
+            [directory] => self.plain_implicit_basename(directory),
+            [first, second] => {
+                first != second
+                    && self.plain_implicit_basename(first)
+                    && self.plain_implicit_basename(second)
+            }
+            _ => false,
+        }
+    }
+
+    fn fixed_seed_implicit_vpath_history_allowed(&self) -> bool {
+        self.shuffle.has_fixed_seed()
+            && self.serial_implicit_history_allowed()
+            && self.gpath_dirs.is_empty()
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && !self.database.has_vpaths()
+            && self.one_or_two_ordinary_global_vpath_roots()
+            && self
+                .vpath_dirs
+                .iter()
+                .all(|directory| !matches!(directory.as_slice(), b"" | b"." | b".."))
+    }
+
+    fn implicit_vpath_sibling_history_allowed(&self, candidate: &ImplicitCandidate) -> bool {
+        self.ordinary_implicit_vpath_history_allowed()
+            || (matches!(
+                candidate.rule.dependencies.as_slice(),
+                [normal, first, last] if !normal.order_only && first.order_only && last.order_only
+            ) && candidate.stem_dependencies == [0, 1, 2]
+                && self.fixed_seed_implicit_vpath_history_allowed())
+    }
+
+    fn reverse_implicit_vpath_history_allowed(&self) -> bool {
+        if self.assumptions.is_some() || self.options.check_symlink_times {
+            return false;
+        }
+        if !self.database.has_vpaths() {
+            return self.one_or_two_ordinary_global_vpath_roots();
+        }
+        self.vpath_dirs.is_empty()
+            && self.database.vpath_group_count() == 1
+            && self.database.database_vpaths().next().is_some_and(|path| {
+                matches!(path.directories, [directory] if self.plain_implicit_basename(directory))
+                    && path.pattern.strip_prefix(b"%").is_some_and(|literal| {
+                        // Verify that the leading percent matches an empty stem.
+                        literal.strip_prefix(b".").is_some_and(|suffix| {
+                            !suffix.is_empty() && suffix.iter().all(u8::is_ascii_alphanumeric)
+                        }) && self.database.vpath_directories(literal).next().is_some()
+                    })
+            })
+    }
+
+    fn implicit_vpath_directories<'a>(
+        &'a self,
+        target: &'a [u8],
+    ) -> impl Iterator<Item = &'a [u8]> {
+        self.database
+            .vpath_directories(target)
+            .chain(self.vpath_dirs.iter().map(Vec::as_slice))
     }
 
     fn deferred_implicit_vpath_key_is_vacant(&self, target: &[u8]) -> bool {
-        self.database.file_records.contains(target)
-            && self
-                .ordinary_implicit_vpath_directories()
-                .is_some_and(|directories| {
-                    directories.iter().all(|directory| {
-                        let searched = searched_name(directory, target);
-                        !self.database.file_records.contains(&searched)
-                            && !self.file_traversals.has_outcome(&searched)
-                            && !self.aliases.contains_source_or_destination(&searched)
-                    })
-                })
+        if !self.database.file_records.contains(target)
+            || !(self.ordinary_implicit_vpath_history_allowed()
+                || self.fixed_seed_implicit_vpath_history_allowed())
+        {
+            return false;
+        }
+        // A selective path can find the seed without searching for the intermediate.
+        // With no matching directory, the local intermediate has no alternate key.
+        self.implicit_vpath_directories(target).all(|directory| {
+            let searched = searched_name(directory, target);
+            !self.database.file_records.contains(&searched)
+                && !self.file_traversals.has_outcome(&searched)
+                && !self.aliases.contains_source_or_destination(&searched)
+        })
     }
 
     fn local_inferred_intermediate(&self, target: &[u8]) -> bool {
@@ -12244,44 +12360,85 @@ impl Engine {
             && !self.aliases.contains_source_or_destination(name)
     }
 
+    fn implicit_history_directory_prefix<'a>(&self, target: &'a [u8]) -> &'a [u8] {
+        let prefix = rmake_core::implicit::directory_prefix(target);
+        if !prefix.is_empty()
+            && self.shuffle.preserves_order()
+            && self.single_ordinary_vpath_history_allowed()
+        {
+            prefix
+        } else {
+            b""
+        }
+    }
+
+    fn plain_implicit_history_name(&self, name: &[u8], prefix: &[u8]) -> bool {
+        if prefix.is_empty() {
+            return self.plain_implicit_basename(name);
+        }
+        rmake_core::implicit::directory_prefix(name) == prefix
+            && !self.aliases.contains_source_or_destination(name)
+            && name.split(|&byte| byte == b'/').all(|part| {
+                !matches!(part, b"" | b"." | b"..")
+                    && self.plain_implicit_basename(part)
+                    && part.iter().all(|byte| {
+                        !byte.is_ascii() || byte.is_ascii_alphanumeric() || b"._-".contains(byte)
+                    })
+            })
+    }
+
     fn plain_implicit_child_input<'a>(
         &self,
         parent: &[u8],
         child: &'a ImplicitSelection,
+        prefix: &[u8],
     ) -> Option<(&'a [u8], &'a [u8], &'a [u8])> {
         let [input] = child.rule.dependencies.as_slice() else {
             return None;
         };
-        if !child.single_stem_input
-            || self.database.file_records.contains(&child.name)
-            || [parent, &child.name, &input.name]
-                .into_iter()
-                .any(|name| !self.plain_implicit_basename(name))
+        if !child.single_stem_input || self.database.file_records.contains(&child.name) {
+            return None;
+        }
+        if ![parent, &child.name, &input.name]
+            .into_iter()
+            .all(|name| self.plain_implicit_history_name(name, prefix))
         {
             return None;
         }
-        if self.database.file_records.contains(&input.name) {
-            let rule = self.database.rules.get(&input.name)?;
-            if !self.database.explicit_names.contains(&input.name)
-                || self.special(b".PHONY", &input.name, false)
-                || rule.record_only
-                || rule.default_recipe
-                || rule.implicit_pattern.is_some()
-                || rule.stem.is_some()
-                || rule.secondary.is_some()
-                || rule.group.is_some()
-                || rule.double_colon.is_some()
-                || !rule.dependencies.is_empty()
-                || rule.recipes.is_none()
-            {
-                return None;
-            }
+        if self.database.file_records.contains(&input.name)
+            && !self.ordinary_explicit_recipe_leaf(&input.name)
+        {
+            return None;
         }
         Some((
             &input.name,
             child.rule.stem.as_deref()?,
             child.rule.implicit_pattern.as_deref()?,
         ))
+    }
+
+    fn ordinary_explicit_recipe_leaf(&self, name: &[u8]) -> bool {
+        self.database.rules.get(name).is_some_and(|rule| {
+            self.database.explicit_names.contains(name)
+                && !self.special(b".PHONY", name, false)
+                && !rule.record_only
+                && !rule.default_recipe
+                && rule.implicit_pattern.is_none()
+                && rule.stem.is_none()
+                && rule.secondary.is_none()
+                && rule.group.is_none()
+                && rule.double_colon.is_none()
+                && rule.dependencies.is_empty()
+                && rule.recipes.is_some()
+        })
+    }
+
+    fn declared_vpath_leaf_history_allowed(&self, name: &[u8]) -> bool {
+        self.single_ordinary_global_vpath()
+            && self.ordinary_implicit_vpath_history_allowed()
+            && !self.options.check_symlink_times
+            && !self.special(b".NOTINTERMEDIATE", name, true)
+            && self.ordinary_explicit_recipe_leaf(name)
     }
 
     fn prepare_implicit_child_history(
@@ -12511,11 +12668,8 @@ impl Engine {
         let debug_depth = session.debug_depth;
         let compatibility = search.compatibility;
         let archive_search = search.archive;
-        let tracing = self.output.debug_mask().has(crate::debug::Mask::IMPLICIT);
-        // Both archive search phases match without ignoring any directory.
-        let trace_directory =
-            tracing && !archive_search && rmake_core::filenames::archive_parts(target).is_none();
-        if tracing && !session.active.is_empty() {
+        if !session.active.is_empty() && self.output.debug_mask().has(crate::debug::Mask::IMPLICIT)
+        {
             let mut blocked = session.active.clone();
             blocked.sort_unstable();
             for identity in blocked {
@@ -12573,14 +12727,19 @@ impl Engine {
                 {
                     continue;
                 }
-                let debug_label =
-                    tracing.then(|| crate::debug::rule_label(&self.database, candidate.identity));
+                let debug_label = self
+                    .output
+                    .debug_mask()
+                    .has(crate::debug::Mask::IMPLICIT)
+                    .then(|| crate::debug::rule_label(&self.database, candidate.identity));
                 let stem = candidate.rule.stem.as_deref().unwrap_or_default();
                 // The candidate stem already includes any ignored directory.
                 // GNU's stem buffer holds PATH_MAX bytes plus the terminator.
                 let stem_too_long = stem.len() > rmake_linux::filesystem::PATH_MAX;
                 if let Some(label) = &debug_label {
-                    let directory = if trace_directory
+                    // Both archive search phases match without ignoring any directory.
+                    let directory = if !archive_search
+                        && rmake_core::filenames::archive_parts(target).is_none()
                         && candidate
                             .rule
                             .implicit_pattern
@@ -12616,12 +12775,20 @@ impl Engine {
                 if stem_too_long {
                     continue;
                 }
-                let all_stem_inputs =
-                    candidate.stem_dependencies.len() == candidate.rule.dependencies.len();
+                let ordered_vpath_wait = self
+                    .ordered_vpath_wait(&candidate.rule.dependencies, &candidate.stem_dependencies);
+                let all_stem_inputs = ordered_vpath_wait
+                    || candidate.stem_dependencies.len() == candidate.rule.dependencies.len();
                 let mixed_stem_index = match candidate.stem_dependencies.as_slice() {
                     [index] if candidate.rule.dependencies.len() == 2 => Some(*index),
                     _ => None,
                 };
+                let sibling_history_prefix =
+                    if chain && all_stem_inputs && candidate.rule.dependencies.len() == 2 {
+                        self.implicit_history_directory_prefix(target)
+                    } else {
+                        b""
+                    };
                 let record_sibling_history = chain
                     && session.graph_root
                     && !intermediate
@@ -12632,25 +12799,27 @@ impl Engine {
                     && candidate.rule.secondary.is_none()
                     && candidate.rule.group.is_none()
                     && !candidate.rule.terminal
-                    && self.shuffle.preserves_order()
                     && self.database.database_history().is_some()
-                    && (self.plain_implicit_history_allowed()
-                        || self.ordinary_implicit_vpath_directories().is_some())
-                    && self.plain_implicit_basename(target)
+                    && ((self.plain_implicit_history_allowed() && self.shuffle.preserves_order())
+                        || self.implicit_vpath_sibling_history_allowed(candidate))
+                    && self.plain_implicit_history_name(target, sibling_history_prefix)
                     && {
                         let mut names = HashSet::new();
                         candidate.rule.dependencies.iter().all(|dependency| {
+                            if dependency.is_wait_barrier() {
+                                return ordered_vpath_wait;
+                            }
                             let name = dependency.name.as_slice();
                             !dependency.hidden
                                 && !name.is_empty()
-                                && !dependency.is_wait_barrier()
-                                && self.plain_implicit_basename(name)
+                                && self.plain_implicit_history_name(name, sibling_history_prefix)
                                 && !name
                                     .iter()
                                     .any(|byte| byte.is_ascii_whitespace() || b"*?[".contains(byte))
                                 && names.insert(name)
                         })
                     };
+                let record_wait_sibling_history = record_sibling_history && ordered_vpath_wait;
                 let mut plan = Vec::new();
                 let mut explicit_names = Vec::new();
                 let mut intermediate_names = Vec::new();
@@ -12747,17 +12916,11 @@ impl Engine {
                                 },
                             )?)
                         } else {
-                            // ONEWORD parsing preserves blanks and pipes from a
-                            // stem, but still expands newly introduced globs.
-                            let start = part
-                                .iter()
-                                .position(|byte| !matches!(byte, b' ' | b'\t'..=b'\r'))
-                                .unwrap_or(part.len());
-                            if start == part.len() {
-                                ImplicitFilenames::Expanded(Vec::new())
-                            } else {
-                                self.implicit_filename(&part[start..], occurrence.order_only, None)?
-                            }
+                            self.implicit_prerequisite_filename(
+                                part,
+                                occurrence,
+                                record_wait_sibling_history,
+                            )?
                         };
                         let (single, expanded) = match names {
                             ImplicitFilenames::Single(name) => (Some(name), Vec::new()),
@@ -12771,12 +12934,13 @@ impl Engine {
                             }
                             let name = &dependency.name;
                             let event_depth = debug_depth + session.active.len() + 1;
-                            let literal = tracing
-                                && self
-                                    .database
-                                    .implicit_rule_source(candidate.identity)
-                                    .and_then(|(_, source)| source.dependencies.get(index))
-                                    .is_some_and(|declared| declared.name.as_slice() == name);
+                            let literal =
+                                self.output.debug_mask().has(crate::debug::Mask::IMPLICIT)
+                                    && self
+                                        .database
+                                        .implicit_rule_source(candidate.identity)
+                                        .and_then(|(_, source)| source.dependencies.get(index))
+                                        .is_some_and(|declared| declared.name.as_slice() == name);
                             let terminal = candidate.rule.terminal;
                             let stem_derived = candidate.stem_dependencies.contains(&index);
                             // A relative prerequisite with a directory component
@@ -12873,8 +13037,13 @@ impl Engine {
                                 Some(published) => published.declaration.as_ref(),
                                 None => self.database.rules.get(target),
                             };
-                            let explicit = (self.has_file_record(name)
-                                && self.record_is_target(name))
+                            let known_record =
+                                if record_wait_sibling_history && dependency.is_wait_barrier() {
+                                    self.database.file_records.contains(name)
+                                } else {
+                                    self.has_file_record(name)
+                                };
+                            let explicit = (known_record && self.record_is_target(name))
                                 || declaration.is_some_and(|rule| {
                                     rule.dependencies.iter().enumerate().any(|(index, dep)| {
                                         dep.name == *name
@@ -12883,10 +13052,8 @@ impl Engine {
                                             })
                                     })
                                 });
-                            if dependency.is_wait_barrier() || explicit {
+                            if explicit && !dependency.is_wait_barrier() {
                                 crate::debug::emit(&self.output, attempt);
-                            }
-                            if explicit {
                                 crate::debug::emit(
                                     &self.output,
                                     crate::debug::Event::OughtToExist(
@@ -12908,18 +13075,22 @@ impl Engine {
                                 if let ImplicitPresence::Search(path) = presence {
                                     if self.database.file_records.contains(&path) {
                                         // An invocation-age entry can precede the first search.
-                                        let assumed =
+                                        let assumed_before_search =
                                             self.assumptions.as_ref().is_some_and(|files| {
                                                 let age = files.published_age(&path);
-                                                files.is_old_time(age)
+                                                (files.is_old_time(age)
                                                     || (files.is_new_time(age)
-                                                        && !self.ignores_file_rules(&path))
+                                                        && !self.ignores_file_rules(&path)))
+                                                    && (!self.database.rules.contains_key(&path)
+                                                        || self
+                                                            .declared_vpath_leaf_history_allowed(
+                                                                &path,
+                                                            ))
                                             });
-                                        let only_assumed = assumed
-                                            && !self.database.rules.contains_key(&path)
+                                        let unvisited_assumed_input = assumed_before_search
                                             && !self.file_traversals.has_outcome(&path)
                                             && !self.aliases.contains_source_or_destination(&path);
-                                        recorded_vpath_input |= !only_assumed;
+                                        recorded_vpath_input |= !unvisited_assumed_input;
                                     }
                                     if let Some(label) = &debug_label {
                                         let known = self.implicit_known_file(name);
@@ -13010,11 +13181,15 @@ impl Engine {
                                             && (self.plain_implicit_history_allowed()
                                                 || (!child.recorded_vpath_input
                                                     && self
-                                                        .ordinary_implicit_vpath_directories()
-                                                        .is_some()))
+                                                        .implicit_vpath_sibling_history_allowed(
+                                                            candidate,
+                                                        )))
                                             && let Some(history) = self.database.database_history()
-                                            && let Some(input) =
-                                                self.plain_implicit_child_input(target, &child)
+                                            && let Some(input) = self.plain_implicit_child_input(
+                                                target,
+                                                &child,
+                                                sibling_history_prefix,
+                                            )
                                         {
                                             Self::prepare_implicit_child_history(history, input);
                                             child.sibling_history_prepared = true;
@@ -13062,22 +13237,13 @@ impl Engine {
                 }
                 session.active.pop();
                 if valid {
-                    if let Some(label) = &debug_label {
-                        let printed = if archive_search {
-                            rmake_core::filenames::archive_parts(target)
-                                .map_or(target, |(archive, _)| &target[archive.len()..])
-                        } else {
-                            target
-                        };
-                        crate::debug::emit(
-                            &self.output,
-                            crate::debug::Event::FoundRule(
-                                label,
-                                printed,
-                                debug_depth + session.active.len() + 1,
-                            ),
-                        );
-                    }
+                    self.debug_found_implicit_rule(
+                        candidate.identity,
+                        debug_label.as_deref(),
+                        target,
+                        archive_search,
+                        debug_depth + session.active.len() + 1,
+                    );
                     let single_stem_input = candidate.rule.secondary.is_none()
                         && candidate.rule.group.is_none()
                         && !candidate.rule.terminal
@@ -13125,6 +13291,38 @@ impl Engine {
             return self.implicit_search(target, session, search);
         }
         Ok(None)
+    }
+
+    fn debug_found_implicit_rule(
+        &self,
+        identity: usize,
+        label: Option<&[u8]>,
+        target: &[u8],
+        archive_search: bool,
+        depth: usize,
+    ) {
+        // Secondary expansion can enable debugging after the search starts.
+        if !self.output.debug_mask().has(crate::debug::Mask::IMPLICIT) {
+            return;
+        }
+        let live_label;
+        let label = match label {
+            Some(label) => label,
+            None => {
+                live_label = crate::debug::rule_label(&self.database, identity);
+                &live_label
+            }
+        };
+        let printed = if archive_search {
+            rmake_core::filenames::archive_parts(target)
+                .map_or(target, |(archive, _)| &target[archive.len()..])
+        } else {
+            target
+        };
+        crate::debug::emit(
+            &self.output,
+            crate::debug::Event::FoundRule(label, printed, depth),
+        );
     }
 
     fn implicit_variables(
@@ -13180,6 +13378,49 @@ impl Engine {
             context.define_literal(name, &value, Origin::Automatic)?;
         }
         Ok(context)
+    }
+
+    fn ordered_vpath_wait(&self, dependencies: &[Dependency], stem_dependencies: &[usize]) -> bool {
+        let wait = match (dependencies, stem_dependencies) {
+            ([first, wait, last], [0, 2])
+                if !first.order_only && !wait.order_only && !last.order_only =>
+            {
+                wait
+            }
+            ([normal, first, wait, last], [0, 1, 3])
+                if !normal.order_only && first.order_only && wait.order_only && last.order_only =>
+            {
+                wait
+            }
+            _ => return false,
+        };
+        wait.is_wait_barrier()
+            && !wait.hidden
+            && self.shuffle.preserves_order()
+            && self.single_ordinary_vpath_history_allowed()
+    }
+
+    // Keep temporary filename construction outside the recursive search frame.
+    fn implicit_prerequisite_filename(
+        &mut self,
+        part: &[u8],
+        occurrence: &Dependency,
+        record_wait_sibling_history: bool,
+    ) -> Result<ImplicitFilenames, ExpandError> {
+        if record_wait_sibling_history && occurrence.is_wait_barrier() {
+            // The marker separates prerequisites without naming a file.
+            return Ok(ImplicitFilenames::Single(occurrence.clone()));
+        }
+        // ONEWORD parsing preserves blanks and pipes from a stem, but still
+        // expands newly introduced globs.
+        let start = part
+            .iter()
+            .position(|byte| !matches!(byte, b' ' | b'\t'..=b'\r'))
+            .unwrap_or(part.len());
+        if start == part.len() {
+            return Ok(ImplicitFilenames::Expanded(Vec::new()));
+        }
+        self.implicit_filename(&part[start..], occurrence.order_only, None)
     }
 
     fn implicit_filename(
@@ -14320,27 +14561,41 @@ impl Engine {
                 .flatten()
                 .and_then(|(_, time)| time);
             let assumed_time = self.assumed_time(target);
-            let database_assumed_old_vpath_leaf = observed_time.is_some()
+            let retain_old_vpath_leaf = observed_time.is_some()
                 && parent.is_some_and(|parent| self.intermediates.contains(parent.target))
-                && self
-                    .ordinary_implicit_vpath_directories()
-                    .is_some_and(|directories| {
-                        directories.iter().any(|directory| {
-                            let spelling = directory.strip_suffix(b"/").unwrap_or(directory);
-                            target
-                                .strip_prefix(spelling)
-                                .and_then(|tail| tail.strip_prefix(b"/"))
-                                .is_some_and(|leaf| !leaf.is_empty() && !leaf.contains(&b'/'))
-                        })
+                && self.ordinary_implicit_vpath_history_allowed()
+                && target
+                    .rsplit(|&byte| byte == b'/')
+                    .next()
+                    .is_some_and(|leaf| {
+                        !leaf.is_empty()
+                            && self.implicit_vpath_directories(leaf).any(|directory| {
+                                let spelling = directory.strip_suffix(b"/").unwrap_or(directory);
+                                target
+                                    .strip_prefix(spelling)
+                                    .and_then(|tail| tail.strip_prefix(b"/"))
+                                    == Some(leaf)
+                            })
                     })
                 && self
                     .assumptions
                     .as_ref()
                     .is_some_and(|files| files.is_old_time(assumed_time))
-                && !self.database.rules.contains_key(target)
-                && !self.special(b".NOTINTERMEDIATE", target, true)
-                && !self.database.rules.contains_key(b".DEFAULT".as_slice())
-                && self.database.implicit_candidates(target).is_empty();
+                && !self.special(b".NOTINTERMEDIATE", target, true);
+            let database_assumed_old_vpath_leaf = if retain_old_vpath_leaf {
+                if self.declared_vpath_leaf_history_allowed(target) {
+                    Some(AssumedOldVpathLeaf::DeclaredRecipe)
+                } else if !self.database.rules.contains_key(target)
+                    && !self.database.rules.contains_key(b".DEFAULT".as_slice())
+                    && self.database.implicit_candidates(target).is_empty()
+                {
+                    Some(AssumedOldVpathLeaf::Unruled)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let outcome = Outcome {
                 time: observed_time.or(assumed_time),
                 completion: CompletionTime::Preserve,
@@ -18035,6 +18290,8 @@ impl Engine {
             }
         }
         let recipe_rule = group.as_ref().map_or(&rule, |group| &group.recipe_rule);
+        // Prerequisite diagnostics describe the selected file's own occurrences.
+        let owner_dependency_count = recipe_rule.dependencies.len().min(rule.dependencies.len());
         let display_rule = presentation_drops.as_ref().map(|positions| {
             let mut display = recipe_rule.clone();
             let mut ordinal = 0;
@@ -18230,11 +18487,6 @@ impl Engine {
             && !outcome.failed
             && !outcome.question_outdated
         {
-            // Peer segments affect the rebuild decision. The trace lists
-            // only the selected file's original prerequisite occurrences.
-            let owner_end = group.as_ref().map_or(rule.dependencies.len(), |group| {
-                group.recipe_rule.dependencies.len()
-            });
             // A deferred intermediate can still be missing when its parent
             // is current. Its inspection did not produce a completion record.
             let deferred: HashSet<_> = deferred_intermediates
@@ -18266,7 +18518,7 @@ impl Engine {
                     }
                 }
                 // A missing peer makes the whole group absent for the trace.
-                if comparison.is_none() || index >= owner_end {
+                if comparison.is_none() || index >= owner_dependency_count {
                     continue;
                 }
                 use crate::debug::Prerequisite;
@@ -18466,6 +18718,7 @@ impl Engine {
                         record_expansion_failure: branch.is_none() && rule.group.is_none(),
                         location: recipes.first().map(|recipe| &recipe.location),
                         dependencies: &rule.dependencies,
+                        owner_dependencies: &rule.dependencies[..owner_dependency_count],
                         dropped: &dropped,
                         normal_names: &normal_names,
                     },
@@ -19216,7 +19469,7 @@ impl Engine {
             record_suffix_stem_lookup,
             record_expansion_failure,
             location,
-            dependencies,
+            owner_dependencies,
             dropped,
             ..
         } = inputs;
@@ -19520,7 +19773,7 @@ impl Engine {
                 };
                 prerequisites = if newer.is_empty() {
                     joined(
-                        dependencies
+                        owner_dependencies
                             .iter()
                             .filter(|dependency| {
                                 !dependency.is_wait_barrier()
@@ -19611,6 +19864,11 @@ impl Engine {
         {
             promote_order_only_duplicates(captured, |_| true);
         }
+        let ordinary_group = trace.branch.is_none()
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
+            && !self.parallel_graph()
+            && !MakefileModes::from_options(&self.options).active();
         let Some(head) = self.database.rules.get_mut(target) else {
             return;
         };
@@ -19621,14 +19879,18 @@ impl Engine {
                 .and_then(|branches| branches.get_mut(ordinal)),
             None => Some(head),
         };
-        // Only a direct retained rule with the same occurrence chain can
-        // receive the promotions. A prepared group or transformed chain
-        // has a different owner or occurrence mapping.
-        if let Some(rule) = rule
-            && rule.group.is_none()
-            && rule.secondary.is_none()
-            && rule.dependencies.as_slice() == trace.dependencies
-        {
+        let Some(rule) = rule else {
+            return;
+        };
+        let prepared = if rule.group.is_none() {
+            trace.dependencies
+        } else if ordinary_group && rule.implicit_pattern.is_none() && rule.double_colon.is_none() {
+            // Only the selected file's dependencies enter its automatic variables.
+            trace.owner_dependencies
+        } else {
+            return;
+        };
+        if rule.secondary.is_none() && rule.dependencies.as_slice() == prepared {
             // $< and $+ have already captured the original normal
             // occurrences. The role changes survive for the database dump.
             promote_order_only_duplicates(&mut rule.dependencies, |_| true);

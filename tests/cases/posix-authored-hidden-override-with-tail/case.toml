@@ -1,0 +1,12 @@
+id = "posix-authored-hidden-override-with-tail"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "Replay an authored hidden POSIX override reference followed by a literal assignment."
+provenance = "Original serial hidden POSIX replay with a literal trailing assignment checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "MARK=from-cli", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "live mark=[from-cli]/override tail=[from-tail]/override\ngoal mark=[from-cli]/environment tail=[from-tail]/environment\n"
+stderr = ""
