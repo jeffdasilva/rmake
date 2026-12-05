@@ -230,7 +230,7 @@ jobs:
             esac
           done
           exit "$failed"
-      - name: Check symlink clocks across the Unix epoch
+      - name: Check physical file clocks across the Unix epoch
         shell: bash
         timeout-minutes: 3
         run: |
@@ -238,6 +238,7 @@ jobs:
           for kind in debug release; do
             status=0
             python3 tools/clock_skew.py \
+              --case regular-target-rebuilt-before-epoch \
               --case symlink-target-link-before-epoch \
               --case symlink-target-referent-before-epoch \
               --stop-on-unexpected-gnu \
