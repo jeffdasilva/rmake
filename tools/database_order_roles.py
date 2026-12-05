@@ -62,6 +62,12 @@ class Model:
         directory = Path(self.implicit_vpath_directory) if self.implicit_vpath else Path('.')
         return directory / self.implicit_target_directory
 
+    @property
+    def implicit_neighbor_file(self) -> Path:
+        if self.implicit_target_directory:
+            return Path('other') / self.implicit_target_directory / 'keep'
+        return Path('other/neighbor')
+
     def expand_workspace_path(self, value: bytes, work: Path) -> bytes:
         return value.replace(b'<workspace>', os.fsencode(work)) if self.implicit_vpath_absolute else value
 
@@ -112,6 +118,8 @@ def models() -> list[Model]:
             raise harness.HarnessError('implicit target directory must name a relative VPATH fixture directory')
         if model.implicit_vpath_states:
             directories = {model.implicit_vpath_directory}
+            if model.implicit_target_directory:
+                directories.add(model.intermediate_directory.as_posix())
             if model.implicit_vpath_neighbor:
                 directories.add('other')
             if not model.implicit_vpath or any(
@@ -133,7 +141,9 @@ def fixture(model: Model, path: Path) -> harness.Case:
         if model.implicit_local_seed:
             inputs['demo.local'] = b'local seed\n'
         if model.implicit_vpath_neighbor:
-            inputs['other/neighbor'] = b'other directory\n'
+            inputs[model.implicit_neighbor_file.as_posix()] = (
+                b'neighbor\n' if model.implicit_target_directory else b'other directory\n'
+            )
         args = ('-rR', '--no-print-directory', '-j1', *model.flags)
         goals = ((target_directory / 'demo.out').as_posix(), 'report')
         if '--shuffle=reverse' in model.flags:
@@ -227,6 +237,8 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
         if model.implicit_target_directory:
             clocks = dict.fromkeys(clocks, FIXED_NS)
             clocks[(Path(model.implicit_target_directory) / 'keep').as_posix()] = FIXED_NS
+            if model.implicit_vpath_neighbor:
+                clocks[model.implicit_neighbor_file.as_posix()] = FIXED_NS
         if model.implicit_local_seed:
             clocks['demo.local'] = FIXED_NS
         if model.implicit_link_seed:
@@ -268,11 +280,16 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
             target = model.implicit_target_directory
             expected_directories.append(('target_directory_identity', target, VPATH_DIRECTORY_STATES['scanned']))
             searched = (Path(path) / target).as_posix()
-            expected_directories.append(('searched_target_directory_identity', searched,
-                                         f'{count} files, no impossibilities.'.encode()))
+            state = states.get(model.intermediate_directory.as_posix())
+            detail = VPATH_DIRECTORY_STATES[state] if state else f'{count} files, no impossibilities.'.encode()
+            expected_directories.append(('searched_target_directory_identity', searched, detail))
         if model.implicit_vpath_neighbor:
             detail = VPATH_DIRECTORY_STATES[states.get('other', 'scanned')]
             expected_directories.append(('vpath_neighbor_identity', 'other', detail))
+            if model.implicit_target_directory:
+                searched = model.implicit_neighbor_file.parent.as_posix()
+                expected_directories.append(('vpath_neighbor_target_directory_identity', searched,
+                                             VPATH_DIRECTORY_STATES['scanned']))
     directory_records = [(field, path, state, (work / path).stat())
                          for field, path, state in expected_directories]
     start = database.libc_time()

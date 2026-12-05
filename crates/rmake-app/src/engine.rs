@@ -12037,8 +12037,12 @@ impl Engine {
         {
             let retain_vpath = vpath_history && !child.recorded_vpath_input;
             if retain_vpath || self.plain_implicit_history_allowed() {
-                let prefix = if retain_vpath {
-                    self.implicit_history_directory_prefix(&parent.name)
+                let prefix = if retain_vpath
+                    && self.shuffle.preserves_order()
+                    && self.assumptions.is_none()
+                    && !self.options.check_symlink_times
+                {
+                    rmake_core::implicit::directory_prefix(&parent.name)
                 } else {
                     b""
                 };
@@ -12998,14 +13002,14 @@ impl Engine {
                                         let assumed_before_search =
                                             self.assumptions.as_ref().is_some_and(|files| {
                                                 let age = files.published_age(&path);
-                                                let old = files.is_old_time(age);
-                                                (old || (files.is_new_time(age)
-                                                    && !self.ignores_file_rules(&path)))
+                                                (files.is_old_time(age)
+                                                    || (files.is_new_time(age)
+                                                        && !self.ignores_file_rules(&path)))
                                                     && (!self.database.rules.contains_key(&path)
-                                                        || (old && self
+                                                        || self
                                                             .declared_vpath_leaf_history_allowed(
                                                                 &path,
-                                                            )))
+                                                            ))
                                             });
                                         let unvisited_assumed_input = assumed_before_search
                                             && !self.file_traversals.has_outcome(&path)
