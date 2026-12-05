@@ -44,6 +44,7 @@ class Model:
     seen: bytes | None = None
     goal: bytes | None = None
     french: bool = False
+    posixly_correct: bytes | None = None
 
 
 def empty(option):
@@ -60,6 +61,8 @@ def models():
         yield Model('empty-' + name[2:].decode(), (name + b'=',), empty(opt))
     yield Model('missing-short', (b'-f',), b"{argv}: option requires an argument -- 'f'\n")
     yield Model('missing-long', (b'--include-dir',), b"{argv}: option '--include-dir' requires an argument\n")
+    yield Model('missing-abbreviated-long', (b'--include-d',),
+                b"{argv}: option '--include-dir' requires an argument\n")
     yield Model('unknown-short', (b'-z',), SHORT)
     yield Model('unknown-long', (b'--absent',), LONG)
     yield Model('lexical-usage-directory-c', (b'-w', b'--absent', CLI), LONG,
@@ -257,6 +260,8 @@ def observe(model, binary, invoke, reset, locale, engine, make_host):
         'MAKEFLAGS': model.makeflags, 'GNUMAKEFLAGS': model.gnumakeflags,
         'TMPDIR': str(temporary),
     }
+    if model.posixly_correct is not None:
+        env['POSIXLY_CORRECT'] = model.posixly_correct
     if model.french:
         env |= locale['environment'] | {'LC_ALL': 'fr_FR.UTF-8'}
     expected_out = b'opened\ngoal|' + model.goal + b'\n' if model.goal else b''
@@ -311,6 +316,37 @@ def compare(model, observations):
     return observations[0] == observations[2]
 
 
+def run_models(selected, reference, candidate, root, locale, make_host, *, stop_on_unexpected_gnu=False):
+    engines = (('gnu-first', reference), ('gnu-second', reference), ('candidate', candidate))
+    reset = root / 'reset'
+    rows = []
+    previous_umask = os.umask(0o022)
+    try:
+        for model in selected:
+            observations = []
+            row = {'id': model.id, 'pass': False, 'observations': observations}
+            for number, (name, binary) in enumerate(engines, start=1):
+                try:
+                    observed = observe(model, binary.absolute(), root / 'make', reset, locale, name, make_host)
+                finally:
+                    h.remove_tree(reset)
+                observations.append(observed)
+                process = (observed['status'], observed['limit'], observed['leftover_processes'])
+                if stop_on_unexpected_gnu and number <= 2 and process != (model.status, None, False):
+                    row['unexpected_gnu'] = {'run': number}
+                    break
+            if 'unexpected_gnu' not in row:
+                row['pass'] = compare(model, observations)
+            print('PASS' if row['pass'] else 'FAIL', model.id,
+                  [observed['model_errors'] for observed in observations], flush=True)
+            rows.append(row)
+            if 'unexpected_gnu' in row:
+                break
+    finally:
+        os.umask(previous_umask)
+    return rows
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle', type=Path, default=oracle.PREFIX / 'bin/make')
@@ -325,27 +361,8 @@ def main():
     profile = oracle.verify(args.oracle)
     make_host = profile['observed']['variables']['MAKE_HOST'].encode('ascii')
     locale = locale_data.provision(args.locale_root.resolve()) if any(model.french for model in selected) else None
-    rows = []
-    previous_umask = os.umask(0o022)
-    try:
-        with tempfile.TemporaryDirectory(prefix='rmake-startup-usage-') as directory:
-            root = Path(directory)
-            reset = root / 'reset'
-            for model in selected:
-                observations = []
-                for name, binary in (('gnu-first', args.oracle), ('gnu-second', args.oracle),
-                                     ('candidate', args.candidate)):
-                    try:
-                        observations.append(observe(
-                            model, binary.absolute(), root / 'make', reset, locale, name, make_host))
-                    finally:
-                        h.remove_tree(reset)
-                passed = compare(model, observations)
-                print('PASS' if passed else 'FAIL', model.id,
-                      [row['model_errors'] for row in observations], flush=True)
-                rows.append({'id': model.id, 'pass': passed, 'observations': observations})
-    finally:
-        os.umask(previous_umask)
+    with tempfile.TemporaryDirectory(prefix='rmake-startup-usage-') as directory:
+        rows = run_models(selected, args.oracle, args.candidate, Path(directory), locale, make_host)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     passed = sum(row['pass'] for row in rows)
     args.report.write_text(json.dumps({'cases': len(rows), 'passed': passed, 'results': rows,

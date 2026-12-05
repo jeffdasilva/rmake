@@ -16,8 +16,8 @@ use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
-/// Resolve a preload's tilde at read time while retaining dot prefixes.
-pub fn expand_preload_name(
+/// Resolve a startup source's tilde at read time while retaining dot prefixes.
+pub fn expand_source_name(
     name: &[u8],
     database: &mut Database,
     mut context: ExpansionContext<'_>,

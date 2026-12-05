@@ -28,6 +28,7 @@ import oracle
 import process_restarts
 import restart_pipe
 import rust
+import startup_usage
 
 TARGET = 'x86_64-unknown-linux-musl'
 MAKE_HOST = 'x86_64-pc-linux-musl'
@@ -112,6 +113,11 @@ PARSER_DIAGNOSTIC_CASES = (
     'nls-deprecated-mixed-rule-c-file-two',
     'nls-missing-inline-rule-c-eval-missing',
     'nls-missing-inline-rule-c-file-only-semicolon',
+)
+STARTUP_USAGE_CASES = (
+    'unknown-raw-long',
+    'empty-directory-then-assignment',
+    'literal-option-looking-goal',
 )
 RESTART_CASES = {'process-restart-tempdir', 'process-restart-replaced-image'}
 SCOPE = ('x86-64 Linux using a private musl 1.2.4 dynamic loader, Guile and NLS disabled, '
@@ -284,6 +290,37 @@ def parser_diagnostic_cases(root, reference, candidate, compiler):
     return report
 
 
+def startup_usage_models():
+    models = {model.id: model for model in startup_usage.models()}
+    unknown_short = b'{argv}: invalid option -- z\n'
+    return [
+        *(models[name] for name in STARTUP_USAGE_CASES),
+        replace(models['missing-short'], errors=b'{argv}: option requires an argument -- f\n'),
+        replace(models['missing-abbreviated-long'], errors=b"{argv}: option '--include-d' requires an argument\n"),
+        replace(models['missing-abbreviated-long'], id='missing-abbreviated-long-after-assignment',
+                args=(startup_usage.CLI, b'--makef'), errors=b"{argv}: option '--makef' requires an argument\n",
+                seen=b'cli-effect\n'),
+        replace(models['unknown-short'], errors=unknown_short),
+        replace(models['invalid-then-assignment'], errors=unknown_short),
+        replace(models['failed-gnu-source-stops-following-sources'], errors=b': invalid option -- z\n'),
+        replace(models['unknown-short'], id='unknown-short-posixly-correct',
+                errors=b'{argv}: illegal option -- z\n', posixly_correct=b''),
+        replace(models['ambiguous-long'], errors=b"{argv}: option '--w' is ambiguous\n"),
+        replace(models['ambiguous-long'], id='ambiguous-long-attached-value', args=(b'--w=value',),
+                errors=b"{argv}: option '--w=value' is ambiguous\n"),
+    ]
+
+
+def startup_usage_cases(root, reference, candidate):
+    selected = startup_usage_models()
+    if any(model.french for model in selected):
+        raise oracle.OracleError('musl startup usage requires the selected C locale models')
+    root.mkdir()
+    rows = startup_usage.run_models(selected, reference, candidate, root, None, MAKE_HOST.encode('ascii'),
+                                    stop_on_unexpected_gnu=True)
+    return {'passed': all(row['pass'] for row in rows), 'results': rows}
+
+
 def native_smoke_models():
     selected = NATIVE_CASES | MUSL_PRUNED_RELOAD_SEEN.keys() | {NATIVE_RAW_BYTE_CASE}
     models = {model.id: model for model in native_modules.models() if model.id in selected}
@@ -308,6 +345,12 @@ def cases(root, reference, candidate, compiler):
         if 'unexpected_gnu' in row:
             return {'passed': False, 'ordinary': ordinary,
                     'unexpected_gnu': {'case': name, **row['unexpected_gnu']}}
+
+    usage = startup_usage_cases(root / 'startup-usage', reference, candidate)
+    last_usage = usage['results'][-1]
+    if 'unexpected_gnu' in last_usage:
+        return {'passed': False, 'ordinary': ordinary, 'startup_usage': usage,
+                'unexpected_gnu': {'case': last_usage['id'], **last_usage['unexpected_gnu']}}
 
     utf8_wildcard = utf8_wildcard_case(root / 'utf8-wildcard', reference, candidate)
     parser_diagnostics = parser_diagnostic_cases(root / 'parser-diagnostics', reference, candidate, compiler)
@@ -339,10 +382,10 @@ def cases(root, reference, candidate, compiler):
         else:
             os.environ['PATH'] = host_path
     passed = (all(not case['mismatches'] for case in ordinary) and utf8_wildcard['passed']
-              and parser_diagnostics['passed'] and native_report['passed']
+              and usage['passed'] and parser_diagnostics['passed'] and native_report['passed']
               and restart_report['passed'] and pipe_report['passed'])
     return {'passed': passed, 'ordinary': ordinary, 'utf8_wildcard': utf8_wildcard,
-            'parser_diagnostics': parser_diagnostics,
+            'startup_usage': usage, 'parser_diagnostics': parser_diagnostics,
             'native': native_report, 'process_restarts': restart_report, 'restart_pipe': pipe_report}
 
 

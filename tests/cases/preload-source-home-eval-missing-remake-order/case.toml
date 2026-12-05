@@ -1,0 +1,27 @@
+id = "preload-source-home-eval-missing-remake-order"
+requirement = "includes.preload"
+candidate = "required"
+description = "A missing startup preload is remade before its HOME callback include and is read after restart."
+provenance = "Original Makefiles compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-Iinc", "HOME=$(eval include vars.mk)pool", "all"]
+timeout_seconds = 5
+
+[environment]
+GNUMAKEFLAGS = ""
+MAKEFILES = "~/pre.mk"
+
+[expected]
+exit_code = 0
+stdout = '''
+read:include restart=0 files=[inc/vars.mk]
+read:main restart=0 preload=[] files=[inc/vars.mk Makefile]
+remake:preload restart=0
+read:include restart=0 files=[inc/vars.mk Makefile inc/vars.mk]
+remake:include restart=0
+read:include restart=1 files=[inc/vars.mk]
+read:preload restart=1 files=[inc/vars.mk pool/pre.mk]
+read:main restart=1 preload=[ready] files=[inc/vars.mk pool/pre.mk Makefile]
+remake:include restart=1
+goal:restart=1 preload=[ready]
+'''
+stderr = ""

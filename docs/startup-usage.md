@@ -21,7 +21,7 @@ decoding. Unsynchronized startup usage writes directly to stderr. An
 unrecognized option alone does not start directory reporting under `-w`.
 Make-owned option value diagnostics use the directory policy at the argument.
 
-`make test-startup-usage` checks 88 original cases in C and French, including
+`make test-startup-usage` checks 89 original cases in C and French, including
 ordered effects, startup source boundaries, raw argument bytes, zero and empty
 job counts, directory normalization and full stderr. An empty shuffle operand
 prints the full usage output. Later explicit assignments can still run in the
@@ -54,8 +54,8 @@ the observed unsigned 32-bit bound, including leading blank handling.
 
 ## Host libc option diagnostics
 
-The Linux GNU Make 4.4.1 reference delegates lexical option diagnostics to
-glibc's `getopt_long`. Those lines use the active message locale and the
+The glibc GNU Make 4.4.1 reference delegates lexical option diagnostics to
+`getopt_long`. Those lines use the active message locale and the
 `libc` domain. GNU Make's usage text and value diagnostics still use the
 Make catalog. The startup decoder supplies the exact original invocation
 name, or an empty name for an inherited option source. Long-option
@@ -63,9 +63,17 @@ templates receive the option prefix and operand as separate arguments.
 Malformed argv bytes are retained.
 
 rmake uses public `dgettext` for those specific templates and applies the
-existing checked byte formatter. The host provides the libc catalog and
+existing checked byte formatter. glibc provides the libc catalog and
 native locale and domain bindings take effect at publication. The
 compatibility Make catalog continues to use its own binding.
+
+The pinned dynamic musl reference builds GNU Make's bundled Getopt. In the C
+locale it prints short option letters without quotes, uses `illegal option`
+when `POSIXLY_CORRECT` is present, and prints the full ambiguous long option
+without a list of possibilities. The musl profile compares these diagnostics,
+including an inherited error with an empty invocation name.
+For a missing operand, bundled Getopt preserves the abbreviated option
+spelling. The glibc diagnostic uses the canonical name.
 
 `make test-startup-usage` includes ten comparisons with an original native
 constructor and a test-owned libc catalog. The cases cover C, French
