@@ -42,19 +42,24 @@ class CaptureWaitTests(unittest.TestCase):
     def test_poll_abi_and_timeout_are_checked(self):
         for machine, call, nfds, timeout, waiting in [
             ('x86_64', '7', '0x1', '0x14', True),
+            ('x86_64', '7', '0x1', '0xffffffffffffffff', True),
             ('x86_64', '271', '0x1', '0x100000000', True),
             ('x86_64', '7', '0x1', '0x0', False),
             ('aarch64', '73', '0x1', '0x100000000', True),
-            ('aarch64', '73', '0x1', '0x0', False),
+            ('aarch64', '73', '0x1', '0x0', True),
             ('aarch64', '73', '0x0', '0x100000000', False),
+            ('aarch64', '73', '0x0', '0x0', False),
             ('aarch64', '7', '0x1', '0x14', False),
         ]:
             with self.subTest(machine=machine, call=call, nfds=nfds, timeout=timeout):
                 (self.thread / 'syscall').write_text(f'{call} 0x9 {nfds} {timeout} 0x0 0x0 0x0 0x0 0x0\n')
                 self.assertEqual(gate.capture_wait(111, machine=machine, reference=False, nested=False) is not None,
                                  waiting)
+        (self.thread / 'syscall').write_text('73 0x9 0x1 0x0 0x0 0x0 0x0 0x0 0x0\n')
+        (self.thread / 'stat').write_text('111 (make) R 1\n')
+        self.assertIsNone(gate.capture_wait(111, machine='aarch64', reference=False, nested=False))
+        (self.thread / 'stat').write_text('111 (make) S 1\n')
         (self.parent / 'fd/6').unlink()
-        (self.thread / 'syscall').write_text('73 0x9 0x1 0x100000000 0x0 0x0 0x0 0x0 0x0\n')
         self.assertIsNone(gate.capture_wait(111, machine='aarch64', reference=False, nested=False))
 
     def test_nested_gnu_wait_belongs_to_the_worker_thread_and_inner_shell(self):

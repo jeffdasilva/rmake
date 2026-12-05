@@ -45,8 +45,8 @@ def capture_wait(pid: int, *, machine: str, reference: bool, nested: bool) -> di
                 if reference:
                     reading = raw[0] == read and os.readlink(proc / 'fd' / str(int(raw[1], 0))) == pipe
                 else:
-                    waiting = ((raw[0] == poll and (int(raw[3], 0) & 0xffffffff) != 0)
-                               or (raw[0] == ppoll and int(raw[3], 0) != 0))
+                    # libc turns an indefinite poll into ppoll with a null timeout pointer.
+                    waiting = raw[0] == ppoll or (raw[0] == poll and (int(raw[3], 0) & 0xffffffff) != 0)
                     reading = (waiting and int(raw[2], 0) > 0
                                and pipe in {os.readlink(fd) for fd in (proc / 'fd').iterdir()})
                 if reading:
