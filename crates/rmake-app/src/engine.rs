@@ -24,7 +24,9 @@ use rmake_core::diagnostic::{
 };
 use rmake_core::file_records::FileRecordId;
 use rmake_core::messages::Message;
-use rmake_core::parser::{Database, Dependency, Location, Makefile, Recipe, RecipeSource, Rule};
+use rmake_core::parser::{
+    Database, Dependency, ImplicitCandidate, Location, Makefile, Recipe, RecipeSource, Rule,
+};
 use rmake_core::variables::{
     Assignment, ExpandError, Flavor, Origin, Pattern, TargetScope, Variable, VariableStore,
 };
@@ -12063,8 +12065,11 @@ impl Engine {
                     || children.iter().any(|child| child.sibling_history_prepared)
             })
             .cloned();
+        let vpath_sibling_history = vpath_history
+            || (placement == ImplicitPlacement::Root
+                && self.fixed_seed_implicit_vpath_history_allowed());
         for child in &children {
-            if vpath_history && child.sibling_history_prepared {
+            if vpath_sibling_history && child.sibling_history_prepared {
                 self.deferred_implicit_vpath.insert(child.name.clone());
             }
             self.retain_implicit_selection_history(child, ImplicitPlacement::Descendant);
@@ -12240,6 +12245,26 @@ impl Engine {
             && matches!(self.vpath_dirs.as_slice(), [directory] if self.plain_implicit_basename(directory))
     }
 
+    fn fixed_seed_implicit_vpath_history_allowed(&self) -> bool {
+        self.shuffle.has_fixed_seed()
+            && self.serial_implicit_history_allowed()
+            && self.gpath_dirs.is_empty()
+            && self.single_ordinary_vpath_history_allowed()
+            && self
+                .vpath_dirs
+                .iter()
+                .all(|directory| !matches!(directory.as_slice(), b"" | b"." | b".."))
+    }
+
+    fn implicit_vpath_sibling_history_allowed(&self, candidate: &ImplicitCandidate) -> bool {
+        self.ordinary_implicit_vpath_history_allowed()
+            || (matches!(
+                candidate.rule.dependencies.as_slice(),
+                [normal, first, last] if !normal.order_only && first.order_only && last.order_only
+            ) && candidate.stem_dependencies == [0, 1, 2]
+                && self.fixed_seed_implicit_vpath_history_allowed())
+    }
+
     fn reverse_implicit_vpath_history_allowed(&self) -> bool {
         if self.assumptions.is_some() || self.options.check_symlink_times {
             return false;
@@ -12279,7 +12304,8 @@ impl Engine {
 
     fn deferred_implicit_vpath_key_is_vacant(&self, target: &[u8]) -> bool {
         if !self.database.file_records.contains(target)
-            || !self.ordinary_implicit_vpath_history_allowed()
+            || !(self.ordinary_implicit_vpath_history_allowed()
+                || self.fixed_seed_implicit_vpath_history_allowed())
         {
             return false;
         }
@@ -12755,7 +12781,7 @@ impl Engine {
                     && !candidate.rule.terminal
                     && self.database.database_history().is_some()
                     && ((self.plain_implicit_history_allowed() && self.shuffle.preserves_order())
-                        || self.ordinary_implicit_vpath_history_allowed())
+                        || self.implicit_vpath_sibling_history_allowed(candidate))
                     && self.plain_implicit_history_name(target, sibling_history_prefix)
                     && {
                         let mut names = HashSet::new();
@@ -13136,7 +13162,9 @@ impl Engine {
                                             && (self.plain_implicit_history_allowed()
                                                 || (!child.recorded_vpath_input
                                                     && self
-                                                        .ordinary_implicit_vpath_history_allowed()))
+                                                        .implicit_vpath_sibling_history_allowed(
+                                                            candidate,
+                                                        )))
                                             && let Some(history) = self.database.database_history()
                                             && let Some(input) = self.plain_implicit_child_input(
                                                 target,

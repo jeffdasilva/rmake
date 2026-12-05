@@ -82,6 +82,8 @@ timestamp under reverse traversal.
 Two more reverse cases check lookup history with two global VPATH directories
 and a selective suffix rule. They retain the distinction between traversal
 order and the declaration order in automatic variables.
+The fixed numeric seed case checks that distinction when a shuffled
+order-only prerequisite runs before the normal prerequisite.
 
 Four cases cover a directory-qualified target and its inferred intermediate
 under a single VPATH directory. Startup and late printing exercise both
