@@ -164,8 +164,8 @@ pub struct Recipe {
     /// Stored command text used by the database printer.
     pub bytes: Vec<u8>,
     pub location: Location,
-    /// Remember the prefix used to read this recipe; .ONESHELL needs it after
-    /// expansion even if a later assignment changes .RECIPEPREFIX.
+    /// Prefix saved for this rule before expanding its prerequisites.
+    /// Recipe continuation processing needs it even if .RECIPEPREFIX changes.
     pub prefix: u8,
     /// Installed declarative defaults, independent of source-name spelling.
     pub builtin: bool,
@@ -296,6 +296,7 @@ struct RuleDeclaration {
 struct RuleHeader {
     static_pattern: Option<Pattern>,
     double_colon: bool,
+    recipe_prefix: u8,
 }
 
 impl RuleDeclaration {
@@ -5972,12 +5973,17 @@ impl Database {
             }
             if line.recipe {
                 if active && !declaration.ignore_recipes {
+                    let recipe_prefix = declaration
+                        .header
+                        .as_ref()
+                        .expect("recipe rule header")
+                        .recipe_prefix;
                     self.add_recipe(
                         declaration,
                         Recipe {
                             bytes: line.bytes[1..].to_vec(),
                             location,
-                            prefix,
+                            prefix: recipe_prefix,
                             builtin: false,
                             source: if prefixed_continuation {
                                 RecipeSource::PrefixedContinuation
@@ -6667,6 +6673,9 @@ impl Database {
             let source = continued_source.as_deref().unwrap_or(&line.bytes);
             let source_inline =
                 separator::<true>(source, b';').filter(|i| !has_comment(&source[..*i]));
+            // Prerequisite expansion can change which prefix starts the next
+            // recipe line. Continuations still use this rule's saved prefix.
+            let recipe_prefix = self.recipe_prefix();
             let tail = match expanded_recipe_tail {
                 Some(tail) => tail,
                 None => self.expand(
@@ -6858,6 +6867,7 @@ impl Database {
             declaration.header = Some(RuleHeader {
                 static_pattern,
                 double_colon: delimiter.double_colon,
+                recipe_prefix,
             });
             let recipe = source_inline
                 .map(|i| {
@@ -6879,7 +6889,7 @@ impl Database {
                     Recipe {
                         bytes,
                         location,
-                        prefix,
+                        prefix: recipe_prefix,
                         builtin: false,
                         source,
                     },
