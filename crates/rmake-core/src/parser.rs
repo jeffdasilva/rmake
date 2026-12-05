@@ -6754,23 +6754,55 @@ impl Database {
             } else {
                 None
             };
-            // Check the complete declaration before merging any target: a
-            // .SUFFIXES target on this same line has not changed the list yet.
-            if !self.suppress_default_goal
+            // Special modes and the default goal are selected in target order.
+            // A percent stops this scan while default-goal selection is open.
+            let mut choose_default = !self.suppress_default_goal
                 && self
                     .variables
                     .get(b".DEFAULT_GOAL")
-                    .is_none_or(|v| v.raw_value().is_empty())
-                && let Some(target) = declaration
-                    .targets
-                    .iter()
-                    .take_while(|target| !target.contains(&b'%'))
-                    .find(|target| {
-                        (!target.starts_with(b".") || target.contains(&b'/'))
-                            && !self.is_suffix_rule_name(target)
-                            && !declaration.patterns.contains_key(target.as_slice())
-                    })
-            {
+                    .is_none_or(|value| value.raw_value().is_empty());
+            for target in &declaration.targets {
+                if target == b".ONESHELL" {
+                    self.variables.enable_oneshell();
+                    continue;
+                }
+                if target == b".SECONDEXPANSION" {
+                    self.second_expansion = true;
+                    continue;
+                }
+                if !self.posix && target == b".POSIX" {
+                    self.posix = true;
+                    for (name, value) in [
+                        (b".SHELLFLAGS".as_slice(), b"-ec".as_slice()),
+                        (b"CC", b"c99"),
+                        (b"CFLAGS", b"-O1"),
+                        (b"FC", b"fort77"),
+                        (b"FFLAGS", b"-O1"),
+                        (b"SCCSGETFLAGS", b"-s"),
+                        (b"ARFLAGS", b"-rv"),
+                    ] {
+                        self.variables
+                            .define_literal(name, value, Origin::Default)
+                            .map_err(|err| ParseError {
+                                unlocated: err.is_unlocated(),
+                                location: location.clone(),
+                                message: err.diagnostic(),
+                            })?;
+                    }
+                    continue;
+                }
+                if !choose_default {
+                    continue;
+                }
+                if target.contains(&b'%') {
+                    break;
+                }
+                if (target.starts_with(b".") && !target.contains(&b'/'))
+                    || self.is_suffix_rule_name(target)
+                    || declaration.patterns.contains_key(target.as_slice())
+                {
+                    continue;
+                }
                 self.variables
                     .define_literal(b".DEFAULT_GOAL", target, Origin::File)
                     .map_err(|err| ParseError {
@@ -6778,38 +6810,12 @@ impl Database {
                         location: location.clone(),
                         message: err.diagnostic(),
                     })?;
+                // A stronger empty definition can leave selection open.
+                choose_default = self
+                    .variables
+                    .get(b".DEFAULT_GOAL")
+                    .is_none_or(|value| value.raw_value().is_empty());
             }
-            if declaration
-                .targets
-                .iter()
-                .any(|target| target == b".ONESHELL")
-            {
-                self.variables.enable_oneshell();
-            }
-            if !self.posix && declaration.targets.iter().any(|target| target == b".POSIX") {
-                self.posix = true;
-                for (name, value) in [
-                    (b".SHELLFLAGS".as_slice(), b"-ec".as_slice()),
-                    (b"CC", b"c99"),
-                    (b"CFLAGS", b"-O1"),
-                    (b"FC", b"fort77"),
-                    (b"FFLAGS", b"-O1"),
-                    (b"SCCSGETFLAGS", b"-s"),
-                    (b"ARFLAGS", b"-rv"),
-                ] {
-                    self.variables
-                        .define_literal(name, value, Origin::Default)
-                        .map_err(|err| ParseError {
-                            unlocated: err.is_unlocated(),
-                            location: location.clone(),
-                            message: err.diagnostic(),
-                        })?;
-                }
-            }
-            self.second_expansion |= declaration
-                .targets
-                .iter()
-                .any(|target| target == b".SECONDEXPANSION");
             // The immediate prerequisite header loses trailing C whitespace,
             // including bytes preceded by a backslash. Deferred expansion
             // happens later and preserves whitespace it introduces itself.

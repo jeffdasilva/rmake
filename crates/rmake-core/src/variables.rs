@@ -1111,6 +1111,10 @@ impl VariableStore {
         self.one_shell = true;
     }
 
+    pub fn oneshell_enabled(&self) -> bool {
+        self.one_shell
+    }
+
     pub fn set_original_shell(&mut self, value: &[u8]) {
         self.original_shell = Some(value.into());
     }

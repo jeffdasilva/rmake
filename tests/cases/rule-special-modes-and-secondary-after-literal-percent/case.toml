@@ -1,0 +1,12 @@
+id = "rule-special-modes-and-secondary-after-literal-percent"
+requirement = "language.posix"
+candidate = "required"
+description = "A literal percent stops reader mode activation when default-goal selection is still open."
+provenance = "Original independently asserted GNU Make 4.4.1 fixture."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "flags=[-c] default=[]\nliteral prerequisite\nfirst\nheld=[unset]\n"
+stderr = ""

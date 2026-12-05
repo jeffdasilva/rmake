@@ -19165,7 +19165,7 @@ impl Engine {
             return Execution::fatal(false);
         }
         let recursive_line = recipe_is_recursive;
-        let one_shell = self.database.rules.contains_key(b".ONESHELL".as_slice());
+        let one_shell = self.database.variables.oneshell_enabled();
         let combined;
         let (recipes, has_commands, recursive) = if one_shell {
             let Some(first) = recipes.first() else {
