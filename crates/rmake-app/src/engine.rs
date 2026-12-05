@@ -12180,7 +12180,10 @@ impl Engine {
             && self.shuffle.preserves_order()
             && directories.iter().all(|directory| {
                 let path = directory.strip_suffix(b"/").unwrap_or(directory);
-                let path = path.strip_prefix(b"./").unwrap_or(path);
+                let path = path
+                    .strip_prefix(b"./")
+                    .or_else(|| path.strip_prefix(b"/"))
+                    .unwrap_or(path);
                 !self.aliases.contains_source_or_destination(directory)
                     && path.split(|&byte| byte == b'/').all(|name| {
                         !name.is_empty()

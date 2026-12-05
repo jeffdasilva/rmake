@@ -1801,3 +1801,67 @@ directory_identity = true
 implicit_intermediate = "materialized"
 implicit_vpath = true
 implicit_vpath_directory = "./source"
+
+[[case]]
+id = "absolute-vpath-single-startup"
+makefile = '''
+VPATH := $(CURDIR)/source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: <workspace>/source/demo.seed"]
+seen_hex = "6d69643d3c776f726b73706163653e2f736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+flags = ["-p"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+implicit_vpath_absolute = true
+
+[[case]]
+id = "absolute-vpath-single-late"
+makefile = '''
+VPATH := $(CURDIR)/source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<)printf built >source/$@ && touch -d @1600000002.123456789 source/$@
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: <workspace>/source/demo.seed"]
+seen_hex = "6d69643d3c776f726b73706163653e2f736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+directory_identity = true
+implicit_intermediate = "materialized"
+implicit_vpath = true
+implicit_vpath_absolute = true
+
+[[case]]
+id = "absolute-vpath-first-late"
+makefile = '''
+VPATH := $(CURDIR)/source other
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<)printf built >source/$@ && touch -d @1600000002.123456789 source/$@
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: <workspace>/source/demo.seed"]
+seen_hex = "6d69643d3c776f726b73706163653e2f736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+directory_identity = true
+implicit_intermediate = "materialized"
+implicit_vpath = true
+implicit_vpath_absolute = true
+implicit_vpath_neighbor = true
+
+[[case]]
+id = "absolute-vpath-second-assume-old"
+makefile = '''
+VPATH := other $(CURDIR)/source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<)printf built >source/$@ && touch -d @1600000002.123456789 source/$@
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: <workspace>/source/demo.seed"]
+seen_hex = "6d69643d3c776f726b73706163653e2f736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+flags = ["-o", "<workspace>/source/demo.seed"]
+directory_identity = true
+implicit_intermediate = "materialized"
+implicit_vpath = true
+implicit_vpath_absolute = true
+implicit_vpath_neighbor = true

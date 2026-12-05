@@ -64,5 +64,9 @@ They check startup and recipe-selected printing, as well as assumed-old
 searched seeds. The fixtures retain the lookup spelling, the reported
 directory identity, and the underlying file timestamps.
 
+Four cases expand an absolute VPATH directory from `CURDIR`. They verify
+its original spelling in prerequisites and recipe output for lone and mixed
+search paths, including an assumed-old seed found in the second directory.
+
 Local counterparts cover the absent child and the retained physical timestamp
 when its recipe creates it in the working directory.
