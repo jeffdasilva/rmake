@@ -60,6 +60,38 @@ make: warning:  Clock skew detected.  Your build may be incomplete.
 '''
 
 [[cases]]
+id = "symlink-target-link-before-epoch"
+makefile = '''
+Makefile: ;
+all: input ; @$(file >seen,$@:$?):
+'''
+inputs = { "referent" = -200000000000000000, "input" = 0 }
+symlinks = { "all" = ["referent", -1600000001500000000] }
+args = ["-s", "-j1", "-L", "all"]
+exit_code = 0
+output = '''
+make: all: Timestamp out of range; substituting 2514-05-30 01:53:03.999999999
+make: Warning: File 'all' has modification time 15579869183 s in the future
+make: warning:  Clock skew detected.  Your build may be incomplete.
+'''
+
+[[cases]]
+id = "symlink-target-referent-before-epoch"
+makefile = '''
+Makefile: ;
+all: input ; @$(file >seen,$@:$?):
+'''
+inputs = { "referent" = -1600000001500000000, "input" = 0 }
+symlinks = { "all" = ["referent", -200000000000000000] }
+args = ["-s", "-j1", "-L", "all"]
+exit_code = 0
+output = '''
+make: all: Timestamp out of range; substituting 2514-05-30 01:53:03.999999999
+make: Warning: File 'all' has modification time 15579869183 s in the future
+make: warning:  Clock skew detected.  Your build may be incomplete.
+'''
+
+[[cases]]
 id = "future-main"
 makefile = '''
 all: future

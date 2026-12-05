@@ -10993,7 +10993,17 @@ impl Engine {
     }
 
     fn name_time(&self, name: &[u8]) -> Option<SystemTime> {
-        let observed = rmake_linux::timestamp::observe(name, self.options.check_symlink_times);
+        let observed = rmake_linux::timestamp::observe_with_conversion(
+            name,
+            self.options.check_symlink_times,
+            |spelling, time| {
+                if time < SystemTime::UNIX_EPOCH {
+                    self.pre_epoch_file_time(name, spelling)
+                } else {
+                    time
+                }
+            },
+        );
         for issue in observed.issues {
             let detail = rmake_linux::filesystem::source_error_detail(&issue.error);
             self.stderr(&crate::messages::system(Message::OsError {
@@ -11002,20 +11012,11 @@ impl Engine {
                 detail: &detail,
             }));
         }
-        let time = if observed
-            .time
-            .is_some_and(|time| time < SystemTime::UNIX_EPOCH)
-            && observed.regular_file
-        {
-            Some(self.pre_epoch_file_time(name))
-        } else {
-            observed.time
-        };
-        self.retain_database_time(name, time);
-        time
+        self.retain_database_time(name, observed.time);
+        observed.time
     }
 
-    fn pre_epoch_file_time(&self, name: &[u8]) -> SystemTime {
+    fn pre_epoch_file_time(&self, name: &[u8], spelling: &[u8]) -> SystemTime {
         // GNU stores seconds in the upper 34 bits of its unsigned timestamp.
         let maximum = Duration::new((1 << 34) - 1, 999_999_999);
         let time = SystemTime::UNIX_EPOCH + maximum;
@@ -11026,7 +11027,7 @@ impl Engine {
                 format!("{}.{:09}", maximum.as_secs(), maximum.subsec_nanos()).into_bytes()
             });
             self.stderr(&crate::messages::system(Message::TimestampOutOfRange {
-                name,
+                name: spelling,
                 replacement: &replacement,
             }));
         }
