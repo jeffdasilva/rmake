@@ -88,6 +88,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                                        root / 'native', guarded_gnu_model_ids=(
                                            'native-raw-byte-result', 'native-fatal-scope-success',
                                            'native-fatal-scope-recipe-foreach',
+                                           'native-remade-include-reruns-setup',
+                                           'native-remade-module-reloads-callbacks',
                                        ))
         self.assertIs(report['native'], native_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
@@ -275,28 +277,30 @@ class MuslNativeModelsTests(unittest.TestCase):
             'native-setup-result-negative-one',
             'native-setup-result-negative-one-optional-explicit-and-repeat',
         )
-        pruned = ('phony', 'double-colon', 'admitted-control', 'mixed')
+        pruned = tuple('native-pruned-remake-reload-' + name
+                       for name in ('phony', 'double-colon', 'admitted-control', 'mixed'))
         models = smoke.native_smoke_models()
         self.assertEqual([model.id for model in models], [
-            *previous, *('native-pruned-remake-reload-' + name for name in pruned), 'native-raw-byte-result',
+            *previous, *pruned, 'native-raw-byte-result',
             'native-fatal-scope-success', 'native-fatal-scope-recipe-foreach',
+            'native-remade-include-reruns-setup', 'native-remade-module-reloads-callbacks',
         ])
+        selected = {model.id: model for model in models}
         shared = {model.id: model for model in smoke.native_modules.models()}
-        raw, success, failure = models[-3:]
-        self.assertEqual(raw, shared['native-raw-byte-result'])
+        raw = selected['native-raw-byte-result']
+        success = selected['native-fatal-scope-success']
+        failure = selected['native-fatal-scope-recipe-foreach']
         self.assertIn(b'raw\xff,tail', raw.files['Makefile'])
         self.assertEqual(bytes.fromhex(raw.expected['stdout_hex']),
                          b'RESULT=[argc=2[raw\xff][tail]]\nLOADED=[probe_api.so]\n')
-        self.assertEqual(success, shared['native-fatal-scope-success'])
-        self.assertEqual(failure, shared['native-fatal-scope-recipe-foreach'])
         self.assertEqual(success.expected['exit_code'], 0)
         self.assertEqual(failure.expected['exit_code'], 2)
         self.assertEqual(success.seen, b'anchor\nbody\nscope=[||file|global||]\n')
         self.assertEqual(failure.seen, b'anchor\nscope=[all|dep|automatic|local||]\n')
-        for model in models[:-3]:
+        for model in models:
             with self.subTest(model=model.id):
                 original = shared[model.id]
-                if model.id in previous:
+                if model.id not in pruned:
                     self.assertEqual(model, original)
                     continue
                 self.assertNotEqual(model.seen, original.seen)

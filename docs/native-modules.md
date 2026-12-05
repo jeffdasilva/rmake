@@ -137,6 +137,9 @@ The x86-64 dynamic musl smoke gate covers the phony, unconditional double-colon,
 admitted, and mixed remake cases with marker-only modules. The pinned musl
 loader keeps their images mapped after `dlclose`. An admitted reload can repeat
 setup, while each constructor runs once and each finalizer runs at process exit.
+The smoke gate also checks that a generated include reruns setup at the same
+source location after restart. When a recipe replaces the module, the second
+read calls the new implementation and retains the module name in `.LOADED`.
 
 Dropping the runtime does not prematurely run shared-library finalizers. At
 process exit, the interpreter stays alive while libc invokes module finalizers
