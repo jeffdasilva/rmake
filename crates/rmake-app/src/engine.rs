@@ -12178,7 +12178,7 @@ impl Engine {
         (self.serial_implicit_history_allowed()
             && !self.database.has_vpaths()
             && self.gpath_dirs.is_empty()
-            && !self.shuffle.enabled()
+            && self.shuffle.preserves_order()
             && directory != b"."
             && directory != b".."
             && self.plain_implicit_basename(directory))
@@ -12607,7 +12607,7 @@ impl Engine {
                     && candidate.rule.secondary.is_none()
                     && candidate.rule.group.is_none()
                     && !candidate.rule.terminal
-                    && !self.shuffle.enabled()
+                    && self.shuffle.preserves_order()
                     && self.database.database_history().is_some()
                     && (self.plain_implicit_history_allowed()
                         || self.ordinary_implicit_vpath_directory().is_some())

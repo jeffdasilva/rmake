@@ -179,6 +179,8 @@ jobs:
               --case vpath-searched-seed-assume-new-materialized \
               --case vpath-searched-seed-assume-old-missing \
               --case vpath-searched-seed-assume-old-materialized \
+              --case identity-shuffle-vpath-single-missing \
+              --case identity-shuffle-vpath-siblings-materialized \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?

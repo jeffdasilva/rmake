@@ -96,6 +96,11 @@ impl Planner {
     pub fn enabled(&self) -> bool {
         self.0.is_some()
     }
+    pub fn preserves_order(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|state| state.mode == Mode::Identity)
+    }
     pub fn has_plan(&self, name: &[u8]) -> bool {
         self.0
             .as_ref()
