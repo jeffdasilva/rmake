@@ -6,9 +6,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 
 import conformance as h
+import guile_detached as detached
 import guile_frontend as g
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,7 +37,8 @@ def blocking_wait(pid, reference):
     return None
 
 
-def execute(model, directory, runtime, profile, binaries):
+def execute(result, directory, runtime, profile, binaries, *, machine, checkpoint):
+    model = result["model"]
     fixture = directory / model["id"]
     fixture.mkdir()
     for name, content in model["files"].items():
@@ -48,7 +51,7 @@ def execute(model, directory, runtime, profile, binaries):
     trace = directory / "eventfd-observer"
     env = {key: profile["environment"][key] for key in g.ENVIRONMENT}
     env.update(LD_PRELOAD=str(runtime / "work" / "pressure.so"), PRESSURE_OBSERVER=str(trace))
-    observations = []
+    observations = result["observations"]
     for index, binary in enumerate(binaries):
         reference = index < 2
         trace.unlink(missing_ok=True)
@@ -61,6 +64,7 @@ def execute(model, directory, runtime, profile, binaries):
                          for name, content in model["created"].items()})
         command = [str(roots["bin"] / "make"), *case.args]
         observed_wait = None
+        witness = None
 
         def observe(pid, _stdout):
             nonlocal observed_wait
@@ -72,9 +76,16 @@ def execute(model, directory, runtime, profile, binaries):
                 (work / "release.tmp").write_bytes(b"go\n")
                 (work / "release.tmp").rename(work / "release")
 
+        if machine == "aarch64" and model["worker"]:
+            syscalls = detached.AARCH64_GNU if reference else detached.AARCH64_RMAKE
+            observe, witness = detached.callback_release(
+                work, syscalls, {"gates": [{"ready": "ready", "release": "release"}]},
+                machine=machine, ready_marker=b"recipe-executed\n")
         stdout, stderr, status, bound, left = h.capture(
             command, work, h.clean_environment(runtime, env), case.timeout,
             observe=observe if model["worker"] else None)
+        if witness is not None and witness["releases"]:
+            observed_wait = witness["releases"][0]["raw_proc_syscall"]
         filesystem = h.snapshot(roots)
         trace_bytes = trace.read_bytes() if trace.is_file() else b""
         expected_trace = model["oracle_trace" if reference else "candidate_trace"].encode()
@@ -87,27 +98,36 @@ def execute(model, directory, runtime, profile, binaries):
             ("kernel allocation and recipe-exec observer", trace_bytes != expected_trace),
             ("complete filesystem", filesystem != expected),
         ) if differs]
-        observations.append({"command": command, "stdout_hex": stdout.hex(),
-                             "stderr_hex": stderr.hex(), "status": status, "bound": bound,
-                             "leftovers": left, "raw_blocking_wait": observed_wait,
-                             "trace_hex": trace_bytes.hex(), "expected_trace_hex": expected_trace.hex(),
-                             "filesystem": filesystem, "expected_filesystem": expected, "errors": errors})
-    return {"model": model, "observations": observations,
-            "gnu2_qualified": not observations[0]["errors"] and not observations[1]["errors"],
-            "candidate_matches": not observations[2]["errors"] if len(observations) == 3 else None}
+        observation = {"command": command, "stdout_hex": stdout.hex(), "stderr_hex": stderr.hex(),
+                       "status": status, "bound": bound, "leftovers": left, "raw_blocking_wait": observed_wait,
+                       "trace_hex": trace_bytes.hex(), "expected_trace_hex": expected_trace.hex(),
+                       "filesystem": filesystem, "expected_filesystem": expected, "errors": errors}
+        if witness is not None:
+            observation["wait_observer"] = witness
+        observations.append(observation)
+        checkpoint()
+        if bound or left or status < 0 or (reference and status != model["status"]):
+            print(model["id"], "UNQUALIFIED", errors, flush=True)
+            return False
+    result["gnu2_qualified"] = not observations[0]["errors"] and not observations[1]["errors"]
+    if len(observations) == 3:
+        result["candidate_matches"] = not observations[2]["errors"]
+    checkpoint()
+    return True
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--case", action="append", default=[])
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.report.exists():
         parser.error("refusing to replace earlier evidence")
-    if os.uname().machine != "x86_64":
-        parser.error("the causal wait observer requires Linux x86-64")
+    host = os.uname()
+    if host.machine not in ("x86_64", "aarch64") or not sys.platform.startswith("linux"):
+        parser.error("the causal wait observer requires Linux x86-64 or AArch64")
     profile = g.read_profile(args.profile)
     reference = Path(profile["binary"]["path"])
     binaries = [reference, reference]
@@ -121,13 +141,29 @@ def main():
     models = [row for row in available if not args.case or row["id"] in args.case]
     if not models:
         parser.error("no Guile pressure cases selected")
+    rows = []
+    compilations = []
+    report = {"profile_sha256": h.sha256_file(args.profile),
+              "binary_sha256": [h.sha256_file(binary) for binary in binaries],
+              "functional_cpu_affinity": sorted(os.sched_getaffinity(0)),
+              "host_machine": host.machine, "kernel_release": host.release,
+              "source_hashes": {path.name: h.sha256_file(path) for path in
+                                (Path(__file__), Path(detached.__file__), models_path,
+                                 FIXTURES / "pressure.c", FIXTURES / "recipe.c")},
+              "compilations": compilations, "results": rows}
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+
+    def checkpoint():
+        staging = args.report.with_suffix(".next.json")
+        staging.write_text(json.dumps(report, indent=2) + "\n")
+        staging.replace(args.report)
+
     old = os.umask(0o022)
     try:
         with tempfile.TemporaryDirectory(prefix="rmake-guile-eventfd-") as temp:
             directory = Path(temp)
             runtime = directory / "runtime"
             runtime.mkdir()
-            compilations = []
             for name, source, flags in (("recipe", "recipe.c", []),
                                          ("pressure.so", "pressure.c", ["-fPIC", "-shared"])):
                 target = directory / name
@@ -138,22 +174,15 @@ def main():
                 if status or bound or left or out or err:
                     raise h.HarnessError(f"witness compilation failed: {status} {out!r} {err!r}")
                 compilations.append({"command": command, "sha256": h.sha256_file(target)})
-            rows = [execute(row, directory, runtime, profile, binaries) for row in models]
+            for model in models:
+                row = {"model": model, "observations": [], "gnu2_qualified": False, "candidate_matches": None}
+                rows.append(row)
+                if not execute(row, directory, runtime, profile, binaries, machine=host.machine, checkpoint=checkpoint):
+                    return 1
+                print(model["id"], row["gnu2_qualified"], row["candidate_matches"],
+                      [item["errors"] for item in row["observations"]], flush=True)
     finally:
         os.umask(old)
-    report = {"profile_sha256": h.sha256_file(args.profile),
-              "binary_sha256": [h.sha256_file(binary) for binary in binaries],
-              "functional_cpu_affinity": sorted(os.sched_getaffinity(0)),
-              "source_hashes": {path.name: h.sha256_file(path) for path in
-                                (Path(__file__), models_path, FIXTURES / "pressure.c", FIXTURES / "recipe.c")},
-              "compilations": compilations, "results": rows}
-    args.report.parent.mkdir(parents=True, exist_ok=True)
-    with args.report.open("x") as stream:
-        json.dump(report, stream, indent=2)
-        stream.write("\n")
-    for row in rows:
-        print(row["model"]["id"], row["gnu2_qualified"], row["candidate_matches"],
-              [item["errors"] for item in row["observations"]], flush=True)
     return int(any(not row["gnu2_qualified"] or
                    row["candidate_matches"] is False
                    for row in rows))
