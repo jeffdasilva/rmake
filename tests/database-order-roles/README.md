@@ -82,5 +82,9 @@ Four cases cover a directory-qualified target and its inferred intermediate
 under a single VPATH directory. Startup and late printing exercise both
 inherited and explicit pattern prefixes and check the physical directories.
 
+Two cases find a declared VPATH seed whose recipe is suppressed by `-o`.
+The database marks it secondary, records the deferred lookup and preserves
+the seed's physical timestamp with absent and materialized intermediates.
+
 Local counterparts cover the absent child and the retained physical timestamp
 when its recipe creates it in the working directory.

@@ -2057,3 +2057,35 @@ directory_identity = true
 implicit_intermediate = "missing"
 implicit_vpath = true
 implicit_target_directory = "build"
+
+[[case]]
+id = "vpath-declared-seed-assume-old-missing"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<):
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+source/demo.seed: ; @$(file >>seen,unexpected):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+flags = ["-o", "source/demo.seed"]
+directory_identity = true
+implicit_intermediate = "missing"
+implicit_vpath = true
+
+[[case]]
+id = "vpath-declared-seed-assume-old-materialized"
+makefile = '''
+VPATH := source
+%.out: %.mid ; @$(file >>seen,out=$<):
+%.mid: %.seed ; @$(file >>seen,mid=$<)printf built >source/$@ && touch -d @1600000002.123456789 source/$@
+report: ; @$(eval MAKEFLAGS += -p)$(file >>seen,report):
+source/demo.seed: ; @$(file >>seen,unexpected):
+'''
+records = ["demo.out: demo.mid", "report:", "demo.mid: source/demo.seed"]
+seen_hex = "6d69643d736f757263652f64656d6f2e736565640a6f75743d64656d6f2e6d69640a7265706f72740a"
+flags = ["-o", "source/demo.seed"]
+directory_identity = true
+implicit_intermediate = "materialized"
+implicit_vpath = true

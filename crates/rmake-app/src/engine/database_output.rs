@@ -443,8 +443,8 @@ impl Engine {
         } else {
             self.file_traversals.outcome(name)
         };
-        if outcome.is_some_and(|outcome| outcome.database_assumed_old_vpath_leaf) {
-            view.implicit_tried = true;
+        if let Some(leaf) = outcome.and_then(|outcome| outcome.database_assumed_old_vpath_leaf) {
+            view.implicit_tried |= matches!(leaf, AssumedOldVpathLeaf::Unruled);
             view.secondary = true;
         }
         let observed = self.path_observations.get(name);
