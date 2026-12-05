@@ -13637,15 +13637,15 @@ impl Engine {
                 (normal.as_ref(), order_only),
                 (order.unwrap_or_default(), true),
             ] {
-                for name in self
+                for (name, wait_barrier) in self
                     .database
                     .secondary_prerequisite_filenames(text, &mut context)?
                 {
                     Dependency {
+                        literal_wait: name == b".WAIT".as_slice() && !wait_barrier,
                         name: name.into_owned(),
                         order_only: role,
                         hidden: false,
-                        literal_wait: false,
                     }
                     .append_to_partition(&mut expanded, &mut pending_wait);
                 }

@@ -2587,15 +2587,18 @@ impl Database {
         bytes: &'a [u8],
         context: &mut ExpansionContext<'_>,
     ) -> Result<impl Iterator<Item = Cow<'a, [u8]>> + use<'a>, ExpandError> {
-        self.prepared_filenames::<true>(bytes, context, true)
+        Ok(self
+            .prepared_filenames::<true>(bytes, context, false)?
+            .map(|(name, _)| name))
     }
 
+    /// Keep a bare .WAIT marker distinct from a filename that resolves to .WAIT.
     pub fn secondary_prerequisite_filenames<'a>(
         &mut self,
         bytes: &'a [u8],
         context: &mut ExpansionContext<'_>,
-    ) -> Result<impl Iterator<Item = Cow<'a, [u8]>> + use<'a>, ExpandError> {
-        self.prepared_filenames::<true>(bytes, context, false)
+    ) -> Result<impl Iterator<Item = (Cow<'a, [u8]>, bool)> + use<'a>, ExpandError> {
+        self.prepared_filenames::<true>(bytes, context, true)
     }
 
     // Module setup symbols use parentheses, so load filenames bypass archive
@@ -2604,8 +2607,8 @@ impl Database {
         &mut self,
         bytes: &'a [u8],
         context: &mut ExpansionContext<'_>,
-        intern_wait: bool,
-    ) -> Result<impl Iterator<Item = Cow<'a, [u8]>> + use<'a, ARCHIVES>, ExpandError> {
+        wait_barriers: bool,
+    ) -> Result<impl Iterator<Item = (Cow<'a, [u8]>, bool)> + use<'a, ARCHIVES>, ExpandError> {
         let scan = bytes
             .iter()
             .any(|byte| matches!(byte, b'*' | b'?' | b'[' | b'~') || (ARCHIVES && *byte == b'('));
@@ -2621,6 +2624,7 @@ impl Database {
                 let mut names = Vec::new();
                 let mut size = 0usize;
                 for (mut name, emit, offset) in crate::filenames::sequence_events(bytes, ARCHIVES) {
+                    let wait_barrier = wait_barriers && name == b".WAIT";
                     let skip = name.len() - crate::filenames::without_dot_prefix(&name).len();
                     name.drain(..skip);
                     if session {
@@ -2654,14 +2658,14 @@ impl Database {
                             if size > MAX_OUTPUT {
                                 return Err(ExpandError::ExpansionLimit);
                             }
-                            names.push(name.to_vec());
+                            names.push((name.to_vec(), false));
                         }
                     } else {
                         size = size.saturating_add(name.len() + 1);
                         if size > MAX_OUTPUT {
                             return Err(ExpandError::ExpansionLimit);
                         }
-                        names.push(name);
+                        names.push((name, wait_barrier));
                     }
                 }
                 Some(names)
@@ -2670,46 +2674,44 @@ impl Database {
             };
             if let Some(history) = &database_history {
                 if let Some(names) = &names {
-                    for name in names {
-                        if intern_wait || name != b".WAIT" {
+                    for (name, wait_barrier) in names {
+                        if !wait_barrier {
                             history.intern(name);
                         }
                     }
                 } else {
                     for name in crate::filenames::words(bytes) {
-                        let name = crate::filenames::without_dot_prefix(&name);
-                        if intern_wait || name != b".WAIT" {
-                            history.intern(name);
+                        if !wait_barriers || name != b".WAIT".as_slice() {
+                            history.intern(crate::filenames::without_dot_prefix(&name));
                         }
                     }
                 }
             }
+            let simple_names =
+                crate::filenames::words(if scan { b"" } else { bytes }).map(move |name| {
+                    let wait_barrier = wait_barriers && name == b".WAIT".as_slice();
+                    let name = match name {
+                        Cow::Borrowed(bytes) => {
+                            Cow::Borrowed(crate::filenames::without_dot_prefix(bytes))
+                        }
+                        Cow::Owned(mut bytes) => {
+                            let normalized = crate::filenames::without_dot_prefix(&bytes);
+                            if bytes.ends_with(normalized) {
+                                let skip = bytes.len() - normalized.len();
+                                bytes.drain(..skip);
+                            } else {
+                                bytes = normalized.to_vec();
+                            }
+                            Cow::Owned(bytes)
+                        }
+                    };
+                    (name, wait_barrier)
+                });
             Ok(names
                 .into_iter()
                 .flatten()
-                .map(Cow::Owned)
-                .chain(crate::filenames::words(if scan { b"" } else { bytes }))
-                .map(move |name| {
-                    if scan {
-                        name
-                    } else {
-                        match name {
-                            Cow::Borrowed(bytes) => {
-                                Cow::Borrowed(crate::filenames::without_dot_prefix(bytes))
-                            }
-                            Cow::Owned(mut bytes) => {
-                                let normalized = crate::filenames::without_dot_prefix(&bytes);
-                                if bytes.ends_with(normalized) {
-                                    let skip = bytes.len() - normalized.len();
-                                    bytes.drain(..skip);
-                                } else {
-                                    bytes = normalized.to_vec();
-                                }
-                                Cow::Owned(bytes)
-                            }
-                        }
-                    }
-                }))
+                .map(|(name, wait_barrier)| (Cow::Owned(name), wait_barrier))
+                .chain(simple_names))
         })();
         self.end_filename_session(session);
         result
@@ -6493,7 +6495,7 @@ impl Database {
                 let expanded =
                     self.expand(directive(text, keyword).unwrap(), &location, context)?;
                 let paths = self
-                    .prepared_filenames::<false>(&expanded, &mut context.at(Some(&location)), true)
+                    .prepared_filenames::<false>(&expanded, &mut context.at(Some(&location)), false)
                     .map_err(|error| ParseError {
                         unlocated: error.is_unlocated(),
                         location: error
@@ -6504,7 +6506,7 @@ impl Database {
                     })?;
                 // Prepare every operand before attempting the first module.
                 // Even an optional load rejects an explicitly empty setup name.
-                for name in paths {
+                for (name, _) in paths {
                     if let Some(open) = name.iter().position(|&byte| byte == b'(')
                         && name.get(open + 1..) == Some(b")")
                     {

@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "debug-static-secondary-dot-prefixed-wait-prerequisite"
+requirement = "parallel.execution"
+candidate = "required"
+args = ["-rR", "-s", "-j1", "--no-print-directory", "--debug=v", "all"]
+timeout_seconds = 4
+description = "Static-pattern secondary expansion keeps a physical dot-prefixed .WAIT prerequisite."
+provenance = "Original exact C-locale diagnostic and physical input model observed twice on pinned GNU Make 4.4.1 with fixture-set timestamps."
+
+[expected]
+exit_code = 0
+stdout = """GNU Make 4.4.1
+Built for x86_64-pc-linux-gnu
+Copyright (C) 1988-2023 Free Software Foundation, Inc.
+License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>
+This is free software: you are free to change and redistribute it.
+There is NO WARRANTY, to the extent permitted by law.
+Reading makefiles...
+Reading makefile 'Makefile'...
+Updating makefiles....
+Updating goal targets....
+Considering target file 'all'.
+ Considering target file '.WAIT'.
+ Finished prerequisites of target file '.WAIT'.
+ No need to remake target '.WAIT'.
+Finished prerequisites of target file 'all'.
+ Prerequisite '.WAIT' is newer than target 'all'.
+Must remake target 'all'.
+Successfully remade target file 'all'.
+"""
+stderr = ""
