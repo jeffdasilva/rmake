@@ -6730,7 +6730,7 @@ impl Database {
             };
             let expanded =
                 expanded_inline.map_or(expanded_line.as_slice(), |i| &expanded_line[..i]);
-            if trim(expanded).is_empty() {
+            if expanded.iter().all(|&byte| is_c_space(byte)) {
                 continue;
             }
             let delimiter = prefix_expansion.delimiter.or_else(|| {

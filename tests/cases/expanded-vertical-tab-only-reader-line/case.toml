@@ -1,0 +1,12 @@
+id = "expanded-vertical-tab-only-reader-line"
+requirement = "syntax.reader"
+candidate = "required"
+description = "Ignore a reader line that expands to a vertical tab."
+provenance = "Original reader fixture checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "reader-before\nreader-after\ngoal\n"
+stderr = ""
