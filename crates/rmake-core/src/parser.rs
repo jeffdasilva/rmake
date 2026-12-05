@@ -7181,7 +7181,6 @@ impl Database {
                         let literal_wait = normalized == Some(b".WAIT".as_slice())
                             && !implicit
                             && !grouped
-                            && !double_colon
                             && static_pattern.is_none();
                         let name = if let Some(stem) = &stem {
                             let original = normalized.unwrap_or(&name);
