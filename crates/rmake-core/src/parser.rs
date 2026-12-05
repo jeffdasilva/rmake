@@ -560,6 +560,7 @@ impl std::error::Error for ParseError {}
 pub struct PatternAssignment {
     pattern: Pattern,
     variable: PatternVariable,
+    declaration_order: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -603,6 +604,7 @@ pub struct Database {
     detached_heads: HashMap<crate::file_records::FileRecordId, DetachedTargetHead>,
     detached_history_owners: HashMap<usize, crate::file_records::FileRecordId>,
     pub pattern_assignments: Vec<PatternAssignment>,
+    next_pattern_declaration: usize,
     pub rules: HashMap<Vec<u8>, Rule>,
     /// Names mentioned by explicit declarations, distinct from inferred graph
     /// nodes. Maintained incrementally so implicit search never scans the graph.
@@ -862,7 +864,8 @@ impl Database {
         // More fixed bytes mean a shorter stem, hence higher precedence.
         // Pop in increasing specificity, with declaration order at each rank.
         let order = |assignments: &[PatternAssignment], index: usize| {
-            (assignments[index].pattern.fixed_len(), index)
+            let assignment = &assignments[index];
+            (assignment.pattern.fixed_len(), assignment.declaration_order)
         };
         matching.sort_unstable_by_key(|&index| Reverse(order(&self.pattern_assignments, index)));
         // Most targets have no matching pattern bindings. Do not allocate an
@@ -1253,8 +1256,10 @@ impl Database {
     pub fn database_pattern_variables(
         &self,
     ) -> impl Iterator<Item = (&Pattern, crate::database::PatternVariableView<'_>)> {
-        self.pattern_assignments
-            .iter()
+        let mut declarations: Vec<_> = self.pattern_assignments.iter().collect();
+        declarations.sort_unstable_by_key(|assignment| assignment.declaration_order);
+        declarations
+            .into_iter()
             .map(|declaration| (&declaration.pattern, declaration.variable.database_view()))
     }
 
@@ -3643,6 +3648,10 @@ impl Database {
             let target = target.as_ref();
             let pattern = Pattern::new(target);
             if pattern.has_wildcard() {
+                // Name or RHS expansion can register another pattern. Record
+                // this declaration's position before running either effect.
+                let declaration_order = self.next_pattern_declaration;
+                self.next_pattern_declaration += 1;
                 let name = self.expand(assignment.spec.name, location, context)?;
                 let value = if assignment.spec.kind == Assignment::Simple && !name.is_empty() {
                     self.expand(assignment.spec.value, location, context)?
@@ -3692,8 +3701,11 @@ impl Database {
                         .clone(),
                     message: error.diagnostic(),
                 })?;
-                self.pattern_assignments
-                    .push(PatternAssignment { pattern, variable });
+                self.pattern_assignments.push(PatternAssignment {
+                    pattern,
+                    variable,
+                    declaration_order,
+                });
                 continue;
             }
             let target = pattern.literal_bytes();
