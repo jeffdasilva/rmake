@@ -2730,21 +2730,24 @@ impl VariableStore {
                 .get(name)
                 .is_some_and(|old| old.origin == Origin::Environment)
             && origin != Origin::Environment;
+        // A scoped simple base survives changes to the separate destination
+        // while its suffix is expanded. Check destination priority afterward.
+        let scoped_simple_append = assignment == Assignment::Append
+            && append_base.is_some_and(|base| base.borrow().flavor == Flavor::Simple);
         if let Some(old) = self.variables.get(name) {
             let old_origin = if promote_environment {
                 Origin::EnvironmentOverride
             } else {
                 old.origin
             };
-            if old_origin > origin {
+            if old_origin > origin && !scoped_simple_append {
                 // GNU evaluates immediate assignments even when their result is
                 // discarded. An append is immediate only when its selected
                 // base is simple.
                 let simple_append = assignment == Assignment::Append
-                    && append_base.map_or(
-                        use_stored_append_base && old.flavor == Flavor::Simple,
-                        |base| base.borrow().flavor == Flavor::Simple,
-                    );
+                    && append_base.is_none()
+                    && use_stored_append_base
+                    && old.flavor == Flavor::Simple;
                 if simple_append
                     || matches!(
                         assignment,
