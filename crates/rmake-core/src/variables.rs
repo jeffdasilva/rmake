@@ -1320,8 +1320,13 @@ impl VariableStore {
         }
     }
 
-    pub(crate) fn qualify_outer_flags(&self, layer: usize, private: bool, export: Option<bool>) {
-        let name = b"MAKEFLAGS".as_slice();
+    pub(crate) fn qualify_binding_at(
+        &self,
+        layer: usize,
+        name: &[u8],
+        private: bool,
+        export: Option<bool>,
+    ) {
         if let Some(binding) = self.bindings_at_layer(layer).and_then(|set| set.get(name)) {
             self.qualify_selected_binding(layer, name, binding, private, export);
         }
@@ -2626,7 +2631,7 @@ impl VariableStore {
         name: &[u8],
         strip_flags: bool,
         during_target_read: bool,
-    ) -> Option<Variable> {
+    ) -> Option<(usize, Variable)> {
         let (index, value) = self.lookup_from(name, 0)?;
         if (!self.file_locals && !during_target_read) || self.global_layer(index) {
             return None;
@@ -2637,7 +2642,7 @@ impl VariableStore {
         {
             value.value.truncate(boundary);
         }
-        Some(value)
+        Some((index, value))
     }
 
     #[allow(clippy::too_many_arguments)]

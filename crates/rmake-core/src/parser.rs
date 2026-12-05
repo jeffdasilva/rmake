@@ -715,9 +715,15 @@ impl Hash for ImplicitRuleKey<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ScopedAssignmentBinding {
+    Lexical(usize),
+    FileLayer(usize),
+}
+
 #[derive(Default)]
 struct AssignmentBinding {
-    lexical: Option<usize>,
+    retained: Option<ScopedAssignmentBinding>,
     flags: Option<ConditionalFlagBinding>,
 }
 
@@ -3326,7 +3332,7 @@ impl Database {
                 .rposition(|frame| frame.contains_key(spec.name))
         {
             return Ok(AssignmentBinding {
-                lexical: Some(index),
+                retained: Some(ScopedAssignmentBinding::Lexical(index)),
                 ..AssignmentBinding::default()
             });
         }
@@ -3360,8 +3366,9 @@ impl Database {
         } else {
             None
         };
-        // Eval appends read the visible base and write to the global table.
-        let (append_base, lexical_append_frame) = if spec.kind == Assignment::Append {
+        // Eval appends read the visible base. Only a nonempty append replaces
+        // the global definition; qualifiers can still modify a retained base.
+        let (append_base, append_owner) = if spec.kind == Assignment::Append {
             let lexical = self
                 .evaluation_bindings
                 .iter()
@@ -3369,16 +3376,24 @@ impl Database {
                 .rev()
                 .find_map(|(index, frame)| frame.get(spec.name).map(|binding| (index, binding)));
             if let Some((index, binding)) = lexical {
-                (Some(std::cell::RefCell::new(binding.clone())), Some(index))
+                (
+                    Some(binding.clone()),
+                    Some(ScopedAssignmentBinding::Lexical(index)),
+                )
+            } else if let Some((layer, binding)) = lookup_scope.as_ref().and_then(|scope| {
+                scope.scoped_append(spec.name, live_makeflags, self.target_read.is_some())
+            }) {
+                (
+                    Some(binding),
+                    Some(ScopedAssignmentBinding::FileLayer(layer)),
+                )
             } else {
-                let append_base = lookup_scope.as_ref().and_then(|scope| {
-                    scope.scoped_append(spec.name, live_makeflags, self.target_read.is_some())
-                });
-                (append_base.map(std::cell::RefCell::new), None)
+                (None, None)
             }
         } else {
             (None, None)
         };
+        let append_base = append_base.map(std::cell::RefCell::new);
         // A conditional or empty append can retain a scoped binding, which
         // does not own the global recipe prefix setter.
         let scoped_recipe_prefix = spec.name == b".RECIPEPREFIX"
@@ -3444,14 +3459,14 @@ impl Database {
                         self.expand_with(bytes, context)
                     };
                     if spec.kind == Assignment::Append
-                        && (scoped_recipe_prefix || lexical_append_frame.is_some())
+                        && (scoped_recipe_prefix || append_owner.is_some())
                         && result.as_ref().is_ok_and(Vec::is_empty)
                     {
                         empty_append = true;
                     }
                     if let Some(base) = &append_base
-                        && lexical_append_frame.is_none()
-                        && let Some(value) = self.evaluation_scope.as_ref().and_then(|scope| {
+                        && matches!(append_owner, Some(ScopedAssignmentBinding::FileLayer(_)))
+                        && let Some((_, value)) = self.evaluation_scope.as_ref().and_then(|scope| {
                             scope.scoped_append(
                                 spec.name,
                                 live_makeflags,
@@ -3499,7 +3514,7 @@ impl Database {
             self.reset_assigned_flags(origin, None, ordinary_file_assignment, context.reborrow())?;
         }
         Ok(AssignmentBinding {
-            lexical: lexical_append_frame.filter(|_| empty_append),
+            retained: append_owner.filter(|_| empty_append),
             flags: flag_binding.filter(|_| replay_flags),
         })
     }
@@ -7281,8 +7296,18 @@ impl Database {
         if !private && export.is_none() {
             return;
         }
-        if let Some(index) = binding.lexical {
-            self.evaluation_bindings[index].apply_assignment_qualifiers(&name, private, export);
+        if let Some(retained) = binding.retained {
+            match retained {
+                ScopedAssignmentBinding::Lexical(index) => {
+                    self.evaluation_bindings[index]
+                        .apply_assignment_qualifiers(&name, private, export);
+                }
+                ScopedAssignmentBinding::FileLayer(layer) => {
+                    if let Some(scope) = &self.evaluation_scope {
+                        scope.qualify_binding_at(layer, &name, private, export);
+                    }
+                }
+            }
             return;
         }
         let flag_binding = binding.flags;
@@ -7290,7 +7315,7 @@ impl Database {
         // the outer binding selected before that publication.
         if let Some(ConditionalFlagBinding::Outer(layer)) = flag_binding {
             if let Some(scope) = &self.evaluation_scope {
-                scope.qualify_outer_flags(layer, private, export);
+                scope.qualify_binding_at(layer, b"MAKEFLAGS", private, export);
             }
             return;
         }
