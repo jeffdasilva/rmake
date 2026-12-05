@@ -7924,7 +7924,7 @@ impl Engine {
         read_files: &'a [(Makefile, bool)],
     ) -> HashMap<&'a [u8], SystemTime> {
         let mut times = HashMap::new();
-        if self.options.check_symlink_times || !self.options.old_files.is_empty() {
+        if !self.options.old_files.is_empty() {
             return times;
         }
         let mut earlier_optional_peers = HashSet::new();
@@ -7947,13 +7947,19 @@ impl Engine {
                 && rmake_core::filenames::archive_parts(name).is_none()
                 && let Ok(metadata) = fs::metadata(os(name))
                 && metadata.is_file()
-                && let Ok(time) = metadata.modified()
             {
                 // Compare the later refresh with the clock from before any
-                // remake, including a logical -W age for this source.
-                times
-                    .entry(name)
-                    .or_insert_with(|| self.assumed_time(name).unwrap_or(time));
+                // remake. Keep this observation out of the graph's clock cache.
+                let time = self.assumed_time(name).or_else(|| {
+                    if !self.options.check_symlink_times {
+                        return metadata.modified().ok();
+                    }
+                    let observation = rmake_linux::timestamp::observe(name, true);
+                    observation.time.filter(|_| observation.issues.is_empty())
+                });
+                if let Some(time) = time {
+                    times.entry(name).or_insert(time);
+                }
             }
         }
         times
