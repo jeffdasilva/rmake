@@ -195,6 +195,7 @@ jobs:
               --case reverse-shuffle-vpath-order-only-materialized \
               --case vpath-implicit-inherited-prefix-startup \
               --case vpath-implicit-explicit-prefix-late \
+              --case vpath-declared-seed-assume-old-materialized \
               --stop-on-unexpected-gnu \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/late-database-$kind.json" || status=$?

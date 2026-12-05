@@ -455,6 +455,12 @@ impl RemakeFailure {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AssumedOldVpathLeaf {
+    Unruled,
+    DeclaredRecipe,
+}
+
 #[derive(Clone, Copy, Default)]
 struct Outcome {
     time: Option<SystemTime>,
@@ -477,7 +483,7 @@ struct Outcome {
     search_after_update: bool,
     completion: CompletionTime,
     database_result: DatabaseResult,
-    database_assumed_old_vpath_leaf: bool,
+    database_assumed_old_vpath_leaf: Option<AssumedOldVpathLeaf>,
     debug_time_changed: bool,
     // A serial peer completed with its owner before its own diagnostic visit.
     debug_serial_group_peer: bool,
@@ -12221,9 +12227,13 @@ impl Engine {
     }
 
     fn single_ordinary_vpath_history_allowed(&self) -> bool {
-        !self.database.has_vpaths()
-            && self.assumptions.is_none()
+        self.assumptions.is_none()
             && !self.options.check_symlink_times
+            && self.single_ordinary_global_vpath()
+    }
+
+    fn single_ordinary_global_vpath(&self) -> bool {
+        !self.database.has_vpaths()
             && matches!(self.vpath_dirs.as_slice(), [directory] if self.plain_implicit_basename(directory))
     }
 
@@ -12307,28 +12317,40 @@ impl Engine {
         if !ordinary_names && !qualified_names {
             return None;
         }
-        if self.database.file_records.contains(&input.name) {
-            let rule = self.database.rules.get(&input.name)?;
-            if !self.database.explicit_names.contains(&input.name)
-                || self.special(b".PHONY", &input.name, false)
-                || rule.record_only
-                || rule.default_recipe
-                || rule.implicit_pattern.is_some()
-                || rule.stem.is_some()
-                || rule.secondary.is_some()
-                || rule.group.is_some()
-                || rule.double_colon.is_some()
-                || !rule.dependencies.is_empty()
-                || rule.recipes.is_none()
-            {
-                return None;
-            }
+        if self.database.file_records.contains(&input.name)
+            && !self.ordinary_explicit_recipe_leaf(&input.name)
+        {
+            return None;
         }
         Some((
             &input.name,
             child.rule.stem.as_deref()?,
             child.rule.implicit_pattern.as_deref()?,
         ))
+    }
+
+    fn ordinary_explicit_recipe_leaf(&self, name: &[u8]) -> bool {
+        self.database.rules.get(name).is_some_and(|rule| {
+            self.database.explicit_names.contains(name)
+                && !self.special(b".PHONY", name, false)
+                && !rule.record_only
+                && !rule.default_recipe
+                && rule.implicit_pattern.is_none()
+                && rule.stem.is_none()
+                && rule.secondary.is_none()
+                && rule.group.is_none()
+                && rule.double_colon.is_none()
+                && rule.dependencies.is_empty()
+                && rule.recipes.is_some()
+        })
+    }
+
+    fn declared_vpath_leaf_history_allowed(&self, name: &[u8]) -> bool {
+        self.single_ordinary_global_vpath()
+            && self.ordinary_implicit_vpath_history_allowed()
+            && !self.options.check_symlink_times
+            && !self.special(b".NOTINTERMEDIATE", name, true)
+            && self.ordinary_explicit_recipe_leaf(name)
     }
 
     fn prepare_implicit_child_history(
@@ -12954,18 +12976,22 @@ impl Engine {
                                 if let ImplicitPresence::Search(path) = presence {
                                     if self.database.file_records.contains(&path) {
                                         // An invocation-age entry can precede the first search.
-                                        let assumed =
+                                        let assumed_before_search =
                                             self.assumptions.as_ref().is_some_and(|files| {
                                                 let age = files.published_age(&path);
-                                                files.is_old_time(age)
-                                                    || (files.is_new_time(age)
-                                                        && !self.ignores_file_rules(&path))
+                                                let old = files.is_old_time(age);
+                                                (old || (files.is_new_time(age)
+                                                    && !self.ignores_file_rules(&path)))
+                                                    && (!self.database.rules.contains_key(&path)
+                                                        || (old && self
+                                                            .declared_vpath_leaf_history_allowed(
+                                                                &path,
+                                                            )))
                                             });
-                                        let only_assumed = assumed
-                                            && !self.database.rules.contains_key(&path)
+                                        let unvisited_assumed_input = assumed_before_search
                                             && !self.file_traversals.has_outcome(&path)
                                             && !self.aliases.contains_source_or_destination(&path);
-                                        recorded_vpath_input |= !only_assumed;
+                                        recorded_vpath_input |= !unvisited_assumed_input;
                                     }
                                     if let Some(label) = &debug_label {
                                         let known = self.implicit_known_file(name);
@@ -14365,7 +14391,7 @@ impl Engine {
                 .flatten()
                 .and_then(|(_, time)| time);
             let assumed_time = self.assumed_time(target);
-            let database_assumed_old_vpath_leaf = observed_time.is_some()
+            let retain_old_vpath_leaf = observed_time.is_some()
                 && parent.is_some_and(|parent| self.intermediates.contains(parent.target))
                 && self.ordinary_implicit_vpath_history_allowed()
                 && target
@@ -14385,10 +14411,21 @@ impl Engine {
                     .assumptions
                     .as_ref()
                     .is_some_and(|files| files.is_old_time(assumed_time))
-                && !self.database.rules.contains_key(target)
-                && !self.special(b".NOTINTERMEDIATE", target, true)
-                && !self.database.rules.contains_key(b".DEFAULT".as_slice())
-                && self.database.implicit_candidates(target).is_empty();
+                && !self.special(b".NOTINTERMEDIATE", target, true);
+            let database_assumed_old_vpath_leaf = if retain_old_vpath_leaf {
+                if self.declared_vpath_leaf_history_allowed(target) {
+                    Some(AssumedOldVpathLeaf::DeclaredRecipe)
+                } else if !self.database.rules.contains_key(target)
+                    && !self.database.rules.contains_key(b".DEFAULT".as_slice())
+                    && self.database.implicit_candidates(target).is_empty()
+                {
+                    Some(AssumedOldVpathLeaf::Unruled)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let outcome = Outcome {
                 time: observed_time.or(assumed_time),
                 completion: CompletionTime::Preserve,
