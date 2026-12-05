@@ -58,9 +58,26 @@ impl Observation {
 }
 
 pub fn observe(name: &[u8], symlinks: bool) -> Observation {
+    observe_with_conversion(name, symlinks, |_, time| time)
+}
+
+/// Convert regular file and link timestamps before selecting the newest.
+pub fn observe_with_conversion(
+    name: &[u8],
+    symlinks: bool,
+    mut convert: impl FnMut(&[u8], SystemTime) -> SystemTime,
+) -> Observation {
     let mut result = Observation::default();
     match retry(|| std::fs::metadata(OsStr::from_bytes(name))) {
-        Ok(metadata) => result.time = metadata.modified().ok(),
+        Ok(metadata) => {
+            result.time = metadata.modified().ok().map(|time| {
+                if metadata.is_file() {
+                    convert(name, time)
+                } else {
+                    time
+                }
+            });
+        }
         Err(error) if missing(&error) => {}
         Err(error) => {
             result.issue(b"stat: ", name, error);
@@ -82,7 +99,8 @@ pub fn observe(name: &[u8], symlinks: bool) -> Observation {
     // A stable Linux lookup follows at most 40 links. Bound a walk whose
     // topology changes concurrently too, retaining its latest observation.
     for _ in 0..128 {
-        result.time = result.time.max(link.modified().ok());
+        let link_time = link.modified().ok().map(|time| convert(&path, time));
+        result.time = result.time.max(link_time);
         let target = match retry(|| std::fs::read_link(OsStr::from_bytes(&path))) {
             Ok(target) => target.into_os_string().into_vec(),
             Err(error) => {
