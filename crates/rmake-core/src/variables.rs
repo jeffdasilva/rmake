@@ -2730,11 +2730,12 @@ impl VariableStore {
                 .get(name)
                 .is_some_and(|old| old.origin == Origin::Environment)
             && origin != Origin::Environment;
-        // Simple RHS expansion can change the destination. A scoped append
+        // Simple and shell RHS expansion can change the destination. A scoped append
         // keeps its selected simple base even when that destination changes.
-        let check_origin_after_expansion = assignment == Assignment::Simple
-            || (assignment == Assignment::Append
-                && append_base.is_some_and(|base| base.borrow().flavor == Flavor::Simple));
+        let check_origin_after_expansion =
+            matches!(assignment, Assignment::Simple | Assignment::Shell)
+                || (assignment == Assignment::Append
+                    && append_base.is_some_and(|base| base.borrow().flavor == Flavor::Simple));
         if let Some(old) = self.variables.get(name) {
             let old_origin = if promote_environment {
                 Origin::EnvironmentOverride
@@ -2749,18 +2750,8 @@ impl VariableStore {
                     && append_base.is_none()
                     && use_stored_append_base
                     && old.flavor == Flavor::Simple;
-                if simple_append
-                    || matches!(
-                        assignment,
-                        Assignment::ImmediateRecursive | Assignment::Shell
-                    )
-                {
-                    let expanded = expand(
-                        self,
-                        value,
-                        assignment == Assignment::Shell,
-                        context.reborrow(),
-                    )?;
+                if simple_append || assignment == Assignment::ImmediateRecursive {
+                    let expanded = expand(self, value, false, context.reborrow())?;
                     if simple_append
                         && self.file_locals
                         && old_origin == Origin::Automatic
