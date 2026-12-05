@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "extra-prereqs-physical-wait"
+requirement = "rules.extra-prerequisites"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-s", "-j1", "all"]
+timeout_seconds = 4
+description = "A newer physical .WAIT file in .EXTRA_PREREQS triggers the recipe and stays hidden from automatic variables."
+provenance = "Modeled from two pinned GNU Make 4.4.1 observations of a hidden physical prerequisite with fixed timestamps."
+
+[expected]
+exit_code = 0
+stdout = "visible:visible:visible::\n"
+stderr = ""

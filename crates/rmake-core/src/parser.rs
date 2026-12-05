@@ -5038,12 +5038,13 @@ impl Database {
         let (normal, order) = crate::filenames::split_order(&value);
         let mut dependencies = Vec::new();
         for (text, order_only) in [(normal.as_ref(), false), (order.unwrap_or_default(), true)] {
-            for name in self.rule_filenames(text, context)? {
+            for (name, wait_barrier) in self.prepared_filenames::<true>(text, context, false)? {
+                let literal_wait = !wait_barrier && name == b".WAIT".as_slice();
                 dependencies.push(Dependency {
                     name: name.into_owned(),
                     order_only,
                     hidden: true,
-                    literal_wait: false,
+                    literal_wait,
                 });
             }
         }
