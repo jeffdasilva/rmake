@@ -55155,6 +55155,48 @@
       ],
       "trusted_trace_sha256": "3f47cdc17fa151c3fbd2dd6d8bec22526c36e290f59dd324a1475ab09ac9d181"
     },
+    "database-phase-startup-version-single-header": {
+      "template_sha256": "83eb59cb83c53b571bbf87bb8b8271733096156b20b18e6d1917ff8296dc4115",
+      "capture_paths": [],
+      "dumps": [
+        {
+          "steps": [
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "616c6c"
+            ]
+          ],
+          "directory_roles": {},
+          "rounding": "nearest"
+        }
+      ],
+      "trusted_trace_sha256": "3f47cdc17fa151c3fbd2dd6d8bec22526c36e290f59dd324a1475ab09ac9d181"
+    },
+    "database-phase-startup-version-invalid-debug-single-header": {
+      "template_sha256": "83eb59cb83c53b571bbf87bb8b8271733096156b20b18e6d1917ff8296dc4115",
+      "capture_paths": [],
+      "dumps": [
+        {
+          "steps": [
+            [
+              "add",
+              "616c6c"
+            ],
+            [
+              "add",
+              "616c6c"
+            ]
+          ],
+          "directory_roles": {},
+          "rounding": "nearest"
+        }
+      ],
+      "trusted_trace_sha256": "3f47cdc17fa151c3fbd2dd6d8bec22526c36e290f59dd324a1475ab09ac9d181"
+    },
     "database-phase-startup-goal-marker-masked-goals": {
       "template_sha256": "d6cefb8c0ecac15439b07c58697f5fce042674833f7e7caaee45b86860834d4e",
       "capture_paths": [],

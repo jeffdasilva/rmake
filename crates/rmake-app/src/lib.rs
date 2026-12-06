@@ -73,7 +73,7 @@ pub fn run() -> ExitCode {
             engine::emit_invocation_error(&output, &program, error);
             (2, exit)
         }
-        Ok(launch) if print_requested_exit(&launch.options) => {
+        Ok(launch) if print_requested_exit(&launch.options, &output) => {
             (0, launch.into_native_exit(program.clone()))
         }
         Ok(launch) => {
@@ -136,13 +136,13 @@ pub fn run() -> ExitCode {
     ExitCode::from(status)
 }
 
-pub(crate) fn print_requested_exit(options: &cli::Options) -> bool {
+fn print_requested_exit(options: &cli::Options, output: &output::Controller) -> bool {
     if (options.help || options.version) && crate::native::has_modules() {
         let _ = rmake_linux::native::flush_stream(false);
     }
     if options.help {
         if options.version {
-            print_version();
+            print_version(output);
             let _ = rmake_linux::output::write_standard(false, b"\n");
         }
         let _ = rmake_linux::output::write_standard(
@@ -177,14 +177,18 @@ pub(crate) fn print_requested_exit(options: &cli::Options) -> bool {
         return true;
     }
     if options.version {
-        print_version();
+        print_version(output);
         return true;
     }
     false
 }
 
 /// Branding is deliberately distinct; exit-phase ordering is still semantic.
-pub(crate) fn print_version() {
+pub(crate) fn print_version(output: &output::Controller) {
+    if output.database_requested() {
+        output.print_compatibility_header(true);
+        return;
+    }
     if crate::native::has_modules() {
         let _ = rmake_linux::native::flush_stream(false);
     }
