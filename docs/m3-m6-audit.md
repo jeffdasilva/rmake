@@ -804,6 +804,10 @@ recursion depth, French line and target buffering, a live message-locale
 change, and a private message domain with reordered placeholders.
 [Native AArch64 directory framing job](https://github.com/jeffdasilva/rmake/actions/runs/47497679030/job/145604378066)
 
+The x86-64 dynamic musl job retains the C-locale directory frame cases for
+explicit `-w`, the automatic `-C` frame, and target-synchronized stderr. The
+driver checks both streams and the complete filesystem against both GNU runs.
+
 The x86-64 dynamic musl release build matched both GNU observations for
 12 C-locale startup cases. The 36 raw observations include bundled Getopt
 wording for short options and `POSIXLY_CORRECT`, the raw ambiguous token
@@ -932,6 +936,10 @@ resource failures and musl NLS remain open. See the
   logical name `GNUmakefile` in `MAKEFILE_LIST` and selected its recipe.
   Both complete filesystem snapshots retained the original relative links.
   [Native AArch64 default Makefile link job](https://github.com/jeffdasilva/rmake/actions/runs/47601670146/job/145931056233)
+- The signed x86-64 dynamic musl job for PR #1244 matched both GNU runs on
+  the two relative-link cases. All six observations retained the same link
+  targets, selected source name, raw streams, statuses and complete files.
+  [Dynamic musl default Makefile link job](https://github.com/jeffdasilva/rmake/actions/runs/47601670052/job/145931055758)
 - The signed AArch64 glibc job for PR #1229 matched both GNU runs in debug
   and release for the single commented version header on successful and
   failed startup database requests. All 12 observations preserved the
