@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "cli-eval-nested-lexical-include-posix"
+requirement = "cli.eval"
+candidate = "required"
+args = ["-rR", "-j1", "--no-print-directory", "-E", "$(info before list=[$(MAKEFILE_LIST)])$(let FRAME,local,$(eval include early.mk)$(info lexical flags=[$(.SHELLFLAGS)]/$(origin .SHELLFLAGS) cc=[$(CC)]/$(origin CC) frame=[$(FRAME)] list=[$(MAKEFILE_LIST)]))", "all"]
+timeout_seconds = 4
+description = "A startup eval reads nested physical includes inside a lexical frame. The inner include sets POSIX mode, and the ordinary Makefile sees the new reader mode after the lexical defaults and early source list expire."
+provenance = "Original fixture checked against two exact, bounded GNU Make 4.4.1 observations and rmake."
+
+[expected]
+exit_code = 0
+stdout = """
+before list=[]
+outer flags=[-c]/default frame=[local] list=[early.mk]
+inner flags=[-ec]/default cc=[c99]/default frame=[local] list=[early.mk inner.mk]
+lexical flags=[-ec]/default cc=[c99]/default frame=[local] list=[early.mk inner.mk]
+physical flags=[-c]/default cc=[]/undefined frame=[] list=[Makefile] fold=[one   two]
+"""
+stderr_hex = ""
