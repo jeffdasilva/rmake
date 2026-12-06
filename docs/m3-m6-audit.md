@@ -810,9 +810,12 @@ recursion depth, French line and target buffering, a live message-locale
 change, and a private message domain with reordered placeholders.
 [Native AArch64 directory framing job](https://github.com/jeffdasilva/rmake/actions/runs/47497679030/job/145604378066)
 
-The x86-64 dynamic musl job retains the C-locale directory frame cases for
-explicit `-w`, the automatic `-C` frame, and target-synchronized stderr. The
-driver checks both streams and the complete filesystem against both GNU runs.
+The signed x86-64 dynamic musl job for PR #1249 matched both GNU runs on the
+C-locale directory frame cases for explicit `-w`, automatic `-C`, and
+target-synchronized stderr. In the target-synchronized case, the payload
+written to stderr appears between the directory lines on merged stdout.
+All nine observations retained both streams and the complete filesystem.
+[Dynamic musl directory framing job](https://github.com/jeffdasilva/rmake/actions/runs/47603692548/job/145937414097)
 
 The x86-64 dynamic musl release build matched both GNU observations for
 12 C-locale startup cases. The 36 raw observations include bundled Getopt
