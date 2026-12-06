@@ -1,0 +1,12 @@
+id = "eager-target-ifdef-private-inheritance"
+requirement = "syntax.conditionals"
+candidate = "required"
+description = "Eager target includes and nested eval hide inherited private variables while honoring matching lexical bindings."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 4
+
+[expected]
+exit_code = 0
+stdout = "plain physical=hidden nested=hidden origin=undefined\nmatched physical=present nested=present origin=automatic\nempty physical=hidden nested=hidden origin=automatic\nglobal physical=present nested=present origin=file sources=[Makefile part.mk part.mk part.mk part.mk]\n"
+stderr = ""

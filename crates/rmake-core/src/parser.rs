@@ -4866,6 +4866,13 @@ impl Database {
                 // Eval buffers inside an include keep the recipe's scope.
                 let recipe_scope = (!physical_source || self.include_depth != 0)
                     && Self::is_ordinary_recipe_reader(context);
+                let active_scope = if self.target_read.is_some() && !self.rules_frozen {
+                    self.evaluation_scope.as_ref()
+                } else if self.evaluation_bindings.is_empty() || recipe_scope {
+                    self.active_eval_file_scope(context)
+                } else {
+                    None
+                };
                 // A reader without a target or lexical scope uses the global table,
                 // whether it is reading a source file or evaluating a buffer.
                 let variable = if let Some(binding) = lexical {
@@ -4875,9 +4882,7 @@ impl Database {
                     && self.target_read.is_none()
                 {
                     self.variables.database_lookup(name)
-                } else if (self.evaluation_bindings.is_empty() || recipe_scope)
-                    && let Some(scope) = self.active_eval_file_scope(context)
-                {
+                } else if let Some(scope) = active_scope {
                     // This chain already includes the inherited global table.
                     scope.database_lookup(name)
                 } else {
