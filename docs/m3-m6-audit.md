@@ -921,6 +921,13 @@ resource failures and musl NLS remain open. See the
   complete filesystem and exact diagnostics. Verification checked all 24
   opening and closing clock fields against independently sampled bounds.
   [Native AArch64 startup database job](https://github.com/jeffdasilva/rmake/actions/runs/47598263067/job/145920299694)
+- The signed x86-64 dynamic musl job for PR #1241 matched both GNU runs in
+  the successful and failed startup database cases. The six observations
+  retained the executable names, complete streams and filesystem, including
+  the exact nanosecond timestamp of the fixed fixture file. The private
+  musl clock witness independently bounded all 12 opening and closing
+  database clock fields.
+  [Dynamic musl startup database job](https://github.com/jeffdasilva/rmake/actions/runs/47600757846/job/145928186198)
 - The hosted AArch64 glibc job for PR #1077 checked a late database dump
   that records the inferred prerequisites `alpha` and `atom` in that order.
   Both builds matched both GNU observations on exit status, stderr and the
