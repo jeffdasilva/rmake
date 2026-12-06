@@ -21,6 +21,7 @@ import tempfile
 import urllib.request
 
 import conformance
+import database_output
 import debug_traversal
 import integration
 import native_modules
@@ -369,6 +370,33 @@ def startup_usage_cases(root, reference, candidate):
     return {'passed': all(row['pass'] for row in rows), 'results': rows}
 
 
+def startup_database_cases(root, reference, candidate, compiler, loader, profile):
+    wrapper = profile['build']['compiler_wrapper']
+    if wrapper != {'path': str(compiler), 'sha256': oracle.sha256_file(compiler)}:
+        raise oracle.OracleError('startup database compiler wrapper differs from the verified GNU build')
+    runtime = profile['observed']['runtime']
+    if runtime['interpreter'] != str(loader):
+        raise oracle.OracleError('startup database loader differs from the verified GNU runtime')
+    selected = [model for model in database_output.models('phases')
+                if model.id in database_output.STARTUP_VERSION_CASES]
+    expected = database_output.expected_preparation(profile, root, compiler=compiler)
+    witness = expected.witness
+    if witness.compilation['compiler_sha256'] != wrapper['sha256']:
+        raise oracle.OracleError('startup database compiler wrapper changed during witness compilation')
+    witness_runtime = observe_runtime(witness.binary, loader=loader, libraries=())
+    if witness_runtime != runtime:
+        raise oracle.OracleError('startup database witness does not share the verified GNU runtime')
+    report = database_output.run_campaign(selected, reference, candidate, root,
+                                          expected=expected, musl_startup_profile=profile)
+    report['witness_runtime'] = witness_runtime
+    report['source_hashes'] = {
+        **database_output.expected_source_hashes(),
+        'driver': oracle.sha256_file(Path(database_output.__file__)),
+        'phases': oracle.sha256_file(database_output.SOURCES / 'phases.json'),
+    }
+    return report
+
+
 def native_smoke_models():
     selected = {*NATIVE_CASES, *MUSL_PRUNED_RELOAD_SEEN, *NATIVE_GUARDED_CASES}
     models = {model.id: model for model in native_modules.models() if model.id in selected}
@@ -498,6 +526,13 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
             raise oracle.OracleError(f'unexpected {name} host metadata or include directory')
     digest = oracle.sha256_file(candidate)
     observations = cases(root, reference, candidate, compiler)
+    if 'unexpected_gnu' not in observations:
+        database = startup_database_cases(root / 'startup-database', reference, candidate, compiler, loader, profile)
+        observations['startup_database'] = database
+        observations['passed'] = observations['passed'] and database['passed']
+        last_database = database['records'][-1]
+        if 'unexpected_gnu' in last_database:
+            observations['unexpected_gnu'] = {'case': last_database['id'], 'run': last_database['unexpected_gnu']}
     for name, case, destination, guarded in (
         ('xxhash', 'xxhash-0.8.3', xxhash_report, False),
         ('lua', 'lua-5.4.9', lua_report, False),

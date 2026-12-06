@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 static int number(const char *text, uint64_t *value) {
   if (!text[0] || text[0]=='-') return 0;
@@ -62,5 +63,10 @@ static int directories(int argc,char **argv) {
 int main(int argc,char **argv) {
   if(argc>=2 && !strcmp(argv[1],"numeric")) return numeric(argc,argv);
   if(argc>=2 && !strcmp(argv[1],"directories")) return directories(argc,argv);
+  if(argc==2 && !strcmp(argv[1],"seconds")) {
+    time_t now=time(NULL);
+    if(now==(time_t)-1) return 99;
+    return printf("%jd\n",(intmax_t)now)<0 ? 100 : 0;
+  }
   return 89;
 }

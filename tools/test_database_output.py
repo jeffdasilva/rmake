@@ -399,15 +399,15 @@ class NativeStartupVersionTests(unittest.TestCase):
 
     def test_profile_requires_exact_selected_models_host_and_features(self):
         with self.assertRaises(d.h.HarnessError):
-            d.verify_aarch64_startup_profile(self.profile, self.models[:1])
+            d.verify_startup_profile(self.profile, self.models[:1], d.AARCH64_HOST)
         variables = self.profile['observed']['variables']
         variables['MAKE_HOST'] = 'x86_64-pc-linux-gnu'
         with self.assertRaises(d.h.HarnessError):
-            d.verify_aarch64_startup_profile(self.profile, self.models)
+            d.verify_startup_profile(self.profile, self.models, d.AARCH64_HOST)
         variables['MAKE_HOST'] = d.AARCH64_HOST
         variables['.FEATURES'] += ' other'
         with self.assertRaises(d.h.HarnessError):
-            d.verify_aarch64_startup_profile(self.profile, self.models)
+            d.verify_startup_profile(self.profile, self.models, d.AARCH64_HOST)
 
 
 if __name__ == '__main__': unittest.main()

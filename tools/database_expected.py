@@ -136,23 +136,23 @@ class PublicWitness:
         self._numeric: dict[tuple[int, int, str, str], str] = {}
 
     @classmethod
-    def compile(cls, directory: Path) -> 'PublicWitness':
+    def compile(cls, directory: Path, *, compiler: Path | None = None) -> 'PublicWitness':
         source = Path(__file__).parent / 'fixtures/database_inputs.c'
-        compiler = shutil.which('cc', path='/usr/bin:/bin')
-        if compiler is None:
+        command_path = str(compiler) if compiler is not None else shutil.which('cc', path='/usr/bin:/bin')
+        if command_path is None:
             raise h.HarnessError('exact database public input witness requires cc')
         directory = directory.resolve()
         directory.mkdir(parents=True, exist_ok=True)
         for name in ('home', 'tmp'):
             (directory / name).mkdir()
         binary = directory / 'database-input-witness'
-        command = [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-g0', '-O2',
+        command = [command_path, '-std=c11', '-Wall', '-Wextra', '-Werror', '-g0', '-O2',
                    '-frounding-math', str(source), '-lm', '-o', str(binary)]
         out, err, status, limit, leftovers = h.capture(command, directory, h.clean_environment(directory), 30)
         if status or out or err or limit or leftovers:
             raise h.HarnessError('public input witness compile failed: ' + repr((status, err, limit, leftovers)))
         record = {'command': command, 'source_sha256': h.sha256_file(source),
-                  'binary_sha256': h.sha256_file(binary), 'compiler_sha256': h.sha256_file(Path(compiler))}
+                  'binary_sha256': h.sha256_file(binary), 'compiler_sha256': h.sha256_file(Path(command_path))}
         return cls(binary, record['source_sha256'], record)
 
     def run(self, arguments: list[str | bytes]) -> bytes:
@@ -166,6 +166,12 @@ class PublicWitness:
         if result.returncode or result.stderr or len(result.stdout) > 4 * 1024 * 1024:
             raise h.HarnessError('public input witness failed: ' + repr((result.returncode, result.stderr)))
         return result.stdout
+
+    def seconds(self) -> int:
+        text = self.run(['seconds'])
+        if re.fullmatch(rb'(?:0|[1-9][0-9]{0,18})\n', text) is None or int(text) >= 1 << 63:
+            raise h.HarnessError('malformed public libc time(NULL) sample')
+        return int(text)
 
     def numeric(self, numerator: int, denominator: int, mode: str, style: str) -> str:
         key = (numerator, denominator, mode, style)
@@ -453,11 +459,12 @@ class Preparation:
     plans: dict[str, dict[str, Any]]
 
     @classmethod
-    def load(cls, profile: dict[str, Any], path: Path, directory: Path) -> 'Preparation':
+    def load(cls, profile: dict[str, Any], path: Path, directory: Path, *,
+             compiler: Path | None = None) -> 'Preparation':
         data = json.loads(path.read_bytes())
         if data.get('schema_version') != 1 or not data['models']:
             raise h.HarnessError('unsupported portable database input plan inventory')
-        return cls(configuration(profile), PublicWitness.compile(directory), data['models'])
+        return cls(configuration(profile), PublicWitness.compile(directory, compiler=compiler), data['models'])
 
     def plan(self, case_id: str, template: bytes, dump_count: int) -> dict[str, Any] | None:
         if dump_count == 0:
