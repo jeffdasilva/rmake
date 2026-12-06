@@ -57,6 +57,9 @@ at the end of this audit.
   Parenthesized and braced references follow the same rule. An escaped braced
   reference in a simple assignment remains literal command-operand data until
   that operand is expanded.
+  When the decoder consumes an authored recursive flag source in full, that
+  source supplies the complete operand list. A computed variable name can
+  supply those operands, and an option-only source leaves the list empty.
   Canonical flags with the automatic command-line eval reference use the same
   replay path. The encoded eval arguments remain flag data. The original
   command-line source is read again in the next process image after a restart.
@@ -1229,7 +1232,10 @@ flushes its pending standard streams before exec. In the merged child
 case, the pinned musl child writes its first stdout line before stderr.
 The report retains the executable and compiler identities and all four
 cases' exact streams and filesystem effects. The local pinned musl pair
-matched both GNU observations on all four cases.
+matched both GNU observations on all four cases. The signed job for PR
+#1261 retained all 12 matching hosted observations, including the generated
+include and the ordered read and goal markers.
+[Dynamic musl native stdio job](https://github.com/jeffdasilva/rmake/actions/runs/47609888338/job/145956901390)
 
 The signed x86-64 dynamic musl job for PR #1148 passed 39 ordinary cases and
 19 native cases. It retained raw observations for 20 ordinary cases. The
@@ -1410,10 +1416,11 @@ successfully reads rules from standard input.
 [Native AArch64 GNU Make FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/47607293339/job/145948704453)
 
 The x86-64 dynamic musl lane runs this same GNU Make FIFO profile. The local
-pinned musl pair matched both GNU runs and retained 17 verified records.
-The host compiler built a glibc-linked child for the fresh and rebuilt smoke
-checks. Both smoke checks matched the reported version and the output from
-reading rules on standard input.
+pinned musl pair and the signed job for PR #1262 matched both GNU runs.
+The hosted report retained 17 verified records. The host compiler built a
+glibc-linked child for the fresh and rebuilt smoke checks. Both smoke checks
+matched the reported version and the output from reading rules on standard input.
+[Dynamic musl GNU Make FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/47610606156/job/145959167999)
 
 The hosted development job for PR #1076 retained 58 reports from its signed
 merge checkout. The verified archive held both complete and selected case

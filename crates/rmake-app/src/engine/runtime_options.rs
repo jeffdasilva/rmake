@@ -849,20 +849,24 @@ impl Engine {
             let binding = self.database.variables.get(name);
             let has_binding = binding.is_some();
             let unchanged = binding.is_none_or(|value| value.raw_value() == *initial);
-            let literal_override = !unchanged
-                && name == b"MAKEFLAGS"
-                && self.command_replay
-                && binding.is_some_and(|binding| {
-                    let raw = binding.raw_value();
-                    binding.origin() == Origin::Override
-                        && binding
-                            .definition()
-                            .is_some_and(|location| !location.file.is_null())
-                        // A simple definition already evaluated its RHS.
-                        && (!raw.contains(&b'$')
-                            || (binding.flavor() == Flavor::Simple
-                                && !Database::has_command_overrides_reference(raw)))
-                });
+            let authored_binding = binding.filter(|binding| {
+                !unchanged
+                    && name == b"MAKEFLAGS"
+                    && self.command_replay
+                    && binding.origin() == Origin::Override
+                    && binding
+                        .definition()
+                        .is_some_and(|location| !location.file.is_null())
+            });
+            let literal_override = authored_binding.is_some_and(|binding| {
+                let raw = binding.raw_value();
+                // A simple definition already evaluated its RHS.
+                !raw.contains(&b'$')
+                    || (binding.flavor() == Flavor::Simple
+                        && !Database::has_command_overrides_reference(raw))
+            });
+            let mut complete_recursive_override =
+                authored_binding.is_some_and(|binding| binding.flavor() == Flavor::Recursive);
             let authored_override = !unchanged
                 && name == b"MAKEFLAGS"
                 && self.database.has_authored_makeflags_override_reference();
@@ -1004,6 +1008,7 @@ impl Engine {
                                 value.windows(4).position(|part| part == b" -- ")
                             };
                             if let Some(boundary) = boundary {
+                                complete_recursive_override = false;
                                 if reuse_suffix {
                                     command_overrides = Some(value.split_off(boundary + 4));
                                 }
@@ -1027,9 +1032,9 @@ impl Engine {
                 if let Some(jobs) = self.apply_runtime_flag_source(value)? {
                     file_jobs = Some(jobs);
                 }
-                if literal_override || authored_override {
-                    // The explicit source supplied all its replay operands.
-                    // Do not expand MAKEOVERRIDES as a separate fallback.
+                if literal_override || authored_override || complete_recursive_override {
+                    // The decoder consumed the complete authored source,
+                    // including any command assignments it supplied.
                     command_overrides = Some(Vec::new());
                 }
             } else {
