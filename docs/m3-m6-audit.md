@@ -137,6 +137,10 @@ NUL boundaries, rebinding and cancellation.
   chain before applying qualifiers. It publishes updated privacy before the
   caller's origin lookup, including when the caller inherits that named file.
   A lexical binding can stop the caller lookup.
+  During ordinary explicit secondary expansion, an unrelated lexical binding
+  leaves the target's inherited privacy in effect when `eval` reads `ifdef`.
+  A matching lexical binding and a public variable remain visible.
+  [Secondary expansion conditional](../tests/cases/secondary-retained-scope-lexical-ifdef-private-global/Makefile)
   A command-line or environment-override binding in a separate caller can
   replace the selected ordinary named file binding in place. The destination
   keeps its definition location and export policy.
@@ -214,6 +218,13 @@ NUL boundaries, rebinding and cancellation.
   assignment precedence, and one checks that an `ifdef` in nested eval honors
   recipe privacy while reading an include.
   [Native AArch64 reader scope job](https://github.com/jeffdasilva/rmake/actions/runs/47598147824/job/145919917672)
+- The signed AArch64 glibc job for PR #1243 retained 30 matching
+  observations in debug and release. The five cases cover lexical and named
+  POSIX defaults, retained file `CFLAGS`, eager export and conditional
+  privacy, and append effects on visible and inherited private bindings.
+  Both GNU observations and each rmake build matched the complete streams,
+  status and filesystem.
+  [Native AArch64 scope job](https://github.com/jeffdasilva/rmake/actions/runs/47601135807/job/145929365206)
 - [Variable metadata](variable-metadata.md), [POSIX mode](posix-mode.md),
   [late built-in disabling](late-builtins.md) and
   [byte-preserving child environments](environment-vectors.md).
@@ -915,6 +926,12 @@ resource failures and musl NLS remain open. See the
   the same four discovery cases. All 12 observations retained the expected
   chosen sources, streams, statuses and complete filesystem.
   [Dynamic musl discovery job](https://github.com/jeffdasilva/rmake/actions/runs/47599817272/job/145925209757)
+- The signed AArch64 glibc job for PR #1244 retained 12 matching observations
+  for default Makefile links in debug and release. A dangling `GNUmakefile`
+  produced the source diagnostics and status 2. A resolving link kept the
+  logical name `GNUmakefile` in `MAKEFILE_LIST` and selected its recipe.
+  Both complete filesystem snapshots retained the original relative links.
+  [Native AArch64 default Makefile link job](https://github.com/jeffdasilva/rmake/actions/runs/47601670146/job/145931056233)
 - The signed AArch64 glibc job for PR #1229 matched both GNU runs in debug
   and release for the single commented version header on successful and
   failed startup database requests. All 12 observations preserved the

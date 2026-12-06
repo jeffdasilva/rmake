@@ -90,6 +90,7 @@ jobs:
               ("eager-hidden-private-global-export", "eager-hidden-private-export"),
               ("eager-target-ifdef-private-inheritance", "eager-target-ifdef-privacy"),
               ("eager-hidden-private-global-append", "eager-hidden-private-append"),
+              ("secondary-retained-scope-lexical-ifdef-private-global", "secondary-lexical-ifdef-privacy"),
           )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
