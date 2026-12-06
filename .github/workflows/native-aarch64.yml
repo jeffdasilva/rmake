@@ -284,6 +284,19 @@ jobs:
               --candidate "target/$kind/rmake" \
               --report "artifacts/implicit-aarch64/static-wait-prerequisite-$kind.json"
           done
+      - name: Check default Makefile discovery diagnostics
+        timeout-minutes: 2
+        run: |
+          for kind in debug release; do
+            python3 tools/debug_traversal.py \
+              --case default-makefile-three-names \
+              --case default-makefile-lowercase \
+              --case default-makefile-missing \
+              --case default-makefile-preload-goal \
+              --stop-on-unexpected-gnu \
+              --candidate "target/$kind/rmake" \
+              --report "artifacts/evaluation-aarch64/default-makefile-discovery-$kind.json"
+          done
       - name: Check C, C.UTF-8 and French locale behavior
         timeout-minutes: 3
         run: |
