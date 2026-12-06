@@ -5241,8 +5241,7 @@ impl Database {
     }
 
     fn has_authored_recipe_makeflags_override(&mut self, context: &ExpansionContext<'_>) -> bool {
-        if self.include_depth != 0
-            || !Self::is_ordinary_recipe_reader(context)
+        if !Self::is_ordinary_recipe_reader(context)
             || !self
                 .global_authored_makeflags_binding()
                 .is_some_and(|binding| binding.flavor() == Flavor::Recursive)

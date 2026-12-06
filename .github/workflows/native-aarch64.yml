@@ -99,6 +99,7 @@ jobs:
               ("command-replay-authored-dynamic-prefix-unrelated-lexical", "authored-flags-reader-global"),
               ("command-replay-authored-dynamic-prefix-lexical-shadow", "authored-flags-reader-shadow"),
               ("command-replay-authored-recipe-global-lexical", "authored-flags-recipe-global"),
+              ("command-replay-authored-recipe-included-global-lexical", "authored-flags-recipe-include"),
           )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
