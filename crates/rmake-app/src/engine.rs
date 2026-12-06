@@ -20275,7 +20275,8 @@ impl Engine {
                         Vec::new,
                         |variable| {
                             if database.posix && variable.origin() == Origin::Default {
-                                if command_noerror {
+                                // The shell uses the ignore marker parsed from the recipe source.
+                                if raw_flags.ignore_errors {
                                     b"-c".to_vec()
                                 } else {
                                     b"-ec".to_vec()
