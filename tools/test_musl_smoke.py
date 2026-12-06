@@ -103,22 +103,27 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             'preload-source-home-eval-include',
             'preload-source-home-eval-include-restart',
         ))
+        self.assertEqual(smoke.TRACE_DIAGNOSTIC_CASES, (
+            'trace-raw-normal',
+            'trace-raw-sync',
+            'trace-existing-newer-duplicates-normal',
+        ))
         self.assertEqual(smoke.MUSL_ORDINARY_CASES, (
             'wildcard-mixed-posix-class', 'wildcard-escaped-leading-dot',
             'wildcard-unclosed-compound-class',
             'archive-member-byte-width', 'archive-mixed-posix-class',
             'musl-nls-undefined-variable-c', 'musl-nls-undefined-variable-french',
         ))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 39)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 39)
-        self.assertEqual(smoke.ORDINARY_CASES[-11:], (
+        self.assertEqual(len(smoke.ORDINARY_CASES), 42)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 42)
+        self.assertEqual(smoke.ORDINARY_CASES[-14:], (
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
-            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
+            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES, *smoke.TRACE_DIAGNOSTIC_CASES,
         ))
         self.assertEqual(smoke.RAW_ORDINARY_CASES, (
             *smoke.LIVE_EXPORT_CASES, *smoke.MUSL_ORDINARY_CASES,
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
-            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
+            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES, *smoke.TRACE_DIAGNOSTIC_CASES,
         ))
 
     def test_only_selected_cases_retain_ordered_raw_observations(self):
@@ -126,7 +131,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         case_names = (
             scoped, 'wildcard-class', held, *smoke.MUSL_ORDINARY_CASES,
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
-            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
+            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES, *smoke.TRACE_DIAGNOSTIC_CASES,
         )
         first = smoke.conformance.Observation(
             b'first\x00\xff', b'', 0, None,
@@ -192,6 +197,24 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                                               'returncode': observed.returncode, 'limit': observed.limit,
                                               'leftover_processes': observed.leftover_processes,
                                               'filesystem': observed.filesystem})
+
+    def test_trace_cases_keep_exact_c_locale_models(self):
+        for name in smoke.TRACE_DIAGNOSTIC_CASES:
+            case = smoke.conformance.load_case(smoke.oracle.ROOT / 'tests/cases' / name)
+            environment = smoke.conformance.clean_environment(Path('/workspace'), case.environment)
+            self.assertEqual(environment['LC_ALL'], 'C')
+            self.assertIn('--trace', case.args)
+            self.assertEqual(case.expected['exit_code'], 0)
+            self.assertEqual(case.expected['stderr_hex'], '')
+            reason = bytes.fromhex(case.expected['stdout_hex']).splitlines()[0]
+            makefile = (case.path / 'Makefile').read_bytes()
+            if name == 'trace-existing-newer-duplicates-normal':
+                self.assertIn(b'out: newer newer older;', makefile)
+                self.assertEqual(reason, b"Makefile:4: update target 'out' due to: newer")
+            else:
+                self.assertEqual('-Otarget' in case.args, name == 'trace-raw-sync')
+                self.assertIn(b'raw\xff:;', makefile)
+                self.assertEqual(reason, b"Makefile:4: update target 'raw\xff' due to: target does not exist")
 
     def test_abnormal_reference_retains_executed_runs_and_stops_the_ordinary_suite(self):
         first = smoke.conformance.Observation(b'first\n', b'', 0, None, {})

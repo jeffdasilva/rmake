@@ -65,6 +65,11 @@ PRELOAD_HOME_CASES = (
     'preload-source-home-eval-include',
     'preload-source-home-eval-include-restart',
 )
+TRACE_DIAGNOSTIC_CASES = (
+    'trace-raw-normal',
+    'trace-raw-sync',
+    'trace-existing-newer-duplicates-normal',
+)
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
 NLS_DISABLED_WARNING_FIXTURE = 'musl-nls-undefined-variable'
 NLS_DISABLED_WARNING_LOCALES = {
@@ -82,7 +87,7 @@ MUSL_ORDINARY_CASES = (
 RAW_ORDINARY_CASES = (
     *LIVE_EXPORT_CASES, *MUSL_ORDINARY_CASES, *LANGUAGE_RESTART_CASES,
     *RUNTIME_FLAG_CASES, *LATE_PHONY_INCLUDE_CASES,
-    *PRELOAD_HOME_CASES,
+    *PRELOAD_HOME_CASES, *TRACE_DIAGNOSTIC_CASES,
 )
 ORDINARY_CASES = (
     'diagnostic-raw-target-override-and-user-warning',
@@ -106,6 +111,7 @@ ORDINARY_CASES = (
     *RUNTIME_FLAG_CASES,
     *LATE_PHONY_INCLUDE_CASES,
     *PRELOAD_HOME_CASES,
+    *TRACE_DIAGNOSTIC_CASES,
 )
 NATIVE_CASES = {'native-setup-result-negative-one',
                 'native-setup-result-negative-one-optional-explicit-and-repeat'}
