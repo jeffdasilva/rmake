@@ -39,7 +39,8 @@ jobs:
             --lua-report artifacts/native-musl/lua.json \
             --lua-fifo-report artifacts/native-musl/lua-fifo.json \
             --gzip-fifo-report artifacts/native-musl/gzip-fifo.json \
-            --zstd-pipe-report artifacts/native-musl/zstd-pipe-fallback.json 2>&1 \
+            --zstd-pipe-report artifacts/native-musl/zstd-pipe-fallback.json \
+            --bzip2-report artifacts/native-musl/bzip2.json 2>&1 \
             | tee artifacts/native-musl/smoke.log
       - name: Retain the profile and observations
         if: always()
