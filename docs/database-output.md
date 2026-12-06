@@ -156,6 +156,9 @@ Early/fatal, successful, native-finalizer and restart ownership remains explicit
 Cached physical file times keep leading fractional zeros and omit trailing
 zeros. The fixed-mtime database case checks that `123450000` nanoseconds
 prints as `.12345` while the actual input timestamps remain unchanged.
+When a native module changes `TZ`, the database clocks and cached file times
+use the process's current timezone. A timestamp-range warning emitted before
+the database opens also formats its replacement time in that timezone.
 The AArch64 glibc and x86-64 dynamic musl jobs also run this case with their
 authenticated reference profiles and independent clock and filesystem checks.
 

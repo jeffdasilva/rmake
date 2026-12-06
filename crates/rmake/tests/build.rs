@@ -62,6 +62,93 @@ impl Drop for Project {
 }
 
 #[test]
+fn database_clocks_follow_timezone_changed_by_a_loaded_module() {
+    let project = Project::new(b"load ./clock_shift.so\ntarget:\nsource:\n");
+    fs::write(
+        project.0.join("clock_shift.c"),
+        br#"#define _POSIX_C_SOURCE 200809L
+#include <stdlib.h>
+#include <time.h>
+int plugin_is_GPL_compatible;
+int clock_shift_gmk_setup(const void *location) {
+    (void)location;
+    tzset();
+    return setenv("TZ", "RMT-3", 1) == 0;
+}
+"#,
+    )
+    .unwrap();
+    let compile = Command::new("cc")
+        .current_dir(&project.0)
+        .args([
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fPIC",
+            "-shared",
+            "clock_shift.c",
+            "-o",
+            "clock_shift.so",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    project.file("target", b"", 1_600_000_002, 123_450_000);
+    let source = File::create(project.0.join("source")).unwrap();
+    let early_mtime = SystemTime::UNIX_EPOCH - Duration::from_secs(1);
+    source
+        .set_times(FileTimes::new().set_modified(early_mtime))
+        .unwrap();
+
+    let before = rmake_linux::clock::current_seconds().unwrap();
+    let output = project
+        .command()
+        .env("TZ", "UTC0")
+        .args(["-qp", "target", "source"])
+        .output()
+        .unwrap();
+    let after = rmake_linux::clock::current_seconds().unwrap();
+    assert!(output.status.success(), "{:?}", output.status);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        stderr.lines().next(),
+        Some("rmake: source: Timestamp out of range; substituting 2514-05-30 04:53:03.999999999")
+    );
+    assert_eq!(source.metadata().unwrap().modified().unwrap(), early_mtime);
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("#  Last modified 2020-09-13 15:26:42.12345\n"));
+    for prefix in [
+        "# Make data base, printed on ",
+        "# Finished Make data base on ",
+    ] {
+        let printed = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(prefix))
+            .unwrap();
+        let parsed = Command::new("/usr/bin/date")
+            .env_clear()
+            .env("LC_ALL", "C")
+            .env("TZ", "RMT-3")
+            .args(["--date", printed, "+%s"])
+            .output()
+            .unwrap();
+        assert!(parsed.status.success(), "{printed}");
+        let seconds = String::from_utf8(parsed.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!((before..=after).contains(&seconds), "{printed}");
+    }
+}
+
+#[test]
 fn rebuild_then_noop_preserves_artifact_timestamp() {
     let project = Project::new(b"output: input\n\t@cat input > output\n");
     project.file("input", b"new", 2000, 0);
