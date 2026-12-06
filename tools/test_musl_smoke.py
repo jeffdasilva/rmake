@@ -15,6 +15,7 @@ import unittest
 import urllib.error
 from unittest.mock import call, patch
 
+import database_expected
 import musl_smoke as smoke
 
 
@@ -436,6 +437,93 @@ class MuslNativeModelsTests(unittest.TestCase):
                                  len(model.modules) + model.id.endswith(('admitted-control', 'mixed')))
                 self.assertNotIn(b':close\n', before_goal)
                 self.assertEqual(finalizers, b'a:close\nb:close\n' if model.id.endswith('mixed') else b'a:close\n')
+
+
+class MuslReferenceProvenanceTests(unittest.TestCase):
+    def test_profile_binds_the_configure_command_prefix_and_compiler_wrapper(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config = smoke.oracle.load_config()
+            source = root / 'gnu-source' / config['archive']['root']
+            (source / 'src').mkdir(parents=True)
+            (source / 'src/gnumake.h').write_bytes(b'fixture header')
+            compiler = root / 'cc'
+            compiler.write_bytes(b'fixture compiler wrapper')
+            loader = root / 'sysroot/libc.so'
+            prefix = root / 'oracle'
+            reference = prefix / 'bin/make'
+            candidate = root / 'rmake'
+            candidate.write_bytes(b'fixture candidate')
+            private_include = prefix / 'include'
+            include_paths = [os.fsencode(private_include), b'/usr/local/include', b'/usr/include']
+            variables = {'MAKE_HOST': smoke.MAKE_HOST, '.INCLUDE_DIRS': b' '.join(include_paths).decode()}
+            version = 'GNU Make 4.4.1\nBuilt for ' + smoke.MAKE_HOST
+            observed = {'variables': variables, 'version_output': version, 'runtime': {'libc': ['musl', smoke.MUSL_VERSION]}}
+
+            def run_build(argv, *, cwd, env, check):
+                self.assertTrue(check)
+                self.assertEqual(env['CC'], str(compiler))
+                self.assertEqual(env['CFLAGS'], config['cflags'])
+                if argv[0] == str(source / 'configure'):
+                    (cwd / 'src').mkdir()
+                    (cwd / 'src/config.h').write_text('#define USE_POSIX_SPAWN 1\n/* #undef ENABLE_NLS */\n')
+                else:
+                    self.assertEqual(argv, ['/usr/bin/make', '-j2'])
+                    (cwd / 'make').write_bytes(b'fixture reference')
+                    (cwd / 'make').chmod(0o700)
+
+            report_path = root / 'report.json'
+            with (
+                patch.object(smoke, 'build_sysroot', return_value=(loader, compiler, {})),
+                patch.object(smoke, 'build_ucontext', return_value=(root / 'ucontext', {})),
+                patch.object(smoke, 'build_candidate', return_value=candidate),
+                patch.object(smoke, 'observe_runtime', return_value=observed['runtime']),
+                patch.object(smoke, 'cases', return_value={'passed': True}),
+                patch.object(smoke.oracle, 'load_config', return_value=config),
+                patch.object(smoke.oracle, 'download_archive', return_value=root / 'archive'),
+                patch.object(smoke.oracle, 'safe_extract', return_value=source),
+                patch.object(smoke.oracle, 'observe', return_value=observed),
+                patch.object(smoke.oracle, 'probe_variables', return_value=variables),
+                patch.object(smoke.oracle, 'version_output', return_value=version),
+                patch.object(smoke.oracle, 'checked_run', return_value='tool identity'),
+                patch.object(smoke.subprocess, 'run', side_effect=run_build) as commands,
+            ):
+                self.assertTrue(smoke.run(root, report_path, 'revision'))
+                self.assertEqual(commands.call_count, 2)
+                effective = [*config['configure_args'], f'--prefix={prefix}']
+                self.assertEqual(commands.call_args_list[0].args[0], [str(source / 'configure'), *effective])
+                profile = json.loads(report_path.read_bytes())['reference']
+                profile_path = prefix / 'profile.json'
+                self.assertEqual(smoke.oracle.verify(reference, profile_path, config), profile)
+                build = profile['build']
+                self.assertEqual(build['configure_program'], str(source / 'configure'))
+                self.assertEqual(build['configure_args'], effective)
+                self.assertEqual(build['prefix'], str(prefix))
+                self.assertEqual(build['compiler_wrapper'], {'path': str(compiler),
+                                                            'sha256': hashlib.sha256(compiler.read_bytes()).hexdigest()})
+                self.assertEqual(build['cflags'], config['cflags'])
+
+                def directory_stats(path):
+                    if path not in include_paths:
+                        raise FileNotFoundError(path)
+                    return os.stat_result((0o40755,) + (0,) * 9)
+
+                with patch.object(database_expected.os, 'stat', side_effect=directory_stats):
+                    inputs = database_expected.configuration(profile)
+                self.assertEqual(inputs.default_paths, tuple(include_paths))
+                self.assertEqual(inputs.profile_id, profile['profile_id'])
+
+                legacy_build = {key: build[key] for key in ('sources', 'rust_version', 'rust_unwind_sha256',
+                                                            'compiler', 'linker')}
+                legacy = smoke.oracle.create_profile(reference, config, legacy_build)
+                legacy_path = root / 'legacy.json'
+                legacy_path.write_text(json.dumps(legacy))
+                self.assertEqual(smoke.oracle.verify(reference, legacy_path, config), legacy)
+
+                build['compiler_wrapper']['sha256'] = '0' * 64
+                profile_path.write_text(json.dumps(profile))
+                with self.assertRaisesRegex(smoke.oracle.OracleError, 'oracle profile integrity mismatch'):
+                    smoke.oracle.verify(reference, profile_path, config)
 
 
 class MuslProjectReportsTests(unittest.TestCase):

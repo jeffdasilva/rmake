@@ -222,7 +222,7 @@ def build_ucontext(root, compiler, loader, env):
     return library_dir, {'url': url, 'sha256': UCONTEXT_SHA256, 'commit': UCONTEXT_COMMIT}
 
 
-def build_reference(root, config, compiler, loader, env):
+def build_reference(root, config, compiler, loader, env, *, build_record=None):
     archive = oracle.download_archive(config, root / 'downloads')
     source = oracle.safe_extract(archive, root / 'gnu-source', config['archive']['root'])
     build = root / 'gnu-build'
@@ -230,8 +230,12 @@ def build_reference(root, config, compiler, loader, env):
     build.mkdir()
     build_env = {**env, 'CC': str(compiler), 'CFLAGS': config['cflags'],
                  'LDFLAGS': f'-Wl,-rpath,{loader.parent}'}
-    subprocess.run([source / 'configure', *config['configure_args'], f'--prefix={prefix}'],
-                   cwd=build, env=build_env, check=True)
+    configure = [str(source / 'configure'), *config['configure_args'], f'--prefix={prefix}']
+    if build_record is not None:
+        build_record.update(configure_program=configure[0], configure_args=configure[1:],
+                            prefix=str(prefix), cflags=build_env['CFLAGS'],
+                            compiler_wrapper={'path': build_env['CC'], 'sha256': oracle.sha256_file(compiler)})
+    subprocess.run(configure, cwd=build, env=build_env, check=True)
     config_header = (build / 'src/config.h').read_text()
     if '#define USE_POSIX_SPAWN 1\n' not in config_header or '/* #undef ENABLE_NLS */' not in config_header:
         raise oracle.OracleError('unexpected GNU POSIX spawn or NLS configuration')
@@ -470,7 +474,8 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
     config = oracle.load_config()
     config['profile_scope'] = SCOPE
-    reference = build_reference(root, config, compiler, loader, env)
+    reference_build = {}
+    reference = build_reference(root, config, compiler, loader, env, build_record=reference_build)
     # The pinned reference was built without application message catalogs.
     catalog_directory = tempfile.mkdtemp(prefix='candidate-localedir-', dir=root)
     candidate = build_candidate(root, compiler, loader, ucontext, reference,
@@ -478,7 +483,7 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
     reference_runtime = functools.partial(observe_runtime, loader=loader, libraries=())
     libraries = tuple(ucontext / name for name in ('libucontext_posix.so.1', 'libucontext.so.1'))
     observed = observe_runtime(candidate, loader=loader, libraries=libraries)
-    build = {'sources': sources, 'rust_version': rust.TOOLCHAIN, 'rust_unwind_sha256': UNWIND_SHA256,
+    build = {**reference_build, 'sources': sources, 'rust_version': rust.TOOLCHAIN, 'rust_unwind_sha256': UNWIND_SHA256,
              'compiler': oracle.checked_run(['/usr/bin/gcc', '--version'], cwd=root, env=env).splitlines()[0],
              'linker': oracle.checked_run(['/usr/bin/ld', '--version'], cwd=root, env=env).splitlines()[0]}
     profile = oracle.create_profile(reference, config, build, runtime_observer=reference_runtime)
