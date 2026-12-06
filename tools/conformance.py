@@ -337,9 +337,9 @@ def group_size(group: int) -> int:
     return count
 
 
-def child_limits(timeout: float, *, close_stdout: bool = False) -> None:
+def child_limits(timeout: float, *, close_stdout: bool = False, core_limit_bytes: int = 0) -> None:
     os.umask(0o022)
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_CORE, (core_limit_bytes, core_limit_bytes))
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE_BYTES, MAX_FILE_BYTES))
     resource.setrlimit(resource.RLIMIT_CPU, (math.ceil(timeout) + 1, math.ceil(timeout) + 2))
     # Avoid inheriting an unusually large descriptor limit into fixtures.

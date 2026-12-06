@@ -1103,6 +1103,14 @@ and line/target synchronization. Further combinations remain required.
 
 **Evidence**
 
+- The signed x86-64 development job for PR #1235 retained two GNU
+  shutdown timeouts during the cancellation self-test. Both failing
+  observations were the second GNU samples in file-write `SIGXFSZ` cases.
+  The first samples exited by the expected signal. The controller now
+  records the host core policy because Linux pipe collectors can run
+  during fatal-signal shutdown.
+  [Hosted development job](https://github.com/jeffdasilva/rmake/actions/runs/47599248935/job/145923409487) ·
+  [Cancellation controller](runtime-cancellation.md)
 - A failed reader temporary spool retains one retry for the next built-in
   output. Direct reader info already emitted stays in order. A warning or
   fatal diagnostic pending during another creation failure is replaced by

@@ -146,6 +146,16 @@ jobs:
             esac
           done
           exit "$failed"
+      - name: Check file-write interruption and wait status
+        timeout-minutes: 2
+        run: |
+          for kind in debug release; do
+            for mode in none target recurse; do
+              python3 tools/cancellation_effects.py --repeat 1 \
+                --case "file-write-sigxfsz-$mode" --candidate "target/$kind/rmake" \
+                --artifacts "artifacts/cancellation-aarch64/$kind/$mode"
+            done
+          done
       - name: Check native module remake and reload
         shell: bash
         timeout-minutes: 3
@@ -651,6 +661,7 @@ jobs:
             .tools/guile-aarch64/references/*-build.log
             .tools/guile-aarch64/provenance/signature-status.txt
             .tools/guile-aarch64/provenance/*.package
+            artifacts/cancellation-aarch64/
             artifacts/clock-skew-aarch64/
             artifacts/developer-flows/
             artifacts/evaluation-aarch64/
