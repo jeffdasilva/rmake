@@ -5231,7 +5231,7 @@ impl Database {
         !self.rules_frozen
             && self.evaluation_scope.is_none()
             && self.target_read.is_none()
-            && self.evaluation_bindings.is_empty()
+            && self.evaluation_lexical_binding(b"MAKEFLAGS").is_none()
             && self.variables.get(b"MAKEFLAGS").is_some_and(|binding| {
                 binding.origin() == Origin::Override
                     && binding
