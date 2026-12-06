@@ -1406,6 +1406,12 @@ the unchanged no-op timestamps, and a header edit that rebuilt
 successfully reads rules from standard input.
 [Native AArch64 GNU Make FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/47607293339/job/145948704453)
 
+The x86-64 dynamic musl lane runs this same GNU Make FIFO profile. The local
+pinned musl pair matched both GNU runs and retained 17 verified records.
+The host compiler built a glibc-linked child for the fresh and rebuilt smoke
+checks. Both smoke checks matched the reported version and the output from
+reading rules on standard input.
+
 The hosted development job for PR #1076 retained 58 reports from its signed
 merge checkout. The verified archive held both complete and selected case
 rosters, including the full 19-project report, separate xxHash and Lua self-host

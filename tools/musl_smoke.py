@@ -85,6 +85,7 @@ DIRECTORY_FRAMING_CASES = {
 }
 NATIVE_SPAWN_STDIO_CASES = ('recipe-private', 'recipe-public-merged')
 NATIVE_RESTART_STDIO_CASES = ('private-stdin', 'public')
+GNU_MAKE_FIFO_CASE = 'gnu-make-4.4.1-parallel-fifo'
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
 NLS_DISABLED_WARNING_FIXTURE = 'musl-nls-undefined-variable'
 NLS_DISABLED_WARNING_LOCALES = {
@@ -559,8 +560,16 @@ def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest
 
 
 def project_case(case, root, reference, candidate, report, verify_reference, *, stop_on_unexpected_gnu=False):
+    cache = root / 'integration-cache'
+    if case == GNU_MAKE_FIFO_CASE:
+        # The integration driver verifies the same pinned archive under its project cache name.
+        cache.mkdir(exist_ok=True)
+        try:
+            os.link(root / 'downloads/make-4.4.1.tar.gz', cache / 'gnu-make-4.4.1.tar.gz')
+        except FileExistsError:
+            pass
     arguments = ['--case', case, '--oracle', str(reference), '--candidate', str(candidate),
-                 '--cache', str(root / 'integration-cache'), '--report', str(report)]
+                 '--cache', str(cache), '--report', str(report)]
     if stop_on_unexpected_gnu:
         arguments.append('--stop-on-unexpected-gnu')
     return integration.main(arguments, verify_reference=verify_reference) == 0
@@ -568,7 +577,8 @@ def project_case(case, root, reference, candidate, report, verify_reference, *, 
 
 def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None,
         gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None,
-        developer_flows_report=None, busybox_report=None, startup_database_short_fraction=False, native_stdio=False):
+        developer_flows_report=None, busybox_report=None, gnu_make_fifo_report=None,
+        startup_database_short_fraction=False, native_stdio=False):
     env = oracle.clean_environment()
     loader, compiler, sources = build_sysroot(root, env)
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
@@ -621,6 +631,7 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         ('bzip2', 'bzip2-1.0.8', bzip2_report, True),
         ('sed', 'sed-4.10', sed_report, True),
         ('busybox', 'busybox-1.37.0-executable', busybox_report, True),
+        ('gnu_make_fifo', GNU_MAKE_FIFO_CASE, gnu_make_fifo_report, True),
     ):
         if 'unexpected_gnu' in observations:
             break
@@ -682,6 +693,7 @@ def main():
         '--sed-report': f'also compare pinned serial GNU sed {host_tools}',
         '--developer-flows-report': 'also compare catalog install and Cargo clean recovery',
         '--busybox-report': f'also compare the pinned BusyBox executable profile {host_tools}',
+        '--gnu-make-fifo-report': f'also compare the pinned GNU Make parallel FIFO profile {host_tools}',
     }
     for option, description in report_options.items():
         parser.add_argument(option, type=Path, help=description)

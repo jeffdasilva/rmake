@@ -1021,6 +1021,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             'zstd_pipe': 'zstd-1.5.7-pipe-fallback',
             'bzip2': 'bzip2-1.0.8',
             'sed': 'sed-4.10',
+            'gnu_make_fifo': smoke.GNU_MAKE_FIFO_CASE,
         }
         profiles = integration.project_profiles(json.loads(integration.MANIFEST.read_bytes()))
         invoke_integration = integration.main
@@ -1029,10 +1030,13 @@ class MuslProjectReportsTests(unittest.TestCase):
         for (key, profile_id), failing_run in product(guarded_profiles.items(), (1, 2)):
             with self.subTest(profile=profile_id, failing_run=failing_run), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
-                lua, fifo, gzip, zstd, bzip2, sed, summary = (
+                lua, fifo, gzip, zstd, bzip2, sed, gnu_make, summary = (
                     root / name for name in ('lua.json', 'lua-fifo.json', 'gzip-fifo.json', 'zstd-pipe.json',
-                                             'bzip2.json', 'sed.json', 'profile.json'))
-                destinations = dict(zip(guarded_profiles, (fifo, gzip, zstd, bzip2, sed), strict=True))
+                                             'bzip2.json', 'sed.json', 'gnu-make-fifo.json', 'profile.json'))
+                destinations = dict(zip(guarded_profiles, (fifo, gzip, zstd, bzip2, sed, gnu_make), strict=True))
+                reference_archive = root / 'downloads/make-4.4.1.tar.gz'
+                reference_archive.parent.mkdir()
+                reference_archive.write_bytes(b'pinned archive placeholder')
                 project, _ = profiles[profile_id]
                 semantic_change = project.get('header_rebuild')
                 phases = ('fresh', 'noop', 'rebuild', 'smoke')
@@ -1072,6 +1076,9 @@ class MuslProjectReportsTests(unittest.TestCase):
                 def run_project(arguments, *, verify_reference):
                     if arguments[1] != profile_id:
                         return 0
+                    if profile_id == smoke.GNU_MAKE_FIFO_CASE:
+                        archive = Path(arguments[arguments.index('--cache') + 1]) / 'gnu-make-4.4.1.tar.gz'
+                        self.assertTrue(archive.samefile(reference_archive))
                     return invoke_integration(arguments, verify_reference=verify_reference)
 
                 with (
@@ -1085,7 +1092,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                 ):
                     self.assertFalse(smoke.run(root, summary, 'revision', lua_report=lua,
                                                lua_fifo_report=fifo, gzip_fifo_report=gzip, zstd_pipe_report=zstd,
-                                               bzip2_report=bzip2, sed_report=sed))
+                                               bzip2_report=bzip2, sed_report=sed, gnu_make_fifo_report=gnu_make))
 
                 scheduled_projects = ['lua-5.4.9', *guarded_profiles.values()]
                 scheduled_projects = scheduled_projects[:scheduled_projects.index(profile_id) + 1]
@@ -1182,11 +1189,12 @@ class MuslProjectReportsTests(unittest.TestCase):
             sed = root / 'sed.json'
             flows = root / 'developer-flows.json'
             busybox = root / 'busybox.json'
+            gnu_make = root / 'gnu-make-fifo.json'
             argv = ['musl_smoke.py', '--report', str(summary), '--xxhash-report', str(xxhash)]
             expected = {'xxhash_report': xxhash, 'lua_report': lua, 'lua_fifo_report': None,
                         'gzip_fifo_report': None, 'zstd_pipe_report': None, 'bzip2_report': None,
                         'sed_report': None, 'developer_flows_report': None, 'busybox_report': None,
-                        'startup_database_short_fraction': False, 'native_stdio': False}
+                        'gnu_make_fifo_report': None, 'startup_database_short_fraction': False, 'native_stdio': False}
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
                 patch.object(smoke.platform, 'machine', return_value='x86_64'),
@@ -1234,6 +1242,9 @@ class MuslProjectReportsTests(unittest.TestCase):
                 with patch.object(sys, 'argv', [*with_flows, '--native-stdio']):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, expected | {'native_stdio': True})
+                with patch.object(sys, 'argv', [*with_flows, '--gnu-make-fifo-report', str(gnu_make)]):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs, expected | {'gnu_make_fifo_report': gnu_make})
 
                 for conflict in (summary, xxhash):
                     with patch.object(sys, 'argv', [*argv, '--lua-report', str(conflict)]), \
@@ -1291,7 +1302,14 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--busybox-report must differ', stderr.getvalue())
-                self.assertEqual(run.call_count, 10)
+                for conflict in (summary, flows, sed):
+                    with patch.object(sys, 'argv', [*with_flows, '--gnu-make-fifo-report', str(conflict)]), \
+                         redirect_stderr(io.StringIO()) as stderr, \
+                         self.assertRaises(SystemExit) as error:
+                        smoke.main()
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn('--gnu-make-fifo-report must differ', stderr.getvalue())
+                self.assertEqual(run.call_count, 11)
 
 
 class NativeStdioTests(unittest.TestCase):
