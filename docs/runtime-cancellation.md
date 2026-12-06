@@ -37,6 +37,13 @@ serial versus parallel modes, default tty spellings and explicit empty imported
 paths are compared exactly. These are inherited terminals, not interactive
 controlling-terminal job-control sessions.
 
+On Linux hosts configured to pipe core dumps to a collector, the cancellation
+controller uses the kernel's one-byte core limit to suppress collection in
+its disposable children. The report records the host policy and child limit.
+The gate requires the original fatal signal status within two seconds. A
+timeout keeps any observed kernel core-collection state in the failure record.
+[Linux kernel core handling](https://code.googlesource.com/linux/torvalds/linux/%2B/111d0bda8eeb4b54e0c63897b071effbf9fd9251/fs/coredump.c)
+
 The required corpus adds 96 exact-byte completion regressions: all pairs of
 real/no-child/missing commands with active peers, keep-going and all four output
 modes, plus unbuilt intermediate/barrier cases at one, two and four jobs. Twelve

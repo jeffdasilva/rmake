@@ -37,6 +37,43 @@ class Model:
     status: int = 0
     archive_seed: bool = False
     newer_inputs: tuple[bytes, ...] = ()
+    environment: dict[str, str] = field(default_factory=dict)
+    stderr: bytes | None = None
+
+
+def default_makefile_models():
+    args = (b'-j1', b'--debug=v,m')
+    names = (b'GNUmakefile', b'makefile', b'Makefile')
+    recipe = b'all: ; @$(file >seen,selected=$(MAKEFILE_LIST)):\n'
+    reading = b'Reading makefiles...\n'
+    updating = b'Updating makefiles....\n'
+    goals = b'Updating goal targets....\n'
+    completed = b"Successfully remade target file 'all'.\n"
+    missing = b''.join(
+        b" Considering target file '%s'.\n  File '%s' does not exist.\n"
+        b" Finished prerequisites of target file '%s'.\n Must remake target '%s'.\n"
+        b" Failed to remake target file '%s'.\n" % ((name,) * 5)
+        for name in names
+    )
+    for ident, candidates in (
+        ('default-makefile-three-names', names),
+        ('default-makefile-lowercase', names[1:]),
+    ):
+        winner = candidates[0]
+        yield Model(ident, recipe, args=args, files=dict.fromkeys(candidates[:-1], recipe),
+                    created={b'seen': b'selected=' + winner + b'\n'}, stderr=b'',
+                    markers=(reading + b"Reading makefile '%s'...\n" % winner + updating,
+                             b" No need to remake target '%s'.\n" % winner + goals, completed),
+                    absent=tuple(b"Reading makefile '%s'" % name for name in names if name != winner))
+    yield Model('default-makefile-missing', None, args=args, status=2,
+                stderr=b'make: *** No targets specified and no makefile found.  Stop.\n',
+                markers=(reading + updating + missing,), absent=(b'Reading makefile ', goals))
+    yield Model('default-makefile-preload-goal', None, args=(*args, b'all'),
+                files={b'boot.mk': recipe}, created={b'seen': b'selected=boot.mk\n'},
+                environment={'MAKEFILES': 'boot.mk'}, stderr=b'',
+                markers=(reading + b"Reading makefile 'boot.mk' (no default goal) (search path) (don't care)...\n"
+                         + updating, b" No need to remake target 'boot.mk'.\n" + missing + goals, completed),
+                absent=tuple(b"Reading makefile '%s'" % name for name in names))
 
 
 def eval_bom_models():
@@ -256,7 +293,7 @@ def observe(model, executable, invoke, reset, locale):
         inputs[b'lib.a'] = archive.read_bytes()
     invoke.unlink(missing_ok=True)
     invoke.symlink_to(executable)
-    environment = oracle.clean_environment(home) | {'TMPDIR': str(temporary)}
+    environment = oracle.clean_environment(home) | {'TMPDIR': str(temporary)} | model.environment
     if locale is not None:
         environment.update(locale['environment'], LC_ALL=locale['locale'])
     out, err, status, limit, children = h.capture([str(invoke), '-rR', '--no-print-directory', *model.args],
@@ -274,10 +311,36 @@ def observe(model, executable, invoke, reset, locale):
     tests = [('status or containment', (status, limit, children) == (model.status, None, False)),
              ('expected file effects', actual_files == inputs | model.created),
              ('selected positive marker', all(marker in out for marker in present)),
-             ('selected absent marker', all(marker not in out for marker in absent))]
+             ('selected absent marker', all(marker not in out for marker in absent)),
+             ('expected stderr', model.stderr is None or err == model.stderr)]
     return {'stdout_hex': out.hex(), 'stderr_hex': err.hex(), 'status': status, 'limit': limit,
             'leftover_processes': children, 'filesystem': files,
             'errors': [name for name, success in tests if not success]}
+
+
+def run_models(selected, reference, candidate, root, locale, *, stop_on_unexpected_gnu=False):
+    rows = []
+    reset = root / 'reset'
+    for model in selected:
+        observations = []
+        row = {'id': model.id, 'pass': False, 'observations': observations}
+        rows.append(row)
+        for index, executable in enumerate((reference, reference, candidate)):
+            try:
+                observation = observe(model, executable.absolute(), root / 'make', reset, locale)
+            finally:
+                h.remove_tree(reset)
+            observations.append(observation)
+            if (stop_on_unexpected_gnu and index < 2
+                    and (observation['errors'] or observation != observations[0])):
+                row['unexpected_gnu'] = {'run': index + 1}
+                break
+        row['pass'] = len(observations) == 3 and not observations[0]['errors'] and all(
+            observation == observations[0] for observation in observations[1:])
+        print('PASS' if row['pass'] else 'FAIL', model.id, [item['errors'] for item in observations], flush=True)
+        if 'unexpected_gnu' in row:
+            break
+    return rows
 
 
 def main():
@@ -285,34 +348,29 @@ def main():
     parser.add_argument('--oracle', type=Path, default=oracle.PREFIX / 'bin/make')
     parser.add_argument('--candidate', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
-    parser.add_argument('--case')
+    parser.add_argument('--case', action='append', default=[])
+    parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
+                        help='retain a failed GNU observation and stop before another execution')
     parser.add_argument('--locale-root', type=Path,
                         help='run in the verified private French locale instead of C')
     args = parser.parse_args()
-    selected = [model for model in models() if args.case is None or args.case == model.id]
-    if not selected:
-        parser.error(f'unknown debug traversal case: {args.case}')
+    selected = list(models())
+    if args.case:
+        available = {model.id: model for model in (*selected, *default_makefile_models())}
+        unknown = set(args.case) - available.keys()
+        if unknown:
+            parser.error(f'unknown debug traversal case: {", ".join(sorted(unknown))}')
+        selected = [model for model in available.values() if model.id in args.case]
     if args.locale_root is None:
         profile, locale = oracle.verify(args.oracle), None
     else:
         identity = json.loads((nls_diagnostics.DATA / 'models.json').read_bytes())['reference_catalog_sha256']
         _, profile, _, locale = nls_diagnostics.prepare_reference(args.oracle, identity, args.locale_root)
-    rows = []
     previous_umask = os.umask(0o022)
     try:
         with tempfile.TemporaryDirectory(prefix='rmake-debug-traversal-') as directory:
-            root = Path(directory)
-            for model in selected:
-                observations = []
-                reset = root / 'reset'
-                for executable in (args.oracle, args.oracle, args.candidate):
-                    try:
-                        observations.append(observe(model, executable.absolute(), root / 'make', reset, locale))
-                    finally:
-                        h.remove_tree(reset)
-                passed = not observations[0]['errors'] and observations[0] == observations[1] == observations[2]
-                print('PASS' if passed else 'FAIL', model.id, [row['errors'] for row in observations], flush=True)
-                rows.append({'id': model.id, 'pass': passed, 'observations': observations})
+            rows = run_models(selected, args.oracle, args.candidate, Path(directory), locale,
+                              stop_on_unexpected_gnu=args.stop_on_unexpected_gnu)
     finally:
         os.umask(previous_umask)
     args.report.parent.mkdir(parents=True, exist_ok=True)
@@ -321,6 +379,8 @@ def main():
                                       'oracle_profile': profile['profile_id'], 'locale_profile': locale,
                                       'candidate_sha256': h.sha256_file(args.candidate)}, indent=2) + '\n')
     print(f'Debug traversal gate: {passed}/{len(rows)}', flush=True)
+    if any('unexpected_gnu' in row for row in rows):
+        return 2
     return int(passed != len(rows))
 
 

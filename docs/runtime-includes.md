@@ -81,14 +81,13 @@ ignored. The refined input uses explicit -s to exercise silent activation while
 retaining the independent expected output. No output model was rewritten to fit
 candidate behavior, and neither incomplete model earned conformance credit.
 
-The earlier nineteen startup-metadata research cells now have twelve finite
-ordinary mismatches; the passive late-include gap is closed. Startup default and
-identity visibility, imported SHELL, startup shell depth and eval using the old
-initial search remain open. This slice does not complete M3/M6. Real exec,
-directory/debug/database output, old/new-file assumptions, shuffle, native/Guile,
-locales, broader profiles and integration/performance gates remain in the
-[audit](m3-m6-audit.md). Development resource limits are not general compatibility
-exceptions.
+The passive late-include fix reduced the original nineteen startup metadata
+research cells to twelve finite mismatches. The
+[constructor metadata follow-up](constructor-metadata.md) later qualified
+all nineteen as required fixtures. Real exec, directory/debug/database output,
+old/new-file assumptions, shuffle, native/Guile, locales, broader profiles
+and integration/performance gates remain in the [audit](m3-m6-audit.md).
+Development resource limits are not general compatibility exceptions.
 
 GNU Make 4.4.1 main.c reset/post-read phases, read.c include construction and
 variable.c definition behavior were consulted from the verified archive, SHA256
@@ -150,4 +149,6 @@ improve, not evidence of general parity.
 
 Raw reports: [core](benchmarks/runtime-includes-core.json), [startup-arguments](benchmarks/runtime-includes-startup-arguments.json), [eval-arguments](benchmarks/runtime-includes-eval-arguments.json), [startup-effects](benchmarks/runtime-includes-startup-effects.json), [initial-flags](benchmarks/runtime-includes-initial-flags.json), [runtime-includes](benchmarks/runtime-includes-runtime-includes.json).
 
-[Startup metadata recursion and diagnostic frames](startup-metadata-recursion.md) subsequently close the recorded shell-depth gap and add source-aware startup error coverage. Eleven of the original nineteen research cells remain finite ordinary gaps.
+[Startup metadata recursion and diagnostic frames](startup-metadata-recursion.md)
+subsequently closed the recorded shell-depth gap and added source-aware startup
+error coverage.

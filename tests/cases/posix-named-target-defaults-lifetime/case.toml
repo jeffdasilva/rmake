@@ -1,0 +1,12 @@
+id = "posix-named-target-defaults-lifetime"
+requirement = "language.posix"
+candidate = "required"
+description = "First POSIX activation in a named immediate assignment installs defaults in that target and keeps reader mode active."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 4
+
+[expected]
+exit_code = 0
+stdout = "before flags=[-c]/default cc=[]/undefined fold=[one two]\neager flags=[-ec]/default cc=[c99]/default/simple cflags=[held]/file\nafter flags=[-c]/default cc=[]/undefined fold=[one   two]\nlocal flags=[-ec]/default cc=[c99]/default/simple cflags=[held]/file phase=[ready]\nunrelated flags=[-c]/default cc=[]/undefined cflags=[]/undefined\n"
+stderr = ""

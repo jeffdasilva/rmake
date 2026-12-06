@@ -1,0 +1,12 @@
+id = "physical-pattern-lexical-caller-shadow"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "An active lexical binding masks command-line precedence for a pattern declared in a physical recipe include."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "-j1", "--no-print-directory", "VALUE=command", "all"]
+timeout_seconds = 4
+
+[expected]
+exit_code = 0
+stdout = "reader sees=[lexical] origin=automatic\nsetup-value=[command] sources=[Makefile decl.mk]\ndeferred-rhs\nresult=[from-pattern] origin=file flavor=recursive\n"
+stderr = ""

@@ -4,11 +4,32 @@
 from dataclasses import replace
 import os
 from pathlib import Path
+import resource
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import cancellation_effects as c
 import conformance as h
+
+
+class CoreDumpPolicyTests(unittest.TestCase):
+    def test_piped_collectors_use_linux_sentinel_when_child_can_set_it(self):
+        cases = (
+            (b'|/usr/lib/systemd/systemd-coredump %p\n', resource.RLIM_INFINITY, (True, 1)),
+            (b'|/usr/lib/systemd/systemd-coredump %p\n', 0, (True, 0)),
+            (b'core.%p\n', resource.RLIM_INFINITY, (False, 0)),
+        )
+        for pattern, hard_limit, expected in cases:
+            with self.subTest(pattern=pattern, hard_limit=hard_limit):
+                with patch.object(c.Path, 'read_bytes', return_value=pattern), \
+                     patch.object(c.resource, 'getrlimit', return_value=(0, hard_limit)):
+                    self.assertEqual(c.core_dump_policy(), expected)
+
+    def test_unavailable_host_policy_uses_file_core_limit(self):
+        with patch.object(c.Path, 'read_bytes', side_effect=FileNotFoundError), \
+             patch.object(c.resource, 'getrlimit', return_value=(0, resource.RLIM_INFINITY)):
+            self.assertEqual(c.core_dump_policy(), (None, 0))
 
 
 class CancellationStdinTests(unittest.TestCase):

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "posix-shell-expanded-ignore-prefix"
+requirement = "language.posix"
+candidate = "required"
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "A target-local ignore prefix introduced by recipe expansion retains the POSIX default shell flags. A literal ignore prefix clears shell errexit."
+provenance = "Original fixture checked against two exact, bounded GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = """
+expanded errexit=on
+literal errexit=off
+ordinary errexit=on
+"""
+stderr = ""

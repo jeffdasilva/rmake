@@ -61,6 +61,10 @@ jobs:
           cases = (
               ("extra-prereqs-local-restart", "local-prereqs"),
               ("startup-makefiles-vertical-tab-restart", "makefiles-vertical-tab"),
+              ("startup-default-dangling-priority", "default-makefile-dangling-priority"),
+              ("startup-default-linked-priority", "default-makefile-linked-priority"),
+              ("startup-default-generated-after-cached-miss", "default-makefile-generated-after-miss"),
+              ("startup-default-generated-explicit-include", "default-makefile-generated-included"),
               ("preload-source-home-eval", "preload-home-eval"),
               ("preload-source-home-eval-include", "preload-home-eval-include"),
               ("preload-source-home-eval-include-restart", "preload-home-eval-include-restart"),
@@ -76,6 +80,20 @@ jobs:
               ("wait-grouped-glob-physical-prerequisite", "grouped-wildcard-wait-file"),
               ("extra-prereqs-physical-wait", "hidden-wait-file"),
           )
+          scope_cases = (
+              ("cli-eval-nested-lexical-include-posix", "startup-nested-lexical-include-posix"),
+              ("physical-pattern-global-caller-control", "physical-pattern-global-caller"),
+              ("physical-pattern-lexical-caller-shadow", "physical-pattern-lexical-caller"),
+              ("ifdef-eval-from-lexical-recipe-include", "physical-include-eval-ifdef"),
+              ("posix-lexical-defaults-lifetime", "posix-lexical-defaults"),
+              ("posix-named-target-defaults-lifetime", "posix-named-target-defaults"),
+              ("posix-shell-expanded-ignore-prefix", "posix-shell-expanded-ignore-prefix"),
+              ("posix-shell-capture-sticky-lexical-mode", "posix-shell-capture-sticky-mode"),
+              ("eager-hidden-private-global-export", "eager-hidden-private-export"),
+              ("eager-target-ifdef-private-inheritance", "eager-target-ifdef-privacy"),
+              ("eager-hidden-private-global-append", "eager-hidden-private-append"),
+              ("secondary-retained-scope-lexical-ifdef-private-global", "secondary-lexical-ifdef-privacy"),
+          )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
           reports = Path("artifacts/process-restarts")
@@ -83,7 +101,7 @@ jobs:
           failed = []
           with tempfile.TemporaryDirectory(prefix="rmake-aarch64-language-restart-") as directory:
               workspace = Path(directory)
-              for name, report_prefix in cases:
+              for name, report_prefix in (*cases, *scope_cases):
                   case = conformance.load_case(Path("tests/cases") / name)
                   for kind in ("debug", "release"):
                       candidate = conformance.executable_identity(Path("target") / kind / "rmake")
@@ -108,6 +126,36 @@ jobs:
           make --keep-going test-process-restarts test-restart-pipe test-jobserver
           test-native-spawn-stdio test-native-spawn-stdio-release
           test-native-restart-stdio test-native-restart-stdio-release
+      - name: Check output spool stream identity
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          failed=0
+          for kind in debug release; do
+            status=0
+            python3 tools/resource_fd_spool.py --stop-on-unexpected-gnu \
+              --case spool-separate-roomy \
+              --case spool-fd6-separate-identity \
+              --case spool-fd5-shared-identity \
+              --candidate "target/$kind/rmake" \
+              --report "artifacts/resource-fd-spool-aarch64/$kind.json" || status=$?
+            case "$status" in
+              0) ;;
+              1) failed=1 ;;
+              *) exit "$status" ;;
+            esac
+          done
+          exit "$failed"
+      - name: Check file-write interruption and wait status
+        timeout-minutes: 2
+        run: |
+          for kind in debug release; do
+            for mode in none target recurse; do
+              python3 tools/cancellation_effects.py --repeat 1 \
+                --case "file-write-sigxfsz-$mode" --candidate "target/$kind/rmake" \
+                --artifacts "artifacts/cancellation-aarch64/$kind/$mode"
+            done
+          done
       - name: Check native module remake and reload
         shell: bash
         timeout-minutes: 3
@@ -230,6 +278,26 @@ jobs:
             esac
           done
           exit "$failed"
+      - name: Check startup database version headers
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          failed=0
+          for kind in debug release; do
+            status=0
+            python3 tools/database_output.py --suite phases --aarch64-startup-version \
+              --case database-phase-startup-version-single-header \
+              --case database-phase-startup-version-invalid-debug-single-header \
+              --case database-phase-cached-file-time-short-fraction \
+              --candidate "target/$kind/rmake" \
+              --report "artifacts/file-owner-aarch64/startup-version-$kind.json" || status=$?
+            case "$status" in
+              0) ;;
+              1) failed=1 ;;
+              *) exit "$status" ;;
+            esac
+          done
+          exit "$failed"
       - name: Check physical file clocks across the Unix epoch
         shell: bash
         timeout-minutes: 3
@@ -263,6 +331,19 @@ jobs:
               --case static-pattern-dot-prefixed-wait-prerequisite \
               --candidate "target/$kind/rmake" \
               --report "artifacts/implicit-aarch64/static-wait-prerequisite-$kind.json"
+          done
+      - name: Check default Makefile discovery diagnostics
+        timeout-minutes: 2
+        run: |
+          for kind in debug release; do
+            python3 tools/debug_traversal.py \
+              --case default-makefile-three-names \
+              --case default-makefile-lowercase \
+              --case default-makefile-missing \
+              --case default-makefile-preload-goal \
+              --stop-on-unexpected-gnu \
+              --candidate "target/$kind/rmake" \
+              --report "artifacts/evaluation-aarch64/default-makefile-discovery-$kind.json"
           done
       - name: Check C, C.UTF-8 and French locale behavior
         timeout-minutes: 3
@@ -419,6 +500,16 @@ jobs:
             --candidate target/release/rmake --report artifacts/integration/aarch64-gzip-fifo-optimized.json
           python3 tools/integration.py --case zstd-1.5.7-pipe-fallback --stop-on-unexpected-gnu \
             --candidate target/release/rmake --report artifacts/integration/aarch64-zstd-pipe-fallback-optimized.json
+      - name: Check serial bzip2 integration
+        timeout-minutes: 3
+        run: |
+          python3 tools/integration.py --case bzip2-1.0.8 --stop-on-unexpected-gnu \
+            --candidate target/release/rmake --report artifacts/integration/aarch64-bzip2-optimized.json
+      - name: Check serial GNU sed integration
+        timeout-minutes: 5
+        run: |
+          python3 tools/integration.py --case sed-4.10 --stop-on-unexpected-gnu \
+            --candidate target/release/rmake --report artifacts/integration/aarch64-sed-optimized.json
       - name: Check the Guile-enabled application
         timeout-minutes: 15
         shell: bash
@@ -570,6 +661,7 @@ jobs:
             .tools/guile-aarch64/references/*-build.log
             .tools/guile-aarch64/provenance/signature-status.txt
             .tools/guile-aarch64/provenance/*.package
+            artifacts/cancellation-aarch64/
             artifacts/clock-skew-aarch64/
             artifacts/developer-flows/
             artifacts/evaluation-aarch64/
@@ -579,6 +671,7 @@ jobs:
             artifacts/locales/aarch64-*.json
             artifacts/integration/
             artifacts/process-restarts/
+            artifacts/resource-fd-spool-aarch64/
             artifacts/restart-pipe/
             artifacts/native/
             artifacts/jobserver/interop-*/*.json

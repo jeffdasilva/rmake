@@ -49,12 +49,20 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
             executable.chmod(0o755)
         return directory
 
-    def subject(self, host):
+    def subject(self, host, *, profile_path=None):
         work = self.root / host
         work.mkdir()
         profile = {"profile_id": "test-profile", "binary": {"sha256": "test-digest"}}
         with mock.patch.object(rust, "rustup_host", return_value=host):
-            return developer_flows.Subject(work, self.binary, profile, self.binary)
+            return developer_flows.Subject(work, self.binary, profile, self.binary, profile_path=profile_path)
+
+    def test_subject_copies_the_selected_reference_profile(self):
+        self.installed_tools(X86)
+        selected = self.root / "native-profile.json"
+        selected.write_bytes(b'{"profile_id":"dynamic-musl"}\n')
+        subject = self.subject(X86, profile_path=selected)
+        self.assertEqual((subject.profile / "profile.json").read_bytes(), selected.read_bytes())
+        self.assertEqual(self.profile.read_bytes(), b"{}\n")
 
     def test_fixture_cargo_owner_matches_native_bootstrap_layout(self):
         installed = {host: self.installed_tools(host) for host in (X86, ARM)}

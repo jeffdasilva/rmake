@@ -21,6 +21,12 @@ decoding. Unsynchronized startup usage writes directly to stderr. An
 unrecognized option alone does not start directory reporting under `-w`.
 Make-owned option value diagnostics use the directory policy at the argument.
 
+A startup exit after `-p` and `--version` uses the database's commented
+version header. The header appears once across the requested version output
+and the database dump, including when an invalid debug selection stops startup.
+When a startup syntax error writes usage to a pipe shared by stdout and stderr,
+the usage text precedes the buffered version header and database dump.
+
 `make test-startup-usage` checks 89 original cases in C and French, including
 ordered effects, startup source boundaries, raw argument bytes, zero and empty
 job counts, directory normalization and full stderr. An empty shuffle operand

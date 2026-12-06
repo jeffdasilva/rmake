@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections.abc import Iterable
 import ctypes
 from dataclasses import dataclass, replace
 import datetime
@@ -37,6 +38,17 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / 'tests/database-output'
 EXPECTED_INPUTS = SOURCES / 'expected-inputs.json'
 JSON_SUITES = {'phases': 'phases.json', 'search': 'search-spelling.json', 'library': 'library-search.json'}
+STARTUP_VERSION_CASES = frozenset({
+    'database-phase-startup-version-single-header',
+    'database-phase-startup-version-invalid-debug-single-header',
+})
+SHORT_FRACTION_CASE = 'database-phase-cached-file-time-short-fraction'
+STARTUP_DATABASE_CASES = STARTUP_VERSION_CASES | {SHORT_FRACTION_CASE}
+AARCH64_HOST = 'aarch64-unknown-linux-gnu'
+MUSL_HOST = 'x86_64-pc-linux-musl'
+X86_VERSION_BANNER = b'# GNU Make 4.4.1\n# Built for x86_64-pc-linux-gnu\n'
+AARCH64_VERSION_BANNER = b'# GNU Make 4.4.1\n# Built for ' + AARCH64_HOST.encode('ascii') + b'\n'
+MUSL_VERSION_BANNER = b'# GNU Make 4.4.1\n# Built for ' + MUSL_HOST.encode('ascii') + b'\n'
 TOKEN = re.compile(rb'@[A-Z_0-9]+@')
 # GNU uses libc time(NULL), whose Linux vdso/coarse domain can lag the
 # high-resolution realtime clock across a second boundary. Sample that exact
@@ -71,6 +83,7 @@ class Model:
     fixed_input_mtimes: bool = False
     hold_left_worker: bool = False
     worker_release_seen: bytes | None = None
+    merged_output: bool = False
 
 
 @dataclass(frozen=True)
@@ -103,10 +116,12 @@ class Execution:
     expected_inputs: portable.PublicInputs | None = None
     input_mtimes: tuple[dict[str, int | None], dict[str, int | None]] | None = None
     worker_release: WorkerRelease | None = None
+    clock_error: str | None = None
 
 
-def expected_preparation(profile: dict[str, Any], root: Path) -> portable.Preparation:
-    return portable.Preparation.load(profile, EXPECTED_INPUTS, root / 'database-input-witness')
+def expected_preparation(profile: dict[str, Any], root: Path, *,
+                         compiler: Path | None = None) -> portable.Preparation:
+    return portable.Preparation.load(profile, EXPECTED_INPUTS, root / 'database-input-witness', compiler=compiler)
 
 
 def expected_source_hashes() -> dict[str, str]:
@@ -115,12 +130,45 @@ def expected_source_hashes() -> dict[str, str]:
         'public_input_witness': ROOT / 'tools/fixtures/database_inputs.c'}.items()}
 
 
-def prepare_expected_model(model: Model, execution: Execution) -> Model:
+def verify_startup_profile(profile: dict[str, Any], selected: list[Model], host: str) -> dict[str, Any]:
+    ids = {model.id for model in selected}
+    if len(selected) != len(ids) or ids not in (STARTUP_VERSION_CASES, STARTUP_DATABASE_CASES):
+        raise h.HarnessError('native startup database check requires the two single-header cases and optional fixed-clock case')
+    architecture, libc = {AARCH64_HOST: ('aarch64', 'glibc'), MUSL_HOST: ('x86_64', 'musl')}[host]
+    observed = profile['observed']
+    runtime = observed['runtime']
+    variables = observed['variables']
+    if (runtime['system'], runtime['architecture'], runtime['libc'][0], variables['MAKE_HOST']) != (
+        'Linux', architecture, libc, host
+    ) or observed['version_output'].splitlines()[:2] != ['GNU Make 4.4.1', 'Built for ' + host]:
+        raise h.HarnessError(f'verified reference does not match the pinned {host} startup profile')
+    features = b'\n.FEATURES := ' + variables['.FEATURES'].encode('ascii') + b'\n'
+    if any(features not in model.stdout for model in selected):
+        raise h.HarnessError('verified reference features differ from the authored startup database')
+    return {'profile_id': profile['profile_id'], 'architecture': runtime['architecture'],
+            'libc': runtime['libc'], 'make_host': variables['MAKE_HOST']}
+
+
+def prepare_expected_model(model: Model, execution: Execution, *, startup_host: str | None = None) -> Model:
     if execution.expected_inputs is None:
+        if startup_host is not None:
+            raise h.HarnessError('native startup database check requires sealed input preparation')
         # Literal-only mode is retained for archived observer controls and unit
         # tests. All three current executable drivers provide preparation.
         return model
-    return replace(model, stdout=portable.render_model(model.stdout, model.dump_count, execution.expected_inputs))
+    stdout = portable.render_model(model.stdout, model.dump_count, execution.expected_inputs)
+    if startup_host is not None:
+        if model.id not in STARTUP_DATABASE_CASES or not stdout.startswith(X86_VERSION_BANNER):
+            raise h.HarnessError('unexpected authored startup database version banner')
+        # Specialize only the declared host fields after verifying the sealed template.
+        banner = {AARCH64_HOST: AARCH64_VERSION_BANNER, MUSL_HOST: MUSL_VERSION_BANNER}[startup_host]
+        stdout = banner + stdout[len(X86_VERSION_BANNER):]
+        if model.id == SHORT_FRACTION_CASE:
+            original = b'\nMAKE_HOST := x86_64-pc-linux-gnu\n'
+            if stdout.count(original) != 1:
+                raise h.HarnessError('fixed-clock database model lacks a unique authored MAKE_HOST field')
+            stdout = stdout.replace(original, b'\nMAKE_HOST := ' + startup_host.encode('ascii') + b'\n', 1)
+    return replace(model, stdout=stdout)
 
 
 def libc_time() -> int:
@@ -162,9 +210,12 @@ def models(suite: str = 'core') -> list[Model]:
                       tuple((name, bytes.fromhex(value)) for name, value in row.get('expected_additions_hex', {}).items()),
                       tuple(row.get('expected_removals', [])), row.get('fixed_input_mtimes', False),
                       row.get('hold_left_worker', False),
-                      bytes.fromhex(row['worker_release_seen_hex']) if 'worker_release_seen_hex' in row else None)
+                      bytes.fromhex(row['worker_release_seen_hex']) if 'worker_release_seen_hex' in row else None,
+                      row.get('merged_output', False))
         if not isinstance(model.hold_left_worker, bool):
             raise h.HarnessError('invalid held database worker selection')
+        if not isinstance(model.merged_output, bool):
+            raise h.HarnessError('invalid merged database output selection')
         if model.worker_release_seen is not None and (not model.hold_left_worker or 'seen' not in model.files):
             raise h.HarnessError('pre-release file witness requires the held worker and an input witness file')
         if model.hold_left_worker:
@@ -357,7 +408,8 @@ def prepare(model: Model, directory: Path, runtime: Path, compilations: list[dic
                                  'output_sha256': h.sha256_file(target),
                                  'stdout_hex': out.hex(), 'stderr_hex': err.hex()})
     h.validate_fixture(directory)
-    case = h.Case(directory, model.id, 'database.output', 'required', model.args, 8, model.environment, {})
+    case = h.Case(directory, model.id, 'database.output', 'required', model.args, 8, model.environment, {},
+                  'merged' if model.merged_output else 'separate')
     filesystem = h.snapshot({'work': directory})
     filesystem.update({name: {'type': 'directory', 'mode': 0o755} for name in ('home', 'tmp')})
     if model.seen or 'work/seen' in filesystem:
@@ -447,22 +499,30 @@ class HeldDatabaseWorker:
 
 
 def execute(model: Model, case: h.Case, runtime: Path, executable: Path, *,
-            expected: portable.Preparation | None = None) -> Execution:
+            expected: portable.Preparation | None = None, clock_witness: portable.PublicWitness | None = None) -> Execution:
     h.reset_workspace(case, runtime, executable)
     before = directory_metadata(model, runtime)
     mtimes_before = input_mtimes(model, runtime) if model.fixed_input_mtimes else None
     plan = expected.plan(model.id, model.stdout, model.dump_count) if expected is not None else None
     public_before = expected.capture(runtime / "work", plan) if expected is not None and plan is not None else {}
+    clock = clock_witness.seconds if clock_witness is not None else libc_time
     started = time.time()
-    libc_started = libc_time()
+    libc_started = clock()
     observer = (HeldDatabaseWorker(runtime / 'work', observe_seen=model.worker_release_seen is not None,
                                    expected_stderr=model.stderr)
                 if model.hold_left_worker else None)
     stdout, stderr, status, limit, leftovers = h.capture(
         [str(runtime / 'bin' / 'make'), *case.args], runtime / 'work', h.clean_environment(runtime, case.environment),
-        case.timeout, observe=observer.observe if observer else None,
+        case.timeout, merged=case.output == 'merged', observe=observer.observe if observer else None,
         observe_streams=observer.observe_streams if observer else None)
-    libc_ended = libc_time()
+    clock_error = None
+    try:
+        clock_interval = (libc_started, clock())
+    except (h.HarnessError, OSError) as error:
+        if clock_witness is None:
+            raise
+        # Keep the already-observed process and effects for the guarded report.
+        clock_interval, clock_error = None, str(error)
     ended = time.time()
     after = directory_metadata(model, runtime)
     public_after = expected.capture(runtime / "work", plan) if expected is not None and plan is not None else {}
@@ -471,8 +531,8 @@ def execute(model: Model, case: h.Case, runtime: Path, executable: Path, *,
     filesystem = h.snapshot({name: runtime / name for name in ('work', 'home', 'tmp')})
     mtimes = (mtimes_before, input_mtimes(model, runtime)) if mtimes_before is not None else None
     return Execution(h.Observation(stdout, stderr, status, limit, filesystem, leftovers), (started, ended),
-                     before, after, (libc_started, libc_ended), public, mtimes,
-                     observer.release if observer else None)
+                     before, after, clock_interval, public, mtimes,
+                     observer.release if observer else None, clock_error)
 
 
 def evidence(execution: Execution) -> dict[str, Any]:
@@ -480,58 +540,89 @@ def evidence(execution: Execution) -> dict[str, Any]:
     return dict(h.observation_json(observation), stdout_hex=observation.stdout.hex(), stderr_hex=observation.stderr.hex(),
                 execution_interval=list(execution.interval), directories_before=execution.directories_before,
                 directories_after=execution.directories_after, libc_time_interval=list(execution.libc_time_interval) if execution.libc_time_interval is not None else None,
+                **({'libc_time_error': execution.clock_error} if execution.clock_error is not None else {}),
                 **({'fixed_input_mtimes_ns': execution.input_mtimes} if execution.input_mtimes is not None else {}),
                 **({'held_worker_release': execution.worker_release.evidence()}
                    if execution.worker_release is not None else {}))
 
 
-def assess(model: Model, runtime: Path, filesystem: dict[str, Any], executions: list[Execution]) -> dict[str, Any]:
-    if len(executions) not in (2, 3):
-        raise h.HarnessError('database assessment requires GNU2 and optional candidate')
+def assess(model: Model, runtime: Path, filesystem: dict[str, Any], executions: Iterable[Execution], *,
+           startup_host: str | None = None) -> dict[str, Any]:
     expected_errors = []
+    filesystem_errors = []
     observations = []
+    stable = []
+    unexpected_gnu = None
     for execution in executions:
         record = evidence(execution)
         if execution.expected_inputs is not None:
             record['independent_expected_inputs'] = execution.expected_inputs.evidence()
         observations.append(record)
         try:
-            prepared = prepare_expected_model(model, execution)
+            prepared = prepare_expected_model(model, execution, startup_host=startup_host)
             if execution.expected_inputs is not None:
                 record['prepared_stdout_template_hex'] = prepared.stdout.hex()
             errors = prepared_stream_errors(prepared, runtime, execution)
         except (h.HarnessError, ValueError, KeyError) as error:
             errors = ['independent expected input preparation: ' + str(error)]
         expected_errors.append(errors)
-    filesystem_errors = [execution.observation.filesystem != filesystem for execution in executions]
+        filesystem_errors.append(execution.observation.filesystem != filesystem)
+        stable.append(replace(execution.observation, stdout=model.stdout))
+        if startup_host is not None and len(observations) <= 2 and (errors or filesystem_errors[-1]):
+            unexpected_gnu = len(observations)
+            break
+    if unexpected_gnu is None and len(observations) not in (2, 3):
+        raise h.HarnessError('database assessment requires GNU2 and optional candidate')
     # Every engine must first match the whole anchored protocol and independent
     # physical/time relations. The remaining fields compare without exemptions.
-    stable = [replace(execution.observation, stdout=model.stdout) for execution in executions]
-    repeat = h.differences(stable[0], stable[1])
+    repeat = h.differences(stable[0], stable[1]) if len(stable) >= 2 else None
     candidate = h.differences(stable[0], stable[2]) if len(stable) == 3 else None
-    if expected_errors[0] or expected_errors[1]:
+    if repeat is not None and (expected_errors[0] or expected_errors[1]):
         repeat.append('independent-literal-or-relational-model')
     if candidate is not None and (expected_errors[0] or expected_errors[2]):
         candidate.append('independent-literal-or-relational-model')
     return {'passed': not any(expected_errors) and not any(filesystem_errors) and not repeat and not candidate,
             'expected_errors': expected_errors, 'filesystem_errors': filesystem_errors,
             'oracle_repeat_differences': repeat, 'candidate_differences': candidate,
-            'observations': observations}
+            'observations': observations,
+            **({'unexpected_gnu': unexpected_gnu} if unexpected_gnu is not None else {})}
 
 
 def run_campaign(selected: list[Model], oracle: Path, candidate: Path | None, root: Path, *,
-                 expected: portable.Preparation | None = None) -> dict[str, Any]:
+                 expected: portable.Preparation | None = None,
+                 aarch64_startup_profile: dict[str, Any] | None = None,
+                 musl_startup_profile: dict[str, Any] | None = None) -> dict[str, Any]:
+    if aarch64_startup_profile is not None and musl_startup_profile is not None:
+        raise h.HarnessError('select one native startup database profile')
+    startup_host = None
+    native_report = {}
+    execution_options = {}
+    host = 'x86-64'
+    if aarch64_startup_profile is not None:
+        startup_host = AARCH64_HOST
+        native_report['aarch64_startup_profile'] = verify_startup_profile(aarch64_startup_profile, selected, startup_host)
+        host = 'AArch64 glibc startup single-header selection'
+    if musl_startup_profile is not None:
+        startup_host = MUSL_HOST
+        native_report['musl_startup_profile'] = verify_startup_profile(musl_startup_profile, selected, startup_host)
+        host = 'x86-64 dynamic musl startup single-header selection'
+    if startup_host is not None and expected is None:
+        raise h.HarnessError('native startup database check requires sealed input preparation')
+    if startup_host == MUSL_HOST:
+        execution_options['clock_witness'] = expected.witness
     inputs = root / 'inputs'
     inputs.mkdir()
     runtime = root / 'runtime'
     runtime.mkdir()
     records = []
+    engines = [oracle, oracle] if candidate is None else [oracle, oracle, candidate]
     for model in selected:
         compilations: list[dict[str, Any]] = []
         case, filesystem = (prepare(model, inputs / safe_relative(model.id), runtime, compilations)
                             if model.compile_shared else prepare(model, inputs / safe_relative(model.id), runtime))
-        executions = [execute(model, case, runtime, binary, expected=expected) for binary in ([oracle, oracle] if candidate is None else [oracle, oracle, candidate])]
-        judgment = assess(model, runtime, filesystem, executions)
+        executions = (execute(model, case, runtime, binary, expected=expected, **execution_options) for binary in engines)
+        judgment = (assess(model, runtime, filesystem, executions, startup_host=startup_host)
+                    if startup_host is not None else assess(model, runtime, filesystem, list(executions)))
         records.append({'id': model.id, 'args': list(case.args), 'environment': case.environment,
                         'expected_status': model.expected_status, 'stdout_template_hex': model.stdout.hex(),
                         'stderr_hex': model.stderr.hex(), 'expected_seen_hex': model.seen.hex(),
@@ -539,14 +630,17 @@ def run_campaign(selected: list[Model], oracle: Path, candidate: Path | None, ro
                         'fixed_mtime_ns': model.fixed_mtime_ns, 'expected_filesystem': filesystem,
                         'declared_dump_count': model.dump_count, 'compilations': compilations, **judgment})
         print(('PASS ' if judgment['passed'] else 'FAIL ') + model.id, flush=True)
+        if 'unexpected_gnu' in judgment:
+            break
     return {'classification': 'Original database protocol qualification; no candidate or ordinary-ledger credit' if candidate is None else 'Original database differential protocol; incomplete feature remains unsupported until all selected models pass',
             'oracle_only': candidate is None, 'passed': all(row['passed'] for row in records), 'runtime_path': str(runtime),
             'functional_cpu_affinity': {'driver': sorted(os.sched_getaffinity(0)), 'child_policy': 'Inherited from driver; h.capture does not change affinity. This is functional containment, not elapsed performance evidence.'},
-            'limitations': ['Pinned C locale, UTC, Linux/x86-64 GNU4.4.1 configuration; no broad nondeterminism exemptions',
+            'limitations': [f'Pinned C locale, UTC, Linux/{host} GNU4.4.1 configuration; no broad nondeterminism exemptions',
                             'Physical directory identities checked against declared paths before and after each execution',
                             'Only database opening/closing ctime varies within independently sampled libc time(NULL) bounds; high-resolution realtime retained separately and no widened tolerance applied',
                             'Full transcript snapshots are derived from retained GNU2 observations; original independent assertions are also mandatory'],
-            'totals': {'cases': len(records), 'pass': sum(row['passed'] for row in records), 'fail': sum(not row['passed'] for row in records)}, 'records': records}
+            'totals': {'cases': len(records), 'pass': sum(row['passed'] for row in records), 'fail': sum(not row['passed'] for row in records)}, 'records': records,
+            **native_report}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -557,12 +651,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--report', type=Path, default=ROOT / 'artifacts/database-output/campaign.json')
     parser.add_argument('--case', action='append', default=[])
     parser.add_argument('--suite', choices=('core', *JSON_SUITES, 'all'), default='core')
+    parser.add_argument('--aarch64-startup-version', action='store_true',
+                        help='check startup single-header cases and an optional fixed-clock case on verified AArch64 glibc')
     args = parser.parse_args(argv)
     if args.oracle_only == (args.candidate is not None):
         parser.error('supply either --candidate or --oracle-only')
     report: dict[str, Any] = {'passed': False}
     try:
         available = models(args.suite)
+        if args.aarch64_startup_version and not args.case:
+            args.case = sorted(STARTUP_VERSION_CASES)
         unknown = set(args.case) - {model.id for model in available}
         if unknown:
             raise h.HarnessError('unknown database cases: ' + ', '.join(sorted(unknown)))
@@ -575,7 +673,8 @@ def main(argv: list[str] | None = None) -> int:
             root = Path(temporary).resolve()
             report = run_campaign(selected, Path(identities['oracle']['path']),
                                   Path(identities['candidate']['path']) if args.candidate is not None else None, root,
-                                  expected=expected_preparation(profile, root))
+                                  expected=expected_preparation(profile, root),
+                                  aarch64_startup_profile=profile if args.aarch64_startup_version else None)
         report['identities'] = identities
         report['source_hashes'] = {name: h.sha256_file(path) for name, path in {
             'driver': Path(__file__), 'models': SOURCES / 'models.toml', 'phases': SOURCES / 'phases.json',
@@ -583,7 +682,8 @@ def main(argv: list[str] | None = None) -> int:
             'conformance': ROOT / 'tools/conformance.py', 'held_remake': Path(held_remake.__file__),
             'held_worker': held_remake.SOURCES / 'worker.py'}.items()}
         report['source_hashes'].update(expected_source_hashes())
-        status = 0 if report['passed'] else 1
+        status = (2 if any('unexpected_gnu' in row for row in report.get('records', ()))
+                  else 0 if report['passed'] else 1)
     except (h.HarnessError, reference_oracle.OracleError, OSError, ValueError, KeyError) as error:
         report.update(error=str(error), passed=False)
         print('ERROR ' + str(error), flush=True)

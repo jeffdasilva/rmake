@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "posix-shell-capture-sticky-lexical-mode"
+requirement = "language.posix"
+candidate = "required"
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "Shell captures use POSIX defaults after the lexical frame that activated POSIX mode ends. An explicit target-local flag setting keeps its authored value."
+provenance = "Original fixture checked against two exact, bounded GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = """
+before flags=[-c]/default shell=[off]
+lexical flags=[-ec]/default shell=[on]
+after flags=[-c]/default shell=[on]
+control flags=[-c]/file shell=[off]
+goal flags=[-c]/default shell=[on]
+"""
+stderr = ""

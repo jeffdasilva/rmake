@@ -1,0 +1,15 @@
+id = "startup-default-generated-after-cached-miss"
+requirement = "includes.preload"
+candidate = "required"
+description = "A startup eval caches a missing higher-priority default before the preload writes it."
+provenance = "Original fixture and exact expectations checked against two bounded pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j1", "all", "-E", "$(info EARLY=[$(wildcard GNUmakefile)])"]
+timeout_seconds = 4
+
+[environment]
+MAKEFILES = "boot.mk"
+
+[expected]
+exit_code = 0
+stdout = "EARLY=[]\nHIGH=[boot.mk GNUmakefile]\nrecipe=generated\n"
+stderr = ""

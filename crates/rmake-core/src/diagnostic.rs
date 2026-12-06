@@ -473,6 +473,10 @@ pub trait TargetReadReceiver {
         false
     }
 
+    fn is_ordinary_explicit_secondary(&self) -> bool {
+        false
+    }
+
     fn named_owner<'a>(&self, owner: ScopeParent<&'a [u8]>) -> ScopeParent<&'a [u8]> {
         ScopeParent {
             target: owner.target,
@@ -866,7 +870,7 @@ impl<'a> ExpansionContext<'a> {
                 result.environment_override,
             );
         }
-        variables.with_flag_destination(named_target, |variables| {
+        variables.with_named_definition_table(named_target, |variables| {
             variables.define_runtime_metadata(b"MAKEFLAGS", &result.value, result.origin)
         })
     }

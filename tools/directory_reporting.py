@@ -166,52 +166,74 @@ def evidence(observation: h.Observation) -> dict[str, Any]:
     return dict(h.observation_json(observation), stdout_hex=observation.stdout.hex(), stderr_hex=observation.stderr.hex())
 
 
+def expected_case(model: Model, case: h.Case, runtime: Path, banners: dict[bytes, bytes]) -> h.Case:
+    expected = {'exit_code': model.expected['exit_code'],
+                'stdout_hex': render(bytes.fromhex(model.expected['stdout_template_hex']), runtime, banners).hex(),
+                'stderr_hex': render(bytes.fromhex(model.expected['stderr_template_hex']), runtime, banners).hex()}
+    return replace(case, expected=expected)
+
+
 def assess(model: Model, case: h.Case, runtime: Path, expected_filesystem: dict[str, Any],
-           observations: list[h.Observation], banners: list[dict[bytes, bytes]]) -> dict[str, Any]:
-    if len(observations) not in (2, 3) or len(banners) != len(observations):
+           observations: list[h.Observation], banners: list[dict[bytes, bytes]], *,
+           unexpected_gnu: int | None = None) -> dict[str, Any]:
+    expected_counts = (2, 3) if unexpected_gnu is None else (unexpected_gnu,)
+    if len(banners) != len(observations) or len(observations) not in expected_counts:
         raise h.HarnessError('directory assessment requires GNU2 and optional candidate')
     expected_errors = []
     filesystem_errors = []
     for observation, selected in zip(observations, banners):
-        expected = {'exit_code': model.expected['exit_code'],
-                    'stdout_hex': render(bytes.fromhex(model.expected['stdout_template_hex']), runtime, selected).hex(),
-                    'stderr_hex': render(bytes.fromhex(model.expected['stderr_template_hex']), runtime, selected).hex()}
-        expected_errors.append(h.expectation_errors(replace(case, expected=expected), observation))
+        expected_errors.append(h.expectation_errors(expected_case(model, case, runtime, selected), observation))
         filesystem_errors.append(observation.filesystem != expected_filesystem)
-    repeat = h.differences(observations[0], observations[1])
+    repeat = h.differences(observations[0], observations[1]) if len(observations) >= 2 else None
     cosmetic = any(token in bytes.fromhex(model.expected[key]) for token in (b'@HELP@', b'@VERSION@')
                    for key in ('stdout_template_hex', 'stderr_template_hex'))
     compared = [replace(o, stdout=b'', stderr=b'') for o in observations] if cosmetic else observations
     candidate = h.differences(compared[0], compared[2]) if len(observations) == 3 else None
-    passed = not any(expected_errors) and not any(filesystem_errors) and not repeat and not candidate
+    passed = unexpected_gnu is None and not any(expected_errors) and not any(filesystem_errors) and not repeat and not candidate
     return {'passed': passed, 'expected_errors': expected_errors, 'filesystem_errors': filesystem_errors,
             'oracle_repeat_differences': repeat, 'candidate_differences': candidate,
-            'observations': [evidence(o) for o in observations]}
+            'observations': [evidence(o) for o in observations],
+            **({'unexpected_gnu': unexpected_gnu} if unexpected_gnu is not None else {})}
 
 
 def run_campaign(selected: list[Model], oracle: Path, candidate: Path | None,
-                 compiler: str | None, root: Path) -> dict[str, Any]:
+                 compiler: str | None, root: Path, *, stop_on_unexpected_gnu: bool = False) -> dict[str, Any]:
     inputs = root / 'inputs'
     inputs.mkdir()
     runtime = root / 'runtime'
     runtime.mkdir()
     kinds = {token for model in selected for token in (b'@HELP@', b'@VERSION@')
              if any(token in bytes.fromhex(model.expected[key]) for key in ('stdout_template_hex', 'stderr_template_hex'))}
+    if stop_on_unexpected_gnu and kinds:
+        raise h.HarnessError('guarded directory reporting requires complete authored streams')
     oracle_banners, oracle_calibration = calibrate(oracle, root / 'oracle-banners', kinds) if kinds else ({}, [])
     candidate_banners, candidate_calibration = calibrate(candidate, root / 'candidate-banners', kinds) if candidate is not None and kinds else ({}, [])
     rows = []
+    engines = [oracle, oracle] if candidate is None else [oracle, oracle, candidate]
+    banners = [oracle_banners, oracle_banners] + ([candidate_banners] if candidate is not None else [])
     for model in selected:
         case, compilation, filesystem = prepare(model, inputs / safe_relative(model.id), runtime, compiler)
-        observations = [h.execute(case, runtime, binary) for binary in
-                        ([oracle, oracle] if candidate is None else [oracle, oracle, candidate])]
-        judgment = assess(model, case, runtime, filesystem, observations,
-                          [oracle_banners, oracle_banners] + ([candidate_banners] if candidate is not None else []))
+        observations = []
+        unexpected_gnu = None
+        for ordinal, engine in enumerate(engines, 1):
+            observation = h.execute(case, runtime, engine)
+            observations.append(observation)
+            if stop_on_unexpected_gnu and ordinal <= 2 and (
+                h.expectation_errors(expected_case(model, case, runtime, oracle_banners), observation)
+                or observation.filesystem != filesystem
+            ):
+                unexpected_gnu = ordinal
+                break
+        judgment = assess(model, case, runtime, filesystem, observations, banners[:len(observations)],
+                          unexpected_gnu=unexpected_gnu)
         rows.append({'id': model.id, 'args': list(case.args), 'environment': case.environment,
                      'expected': model.expected, 'expected_seen_template_hex': model.seen.hex(),
                      'input_files_hex': {name: value.hex() for name, value in model.files.items()},
                      'expected_filesystem': filesystem, 'output': model.output,
                      'compilation': compilation, **judgment})
         print(('PASS ' if judgment['passed'] else 'FAIL ') + model.id, flush=True)
+        if unexpected_gnu is not None:
+            break
     return {'classification': 'Original directory reporting oracle qualification; zero ordinary-ledger or exception credit' if candidate is None else 'Original directory reporting differential profile; ordinary-ledger credit is separate',
             'oracle_only': candidate is None, 'passed': all(row['passed'] for row in rows),
             'runtime_path': str(runtime), 'calibration': {'oracle': oracle_calibration, 'candidate': candidate_calibration},

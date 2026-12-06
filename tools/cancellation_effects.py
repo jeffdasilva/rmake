@@ -11,6 +11,7 @@ import dataclasses
 import json
 import os
 from pathlib import Path
+import resource
 import select
 import signal
 import subprocess
@@ -181,7 +182,18 @@ def inspect_stdin_source(directory, captured, expected_static, observation):
             'filesystem': actual, 'expected_filesystem': expected, 'expected_static_filesystem': expected_static}
 
 
-def execute(cell, root, fixture, binary, require_reaping):
+def core_dump_policy() -> tuple[bool | None, int]:
+    try:
+        piped = Path('/proc/sys/kernel/core_pattern').read_bytes().startswith(b'|')
+    except OSError:
+        piped = None
+    _, hard = resource.getrlimit(resource.RLIMIT_CORE)
+    # Linux ignores the ordinary zero limit for pipe collectors. Its recursion
+    # sentinel of one byte skips the collector without changing signal status.
+    return piped, int(piped is True and hard != 0)
+
+
+def execute(cell, root, fixture, binary, require_reaping, *, core_limit_bytes=0):
     case = harness.Case(fixture, cell.id, 'runtime.cancellation', 'required', tuple(cell.arguments), 6, {}, {})
     harness.reset_workspace(case, root, binary)
     ready = root / 'capture.ready'; ready.unlink(missing_ok=True)
@@ -209,7 +221,7 @@ def execute(cell, root, fixture, binary, require_reaping):
     process = subprocess.Popen([str(root / 'bin/make'), *case.args], cwd=root/'work', env=environment,
         stdin=subprocess.PIPE if cell.phase == 'stdin-read' else subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
-        preexec_fn=lambda: harness.child_limits(6))
+        preexec_fn=lambda: harness.child_limits(6, core_limit_bytes=core_limit_bytes))
     captured = None
     errors = []
     limit = None
@@ -237,7 +249,14 @@ def execute(cell, root, fixture, binary, require_reaping):
         deadline = time.monotonic() + 2
         while process.poll() is None and time.monotonic() < deadline: time.sleep(.002)
         if process.poll() is None:
-            limit = 'shutdown-timeout'; harness.kill_group(process.pid)
+            try:
+                status = Path('/proc', str(process.pid), 'status').read_text()
+            except OSError:
+                status = ''
+            if 'CoreDumping:\t1' in status.splitlines():
+                errors.append('Linux was collecting a core at the shutdown deadline')
+            limit = 'shutdown-timeout'
+            harness.kill_group(process.pid)
         before_cleanup = live_group(process.pid)
         if require_reaping and before_cleanup: errors.append('candidate left a live owned capture child')
         if captured is not None and not select.select([captured], [], [], 0)[0]:
@@ -281,18 +300,22 @@ def main():
     args.artifacts.mkdir(parents=True,exist_ok=True)
     destination=Path(tempfile.mkdtemp(prefix='effects-',dir=args.artifacts.resolve()))
     rows=[]
+    piped_core_dumps, core_limit_bytes = core_dump_policy()
     for cell in cells:
         if args.case and cell.id not in args.case:continue
         fixture=destination/('input-'+cell.id);materialize(cell,fixture)
         for repeat in range(args.repeat):
             root=destination/'run';root.mkdir(exist_ok=True)
-            baseline,base_errors,base_live,base_temporaries,base_stdin=execute(cell,root,fixture,reference,False)
-            observed,errors,live,temporaries,stdin_evidence=execute(cell,root,fixture,candidate,not args.self_test)
+            baseline,base_errors,base_live,base_temporaries,base_stdin=execute(
+                cell,root,fixture,reference,False,core_limit_bytes=core_limit_bytes)
+            observed,errors,live,temporaries,stdin_evidence=execute(
+                cell,root,fixture,candidate,not args.self_test,core_limit_bytes=core_limit_bytes)
             errors+=base_errors+harness.differences(baseline,observed)
             rows.append({'case':cell.id,'repeat':repeat,'errors':errors,'oracle_live_after_exit':base_live,
                          'candidate_live_after_exit':live,'oracle_stdin_temporaries':base_temporaries,'candidate_stdin_temporaries':temporaries,'oracle_stdin_source':base_stdin,'candidate_stdin_source':stdin_evidence,'oracle':dataclasses.asdict(baseline),'candidate':dataclasses.asdict(observed)})
             print('FAIL' if errors else 'PASS',cell.id,repeat,errors,flush=True)
     report={'oracle_profile':profile,'candidate_identity':identity,'runner_sha256':harness.sha256_file(Path(__file__)),
+            'core_dump_policy': {'host_uses_pipe': piped_core_dumps, 'child_limit_bytes': core_limit_bytes},
             'results':rows,'stdin_ownership':'The21 early-copy stdin cells require one live pre-signal host-observed empty0600 source and identical final physical identity/full bytes, with every other observer/fixture file fixed. Original memory-backed no-candidate-temporary scope is retained as historical evidence; no new exception credit.',
             'safety':'GNU may orphan an unregistered shell-function child. The controller records and terminates that exact pidfd. The candidate must reap its owned capture child before exit. Streams, status and filesystem remain exact.'}
     (destination/'report.json').write_text(json.dumps(report,default=lambda x:{'hex':x.hex()} if isinstance(x,bytes) else str(x),indent=2)+'\n')

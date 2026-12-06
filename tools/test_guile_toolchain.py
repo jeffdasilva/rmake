@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Jeff DaSilva
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -7,6 +8,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from threading import Barrier, Event, Lock
 from types import SimpleNamespace
 import unittest
 import urllib.error
@@ -42,6 +44,77 @@ class GuileToolchainTests(unittest.TestCase):
             self.assertRegex(package['license_sha256'], '^[0-9a-f]{64}$')
             self.assertGreater(package['size'], 0)
 
+    def test_package_acquisition_is_bounded_and_returns_lock_order(self):
+        packages = json.loads(g.LOCK.read_text())['packages']
+        indices = {record['url']: index for index, record in enumerate(packages)}
+        first_group = Barrier(4, timeout=5)
+        preceding = [Event() for _ in range(3)]
+        counter = Lock()
+        active = peak = 0
+        completion = []
+
+        def download(archive, url, sha256, size):
+            nonlocal active, peak
+            index = indices[url]
+            self.assertEqual(archive.name, url.rsplit('/', 1)[1])
+            self.assertEqual((sha256, size), (packages[index]['sha256'], packages[index]['size']))
+            with counter:
+                active += 1
+                peak = max(peak, active)
+            if index < 4:
+                first_group.wait()
+                if index < 3:
+                    self.assertTrue(preceding[index].wait(timeout=5))
+            with counter:
+                completion.append(index)
+                active -= 1
+            if 0 < index < 4:
+                preceding[index - 1].set()
+
+        with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as stdout,
+              patch.object(g, 'cached_download', side_effect=download)):
+            expected = [Path(tmp) / record['url'].rsplit('/', 1)[1] for record in packages]
+            self.assertEqual(g.acquire_packages(Path(tmp), packages), expected)
+        self.assertEqual((active, peak), (0, 4))
+        self.assertEqual(sorted(completion), list(range(17)))
+        self.assertEqual([index for index in completion if index < 4], [3, 2, 1, 0])
+        progress = stdout.getvalue().splitlines()
+        self.assertCountEqual(progress, [f'Guile SDK: {stage} {archive.name}'
+                                         for archive in expected for stage in ('acquiring', 'verified')])
+
+    def test_terminal_package_failure_reports_name_before_extraction(self):
+        first = json.loads(g.LOCK.read_text())['packages'][0]
+        name = first['url'].rsplit('/', 1)[1]
+
+        def download(_archive, url, _sha256, _size):
+            authenticate.assert_called_once()
+            if url == first['url']:
+                raise g.ProfileError('mock package digest failure')
+
+        with (tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as stdout,
+              redirect_stderr(io.StringIO()) as stderr,
+              patch.object(g.platform, 'machine', return_value='x86_64'),
+              patch.object(g.platform, 'libc_ver', return_value=('glibc', '2.39')),
+              patch.object(g, 'authenticate') as authenticate,
+              patch.object(g, 'cached_download', side_effect=download),
+              patch.object(g, 'run') as execute):
+            destination = Path(tmp)
+            with self.assertRaisesRegex(g.ProfileError, 'mock package digest failure'):
+                g.provision(destination)
+            self.assertFalse((destination / 'profile.json').exists())
+            execute.assert_not_called()
+        self.assertIn(f'acquiring {name}', stdout.getvalue())
+        self.assertNotIn(f'verified {name}', stdout.getvalue())
+        self.assertNotIn('extracting verified packages', stdout.getvalue())
+        self.assertEqual(stderr.getvalue(), f'Guile SDK: {name}: mock package digest failure\n')
+
+    def test_package_acquisition_rejects_conflicting_cache_paths_before_workers(self):
+        packages = [{'url': f'https://example.com/{group}/package.deb'} for group in ('first', 'second')]
+        with patch.object(g, 'ThreadPoolExecutor') as workers:
+            with self.assertRaisesRegex(g.ProfileError, 'share a cache filename'):
+                g.acquire_packages(Path('/unused'), packages)
+        workers.assert_not_called()
+
     def test_changed_cached_bytes_and_symlinks_do_not_trigger_download_or_extraction(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(g.urllib.request, 'build_opener') as network:
             path = Path(tmp) / 'package.deb'; path.write_bytes(b'original')
@@ -76,7 +149,7 @@ class GuileToolchainTests(unittest.TestCase):
         alternate = g.oracle.UBUNTU_ARCHIVE_ALTERNATE + 'pool/test.deb'
         for payload in (b'good', b'bad!', b'oversized'):
             with (self.subTest(payload=payload), tempfile.TemporaryDirectory() as temporary,
-                  patch.object(g.urllib.request, 'build_opener') as network):
+                  patch.object(g.urllib.request, 'build_opener') as network, redirect_stdout(io.StringIO()) as stdout):
                 cache = Path(temporary) / 'package.deb'
                 forbidden = urllib.error.HTTPError(primary, 403, 'Forbidden', {}, None)
                 download = network.return_value.open
@@ -89,6 +162,7 @@ class GuileToolchainTests(unittest.TestCase):
                         g.cached_download(cache, primary, g.digest(b'good'), 4)
                     self.assertEqual(list(cache.parent.iterdir()), [])
                 self.assertEqual([entry.args for entry in download.call_args_list], [(primary,), (alternate,)])
+                self.assertEqual(stdout.getvalue(), 'Guile SDK: acquiring test.deb via mirrors.kernel.org\n')
 
     def test_release_retries_response_read_but_never_caches_wrong_digest(self):
         stalled = MagicMock()

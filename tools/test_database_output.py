@@ -6,11 +6,12 @@ from dataclasses import replace
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import stat
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import conformance as h
 import database_output as d
@@ -87,8 +88,8 @@ class DatabaseOutputTests(unittest.TestCase):
     def test_additive_phase_models_keep_original_inventory_and_native_sources_explicit(self):
         self.assertEqual(len(d.models()), 14)
         phases = d.models('phases')
-        self.assertEqual(len(phases), 570)
-        self.assertEqual(len(d.models('all')), 619)
+        self.assertEqual(len(phases), 574)
+        self.assertEqual(len(d.models('all')), 623)
         self.assertEqual({m.dump_count for m in phases}, {1, 2})
         self.assertEqual(sum(bool(m.compile_shared) for m in phases), 2)
         self.assertTrue(all(source in model.files for model in phases for source, _ in model.compile_shared))
@@ -96,7 +97,7 @@ class DatabaseOutputTests(unittest.TestCase):
     def test_search_models_pin_full_names_cache_storage_and_goal_flags(self):
         search = d.models('search')
         self.assertEqual(len(search), 32)
-        self.assertEqual(len({model.id for model in d.models('all')}), 619)
+        self.assertEqual(len({model.id for model in d.models('all')}), 623)
         self.assertTrue(all(not model.compile_shared for model in search))
         model = next(model for model in search if model.id == 'database-search-repeated-aliased')
         metadata = {name: {'device': 42, 'inode': 99 + index, 'mode': stat.S_IFDIR | 0o755}
@@ -302,6 +303,170 @@ class DatabaseOutputTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(packed).hexdigest(), manifest['sha256'])
             self.assertEqual(hashlib.sha256(raw).hexdigest(), manifest['raw_sha256'])
             self.assertEqual(len(raw), manifest['raw_bytes'])
+
+
+class NativeStartupVersionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.models = [model for model in d.models('phases') if model.id in d.STARTUP_VERSION_CASES]
+        cls.plans = json.loads(d.EXPECTED_INPUTS.read_bytes())['models']
+
+    def setUp(self):
+        features = next(line.removeprefix(b'.FEATURES := ').decode() for line in self.models[0].stdout.splitlines()
+                        if line.startswith(b'.FEATURES := '))
+        self.profile = {'profile_id': 'verified-native-profile',
+                        'observed': {'runtime': {'system': 'Linux', 'architecture': 'aarch64', 'libc': ['glibc', '2.39']},
+                                     'variables': {'MAKE_HOST': d.AARCH64_HOST, '.FEATURES': features},
+                                     'version_output': 'GNU Make 4.4.1\nBuilt for ' + d.AARCH64_HOST}}
+        config = d.portable.BuildConfiguration(self.profile['profile_id'], (), b'', (), ())
+        witness = Mock(compilation={'test': True})
+        percentages = {(1, 8192, 'nearest', 'rounded'): '0',
+                       (0, 2, 'nearest', 'rounded'): '0',
+                       (1, 2, 'nearest', 'truncated'): '50'}
+        witness.numeric.side_effect = lambda *args: percentages[args]
+        self.preparation = d.portable.Preparation(config, witness, self.plans)
+
+    def capture(self, command, cwd, _environment, _timeout, **_observers):
+        model = next(model for model in self.models if model.args == tuple(command[1:]))
+        banner = d.AARCH64_VERSION_BANNER + model.stdout[len(d.X86_VERSION_BANNER):]
+        stdout = d.render_paths(banner, cwd.parent)
+        clock = b'Sun Sep 13 12:26:40 2020'
+        stdout = stdout.replace(b'@CTIME_OPEN@', clock).replace(b'@CTIME_CLOSE@', clock)
+        return stdout, model.stderr, model.expected_status, None, False
+
+    def run_native(self, capture, *, cases=()):
+        with tempfile.TemporaryDirectory() as directory, patch.object(d.reference_oracle, 'verify', return_value=self.profile), patch.object(
+            d.h, 'executable_identity', side_effect=lambda path, **_kwargs: {'path': str(path)}
+        ), patch.object(d, 'expected_preparation', return_value=self.preparation), patch.object(
+            d, 'libc_time', return_value=1600000000
+        ), patch.object(d.h, 'capture', side_effect=capture) as captured:
+            output = Path(directory) / 'report.json'
+            selections = [value for case in cases for value in ('--case', case)]
+            status = d.main(['--suite', 'phases', '--aarch64-startup-version', '--oracle', '/oracle',
+                             '--candidate', '/candidate', '--report', str(output), *selections])
+            return status, json.loads(output.read_bytes()), captured.call_count
+
+    def test_exact_native_startup_selector_reuses_both_sealed_transcripts(self):
+        status, report, calls = self.run_native(self.capture)
+        self.assertEqual((status, calls), (0, 6))
+        self.assertEqual(report['aarch64_startup_profile']['profile_id'], self.profile['profile_id'])
+        self.assertEqual({row['expected_status'] for row in report['records']}, {0, 2})
+        for row in report['records']:
+            original = bytes.fromhex(row['stdout_template_hex'])
+            plan = self.plans[row['id']]
+            self.assertEqual(hashlib.sha256(original).hexdigest(), plan['template_sha256'])
+            for observation in row['observations']:
+                prepared = bytes.fromhex(observation['prepared_stdout_template_hex'])
+                self.assertEqual(prepared, d.AARCH64_VERSION_BANNER + original[len(d.X86_VERSION_BANNER):])
+                self.assertEqual(observation['filesystem'], row['expected_filesystem'])
+                self.assertEqual(observation['libc_time_interval'], [1600000000, 1600000000])
+                self.assertEqual(observation['fixed_input_mtimes_ns'], [{'Makefile': row['fixed_mtime_ns']}] * 2)
+
+    def test_selected_native_short_fraction_keeps_sealed_clocks_and_stops_on_gnu_drift(self):
+        model = next(model for model in d.models('phases') if model.id == d.SHORT_FRACTION_CASE)
+        template = model.stdout
+        include_line = self.plans[model.id]['dumps'][0]['include_line']
+        paths = tuple(bytes.fromhex(include_line['original_hex']).removeprefix(b'.INCLUDE_DIRS := ').split())
+        self.preparation = replace(self.preparation, config=replace(self.preparation.config, default_paths=paths))
+        witness = self.preparation.witness
+        previous_numeric = witness.numeric.side_effect
+        numeric = {(18, 8192, 'nearest', 'rounded'): '0', (0, 32, 'nearest', 'rounded'): '0',
+                   (14, 32, 'nearest', 'truncated'): '43'}
+        witness.numeric.side_effect = lambda *args: numeric[args] if args in numeric else previous_numeric(*args)
+
+        def directories(names):
+            [path] = [Path(os.fsdecode(name)) for name in names]
+            metadata = path.stat()
+            entries = ['..', 'src-a.in', 'Makefile', '.']
+            if (path / 'seen').exists():
+                entries.insert(0, 'seen')
+            return [{'errno': 0, 'device': metadata.st_dev, 'inode': metadata.st_ino,
+                     'entries': [{'inode': (path / name).stat().st_ino, 'name_hex': os.fsencode(name).hex()}
+                                 for name in entries]}]
+
+        witness.directories.side_effect = directories
+        cases = (*sorted(d.STARTUP_VERSION_CASES), model.id)
+        anchored = b'#  Last modified 2020-09-13 12:26:40.12345\n'
+        for drift in (False, True):
+            with self.subTest(drift=drift):
+                def capture(command, cwd, *args, **kwargs):
+                    if tuple(command[1:]) != model.args:
+                        return self.capture(command, cwd, *args, **kwargs)
+                    (cwd / 'seen').write_bytes(model.seen)
+                    (cwd / 'seen').chmod(0o644)
+                    stdout = d.AARCH64_VERSION_BANNER + template[len(d.X86_VERSION_BANNER):]
+                    stdout = stdout.replace(b'MAKE_HOST := x86_64-pc-linux-gnu',
+                                            b'MAKE_HOST := aarch64-unknown-linux-gnu')
+                    stdout = d.render_paths(stdout, cwd.parent)
+                    for token, value in ((b'@DEVICE_0@', str(cwd.stat().st_dev).encode()),
+                                         (b'@INODE_0@', str(cwd.stat().st_ino).encode()),
+                                         (b'@CTIME_OPEN@', b'Sun Sep 13 12:26:40 2020'),
+                                         (b'@CTIME_CLOSE@', b'Sun Sep 13 12:26:40 2020')):
+                        stdout = stdout.replace(token, value)
+                    if drift:
+                        stdout = stdout.replace(anchored, anchored.rstrip() + b'0000\n')
+                    return stdout, b'', 0, None, False
+
+                status, report, calls = self.run_native(capture, cases=cases)
+                self.assertEqual((status, calls), (2, 7) if drift else (0, 9))
+                row = report['records'][-1]
+                self.assertEqual(row['id'], model.id)
+                witness_record = row['observations'][-1]
+                self.assertEqual(witness_record['filesystem'], row['expected_filesystem'])
+                self.assertEqual(witness_record['fixed_input_mtimes_ns'], [dict.fromkeys(model.files, model.fixed_mtime_ns)] * 2)
+                self.assertEqual(bytes.fromhex(witness_record['prepared_stdout_template_hex']).count(anchored), 2)
+                if drift:
+                    self.assertEqual(row['unexpected_gnu'], 1)
+                    self.assertIn(anchored.rstrip() + b'0000\n', bytes.fromhex(witness_record['stdout_hex']))
+
+    def test_native_startup_guard_retains_first_or_second_gnu_failure(self):
+        for failure, bad_capture in ((1, lambda stdout: (stdout[:100], b'partial', -15, 'timeout', False)),
+                                     (2, lambda stdout: (stdout.replace(d.AARCH64_VERSION_BANNER,
+                                                                       d.X86_VERSION_BANNER), b'', 0, None, False))):
+            captured = 0
+
+            def capture(*args, **kwargs):
+                nonlocal captured
+                captured += 1
+                actual = self.capture(*args, **kwargs)
+                return bad_capture(actual[0]) if captured == failure else actual
+
+            status, report, calls = self.run_native(capture)
+            self.assertEqual((status, calls), (2, failure))
+            row, = report['records']
+            self.assertEqual(row['unexpected_gnu'], failure)
+            self.assertEqual(len(row['observations']), failure)
+            self.assertTrue(row['expected_errors'][-1])
+            self.assertEqual(row['observations'][-1]['filesystem'], row['expected_filesystem'])
+            if failure == 1:
+                self.assertEqual(row['observations'][0]['stderr_hex'], b'partial'.hex())
+                self.assertEqual(row['observations'][0]['returncode'], -15)
+                self.assertEqual(row['observations'][0]['limit'], 'timeout')
+
+    def test_native_candidate_numeric_difference_is_reported_without_stopping_gnu(self):
+        def capture(command, *args, **kwargs):
+            stdout, stderr, status, limit, leftovers = self.capture(command, *args, **kwargs)
+            if Path(command[0]).readlink() == Path('/candidate'):
+                stdout = stdout.replace(b'hit rate = 50%', b'hit rate = 49%')
+            return stdout, stderr, status, limit, leftovers
+
+        status, report, calls = self.run_native(capture)
+        self.assertEqual((status, calls), (1, 6))
+        for row in report['records']:
+            self.assertNotIn('unexpected_gnu', row)
+            self.assertIn('independent-literal-or-relational-model', row['candidate_differences'])
+
+    def test_profile_requires_exact_selected_models_host_and_features(self):
+        with self.assertRaises(d.h.HarnessError):
+            d.verify_startup_profile(self.profile, self.models[:1], d.AARCH64_HOST)
+        variables = self.profile['observed']['variables']
+        variables['MAKE_HOST'] = 'x86_64-pc-linux-gnu'
+        with self.assertRaises(d.h.HarnessError):
+            d.verify_startup_profile(self.profile, self.models, d.AARCH64_HOST)
+        variables['MAKE_HOST'] = d.AARCH64_HOST
+        variables['.FEATURES'] += ' other'
+        with self.assertRaises(d.h.HarnessError):
+            d.verify_startup_profile(self.profile, self.models, d.AARCH64_HOST)
 
 
 if __name__ == '__main__': unittest.main()

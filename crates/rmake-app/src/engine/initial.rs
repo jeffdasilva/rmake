@@ -806,7 +806,7 @@ pub(super) fn emit_error(
         && let Some(buffer) = &error.buffered
     {
         if error.version {
-            crate::print_version();
+            crate::print_version(output);
         }
         buffer.dump();
         return;
@@ -818,7 +818,7 @@ pub(super) fn emit_error(
         }
         InvocationError::Usage { version } => {
             if version {
-                crate::print_version();
+                crate::print_version(output);
                 let _ = rmake_linux::output::write_standard(false, b"\n");
             }
             let usage = crate::usage::text(program);
@@ -841,7 +841,7 @@ pub(super) fn emit_error(
         ),
     }
     if version {
-        crate::print_version();
+        crate::print_version(output);
     }
 }
 

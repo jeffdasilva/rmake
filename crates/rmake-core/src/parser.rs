@@ -1172,7 +1172,7 @@ impl Database {
                 && head.scope.owns_file_status_binding(variables)
             {
                 head.scope.refresh_read_bindings(variables);
-                variables.with_flag_destination(Some(&target), |file| {
+                variables.with_named_definition_table(Some(&target), |file| {
                     file.define_literal(b".SHELLSTATUS", status, Origin::Override)
                 })?;
                 head.scope.retain_read_bindings(variables);
@@ -1208,7 +1208,7 @@ impl Database {
             return variables.define_shell_status(status);
         }
         scope.refresh_read_bindings(variables);
-        variables.with_flag_destination(Some(&target), |file| {
+        variables.with_named_definition_table(Some(&target), |file| {
             file.define_literal(b".SHELLSTATUS", status, Origin::Override)
         })?;
         scope.retain_read_bindings(variables);
@@ -3473,7 +3473,8 @@ impl Database {
                             spec.name,
                             b"MAKEFLAGS" | b".RECIPEPREFIX" | b".VARIABLES"
                         )
-                        && self.ordinary_eval_file_scope(&context).is_some()
+                        && ((self.target_read.is_some() && !self.rules_frozen)
+                            || self.ordinary_eval_file_scope(&context).is_some())
                         && self
                             .variables
                             .get(spec.name)
@@ -3625,7 +3626,7 @@ impl Database {
             .evaluation_scope
             .as_mut()
             .unwrap_or(&mut self.variables);
-        variables.with_flag_destination(named_target, |variables| {
+        variables.with_named_definition_table(named_target, |variables| {
             variables.update_mflags(flags, environment_override)
         })
     }
@@ -3703,10 +3704,14 @@ impl Database {
                 } else {
                     assignment.spec.value.to_vec()
                 };
-                // Select the caller after preparing the assignment's RHS.
+                // An include opened from a recipe keeps the caller's scope.
+                // Select it after preparing the assignment's RHS.
+                let recipe_include = physical_source
+                    && self.include_depth != 0
+                    && Self::is_ordinary_recipe_reader(context);
                 let caller = if assignment.origin == Origin::File
                     && self.evaluation_depth != 0
-                    && self.is_ordinary_recipe_eval(physical_source, context)
+                    && (recipe_include || self.is_ordinary_recipe_eval(physical_source, context))
                     && let Some(scope) = self.active_eval_file_scope(context)
                 {
                     // A lexical binding masks the file and global tables.
@@ -4859,7 +4864,24 @@ impl Database {
                 }
                 let name = &name[..end];
                 let lexical = self.evaluation_lexical_binding(name);
-                let included_file = physical_source && self.include_depth != 0;
+                // Eval buffers inside an include keep the recipe's scope.
+                let recipe_scope = (!physical_source || self.include_depth != 0)
+                    && Self::is_ordinary_recipe_reader(context);
+                // Explicit secondary expansion also starts in the file table.
+                let secondary_scope = !physical_source
+                    && self.include_depth == 0
+                    && !context.preparing_shell_environment
+                    && context
+                        .target_reads
+                        .as_deref()
+                        .is_some_and(|reads| reads.is_ordinary_explicit_secondary());
+                let active_scope = if self.target_read.is_some() && !self.rules_frozen {
+                    self.evaluation_scope.as_ref()
+                } else if self.evaluation_bindings.is_empty() || recipe_scope || secondary_scope {
+                    self.active_eval_file_scope(context)
+                } else {
+                    None
+                };
                 // A reader without a target or lexical scope uses the global table,
                 // whether it is reading a source file or evaluating a buffer.
                 let variable = if let Some(binding) = lexical {
@@ -4869,11 +4891,7 @@ impl Database {
                     && self.target_read.is_none()
                 {
                     self.variables.database_lookup(name)
-                } else if (self.evaluation_bindings.is_empty()
-                    || (included_file && Self::is_ordinary_recipe_reader(context))
-                    || self.is_ordinary_recipe_eval(physical_source, context))
-                    && let Some(scope) = self.active_eval_file_scope(context)
-                {
+                } else if let Some(scope) = active_scope {
                     // This chain already includes the inherited global table.
                     scope.database_lookup(name)
                 } else {
@@ -5802,6 +5820,51 @@ impl Database {
         )
     }
 
+    fn enable_posix(&mut self) -> Result<(), ExpandError> {
+        self.posix = true;
+        let defaults = [
+            (b".SHELLFLAGS".as_slice(), b"-ec".as_slice()),
+            (b"CC", b"c99"),
+            (b"CFLAGS", b"-O1"),
+            (b"FC", b"fort77"),
+            (b"FFLAGS", b"-O1"),
+            (b"SCCSGETFLAGS", b"-s"),
+            (b"ARFLAGS", b"-rv"),
+        ];
+        // Mode stays active after leaving the table that owns the defaults.
+        if let Some(frame) = self.evaluation_bindings.last_mut() {
+            for (name, value) in defaults {
+                frame.define_default(name, value);
+            }
+        } else if let Some((read, scope)) = self
+            .target_read
+            .as_ref()
+            .zip(self.evaluation_scope.as_mut())
+        {
+            scope.with_named_definition_table(Some(&read.target), |scope| {
+                for (name, value) in defaults {
+                    scope.define_local_literal(name, value, Origin::Default)?;
+                }
+                Ok(())
+            })?;
+            // A further reader can enter this target before the enclosing
+            // immediate assignment publishes its own binding.
+            TargetDeclaration {
+                name: &read.target,
+                head: read.head,
+            }
+            .scope_mut(&mut self.target_scopes, &mut self.detached_heads)
+            .expect("active target declaration")
+            .retain_read_bindings(scope);
+        } else {
+            for (name, value) in defaults {
+                self.variables
+                    .define_literal(name, value, Origin::Default)?;
+            }
+        }
+        Ok(())
+    }
+
     fn read_frames(
         &mut self,
         reader: ParserReader<'_>,
@@ -6374,19 +6437,20 @@ impl Database {
                     }
                     let global = self.variables.get(name);
                     // The visible lookup skips a private global inherited by
-                    // a recipe. An unrelated lexical frame does not change
-                    // which global slot a missing export operand defines.
+                    // an eager file reader or a recipe. A missing export
+                    // operand defines the global slot even in those scopes.
                     let hidden_global = !visible
                         && global.is_some_and(|binding| binding.is_private())
-                        && if self.include_depth != 0 {
-                            (self.evaluation_bindings.is_empty()
-                                || (evaluated_at.is_none()
-                                    && Self::is_ordinary_recipe_reader(context)))
-                                && self.active_eval_file_scope(context).is_some()
-                        } else {
-                            self.is_ordinary_recipe_eval(evaluated_at.is_none(), context)
-                                && self.active_eval_file_scope(context).is_some()
-                        };
+                        && ((self.target_read.is_some() && !self.rules_frozen)
+                            || if self.include_depth != 0 {
+                                (self.evaluation_bindings.is_empty()
+                                    || (evaluated_at.is_none()
+                                        && Self::is_ordinary_recipe_reader(context)))
+                                    && self.active_eval_file_scope(context).is_some()
+                            } else {
+                                self.is_ordinary_recipe_eval(evaluated_at.is_none(), context)
+                                    && self.active_eval_file_scope(context).is_some()
+                            });
                     if global.is_none() || hidden_global {
                         self.variables
                             .define_at(name, b"", Assignment::Simple, Origin::File, &location)
@@ -6867,24 +6931,11 @@ impl Database {
                     continue;
                 }
                 if !self.posix && target == b".POSIX" {
-                    self.posix = true;
-                    for (name, value) in [
-                        (b".SHELLFLAGS".as_slice(), b"-ec".as_slice()),
-                        (b"CC", b"c99"),
-                        (b"CFLAGS", b"-O1"),
-                        (b"FC", b"fort77"),
-                        (b"FFLAGS", b"-O1"),
-                        (b"SCCSGETFLAGS", b"-s"),
-                        (b"ARFLAGS", b"-rv"),
-                    ] {
-                        self.variables
-                            .define_literal(name, value, Origin::Default)
-                            .map_err(|err| ParseError {
-                                unlocated: err.is_unlocated(),
-                                location: location.clone(),
-                                message: err.diagnostic(),
-                            })?;
-                    }
+                    self.enable_posix().map_err(|err| ParseError {
+                        unlocated: err.is_unlocated(),
+                        location: location.clone(),
+                        message: err.diagnostic(),
+                    })?;
                     continue;
                 }
                 if !choose_default {

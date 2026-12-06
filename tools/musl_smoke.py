@@ -21,6 +21,10 @@ import tempfile
 import urllib.request
 
 import conformance
+import database_output
+import debug_traversal
+import developer_flows
+import directory_reporting
 import integration
 import native_modules
 import nls_diagnostics
@@ -65,6 +69,18 @@ PRELOAD_HOME_CASES = (
     'preload-source-home-eval-include',
     'preload-source-home-eval-include-restart',
 )
+TRACE_DIAGNOSTIC_CASES = (
+    'trace-raw-normal',
+    'trace-raw-sync',
+    'trace-existing-newer-duplicates-normal',
+)
+DEFAULT_LINK_CASES = (
+    'startup-default-dangling-priority',
+    'startup-default-linked-priority',
+)
+DIRECTORY_FRAMING_CASES = {
+    'directory-explicit-w', 'directory-automatic-C', 'directory-sync-target-stderr-only',
+}
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
 NLS_DISABLED_WARNING_FIXTURE = 'musl-nls-undefined-variable'
 NLS_DISABLED_WARNING_LOCALES = {
@@ -82,7 +98,7 @@ MUSL_ORDINARY_CASES = (
 RAW_ORDINARY_CASES = (
     *LIVE_EXPORT_CASES, *MUSL_ORDINARY_CASES, *LANGUAGE_RESTART_CASES,
     *RUNTIME_FLAG_CASES, *LATE_PHONY_INCLUDE_CASES,
-    *PRELOAD_HOME_CASES,
+    *PRELOAD_HOME_CASES, *TRACE_DIAGNOSTIC_CASES, *DEFAULT_LINK_CASES,
 )
 ORDINARY_CASES = (
     'diagnostic-raw-target-override-and-user-warning',
@@ -106,6 +122,8 @@ ORDINARY_CASES = (
     *RUNTIME_FLAG_CASES,
     *LATE_PHONY_INCLUDE_CASES,
     *PRELOAD_HOME_CASES,
+    *TRACE_DIAGNOSTIC_CASES,
+    *DEFAULT_LINK_CASES,
 )
 NATIVE_CASES = {'native-setup-result-negative-one',
                 'native-setup-result-negative-one-optional-explicit-and-repeat'}
@@ -123,6 +141,10 @@ NATIVE_GUARDED_CASES = (
     'native-null-return',
     'native-nul-result',
     'native-expand-reentrant-native',
+    'native-target-read-direct-active',
+    'native-target-read-direct-retained',
+    'native-target-read-environment-retained',
+    'native-target-read-environment-builtin-control',
 )
 # The pinned musl loader keeps images mapped after dlclose. A reload can
 # repeat setup, while constructors and finalizers run once per mapped image.
@@ -211,7 +233,7 @@ def build_ucontext(root, compiler, loader, env):
     return library_dir, {'url': url, 'sha256': UCONTEXT_SHA256, 'commit': UCONTEXT_COMMIT}
 
 
-def build_reference(root, config, compiler, loader, env):
+def build_reference(root, config, compiler, loader, env, *, build_record=None):
     archive = oracle.download_archive(config, root / 'downloads')
     source = oracle.safe_extract(archive, root / 'gnu-source', config['archive']['root'])
     build = root / 'gnu-build'
@@ -219,8 +241,12 @@ def build_reference(root, config, compiler, loader, env):
     build.mkdir()
     build_env = {**env, 'CC': str(compiler), 'CFLAGS': config['cflags'],
                  'LDFLAGS': f'-Wl,-rpath,{loader.parent}'}
-    subprocess.run([source / 'configure', *config['configure_args'], f'--prefix={prefix}'],
-                   cwd=build, env=build_env, check=True)
+    configure = [str(source / 'configure'), *config['configure_args'], f'--prefix={prefix}']
+    if build_record is not None:
+        build_record.update(configure_program=configure[0], configure_args=configure[1:],
+                            prefix=str(prefix), cflags=build_env['CFLAGS'],
+                            compiler_wrapper={'path': build_env['CC'], 'sha256': oracle.sha256_file(compiler)})
+    subprocess.run(configure, cwd=build, env=build_env, check=True)
     config_header = (build / 'src/config.h').read_text()
     if '#define USE_POSIX_SPAWN 1\n' not in config_header or '/* #undef ENABLE_NLS */' not in config_header:
         raise oracle.OracleError('unexpected GNU POSIX spawn or NLS configuration')
@@ -354,6 +380,46 @@ def startup_usage_cases(root, reference, candidate):
     return {'passed': all(row['pass'] for row in rows), 'results': rows}
 
 
+def startup_database_cases(root, reference, candidate, compiler, loader, profile, *, include_short_fraction=False):
+    wrapper = profile['build']['compiler_wrapper']
+    if wrapper != {'path': str(compiler), 'sha256': oracle.sha256_file(compiler)}:
+        raise oracle.OracleError('startup database compiler wrapper differs from the verified GNU build')
+    runtime = profile['observed']['runtime']
+    if runtime['interpreter'] != str(loader):
+        raise oracle.OracleError('startup database loader differs from the verified GNU runtime')
+    case_ids = database_output.STARTUP_DATABASE_CASES if include_short_fraction else database_output.STARTUP_VERSION_CASES
+    selected = [model for model in database_output.models('phases') if model.id in case_ids]
+    expected = database_output.expected_preparation(profile, root, compiler=compiler)
+    witness = expected.witness
+    if witness.compilation['compiler_sha256'] != wrapper['sha256']:
+        raise oracle.OracleError('startup database compiler wrapper changed during witness compilation')
+    witness_runtime = observe_runtime(witness.binary, loader=loader, libraries=())
+    if witness_runtime != runtime:
+        raise oracle.OracleError('startup database witness does not share the verified GNU runtime')
+    report = database_output.run_campaign(selected, reference, candidate, root,
+                                          expected=expected, musl_startup_profile=profile)
+    report['witness_runtime'] = witness_runtime
+    report['source_hashes'] = {
+        **database_output.expected_source_hashes(),
+        'driver': oracle.sha256_file(Path(database_output.__file__)),
+        'phases': oracle.sha256_file(database_output.SOURCES / 'phases.json'),
+    }
+    return report
+
+
+def directory_framing_cases(root, reference, candidate):
+    selected = [model for model in directory_reporting.models() if model.id in DIRECTORY_FRAMING_CASES]
+    if {model.id for model in selected} != DIRECTORY_FRAMING_CASES or any(model.modules for model in selected):
+        raise oracle.OracleError('a selected ordinary directory framing case is unavailable')
+    root.mkdir()
+    report = directory_reporting.run_campaign(selected, reference, candidate, None, root, stop_on_unexpected_gnu=True)
+    report['source_hashes'] = {
+        'driver': oracle.sha256_file(Path(directory_reporting.__file__)),
+        'models': oracle.sha256_file(directory_reporting.SOURCES / 'models.toml'),
+    }
+    return report
+
+
 def native_smoke_models():
     selected = {*NATIVE_CASES, *MUSL_PRUNED_RELOAD_SEEN, *NATIVE_GUARDED_CASES}
     models = {model.id: model for model in native_modules.models() if model.id in selected}
@@ -395,6 +461,25 @@ def cases(root, reference, candidate, compiler):
         return {'passed': False, 'ordinary': ordinary, 'startup_usage': usage,
                 'unexpected_gnu': {'case': last_usage['id'], **last_usage['unexpected_gnu']}}
 
+    discovery_root = root / 'default-makefile-discovery'
+    discovery_root.mkdir()
+    discovery_rows = debug_traversal.run_models(
+        debug_traversal.default_makefile_models(), reference, candidate, discovery_root, None,
+        stop_on_unexpected_gnu=True)
+    discovery = {'passed': all(row['pass'] for row in discovery_rows), 'results': discovery_rows}
+    last_discovery = discovery_rows[-1]
+    if 'unexpected_gnu' in last_discovery:
+        return {'passed': False, 'ordinary': ordinary, 'startup_usage': usage,
+                'default_makefile_discovery': discovery,
+                'unexpected_gnu': {'case': last_discovery['id'], **last_discovery['unexpected_gnu']}}
+
+    framing = directory_framing_cases(root / 'directory-framing', reference, candidate)
+    last_framing = framing['records'][-1]
+    if 'unexpected_gnu' in last_framing:
+        return {'passed': False, 'ordinary': ordinary, 'startup_usage': usage,
+                'default_makefile_discovery': discovery, 'directory_framing': framing,
+                'unexpected_gnu': {'case': last_framing['id'], 'run': last_framing['unexpected_gnu']}}
+
     utf8_wildcard = utf8_wildcard_case(root / 'utf8-wildcard', reference, candidate)
     parser_diagnostics = parser_diagnostic_cases(root / 'parser-diagnostics', reference, candidate, compiler)
 
@@ -425,10 +510,12 @@ def cases(root, reference, candidate, compiler):
         else:
             os.environ['PATH'] = host_path
     passed = (all(not case['mismatches'] for case in ordinary) and utf8_wildcard['passed']
-              and usage['passed'] and parser_diagnostics['passed'] and native_report['passed']
+              and usage['passed'] and discovery['passed'] and framing['passed']
+              and parser_diagnostics['passed'] and native_report['passed']
               and restart_report['passed'] and pipe_report['passed'])
     return {'passed': passed, 'ordinary': ordinary, 'utf8_wildcard': utf8_wildcard,
-            'startup_usage': usage, 'parser_diagnostics': parser_diagnostics,
+            'startup_usage': usage, 'default_makefile_discovery': discovery, 'directory_framing': framing,
+            'parser_diagnostics': parser_diagnostics,
             'native': native_report, 'process_restarts': restart_report, 'restart_pipe': pipe_report}
 
 
@@ -441,13 +528,15 @@ def project_case(case, root, reference, candidate, report, verify_reference, *, 
 
 
 def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None,
-        gzip_fifo_report=None, zstd_pipe_report=None):
+        gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None,
+        developer_flows_report=None, startup_database_short_fraction=False):
     env = oracle.clean_environment()
     loader, compiler, sources = build_sysroot(root, env)
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
     config = oracle.load_config()
     config['profile_scope'] = SCOPE
-    reference = build_reference(root, config, compiler, loader, env)
+    reference_build = {}
+    reference = build_reference(root, config, compiler, loader, env, build_record=reference_build)
     # The pinned reference was built without application message catalogs.
     catalog_directory = tempfile.mkdtemp(prefix='candidate-localedir-', dir=root)
     candidate = build_candidate(root, compiler, loader, ucontext, reference,
@@ -455,7 +544,7 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
     reference_runtime = functools.partial(observe_runtime, loader=loader, libraries=())
     libraries = tuple(ucontext / name for name in ('libucontext_posix.so.1', 'libucontext.so.1'))
     observed = observe_runtime(candidate, loader=loader, libraries=libraries)
-    build = {'sources': sources, 'rust_version': rust.TOOLCHAIN, 'rust_unwind_sha256': UNWIND_SHA256,
+    build = {**reference_build, 'sources': sources, 'rust_version': rust.TOOLCHAIN, 'rust_unwind_sha256': UNWIND_SHA256,
              'compiler': oracle.checked_run(['/usr/bin/gcc', '--version'], cwd=root, env=env).splitlines()[0],
              'linker': oracle.checked_run(['/usr/bin/ld', '--version'], cwd=root, env=env).splitlines()[0]}
     profile = oracle.create_profile(reference, config, build, runtime_observer=reference_runtime)
@@ -470,12 +559,22 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
             raise oracle.OracleError(f'unexpected {name} host metadata or include directory')
     digest = oracle.sha256_file(candidate)
     observations = cases(root, reference, candidate, compiler)
+    if 'unexpected_gnu' not in observations:
+        database = startup_database_cases(root / 'startup-database', reference, candidate, compiler, loader, profile,
+                                          include_short_fraction=startup_database_short_fraction)
+        observations['startup_database'] = database
+        observations['passed'] = observations['passed'] and database['passed']
+        last_database = database['records'][-1]
+        if 'unexpected_gnu' in last_database:
+            observations['unexpected_gnu'] = {'case': last_database['id'], 'run': last_database['unexpected_gnu']}
     for name, case, destination, guarded in (
         ('xxhash', 'xxhash-0.8.3', xxhash_report, False),
         ('lua', 'lua-5.4.9', lua_report, False),
         ('lua_fifo', 'lua-5.4.9-parallel-fifo', lua_fifo_report, True),
         ('gzip_fifo', 'gzip-1.14-parallel-fifo', gzip_fifo_report, True),
         ('zstd_pipe', 'zstd-1.5.7-pipe-fallback', zstd_pipe_report, True),
+        ('bzip2', 'bzip2-1.0.8', bzip2_report, True),
+        ('sed', 'sed-4.10', sed_report, True),
     ):
         if 'unexpected_gnu' in observations:
             break
@@ -494,9 +593,26 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         if guarded and not project['passed']:
             break
     else:
-        verify_reference(reference)
-        if oracle.sha256_file(candidate) != digest or observe_runtime(candidate, loader=loader, libraries=libraries) != observed:
-            raise oracle.OracleError('musl candidate or runtime changed during observation')
+        flows_passed = True
+        if developer_flows_report is not None:
+            flow = {'report': str(developer_flows_report), 'passed': False}
+            arguments = ('--oracle', str(reference), '--candidate', str(candidate),
+                         '--report', str(developer_flows_report),
+                         '--case', developer_flows.CATALOG_DESTINATION_RETRY,
+                         '--case', developer_flows.CLEAN_RETRY)
+            try:
+                flow['passed'] = developer_flows.main(
+                    arguments, profile_path=profile_path, verify_reference=verify_reference) == 0
+            except (OSError, conformance.HarnessError, oracle.OracleError) as error:
+                flow['error'] = str(error)
+                print('FAIL developer flows', error, flush=True)
+            flows_passed = flow['passed']
+            observations['developer_flows'] = flow
+            observations['passed'] = observations['passed'] and flows_passed
+        if flows_passed:
+            verify_reference(reference)
+            if oracle.sha256_file(candidate) != digest or observe_runtime(candidate, loader=loader, libraries=libraries) != observed:
+                raise oracle.OracleError('musl candidate or runtime changed during observation')
     report.parent.mkdir(parents=True, exist_ok=True)
     result = {'reference': profile,
               'candidate': {'revision': revision, 'sha256': digest, 'runtime': observed,
@@ -519,6 +635,14 @@ def main():
                         help='also compare pinned parallel gzip FIFO using the host compiler and recipe shell')
     parser.add_argument('--zstd-pipe-report', type=Path,
                         help='also compare pinned Zstandard pipe fallback using the host compiler and recipe shell')
+    parser.add_argument('--bzip2-report', type=Path,
+                        help='also compare pinned serial bzip2 using the host compiler and recipe shell')
+    parser.add_argument('--sed-report', type=Path,
+                        help='also compare pinned serial GNU sed using the host compiler and recipe shell')
+    parser.add_argument('--developer-flows-report', type=Path,
+                        help='also compare catalog install and Cargo clean recovery')
+    parser.add_argument('--startup-database-short-fraction', action='store_true',
+                        help='include the fixed-clock short-fraction case in the startup database comparison')
     parser.add_argument('--revision', default=os.environ.get('GITHUB_SHA'))
     args = parser.parse_args()
     report = args.report.resolve()
@@ -527,6 +651,9 @@ def main():
     lua_fifo_report = args.lua_fifo_report.resolve() if args.lua_fifo_report is not None else None
     gzip_fifo_report = args.gzip_fifo_report.resolve() if args.gzip_fifo_report is not None else None
     zstd_pipe_report = args.zstd_pipe_report.resolve() if args.zstd_pipe_report is not None else None
+    bzip2_report = args.bzip2_report.resolve() if args.bzip2_report is not None else None
+    sed_report = args.sed_report.resolve() if args.sed_report is not None else None
+    developer_flows_report = args.developer_flows_report.resolve() if args.developer_flows_report is not None else None
     if xxhash_report == report:
         parser.error('--xxhash-report must differ from --report')
     if lua_report is not None and lua_report in (report, xxhash_report):
@@ -537,6 +664,19 @@ def main():
         parser.error('--gzip-fifo-report must differ from the other report paths')
     if zstd_pipe_report is not None and zstd_pipe_report in (report, xxhash_report, lua_report, lua_fifo_report, gzip_fifo_report):
         parser.error('--zstd-pipe-report must differ from the other report paths')
+    if bzip2_report is not None and bzip2_report in (
+        report, xxhash_report, lua_report, lua_fifo_report, gzip_fifo_report, zstd_pipe_report,
+    ):
+        parser.error('--bzip2-report must differ from the other report paths')
+    if sed_report is not None and sed_report in (
+        report, xxhash_report, lua_report, lua_fifo_report, gzip_fifo_report, zstd_pipe_report, bzip2_report,
+    ):
+        parser.error('--sed-report must differ from the other report paths')
+    if developer_flows_report is not None and developer_flows_report in (
+        report, xxhash_report, lua_report, lua_fifo_report, gzip_fifo_report,
+        zstd_pipe_report, bzip2_report, sed_report,
+    ):
+        parser.error('--developer-flows-report must differ from the other report paths')
     if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
         parser.error('the musl smoke profile requires x86-64 Linux')
     try:
@@ -547,7 +687,10 @@ def main():
                 raise oracle.OracleError('the musl work directory must have a simple absolute path')
             passed = run(root, report, args.revision, xxhash_report=xxhash_report,
                          lua_report=lua_report, lua_fifo_report=lua_fifo_report,
-                         gzip_fifo_report=gzip_fifo_report, zstd_pipe_report=zstd_pipe_report)
+                         gzip_fifo_report=gzip_fifo_report, zstd_pipe_report=zstd_pipe_report,
+                         bzip2_report=bzip2_report, sed_report=sed_report,
+                         developer_flows_report=developer_flows_report,
+                         startup_database_short_fraction=args.startup_database_short_fraction)
             return 0 if passed else 1
     except (OSError, subprocess.CalledProcessError, oracle.OracleError, conformance.HarnessError) as error:
         parser.exit(1, f'musl smoke: {error}\n')

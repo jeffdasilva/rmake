@@ -26,7 +26,7 @@ class CommandLineEvalTests(unittest.TestCase):
         self.assertEqual(len(set(cases)), len(cases))
         self.assertEqual(family['fixture_count'], len(cases))
         self.assertEqual(family['candidate_required'], len(cases))
-        self.assertEqual(sum(name.startswith('cli-eval-') for name in cases), 194)
+        self.assertEqual(sum(name.startswith('cli-eval-') for name in cases), 195)
         for name in cases:
             case = conformance.load_case(ROOT / 'tests/cases' / name)
             self.assertEqual(case.candidate, 'required')

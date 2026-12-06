@@ -1,0 +1,15 @@
+id = "startup-default-linked-priority"
+requirement = "includes.preload"
+candidate = "required"
+description = "A selected default Makefile symlink keeps its logical source name after a preload."
+provenance = "Original fixture and exact expectations checked against two bounded pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 4
+
+[environment]
+MAKEFILES = "boot.mk"
+
+[expected]
+exit_code = 0
+stdout = "preload=[boot.mk]\nselected=[boot.mk GNUmakefile]\nupper\n"
+stderr = ""

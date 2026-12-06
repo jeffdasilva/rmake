@@ -15,6 +15,7 @@ import unittest
 import urllib.error
 from unittest.mock import call, patch
 
+import database_expected
 import musl_smoke as smoke
 
 
@@ -103,22 +104,32 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             'preload-source-home-eval-include',
             'preload-source-home-eval-include-restart',
         ))
+        self.assertEqual(smoke.TRACE_DIAGNOSTIC_CASES, (
+            'trace-raw-normal',
+            'trace-raw-sync',
+            'trace-existing-newer-duplicates-normal',
+        ))
         self.assertEqual(smoke.MUSL_ORDINARY_CASES, (
             'wildcard-mixed-posix-class', 'wildcard-escaped-leading-dot',
             'wildcard-unclosed-compound-class',
             'archive-member-byte-width', 'archive-mixed-posix-class',
             'musl-nls-undefined-variable-c', 'musl-nls-undefined-variable-french',
         ))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 39)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 39)
-        self.assertEqual(smoke.ORDINARY_CASES[-11:], (
+        self.assertEqual(smoke.DEFAULT_LINK_CASES, (
+            'startup-default-dangling-priority', 'startup-default-linked-priority',
+        ))
+        self.assertEqual(len(smoke.ORDINARY_CASES), 44)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 44)
+        self.assertEqual(smoke.ORDINARY_CASES[-16:], (
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
-            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
+            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES, *smoke.TRACE_DIAGNOSTIC_CASES,
+            *smoke.DEFAULT_LINK_CASES,
         ))
         self.assertEqual(smoke.RAW_ORDINARY_CASES, (
             *smoke.LIVE_EXPORT_CASES, *smoke.MUSL_ORDINARY_CASES,
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
-            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
+            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES, *smoke.TRACE_DIAGNOSTIC_CASES,
+            *smoke.DEFAULT_LINK_CASES,
         ))
 
     def test_only_selected_cases_retain_ordered_raw_observations(self):
@@ -126,7 +137,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         case_names = (
             scoped, 'wildcard-class', held, *smoke.MUSL_ORDINARY_CASES,
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
-            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES,
+            *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES, *smoke.TRACE_DIAGNOSTIC_CASES,
+            *smoke.DEFAULT_LINK_CASES,
         )
         first = smoke.conformance.Observation(
             b'first\x00\xff', b'', 0, None,
@@ -134,12 +146,22 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         second = replace(first, stdout=b'second\x80')
         trial = replace(first, stderr=b'candidate\xff', returncode=2, limit='timeout',
                         leftover_processes=True, filesystem={})
+        observations = dict.fromkeys(case_names, (first, second, trial))
+        observations['startup-default-dangling-priority'] = (
+            replace(first, returncode=2), replace(second, returncode=2), replace(trial, returncode=0),
+        )
+        ordered = [sample for name in case_names for sample in observations[name]]
         native_report = {'passed': True}
+        discovery_models = list(smoke.debug_traversal.default_makefile_models())
+        discovery_rows = [{'id': model.id, 'pass': True, 'observations': []} for model in discovery_models]
+        framing = {'passed': True, 'records': [{}]}
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(smoke, 'ORDINARY_CASES', case_names),
-            patch.object(smoke.conformance, 'execute', side_effect=(first, second, trial) * len(case_names)) as execute,
+            patch.object(smoke.conformance, 'execute', side_effect=ordered) as execute,
             patch.object(smoke, 'startup_usage_cases', return_value={'passed': True, 'results': [{'pass': True}]}),
+            patch.object(smoke.debug_traversal, 'run_models', return_value=discovery_rows) as discover,
+            patch.object(smoke.directory_reporting, 'run_campaign', return_value=framing) as directory,
             patch.object(smoke, 'utf8_wildcard_case', return_value={'passed': True}),
             patch.object(smoke, 'parser_diagnostic_cases', return_value={'passed': True}),
             patch.object(smoke.native_modules, 'run_campaign', return_value=native_report) as native,
@@ -150,6 +172,23 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             root = Path(folder)
             reference, candidate = root / 'make', root / 'rmake'
             report = smoke.cases(root, reference, candidate, root / 'cc')
+        discover.assert_called_once()
+        models, *arguments = discover.call_args.args
+        self.assertEqual(list(models), discovery_models)
+        self.assertEqual([model.status for model in discovery_models], [0, 0, 2, 0])
+        self.assertEqual(arguments, [reference, candidate, root / 'default-makefile-discovery', None])
+        self.assertEqual(discover.call_args.kwargs, {'stop_on_unexpected_gnu': True})
+        self.assertEqual(report['default_makefile_discovery'], {'passed': True, 'results': discovery_rows})
+        directory.assert_called_once()
+        directory_models, *arguments = directory.call_args.args
+        self.assertEqual([(model.id, model.output) for model in directory_models], [
+            ('directory-explicit-w', 'separate'), ('directory-automatic-C', 'separate'),
+            ('directory-sync-target-stderr-only', 'merged'),
+        ])
+        self.assertTrue(all(model.expected['exit_code'] == 0 and not model.modules for model in directory_models))
+        self.assertEqual(arguments, [reference, candidate, None, root / 'directory-framing'])
+        self.assertEqual(directory.call_args.kwargs, {'stop_on_unexpected_gnu': True})
+        self.assertIs(report['directory_framing'], framing)
         native.assert_called_once_with(smoke.native_smoke_models(), reference, candidate, str(root / 'cc'),
                                        root / 'native', guarded_gnu_model_ids=(
                                            'native-raw-byte-result', 'native-fatal-scope-success',
@@ -162,6 +201,10 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                                            'native-source-include-empty-19',
                                            'native-allocation-free', 'native-null-return',
                                            'native-nul-result', 'native-expand-reentrant-native',
+                                           'native-target-read-direct-active',
+                                           'native-target-read-direct-retained',
+                                           'native-target-read-environment-retained',
+                                           'native-target-read-environment-builtin-control',
                                        ))
         self.assertIs(report['native'], native_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
@@ -183,25 +226,45 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                 self.assertIn('filesystem', row['mismatches'])
                 records = row['observations']
                 self.assertEqual(tuple(records), ('gnu-1', 'gnu-2', 'candidate'))
-                for record, observed in zip(records.values(), (first, second, trial)):
+                for record, observed in zip(records.values(), observations[row['id']]):
                     self.assertEqual(record, {'stdout_hex': observed.stdout.hex(), 'stderr_hex': observed.stderr.hex(),
                                               'returncode': observed.returncode, 'limit': observed.limit,
                                               'leftover_processes': observed.leftover_processes,
                                               'filesystem': observed.filesystem})
 
+    def test_trace_cases_keep_exact_c_locale_models(self):
+        for name in smoke.TRACE_DIAGNOSTIC_CASES:
+            case = smoke.conformance.load_case(smoke.oracle.ROOT / 'tests/cases' / name)
+            environment = smoke.conformance.clean_environment(Path('/workspace'), case.environment)
+            self.assertEqual(environment['LC_ALL'], 'C')
+            self.assertIn('--trace', case.args)
+            self.assertEqual(case.expected['exit_code'], 0)
+            self.assertEqual(case.expected['stderr_hex'], '')
+            reason = bytes.fromhex(case.expected['stdout_hex']).splitlines()[0]
+            makefile = (case.path / 'Makefile').read_bytes()
+            if name == 'trace-existing-newer-duplicates-normal':
+                self.assertIn(b'out: newer newer older;', makefile)
+                self.assertEqual(reason, b"Makefile:4: update target 'out' due to: newer")
+            else:
+                self.assertEqual('-Otarget' in case.args, name == 'trace-raw-sync')
+                self.assertIn(b'raw\xff:;', makefile)
+                self.assertEqual(reason, b"Makefile:4: update target 'raw\xff' due to: target does not exist")
+
     def test_abnormal_reference_retains_executed_runs_and_stops_the_ordinary_suite(self):
         first = smoke.conformance.Observation(b'first\n', b'', 0, None, {})
         files = {'work/journal': {'type': 'file', 'mode': 0o644, 'content': 'Qwo='}}
         for name, number in product((*smoke.RAW_ORDINARY_CASES, 'wildcard-class'), (1, 2)):
+            expected_status = 2 if name == 'startup-default-dangling-priority' else 0
+            wrong_status = 0 if expected_status == 2 else 2
             for status, limit, leftovers in (
                 (-signal.SIGSEGV, None, False),
-                (2, None, False),
-                (0, 'timeout', False),
-                (0, None, True),
+                (wrong_status, None, False),
+                (expected_status, 'timeout', False),
+                (expected_status, None, True),
             ):
                 failure = smoke.conformance.Observation(
                     b'partial stdout\x00\xff', b'partial stderr\x80', status, limit, files, leftovers)
-                runs = (first, failure) if number == 2 else (failure,)
+                runs = (replace(first, returncode=expected_status), failure) if number == 2 else (failure,)
                 with (
                     self.subTest(name=name, number=number, status=status, limit=limit, leftovers=leftovers),
                     tempfile.TemporaryDirectory() as folder,
@@ -360,6 +423,8 @@ class MuslNativeModelsTests(unittest.TestCase):
             'native-source-include-null-19', 'native-source-include-empty-19',
             'native-allocation-free', 'native-null-return',
             'native-nul-result', 'native-expand-reentrant-native',
+            'native-target-read-direct-active', 'native-target-read-direct-retained',
+            'native-target-read-environment-retained', 'native-target-read-environment-builtin-control',
         ])
         selected = {model.id: model for model in models}
         shared = {model.id: model for model in smoke.native_modules.models()}
@@ -399,7 +464,223 @@ class MuslNativeModelsTests(unittest.TestCase):
                 self.assertEqual(finalizers, b'a:close\nb:close\n' if model.id.endswith('mixed') else b'a:close\n')
 
 
+class MuslReferenceProvenanceTests(unittest.TestCase):
+    def test_profile_binds_the_configure_command_prefix_and_compiler_wrapper(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config = smoke.oracle.load_config()
+            source = root / 'gnu-source' / config['archive']['root']
+            (source / 'src').mkdir(parents=True)
+            (source / 'src/gnumake.h').write_bytes(b'fixture header')
+            compiler = root / 'cc'
+            compiler.write_bytes(b'fixture compiler wrapper')
+            loader = root / 'sysroot/libc.so'
+            prefix = root / 'oracle'
+            reference = prefix / 'bin/make'
+            candidate = root / 'rmake'
+            candidate.write_bytes(b'fixture candidate')
+            private_include = prefix / 'include'
+            include_paths = [os.fsencode(private_include), b'/usr/local/include', b'/usr/include']
+            variables = {'MAKE_HOST': smoke.MAKE_HOST, '.INCLUDE_DIRS': b' '.join(include_paths).decode()}
+            version = 'GNU Make 4.4.1\nBuilt for ' + smoke.MAKE_HOST
+            observed = {'variables': variables, 'version_output': version, 'runtime': {'libc': ['musl', smoke.MUSL_VERSION]}}
+
+            def run_build(argv, *, cwd, env, check):
+                self.assertTrue(check)
+                self.assertEqual(env['CC'], str(compiler))
+                self.assertEqual(env['CFLAGS'], config['cflags'])
+                if argv[0] == str(source / 'configure'):
+                    (cwd / 'src').mkdir()
+                    (cwd / 'src/config.h').write_text('#define USE_POSIX_SPAWN 1\n/* #undef ENABLE_NLS */\n')
+                else:
+                    self.assertEqual(argv, ['/usr/bin/make', '-j2'])
+                    (cwd / 'make').write_bytes(b'fixture reference')
+                    (cwd / 'make').chmod(0o700)
+
+            report_path = root / 'report.json'
+            with (
+                patch.object(smoke, 'build_sysroot', return_value=(loader, compiler, {})),
+                patch.object(smoke, 'build_ucontext', return_value=(root / 'ucontext', {})),
+                patch.object(smoke, 'build_candidate', return_value=candidate),
+                patch.object(smoke, 'observe_runtime', return_value=observed['runtime']),
+                patch.object(smoke, 'cases', return_value={'passed': True}),
+                patch.object(smoke, 'startup_database_cases', return_value={'passed': True, 'records': [{}]}),
+                patch.object(smoke.oracle, 'load_config', return_value=config),
+                patch.object(smoke.oracle, 'download_archive', return_value=root / 'archive'),
+                patch.object(smoke.oracle, 'safe_extract', return_value=source),
+                patch.object(smoke.oracle, 'observe', return_value=observed),
+                patch.object(smoke.oracle, 'probe_variables', return_value=variables),
+                patch.object(smoke.oracle, 'version_output', return_value=version),
+                patch.object(smoke.oracle, 'checked_run', return_value='tool identity'),
+                patch.object(smoke.subprocess, 'run', side_effect=run_build) as commands,
+            ):
+                self.assertTrue(smoke.run(root, report_path, 'revision'))
+                self.assertEqual(commands.call_count, 2)
+                effective = [*config['configure_args'], f'--prefix={prefix}']
+                self.assertEqual(commands.call_args_list[0].args[0], [str(source / 'configure'), *effective])
+                profile = json.loads(report_path.read_bytes())['reference']
+                profile_path = prefix / 'profile.json'
+                self.assertEqual(smoke.oracle.verify(reference, profile_path, config), profile)
+                build = profile['build']
+                self.assertEqual(build['configure_program'], str(source / 'configure'))
+                self.assertEqual(build['configure_args'], effective)
+                self.assertEqual(build['prefix'], str(prefix))
+                self.assertEqual(build['compiler_wrapper'], {'path': str(compiler),
+                                                            'sha256': hashlib.sha256(compiler.read_bytes()).hexdigest()})
+                self.assertEqual(build['cflags'], config['cflags'])
+
+                def directory_stats(path):
+                    if path not in include_paths:
+                        raise FileNotFoundError(path)
+                    return os.stat_result((0o40755,) + (0,) * 9)
+
+                with patch.object(database_expected.os, 'stat', side_effect=directory_stats):
+                    inputs = database_expected.configuration(profile)
+                self.assertEqual(inputs.default_paths, tuple(include_paths))
+                self.assertEqual(inputs.profile_id, profile['profile_id'])
+
+                legacy_build = {key: build[key] for key in ('sources', 'rust_version', 'rust_unwind_sha256',
+                                                            'compiler', 'linker')}
+                legacy = smoke.oracle.create_profile(reference, config, legacy_build)
+                legacy_path = root / 'legacy.json'
+                legacy_path.write_text(json.dumps(legacy))
+                self.assertEqual(smoke.oracle.verify(reference, legacy_path, config), legacy)
+
+                build['compiler_wrapper']['sha256'] = '0' * 64
+                profile_path.write_text(json.dumps(profile))
+                with self.assertRaisesRegex(smoke.oracle.OracleError, 'oracle profile integrity mismatch'):
+                    smoke.oracle.verify(reference, profile_path, config)
+
+
+class MuslStartupDatabaseTests(unittest.TestCase):
+    def test_opt_in_short_fraction_uses_the_same_sealed_musl_campaign(self):
+        database = smoke.database_output
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference, candidate, compiler, loader = (root / name for name in ('make', 'rmake', 'cc', 'ld-musl'))
+            compiler.write_bytes(b'mocked private compiler')
+            digest = hashlib.sha256(compiler.read_bytes()).hexdigest()
+            runtime = {'interpreter': str(loader)}
+            profile = {'build': {'compiler_wrapper': {'path': str(compiler), 'sha256': digest}},
+                       'observed': {'runtime': runtime}}
+            with (patch.object(smoke, 'observe_runtime', return_value=runtime),
+                  patch.object(database, 'expected_preparation') as prepare,
+                  patch.object(database, 'run_campaign', side_effect=lambda *args, **kwargs: {}) as campaign):
+                prepare.return_value.witness.compilation = {'compiler_sha256': digest}
+                expected_ids = [database.STARTUP_VERSION_CASES, database.STARTUP_DATABASE_CASES]
+                for include_short_fraction, ids in zip((False, True), expected_ids, strict=True):
+                    smoke.startup_database_cases(root, reference, candidate, compiler, loader, profile,
+                                                 include_short_fraction=include_short_fraction)
+                    selected, *inputs = campaign.call_args.args
+                    self.assertEqual({model.id for model in selected}, ids)
+                    self.assertEqual(inputs, [reference, candidate, root])
+                    self.assertEqual(campaign.call_args.kwargs, {'expected': prepare.return_value,
+                                                                 'musl_startup_profile': profile})
+
+    def test_private_witness_drives_exact_musl_output_and_guarded_raw_reports(self):
+        database = smoke.database_output
+        models = [model for model in database.models('phases') if model.id in database.STARTUP_VERSION_CASES]
+        feature_line = next(line for line in models[0].stdout.splitlines() if line.startswith(b'.FEATURES := '))
+        for failure in (None, 'signal', 'clock', 'clock witness'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                reference, candidate, compiler, loader = (root / name for name in ('make', 'rmake', 'cc', 'libc.so'))
+                compiler.write_bytes(b'private compiler')
+                profile_id = 'verified-musl-profile'
+                runtime = {'system': 'Linux', 'architecture': 'x86_64', 'libc': ['musl', smoke.MUSL_VERSION],
+                           'interpreter': str(loader)}
+                profile = {'profile_id': profile_id,
+                           'build': {'compiler_wrapper': {'path': str(compiler),
+                                                          'sha256': hashlib.sha256(compiler.read_bytes()).hexdigest()}},
+                           'observed': {'runtime': runtime, 'version_output': 'GNU Make 4.4.1\nBuilt for ' + smoke.MAKE_HOST,
+                                        'variables': {'MAKE_HOST': smoke.MAKE_HOST,
+                                                      '.FEATURES': feature_line.removeprefix(b'.FEATURES := ').decode()}}}
+                config = database_expected.BuildConfiguration(profile_id, (), b'', (), ())
+                invocations = []
+                clock_samples = []
+                numeric_samples = {
+                    ('numeric', '1', '8192', 'nearest', 'rounded'): b'0\n',
+                    ('numeric', '0', '2', 'nearest', 'rounded'): b'0\n',
+                    ('numeric', '1', '2', 'nearest', 'truncated'): b'50\n',
+                }
+
+                def witness(argv):
+                    if argv == ['seconds']:
+                        clock_samples.append(len(invocations))
+                        if failure == 'clock witness' and len(clock_samples) == 2:
+                            raise smoke.conformance.HarnessError('sample unavailable')
+                        return b'1600000000\n' if len(clock_samples) % 2 else b'1600000001\n'
+                    return numeric_samples[tuple(argv)]
+
+                def capture(argv, cwd, environment, timeout, **_observers):
+                    self.assertEqual(environment['LC_ALL'], 'C')
+                    if argv[0] == str(compiler):
+                        self.assertEqual(timeout, 30)
+                        self.assertIn('-frounding-math', argv)
+                        Path(argv[-1]).write_bytes(b'musl-linked witness')
+                        return b'', b'', 0, None, False
+                    self.assertEqual(timeout, 8)
+                    model = next(model for model in models if tuple(argv[1:]) == model.args)
+                    invocations.append((model.id, Path(argv[0]).readlink()))
+                    self.assertEqual((cwd / 'Makefile').stat().st_mtime_ns, model.fixed_mtime_ns)
+                    if failure == 'signal' and len(invocations) == 2:
+                        return b'partial\xff', b'fault\n', -signal.SIGTERM, None, False
+                    stdout = database.MUSL_VERSION_BANNER + model.stdout[len(database.X86_VERSION_BANNER):]
+                    stdout = database.render_paths(stdout, cwd.parent)
+                    stdout = stdout.replace(b'@CTIME_OPEN@', b'Sun Sep 13 12:26:40 2020')
+                    closing = b'42' if failure == 'clock' else b'41'
+                    stdout = stdout.replace(b'@CTIME_CLOSE@', b'Sun Sep 13 12:26:' + closing + b' 2020')
+                    return stdout, model.stderr, model.expected_status, None, False
+
+                with (
+                    patch.object(database_expected, 'configuration', return_value=config),
+                    patch.object(database_expected.PublicWitness, 'run', side_effect=witness) as commands,
+                    patch.object(smoke, 'observe_runtime', return_value=runtime) as observe_runtime,
+                    patch.object(database, 'libc_time', side_effect=AssertionError('host clock used')),
+                    patch.object(smoke.conformance, 'capture', side_effect=capture),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    report = smoke.startup_database_cases(root / 'database', reference, candidate, compiler, loader, profile)
+
+                witness_path = root / 'database/database-input-witness/database-input-witness'
+                observe_runtime.assert_called_once_with(witness_path, loader=loader, libraries=())
+                self.assertEqual(report['witness_runtime'], runtime)
+                self.assertEqual(report['musl_startup_profile']['profile_id'], profile_id)
+                self.assertEqual(report['passed'], failure is None)
+                self.assertCountEqual([tuple(item.args[0]) for item in commands.call_args_list
+                                       if item.args[0][0] == 'numeric'], numeric_samples.keys())
+                if failure is None:
+                    self.assertEqual(invocations, [(model.id, executable) for model in models
+                                                   for executable in (reference, reference, candidate)])
+                    self.assertEqual([row['expected_status'] for row in report['records']], [0, 2])
+                    self.assertEqual(clock_samples, [count for i in range(6) for count in (i, i + 1)])
+                    for row in report['records']:
+                        for item in row['observations']:
+                            self.assertEqual(item['libc_time_interval'], [1600000000, 1600000001])
+                            self.assertEqual(item['fixed_input_mtimes_ns'], ({'Makefile': row['fixed_mtime_ns']},) * 2)
+                            self.assertEqual(item['filesystem'], row['expected_filesystem'])
+                else:
+                    row, = report['records']
+                    failing_run = 2 if failure == 'signal' else 1
+                    self.assertEqual(invocations, [(models[0].id, reference)] * failing_run)
+                    self.assertEqual(row['unexpected_gnu'], failing_run)
+                    self.assertEqual(len(row['observations']), failing_run)
+                    raw = row['observations'][-1]
+                    if failure == 'signal':
+                        self.assertEqual((raw['stdout_hex'], raw['stderr_hex'], raw['returncode']),
+                                         (b'partial\xff'.hex(), b'fault\n'.hex(), -signal.SIGTERM))
+                    elif failure == 'clock':
+                        self.assertIn('CTIME_CLOSE outside independently captured libc time(NULL) interval',
+                                      row['expected_errors'][-1])
+                    else:
+                        self.assertEqual(raw['libc_time_error'], 'sample unavailable')
+                        self.assertIsNone(raw['libc_time_interval'])
+                    self.assertEqual(raw['filesystem'], row['expected_filesystem'])
+
+
 class MuslProjectReportsTests(unittest.TestCase):
+    startup_database_pass = {'passed': True, 'records': [{}]}
+
     @contextmanager
     def mock_runtime(self, root):
         (root / 'oracle').mkdir()
@@ -414,6 +695,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             patch.object(smoke, 'build_candidate', return_value=candidate),
             patch.object(smoke, 'observe_runtime', return_value={}) as observe,
             patch.object(smoke, 'cases', side_effect=lambda *_: {'passed': True}),
+            patch.object(smoke, 'startup_database_cases', return_value=self.startup_database_pass),
             patch.object(smoke.oracle, 'clean_environment', return_value={}),
             patch.object(smoke.oracle, 'load_config', return_value={}),
             patch.object(smoke.oracle, 'checked_run', return_value='tool'),
@@ -526,28 +808,137 @@ class MuslProjectReportsTests(unittest.TestCase):
                                      (bad[0].hex(), bad[1].hex(), status, limit, leftovers))
                     self.assertEqual(failure['files']['work/partial']['content'], 'Zmlyc3Qgd3JpdGUK')
 
+    def test_default_makefile_discovery_keeps_partial_gnu_evidence_and_stops(self):
+        cases = smoke.cases
+        clean_environment = smoke.oracle.clean_environment
+        first = next(smoke.debug_traversal.default_makefile_models())
+        usage = {'passed': True, 'results': [{'pass': True}]}
+        for failing_run in (1, 2):
+            with self.subTest(failing_run=failing_run), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                report_path = root / 'profile.json'
+                project_path = root / 'xxhash.json'
+                calls = []
+
+                def capture(argv, cwd, environment, timeout):
+                    calls.append(Path(argv[0]).readlink())
+                    self.assertEqual(argv[1:], ['-rR', '--no-print-directory', *first.args])
+                    self.assertEqual(environment['LC_ALL'], 'C')
+                    self.assertEqual(timeout, 12)
+                    (cwd / 'seen').write_bytes(first.created[b'seen'])
+                    if len(calls) == failing_run:
+                        return b'partial\xff', b'fault', -signal.SIGTERM, None, False
+                    return b''.join(first.markers), b'', 0, None, False
+
+                with (
+                    self.mock_runtime(root) as (reference, _, verify, _),
+                    patch.object(smoke, 'cases', wraps=cases),
+                    patch.object(smoke.oracle, 'clean_environment', wraps=clean_environment),
+                    patch.object(smoke, 'ORDINARY_CASES', ()),
+                    patch.object(smoke, 'startup_usage_cases', return_value=usage),
+                    patch.object(smoke.conformance, 'capture', side_effect=capture),
+                    patch.object(smoke, 'utf8_wildcard_case') as wildcard,
+                    patch.object(smoke, 'project_case') as project,
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertFalse(smoke.run(root, report_path, 'revision', xxhash_report=project_path))
+                    self.assertEqual(calls, [reference] * failing_run)
+                    wildcard.assert_not_called()
+                    project.assert_not_called()
+                    verify.assert_called_once()
+                    self.assertEqual(verify.call_args.args, (reference,))
+
+                reports = json.loads(report_path.read_bytes())['cases']
+                self.assertEqual(reports['startup_usage'], usage)
+                self.assertEqual(reports['unexpected_gnu'], {'case': first.id, 'run': failing_run})
+                self.assertFalse(reports['default_makefile_discovery']['passed'])
+                row, = reports['default_makefile_discovery']['results']
+                self.assertEqual(len(row['observations']), failing_run)
+                failure = row['observations'][-1]
+                self.assertEqual((failure['stdout_hex'], failure['stderr_hex'], failure['status']),
+                                 (b'partial\xff'.hex(), b'fault'.hex(), -signal.SIGTERM))
+                self.assertEqual(failure['filesystem']['work/seen']['size'], len(first.created[b'seen']))
+                self.assertFalse((root / 'default-makefile-discovery/reset').exists())
+
+    def test_directory_framing_reference_failure_prevents_later_native_runs(self):
+        cases = smoke.cases
+        failure = {'passed': False, 'records': [
+            {'id': 'directory-explicit-w', 'unexpected_gnu': 1, 'observations': [
+                {'stdout_hex': 'ff', 'returncode': -signal.SIGTERM},
+            ]},
+        ]}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            summary = root / 'profile.json'
+            with (
+                self.mock_runtime(root) as (_, _, verify, _),
+                patch.object(smoke, 'cases', wraps=cases),
+                patch.object(smoke, 'ORDINARY_CASES', ()),
+                patch.object(smoke, 'startup_usage_cases', return_value={'passed': True, 'results': [{}]}),
+                patch.object(smoke.debug_traversal, 'run_models', return_value=[{'pass': True}]),
+                patch.object(smoke.directory_reporting, 'run_campaign', return_value=failure),
+                patch.object(smoke, 'utf8_wildcard_case') as wildcard,
+                patch.object(smoke, 'startup_database_cases') as database,
+                patch.object(smoke, 'project_case') as project,
+            ):
+                self.assertFalse(smoke.run(root, summary, 'revision', xxhash_report=root / 'xxhash.json'))
+                wildcard.assert_not_called()
+                database.assert_not_called()
+                project.assert_not_called()
+                self.assertEqual(verify.call_count, 1)
+            report = json.loads(summary.read_bytes())['cases']
+            self.assertEqual(report['directory_framing'], failure)
+            self.assertEqual(report['unexpected_gnu'], {'case': 'directory-explicit-w', 'run': 1})
+
+    def test_startup_database_reference_failure_prevents_project_launch(self):
+        failure = {'passed': False, 'records': [
+            {'id': smoke.database_output.SHORT_FRACTION_CASE, 'unexpected_gnu': 2},
+        ]}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            summary = root / 'profile.json'
+            project = root / 'xxhash.json'
+            with (
+                self.mock_runtime(root) as (reference, candidate, verify, _),
+                patch.object(smoke, 'startup_database_cases', return_value=failure) as database,
+                patch.object(smoke, 'project_case') as project_case,
+            ):
+                self.assertFalse(smoke.run(root, summary, 'revision', xxhash_report=project,
+                                           startup_database_short_fraction=True))
+                project_case.assert_not_called()
+                self.assertEqual(verify.call_count, 1)
+                database.assert_called_once_with(root / 'startup-database', reference, candidate,
+                                                 root / 'cc', root / 'loader', verify.return_value,
+                                                 include_short_fraction=True)
+            report = json.loads(summary.read_bytes())['cases']
+            self.assertEqual(report['startup_database'], failure)
+            self.assertEqual(report['unexpected_gnu'], {'case': failure['records'][0]['id'], 'run': 2})
+            self.assertFalse(project.exists())
+
     def test_requested_projects_share_verified_pair_and_contribute_to_acceptance(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            xxhash, lua, fifo, gzip, zstd, summary = (
+            xxhash, lua, fifo, gzip, zstd, bzip2, summary = (
                 root / name for name in (
-                    'xxhash.json', 'lua.json', 'lua-fifo.json', 'gzip-fifo.json', 'zstd-pipe.json', 'profile.json'))
+                    'xxhash.json', 'lua.json', 'lua-fifo.json', 'gzip-fifo.json', 'zstd-pipe.json', 'bzip2.json',
+                    'profile.json'))
             with (
                 self.mock_runtime(root) as (reference, candidate, verify, observe),
-                patch.object(smoke.integration, 'main', side_effect=(0, 1, 0, 0, 0, 0)) as integration,
+                patch.object(smoke.integration, 'main', side_effect=(0, 1, 0, 0, 0, 0, 0)) as integration,
             ):
                 self.assertFalse(smoke.run(root, summary, 'revision', xxhash_report=xxhash, lua_report=lua,
-                                           lua_fifo_report=fifo, gzip_fifo_report=gzip, zstd_pipe_report=zstd))
+                                           lua_fifo_report=fifo, gzip_fifo_report=gzip, zstd_pipe_report=zstd,
+                                           bzip2_report=bzip2))
                 for call, (name, destination) in zip(integration.call_args_list, (
                     ('xxhash-0.8.3', xxhash), ('lua-5.4.9', lua),
                     ('lua-5.4.9-parallel-fifo', fifo), ('gzip-1.14-parallel-fifo', gzip),
-                    ('zstd-1.5.7-pipe-fallback', zstd),
+                    ('zstd-1.5.7-pipe-fallback', zstd), ('bzip2-1.0.8', bzip2),
                 ), strict=True):
                     arguments = [
                         '--case', name, '--oracle', str(reference), '--candidate', str(candidate),
                         '--cache', str(root / 'integration-cache'), '--report', str(destination),
                     ]
-                    if destination in (fifo, gzip, zstd):
+                    if destination in (fifo, gzip, zstd, bzip2):
                         arguments.append('--stop-on-unexpected-gnu')
                     self.assertEqual(call.args[0], arguments)
                     self.assertIs(call.kwargs['verify_reference'].func, verify)
@@ -557,19 +948,22 @@ class MuslProjectReportsTests(unittest.TestCase):
                 self.assertEqual(observe.call_count, 2)
                 self.assertEqual(json.loads(summary.read_text())['cases'], {
                     'passed': False,
+                    'startup_database': self.startup_database_pass,
                     'xxhash': {'report': str(xxhash), 'passed': True},
                     'lua': {'report': str(lua), 'passed': False},
                     'lua_fifo': {'report': str(fifo), 'passed': True},
                     'gzip_fifo': {'report': str(gzip), 'passed': True},
                     'zstd_pipe': {'report': str(zstd), 'passed': True},
+                    'bzip2': {'report': str(bzip2), 'passed': True},
                 })
 
                 self.assertTrue(smoke.run(root, summary, 'revision', xxhash_report=xxhash))
                 self.assertEqual(json.loads(summary.read_text())['cases'], {
                     'passed': True,
+                    'startup_database': self.startup_database_pass,
                     'xxhash': {'report': str(xxhash), 'passed': True},
                 })
-                self.assertEqual(integration.call_count, 6)
+                self.assertEqual(integration.call_count, 7)
                 self.assertEqual(verify.call_count, 4)
                 self.assertEqual(observe.call_count, 4)
 
@@ -579,19 +973,25 @@ class MuslProjectReportsTests(unittest.TestCase):
             'lua_fifo': 'lua-5.4.9-parallel-fifo',
             'gzip_fifo': 'gzip-1.14-parallel-fifo',
             'zstd_pipe': 'zstd-1.5.7-pipe-fallback',
+            'bzip2': 'bzip2-1.0.8',
+            'sed': 'sed-4.10',
         }
         profiles = integration.project_profiles(json.loads(integration.MANIFEST.read_bytes()))
         invoke_integration = integration.main
-        phases = ('fresh', 'fresh-smoke', 'noop', 'rebuild', 'smoke')
         failure = b'partial \x00\xff', b'bounded exit\n', -9, 'timeout', False
 
         for (key, profile_id), failing_run in product(guarded_profiles.items(), (1, 2)):
             with self.subTest(profile=profile_id, failing_run=failing_run), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
-                lua, fifo, gzip, zstd, summary = (
-                    root / name for name in ('lua.json', 'lua-fifo.json', 'gzip-fifo.json', 'zstd-pipe.json', 'profile.json'))
-                destinations = dict(zip(guarded_profiles, (fifo, gzip, zstd), strict=True))
+                lua, fifo, gzip, zstd, bzip2, sed, summary = (
+                    root / name for name in ('lua.json', 'lua-fifo.json', 'gzip-fifo.json', 'zstd-pipe.json',
+                                             'bzip2.json', 'sed.json', 'profile.json'))
+                destinations = dict(zip(guarded_profiles, (fifo, gzip, zstd, bzip2, sed), strict=True))
                 project, _ = profiles[profile_id]
+                semantic_change = project.get('header_rebuild')
+                phases = ('fresh', 'noop', 'rebuild', 'smoke')
+                if semantic_change is not None:
+                    phases = ('fresh', 'fresh-smoke', *phases[1:])
                 prepare = ('configure',) if 'configure' in project else ()
                 prior_run = phases if failing_run == 2 else ()
                 scheduled = (*prepare, *prior_run, 'failure')
@@ -601,7 +1001,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                     fixture = destination / source['topdir']
                     header = fixture / project['header']
                     header.parent.mkdir(parents=True)
-                    header.write_bytes(bytes.fromhex(project['header_rebuild']['before_hex']))
+                    header.write_bytes(bytes.fromhex(semantic_change['before_hex']) if semantic_change else b'/* source */\n')
                     return fixture
 
                 def capture(_command, cwd, _environment, _timeout):
@@ -617,8 +1017,9 @@ class MuslProjectReportsTests(unittest.TestCase):
                             os.utime(path, ns=(stamp, stamp))
                     build_phases = ('fresh', 'noop', 'rebuild')
                     expected = dict.fromkeys(build_phases, project.get('expected_build_stdout_hex', ''))
-                    expected.update({'fresh-smoke': project['header_rebuild']['fresh_smoke_stdout_hex'],
-                                     'smoke': project['smoke_stdout_hex']})
+                    expected['smoke'] = project['smoke_stdout_hex']
+                    if semantic_change is not None:
+                        expected['fresh-smoke'] = semantic_change['fresh_smoke_stdout_hex']
                     stderr = project.get('expected_build_stderr_hex', '') if phase in build_phases else ''
                     return bytes.fromhex(expected.get(phase, '')), bytes.fromhex(stderr), 0, None, False
 
@@ -637,7 +1038,8 @@ class MuslProjectReportsTests(unittest.TestCase):
                     redirect_stdout(io.StringIO()),
                 ):
                     self.assertFalse(smoke.run(root, summary, 'revision', lua_report=lua,
-                                               lua_fifo_report=fifo, gzip_fifo_report=gzip, zstd_pipe_report=zstd))
+                                               lua_fifo_report=fifo, gzip_fifo_report=gzip, zstd_pipe_report=zstd,
+                                               bzip2_report=bzip2, sed_report=sed))
 
                 scheduled_projects = ['lua-5.4.9', *guarded_profiles.values()]
                 scheduled_projects = scheduled_projects[:scheduled_projects.index(profile_id) + 1]
@@ -669,7 +1071,34 @@ class MuslProjectReportsTests(unittest.TestCase):
                                             'returncode': -9, 'limit': 'timeout', 'leftover_processes': False,
                                             'filesystem': {}, 'filesystem_complete': False})
 
-    def test_cli_routes_pipe_and_fifo_profiles_to_distinct_reports(self):
+    def test_developer_flows_use_the_private_profile_and_keep_the_result(self):
+        for status in (0, 1):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                summary = root / 'profile.json'
+                report = root / 'developer-flows.json'
+                with self.mock_runtime(root) as (reference, candidate, verify, observe):
+                    def compare(arguments, *, profile_path, verify_reference):
+                        self.assertEqual(arguments, (
+                            '--oracle', str(reference), '--candidate', str(candidate),
+                            '--report', str(report), '--case', 'catalog-install-destination-retry',
+                            '--case', 'clean-invalid-manifest-retry',
+                        ))
+                        self.assertEqual(profile_path, root / 'oracle/profile.json')
+                        self.assertEqual(verify_reference(reference)['profile_id'], 'mock-musl')
+                        self.assertEqual(json.loads(profile_path.read_bytes())['profile_id'], 'mock-musl')
+                        return status
+
+                    with patch.object(smoke.developer_flows, 'main', side_effect=compare) as main:
+                        self.assertEqual(smoke.run(root, summary, 'revision', developer_flows_report=report), status == 0)
+                    main.assert_called_once()
+                    self.assertEqual(verify.call_count, 3 if status == 0 else 2)
+                    self.assertEqual(observe.call_count, 2 if status == 0 else 1)
+                observations = json.loads(summary.read_bytes())['cases']
+                self.assertEqual(observations['passed'], status == 0)
+                self.assertEqual(observations['developer_flows'], {'report': str(report), 'passed': status == 0})
+
+    def test_cli_routes_project_profiles_to_distinct_reports(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             summary = root / 'profile.json'
@@ -678,7 +1107,13 @@ class MuslProjectReportsTests(unittest.TestCase):
             fifo = root / 'lua-fifo.json'
             gzip = root / 'gzip-fifo.json'
             zstd = root / 'zstd-pipe.json'
+            bzip2 = root / 'bzip2.json'
+            sed = root / 'sed.json'
+            flows = root / 'developer-flows.json'
             argv = ['musl_smoke.py', '--report', str(summary), '--xxhash-report', str(xxhash)]
+            expected = {'xxhash_report': xxhash, 'lua_report': lua, 'lua_fifo_report': None,
+                        'gzip_fifo_report': None, 'zstd_pipe_report': None, 'bzip2_report': None,
+                        'sed_report': None, 'developer_flows_report': None, 'startup_database_short_fraction': False}
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
                 patch.object(smoke.platform, 'machine', return_value='x86_64'),
@@ -686,26 +1121,40 @@ class MuslProjectReportsTests(unittest.TestCase):
             ):
                 with patch.object(sys, 'argv', [*argv, '--lua-report', str(lua)]):
                     self.assertEqual(smoke.main(), 0)
-                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': None, 'gzip_fifo_report': None,
-                                                        'zstd_pipe_report': None})
+                self.assertEqual(run.call_args.kwargs, expected)
                 lua_and_fifo = [*argv, '--lua-report', str(lua), '--lua-fifo-report', str(fifo)]
                 with patch.object(sys, 'argv', lua_and_fifo):
                     self.assertEqual(smoke.main(), 0)
-                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': None,
-                                                        'zstd_pipe_report': None})
+                expected['lua_fifo_report'] = fifo
+                self.assertEqual(run.call_args.kwargs, expected)
                 with_gzip = [*lua_and_fifo, '--gzip-fifo-report', str(gzip)]
                 with patch.object(sys, 'argv', with_gzip):
                     self.assertEqual(smoke.main(), 0)
-                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': gzip,
-                                                        'zstd_pipe_report': None})
-                with patch.object(sys, 'argv', [*with_gzip, '--zstd-pipe-report', str(zstd)]):
+                expected['gzip_fifo_report'] = gzip
+                self.assertEqual(run.call_args.kwargs, expected)
+                with_zstd = [*with_gzip, '--zstd-pipe-report', str(zstd)]
+                with patch.object(sys, 'argv', with_zstd):
                     self.assertEqual(smoke.main(), 0)
-                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': gzip,
-                                                        'zstd_pipe_report': zstd})
+                expected['zstd_pipe_report'] = zstd
+                self.assertEqual(run.call_args.kwargs, expected)
+                with_bzip2 = [*with_zstd, '--bzip2-report', str(bzip2)]
+                with patch.object(sys, 'argv', with_bzip2):
+                    self.assertEqual(smoke.main(), 0)
+                expected['bzip2_report'] = bzip2
+                self.assertEqual(run.call_args.kwargs, expected)
+                with_sed = [*with_bzip2, '--sed-report', str(sed)]
+                with patch.object(sys, 'argv', with_sed):
+                    self.assertEqual(smoke.main(), 0)
+                expected['sed_report'] = sed
+                self.assertEqual(run.call_args.kwargs, expected)
+                with patch.object(sys, 'argv', [*with_sed, '--developer-flows-report', str(flows)]):
+                    self.assertEqual(smoke.main(), 0)
+                expected['developer_flows_report'] = flows
+                self.assertEqual(run.call_args.kwargs, expected)
+                with patch.object(sys, 'argv', [*with_sed, '--developer-flows-report', str(flows),
+                                               '--startup-database-short-fraction']):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs, expected | {'startup_database_short_fraction': True})
 
                 for conflict in (summary, xxhash):
                     with patch.object(sys, 'argv', [*argv, '--lua-report', str(conflict)]), \
@@ -735,7 +1184,28 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--zstd-pipe-report must differ', stderr.getvalue())
-                self.assertEqual(run.call_count, 4)
+                for conflict in (summary, xxhash, lua, fifo, gzip, zstd):
+                    with patch.object(sys, 'argv', [*with_zstd, '--bzip2-report', str(conflict)]), \
+                         redirect_stderr(io.StringIO()) as stderr, \
+                         self.assertRaises(SystemExit) as error:
+                        smoke.main()
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn('--bzip2-report must differ', stderr.getvalue())
+                for conflict in (summary, xxhash, lua, fifo, gzip, zstd, bzip2):
+                    with patch.object(sys, 'argv', [*with_bzip2, '--sed-report', str(conflict)]), \
+                         redirect_stderr(io.StringIO()) as stderr, \
+                         self.assertRaises(SystemExit) as error:
+                        smoke.main()
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn('--sed-report must differ', stderr.getvalue())
+                for conflict in (summary, xxhash, lua, fifo, gzip, zstd, bzip2, sed):
+                    with patch.object(sys, 'argv', [*with_sed, '--developer-flows-report', str(conflict)]), \
+                         redirect_stderr(io.StringIO()) as stderr, \
+                         self.assertRaises(SystemExit) as error:
+                        smoke.main()
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn('--developer-flows-report must differ', stderr.getvalue())
+                self.assertEqual(run.call_count, 8)
 
 
 if __name__ == '__main__':

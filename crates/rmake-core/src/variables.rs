@@ -1289,7 +1289,7 @@ impl VariableStore {
         }
     }
 
-    pub(crate) fn with_flag_destination(
+    pub(crate) fn with_named_definition_table(
         &mut self,
         named_target: Option<&[u8]>,
         define: impl FnOnce(&mut Self) -> Result<(), ExpandError>,
@@ -2888,12 +2888,37 @@ impl VariableStore {
         value: &[u8],
         origin: Origin,
     ) -> Result<(), ExpandError> {
+        self.define_literal_with_priority(name, value, origin, true)
+    }
+
+    /// Define in the current table and check precedence within that table.
+    pub(crate) fn define_local_literal(
+        &mut self,
+        name: &[u8],
+        value: &[u8],
+        origin: Origin,
+    ) -> Result<(), ExpandError> {
+        self.define_literal_with_priority(name, value, origin, false)
+    }
+
+    fn define_literal_with_priority(
+        &mut self,
+        name: &[u8],
+        value: &[u8],
+        origin: Origin,
+        inherited_priority: bool,
+    ) -> Result<(), ExpandError> {
         if name.is_empty() {
             return Err(ExpandError::EmptyVariableName);
         }
         self.database_definition_lookup(name);
         self.promote_environment(name, origin);
-        if self.get(name).is_some_and(|old| old.origin > origin) {
+        let current = if inherited_priority {
+            self.get(name)
+        } else {
+            self.variables.get(name)
+        };
+        if current.is_some_and(|old| old.origin > origin) {
             return Ok(());
         }
         if value.len() > MAX_OUTPUT {
@@ -3892,6 +3917,19 @@ impl LocalFrame {
 
     pub(crate) fn get(&self, name: &[u8]) -> Option<&Variable> {
         self.values.get(name).map(|binding| &binding.variable)
+    }
+
+    pub(crate) fn define_default(&mut self, name: &[u8], value: &[u8]) {
+        let existing = self.get(name);
+        if existing.is_some_and(|binding| binding.origin > Origin::Default) {
+            return;
+        }
+        let mut binding = local(value.to_vec());
+        binding.origin = Origin::Default;
+        if let Some(existing) = existing {
+            binding.scope = existing.scope.clone();
+        }
+        self.insert(name.to_vec(), binding);
     }
 
     pub(crate) fn has_special_makeflags(&self) -> bool {
@@ -5102,10 +5140,17 @@ impl Expansion<'_, '_> {
         let warnings = self.context.replace_undefined_warnings(false);
         let configuration = (|| {
             let shell = self.variable(b"SHELL")?;
-            let flags_raw = self
-                .lookup(b".SHELLFLAGS")
-                .map_or_else(Vec::new, |v| v.value.clone());
-            let flags = self.expand(&flags_raw)?;
+            let posix = matches!(&self.store,
+                StoreAccess::Database(db) | StoreAccess::Scoped { database: db, .. } if db.posix);
+            let flags = match self.lookup(b".SHELLFLAGS") {
+                // POSIX mode can outlive the scope where its defaults were installed.
+                Some(variable) if posix && variable.origin == Origin::Default => b"-ec".to_vec(),
+                Some(variable) => {
+                    let raw = variable.value.clone();
+                    self.expand(&raw)?
+                }
+                None => Vec::new(),
+            };
             let ifs = if self.lookup(b"IFS").is_some() {
                 Some(self.variable(b"IFS")?)
             } else {

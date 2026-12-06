@@ -13,11 +13,17 @@ GNU expression, rule and assignment extensions retain their existing behavior.
 
 Activation installs these simple default-origin values, respecting stronger
 bindings: `.SHELLFLAGS=-ec`, `CC=c99`, `CFLAGS=-O1`, `FC=fort77`, `FFLAGS=-O1`,
-`SCCSGETFLAGS=-s` and `ARFLAGS=-rv`. Default shell flags become `-c` only for a
-recipe's per-command ignore prefix. Global `-i` and `.IGNORE` keep the POSIX
-shell's `-e` behavior and separately ignore its failure. User shell-flag bindings
+`SCCSGETFLAGS=-s` and `ARFLAGS=-rv`. If the first declaration is evaluated
+inside a lexical frame or an immediate named-target assignment, those defaults
+belong to the active variable table. The reader mode stays active after
+evaluation returns. A literal recipe ignore prefix selects the default `-c`
+shell flags. An ignore prefix produced by expansion keeps the shell's `-e`
+behavior, as do global `-i` and `.IGNORE`. All these prefixes and options
+still control Make's handling of the command's failure. User shell-flag bindings
 retain their raw expansion and origin behavior, including empty/undefined values,
 `.ONESHELL`, shell functions, forced execution, dry-run, query and touch modes.
+Shell captures use `-ec` for default-origin flags while POSIX mode is active,
+including after the lexical scope that installed the new defaults ends.
 
 A two-suffix rule with prerequisites is retained as an ordinary rule rather than
 converted to an implicit rule. Single-suffix behavior follows the reference's

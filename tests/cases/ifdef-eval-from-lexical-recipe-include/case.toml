@@ -1,0 +1,12 @@
+id = "ifdef-eval-from-lexical-recipe-include"
+requirement = "syntax.conditionals"
+candidate = "required"
+description = "An eval buffer inside a recipe include retains inherited privacy and matching lexical bindings."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 4
+
+[expected]
+exit_code = 0
+stdout = "ordinary physical=hidden nested=hidden files=[Makefile child.mk]\nmatched physical=present nested=present files=[Makefile child.mk child.mk]\n"
+stderr = ""

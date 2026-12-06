@@ -1,0 +1,12 @@
+id = "eager-hidden-private-global-export"
+requirement = "variables.export-bindings"
+candidate = "required"
+description = "A standalone export during an eager target assignment treats a hidden private global as missing."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 4
+
+[expected]
+exit_code = 0
+stdout = "before token=[hidden-value]/file public=[visible-value]/file\neager-before token=[]/undefined\neager-after token=[]/undefined public=[visible-value]/file\nafter token=[]/file public=[visible-value]/file\nrecipe cap=[ready] token=[]/undefined public=[visible-value]/file\n"
+stderr = ""

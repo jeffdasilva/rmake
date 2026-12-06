@@ -30,10 +30,11 @@ numeric selection, so the single argv token `MAKELEVEL= -1` selects zero while e
 observations refined those models; original expected bytes and observations are
 retained without passing credit. Expectations were not rewritten to fit rmake.
 
-This does not move include construction before defaults or complete its eval
-context. Eleven of the earlier nineteen startup-metadata research cells remain
-finite ordinary mismatches. Full startup/output lifecycles, real exec, remaining
-CLI/native/Guile/locale and profile/integration work remain in the
+Eleven of the nineteen startup metadata research cells still differed after the
+recursion fix. The [constructor metadata follow-up](constructor-metadata.md)
+moved include construction before defaults, completed the recorded eval cases
+and qualified all nineteen fixtures. Full startup/output lifecycles, real exec,
+remaining CLI/native/Guile/locale and profile/integration work remain in the
 [M3/M6 audit](m3-m6-audit.md). General performance parity remains open.
 
 GNU Make 4.4.1 main.c level-selection ordering and read.c include construction

@@ -118,7 +118,7 @@ class UnexpectedGnuProcess(Exception):
 
 
 class Subject:
-    def __init__(self, root, binary, profile, candidate):
+    def __init__(self, root, binary, profile, candidate, *, profile_path=None):
         self.root = root
         self.candidate = candidate
         self.benchmark_reports = {}
@@ -146,7 +146,7 @@ class Subject:
         oracle_root = tools / 'oracle'
         (oracle_root / 'bin').mkdir(parents=True)
         shutil.copy2(binary, oracle_root / 'bin/make')
-        shutil.copy2(oracle.PROFILE, oracle_root / 'profile.json')
+        shutil.copy2(oracle.PROFILE if profile_path is None else profile_path, oracle_root / 'profile.json')
         self.verified = (
             f"Verified GNU Make 4.4.1: {oracle_root / 'bin/make'}\n"
             f"Profile {profile['profile_id']}; binary SHA256 {profile['binary']['sha256']}\n"
@@ -656,24 +656,24 @@ class Subject:
         return result
 
 
-def main():
+def main(argv=None, *, profile_path=None, verify_reference=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle', type=Path, default=oracle.PREFIX / 'bin/make')
     parser.add_argument('--candidate', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
-    parser.add_argument('--case', choices=CASE_IDS)
-    args = parser.parse_args()
+    parser.add_argument('--case', choices=CASE_IDS, action='append')
+    args = parser.parse_args(argv)
     binary = args.oracle.absolute()
     candidate = args.candidate.absolute()
-    profile = oracle.verify(binary)
+    profile = (oracle.verify if verify_reference is None else verify_reference)(binary)
     require(os.access(candidate, os.X_OK), 'candidate executable is unavailable')
-    selected = (args.case,) if args.case else CASE_IDS
+    selected = tuple(dict.fromkeys(args.case)) if args.case else CASE_IDS
     results = []
     unexpected_gnu = None
     previous_umask = os.umask(0o022)
     try:
         with tempfile.TemporaryDirectory(prefix='rmake-developer-flows-') as directory:
-            subject = Subject(Path(directory), binary, profile, candidate)
+            subject = Subject(Path(directory), binary, profile, candidate, profile_path=profile_path)
             subject.gnu_observations = []
             try:
                 subject.build_inputs(binary, selected)

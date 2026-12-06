@@ -16,7 +16,7 @@ class RuntimeIncludeTests(unittest.TestCase):
         ledger=tomllib.loads((ROOT/'tests/requirements.toml').read_text())
         includes=next(r for r in ledger['requirements'] if r['id']=='includes.runtime-metadata')
         rhs=next(r for r in ledger['requirements'] if r['id']=='variables.rhs-effects')
-        self.assertEqual((includes['fixture_count'],rhs['fixture_count']),(143,18))
+        self.assertEqual((includes['fixture_count'],rhs['fixture_count']),(143,19))
         import json
         evidence=json.loads((ROOT/'tests/research/runtime-include-phases.json').read_text())
         self.assertIn('no separate conformance or safety-exception credit',evidence['classification'])
