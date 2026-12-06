@@ -6423,19 +6423,20 @@ impl Database {
                     }
                     let global = self.variables.get(name);
                     // The visible lookup skips a private global inherited by
-                    // a recipe. An unrelated lexical frame does not change
-                    // which global slot a missing export operand defines.
+                    // an eager file reader or a recipe. A missing export
+                    // operand defines the global slot even in those scopes.
                     let hidden_global = !visible
                         && global.is_some_and(|binding| binding.is_private())
-                        && if self.include_depth != 0 {
-                            (self.evaluation_bindings.is_empty()
-                                || (evaluated_at.is_none()
-                                    && Self::is_ordinary_recipe_reader(context)))
-                                && self.active_eval_file_scope(context).is_some()
-                        } else {
-                            self.is_ordinary_recipe_eval(evaluated_at.is_none(), context)
-                                && self.active_eval_file_scope(context).is_some()
-                        };
+                        && ((self.target_read.is_some() && !self.rules_frozen)
+                            || if self.include_depth != 0 {
+                                (self.evaluation_bindings.is_empty()
+                                    || (evaluated_at.is_none()
+                                        && Self::is_ordinary_recipe_reader(context)))
+                                    && self.active_eval_file_scope(context).is_some()
+                            } else {
+                                self.is_ordinary_recipe_eval(evaluated_at.is_none(), context)
+                                    && self.active_eval_file_scope(context).is_some()
+                            });
                     if global.is_none() || hidden_global {
                         self.variables
                             .define_at(name, b"", Assignment::Simple, Origin::File, &location)
