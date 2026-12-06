@@ -1289,7 +1289,7 @@ impl VariableStore {
         }
     }
 
-    pub(crate) fn with_flag_destination(
+    pub(crate) fn with_named_definition_table(
         &mut self,
         named_target: Option<&[u8]>,
         define: impl FnOnce(&mut Self) -> Result<(), ExpandError>,
@@ -2888,12 +2888,37 @@ impl VariableStore {
         value: &[u8],
         origin: Origin,
     ) -> Result<(), ExpandError> {
+        self.define_literal_with_priority(name, value, origin, true)
+    }
+
+    /// Define in the current table and check precedence within that table.
+    pub(crate) fn define_local_literal(
+        &mut self,
+        name: &[u8],
+        value: &[u8],
+        origin: Origin,
+    ) -> Result<(), ExpandError> {
+        self.define_literal_with_priority(name, value, origin, false)
+    }
+
+    fn define_literal_with_priority(
+        &mut self,
+        name: &[u8],
+        value: &[u8],
+        origin: Origin,
+        inherited_priority: bool,
+    ) -> Result<(), ExpandError> {
         if name.is_empty() {
             return Err(ExpandError::EmptyVariableName);
         }
         self.database_definition_lookup(name);
         self.promote_environment(name, origin);
-        if self.get(name).is_some_and(|old| old.origin > origin) {
+        let current = if inherited_priority {
+            self.get(name)
+        } else {
+            self.variables.get(name)
+        };
+        if current.is_some_and(|old| old.origin > origin) {
             return Ok(());
         }
         if value.len() > MAX_OUTPUT {

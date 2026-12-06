@@ -13,7 +13,10 @@ GNU expression, rule and assignment extensions retain their existing behavior.
 
 Activation installs these simple default-origin values, respecting stronger
 bindings: `.SHELLFLAGS=-ec`, `CC=c99`, `CFLAGS=-O1`, `FC=fort77`, `FFLAGS=-O1`,
-`SCCSGETFLAGS=-s` and `ARFLAGS=-rv`. Default shell flags become `-c` only for a
+`SCCSGETFLAGS=-s` and `ARFLAGS=-rv`. If the first declaration is evaluated
+inside a lexical frame or an immediate named-target assignment, those defaults
+belong to the active variable table. The reader mode stays active after
+evaluation returns. Default shell flags become `-c` only for a
 recipe's per-command ignore prefix. Global `-i` and `.IGNORE` keep the POSIX
 shell's `-e` behavior and separately ignore its failure. User shell-flag bindings
 retain their raw expansion and origin behavior, including empty/undefined values,

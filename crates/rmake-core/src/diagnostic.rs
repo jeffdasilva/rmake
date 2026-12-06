@@ -866,7 +866,7 @@ impl<'a> ExpansionContext<'a> {
                 result.environment_override,
             );
         }
-        variables.with_flag_destination(named_target, |variables| {
+        variables.with_named_definition_table(named_target, |variables| {
             variables.define_runtime_metadata(b"MAKEFLAGS", &result.value, result.origin)
         })
     }

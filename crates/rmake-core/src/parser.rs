@@ -1172,7 +1172,7 @@ impl Database {
                 && head.scope.owns_file_status_binding(variables)
             {
                 head.scope.refresh_read_bindings(variables);
-                variables.with_flag_destination(Some(&target), |file| {
+                variables.with_named_definition_table(Some(&target), |file| {
                     file.define_literal(b".SHELLSTATUS", status, Origin::Override)
                 })?;
                 head.scope.retain_read_bindings(variables);
@@ -1208,7 +1208,7 @@ impl Database {
             return variables.define_shell_status(status);
         }
         scope.refresh_read_bindings(variables);
-        variables.with_flag_destination(Some(&target), |file| {
+        variables.with_named_definition_table(Some(&target), |file| {
             file.define_literal(b".SHELLSTATUS", status, Origin::Override)
         })?;
         scope.retain_read_bindings(variables);
@@ -3625,7 +3625,7 @@ impl Database {
             .evaluation_scope
             .as_mut()
             .unwrap_or(&mut self.variables);
-        variables.with_flag_destination(named_target, |variables| {
+        variables.with_named_definition_table(named_target, |variables| {
             variables.update_mflags(flags, environment_override)
         })
     }
@@ -5806,6 +5806,51 @@ impl Database {
         )
     }
 
+    fn enable_posix(&mut self) -> Result<(), ExpandError> {
+        self.posix = true;
+        let defaults = [
+            (b".SHELLFLAGS".as_slice(), b"-ec".as_slice()),
+            (b"CC", b"c99"),
+            (b"CFLAGS", b"-O1"),
+            (b"FC", b"fort77"),
+            (b"FFLAGS", b"-O1"),
+            (b"SCCSGETFLAGS", b"-s"),
+            (b"ARFLAGS", b"-rv"),
+        ];
+        // Mode stays active after leaving the table that owns the defaults.
+        if let Some(frame) = self.evaluation_bindings.last_mut() {
+            for (name, value) in defaults {
+                frame.define_default(name, value);
+            }
+        } else if let Some((read, scope)) = self
+            .target_read
+            .as_ref()
+            .zip(self.evaluation_scope.as_mut())
+        {
+            scope.with_named_definition_table(Some(&read.target), |scope| {
+                for (name, value) in defaults {
+                    scope.define_local_literal(name, value, Origin::Default)?;
+                }
+                Ok(())
+            })?;
+            // A further reader can enter this target before the enclosing
+            // immediate assignment publishes its own binding.
+            TargetDeclaration {
+                name: &read.target,
+                head: read.head,
+            }
+            .scope_mut(&mut self.target_scopes, &mut self.detached_heads)
+            .expect("active target declaration")
+            .retain_read_bindings(scope);
+        } else {
+            for (name, value) in defaults {
+                self.variables
+                    .define_literal(name, value, Origin::Default)?;
+            }
+        }
+        Ok(())
+    }
+
     fn read_frames(
         &mut self,
         reader: ParserReader<'_>,
@@ -6871,31 +6916,11 @@ impl Database {
                     continue;
                 }
                 if !self.posix && target == b".POSIX" {
-                    self.posix = true;
-                    // Reader mode is sticky, while its defaults belong to
-                    // the lexical frame active at the first declaration.
-                    let mut lexical = self.evaluation_bindings.last_mut();
-                    for (name, value) in [
-                        (b".SHELLFLAGS".as_slice(), b"-ec".as_slice()),
-                        (b"CC", b"c99"),
-                        (b"CFLAGS", b"-O1"),
-                        (b"FC", b"fort77"),
-                        (b"FFLAGS", b"-O1"),
-                        (b"SCCSGETFLAGS", b"-s"),
-                        (b"ARFLAGS", b"-rv"),
-                    ] {
-                        if let Some(frame) = lexical.as_deref_mut() {
-                            frame.define_default(name, value);
-                        } else {
-                            self.variables
-                                .define_literal(name, value, Origin::Default)
-                                .map_err(|err| ParseError {
-                                    unlocated: err.is_unlocated(),
-                                    location: location.clone(),
-                                    message: err.diagnostic(),
-                                })?;
-                        }
-                    }
+                    self.enable_posix().map_err(|err| ParseError {
+                        unlocated: err.is_unlocated(),
+                        location: location.clone(),
+                        message: err.diagnostic(),
+                    })?;
                     continue;
                 }
                 if !choose_default {
