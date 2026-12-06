@@ -69,17 +69,18 @@ differs from the previous report; do not sum byte deltas across reports.
 
 Raw allocation observations: [effects/current/0](benchmarks/startup-retention-alloc-effects-current-0.json), [effects/current/1](benchmarks/startup-retention-alloc-effects-current-1.json), [effects/priorxx/0](benchmarks/startup-retention-alloc-effects-priorxx-0.json), [effects/priorxx/1](benchmarks/startup-retention-alloc-effects-priorxx-1.json), [inherited/current/0](benchmarks/startup-retention-alloc-inherited-current-0.json), [inherited/current/1](benchmarks/startup-retention-alloc-inherited-current-1.json), [inherited/priorxx/0](benchmarks/startup-retention-alloc-inherited-priorxx-0.json), [inherited/priorxx/1](benchmarks/startup-retention-alloc-inherited-priorxx-1.json).
 
-## Include-metadata work identified next
+## Original include-metadata observations
 
 [Original research](../tests/research/include-metadata-phases.json) retains 19
 modeled cells, two pinned GNU observations and one frozen debug observation per
 cell, with exact bytes, file snapshots, directory inputs, binary identities and
-bounds. Thirteen finite mismatches remain ordinary compatibility work with zero
-conformance, curated pending or safety-exception credit. Six controls match.
+bounds. The archived candidate differed in thirteen cells and matched six.
+The [constructor metadata follow-up](constructor-metadata.md) qualified all
+nineteen as required fixtures.
 
-The gaps cover defaults and command identity visible too early during
-.INCLUDE_DIRS append evaluation, imported SHELL origin, shell-function makelevel,
-full eval effects while the old include search is still active, and passive late
+The historical mismatches covered defaults and command identity visible too
+early during .INCLUDE_DIRS append evaluation, imported SHELL origin, shell-function
+makelevel, full eval effects while the old include search is active, and passive late
 GNUMAKEFLAGS include switches. GNU deliberately evaluates ordinary append
 semantics here; treating directory names as literal strings would suppress real
 effects. The new resolved search is published after metadata evaluation, so a
@@ -87,9 +88,8 @@ nested include can still use the preceding search.
 
 One initial MAKE_COMMAND model assumed the default already existed. Source review
 confirmed that its definition follows include construction. The refined model
-matches both GNU observations and exposes a candidate mismatch; the original
-incomplete model is retained. No expected result was automatically changed to
-match candidate behavior. These inputs are not passing fixtures.
+matched both GNU observations and exposed a mismatch in the archived candidate.
+The archive retains the original incomplete model.
 
 GNU Make 4.4.1 main.c/read.c were consulted from the verified archive, SHA256
 `dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3`.
