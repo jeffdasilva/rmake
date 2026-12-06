@@ -54,16 +54,11 @@ MODELS += (
 )
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--oracle', type=Path, required=True)
-    parser.add_argument('--candidate', type=Path, required=True)
-    parser.add_argument('--report', type=Path, required=True)
-    parser.add_argument('--cc', default='/usr/bin/cc')
-    args = parser.parse_args()
-    reference = args.oracle.resolve(strict=True)
-    candidate = args.candidate.resolve(strict=True)
-    profile = oracle.verify(reference)
+def run_campaign(reference, candidate, compiler, profile, *, case_ids=None,
+                 stop_on_unexpected_gnu=False, observe_musl_child=None):
+    models = [model for model in MODELS if case_ids is None or model[0] in case_ids]
+    if not models or (case_ids is not None and {model[0] for model in models} != set(case_ids)):
+        raise h.HarnessError('unknown or empty native spawn stdio selection')
     binaries = [('gnu-first', reference), ('gnu-second', reference), ('candidate', candidate)]
     report = {
         'oracle_profile': profile['profile_id'],
@@ -80,11 +75,19 @@ def main():
         runtime.mkdir()
         for source, target, flags in (('spawn_probe.c', 'spawn_probe.so', ['-fPIC', '-shared']),
                                       ('child.c', 'child', [])):
-            subprocess.run([args.cc, '-std=c11', '-Wall', '-Wextra', '-Werror', *flags,
+            subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', *flags,
                             str(FIXTURE / source), '-o', str(root / target)], timeout=30, check=True)
         report['compiled_hashes'] = {name: h.sha256_file(root / name) for name in ('spawn_probe.so', 'child')}
+        if observe_musl_child is not None:
+            child = observe_musl_child(root / 'child')
+            reference_runtime = profile['observed']['runtime']
+            if (child['libc'] != ['musl', '1.2.4-2'] or
+                    any(child[field] != reference_runtime[field]
+                        for field in ('libc', 'interpreter', 'libraries'))):
+                raise h.HarnessError('native spawn child does not use the verified musl runtime')
+            report['child_runtime'] = child
         roots = {name: runtime / name for name in ('work', 'home', 'tmp')}
-        for case_id, recipe, mode, action, stdout, stderr, seen in MODELS:
+        for case_id, recipe, mode, action, stdout, stderr, seen in models:
             fixture = root / case_id
             fixture.mkdir()
             makefile = HEADER + recipe.replace('@MODE@', mode).replace('@ACTION@', action).replace('@RESTORE@', '')
@@ -95,6 +98,10 @@ def main():
                 shutil.copyfile(root / name, path)
                 path.chmod(mode_bits)
             h.validate_fixture(fixture)
+            if case_id == 'recipe-public-merged' and observe_musl_child is not None:
+                # musl's first child stdout newline reaches the pipe before
+                # stdout switches from its initial line-buffered mode.
+                stdout = b'old-out:old-err:child-out\nchild-err\n'
             expected = {'exit_code': 0, 'stdout_hex': stdout.hex(), 'stderr_hex': stderr.hex()}
             output = 'merged' if case_id == 'recipe-public-merged' else 'separate'
             case = h.Case(fixture, case_id, 'native.spawn.stdio', 'required',
@@ -118,14 +125,31 @@ def main():
                     **h.observation_json(observed), 'engine': name, 'errors': errors,
                     'stdout_hex': observed.stdout.hex(), 'stderr_hex': observed.stderr.hex(),
                 })
+                if stop_on_unexpected_gnu and name != 'candidate' and errors:
+                    report['unexpected_gnu'] = {'case': case_id, 'engine': name}
+                    break
                 if bounded:
                     break
             row['passed'] = not bounded and all(not run['errors'] for run in row['observations'])
             print('PASS' if row['passed'] else 'FAIL', case_id,
                   [run['errors'] for run in row['observations']], flush=True)
-            if bounded:
+            if bounded or 'unexpected_gnu' in report:
                 break
-    report['passed'] = len(report['cases']) == len(MODELS) and all(row['passed'] for row in report['cases'])
+    report['passed'] = len(report['cases']) == len(models) and all(row['passed'] for row in report['cases'])
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--oracle', type=Path, required=True)
+    parser.add_argument('--candidate', type=Path, required=True)
+    parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--cc', default='/usr/bin/cc')
+    args = parser.parse_args()
+    reference = args.oracle.resolve(strict=True)
+    candidate = args.candidate.resolve(strict=True)
+    profile = oracle.verify(reference)
+    report = run_campaign(reference, candidate, args.cc, profile)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, indent=2) + '\n')
     return int(not report['passed'])

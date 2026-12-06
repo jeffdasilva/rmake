@@ -26,6 +26,7 @@ unsafe extern "C" {
     fn rmake_realtime(seconds: *mut i64, nanos: *mut u32) -> u32;
     fn snprintf(buffer: *mut c_char, length: usize, format: *const c_char, ...) -> c_int;
     fn time(destination: *mut c_long) -> c_long;
+    fn tzset();
     fn localtime_r(seconds: *const c_long, calendar: *mut Calendar) -> *mut Calendar;
     fn ctime_r(seconds: *const c_long, buffer: *mut c_char) -> *mut c_char;
     fn strftime(
@@ -113,9 +114,15 @@ pub fn current_seconds() -> io::Result<c_long> {
 pub fn current_ctime() -> io::Result<Vec<u8>> {
     let seconds = current_seconds()?;
     let mut buffer = [0_u8; 64];
+    // ctime observes the current process timezone, including TZ changes made
+    // by native modules. The reentrant conversion needs an explicit refresh.
     // SAFETY: libc receives one initialized time_t and a buffer larger than its
     // documented 26-byte result. A NULL return leaves no result to inspect.
-    if unsafe { ctime_r(&seconds, buffer.as_mut_ptr().cast()) }.is_null() {
+    let converted = unsafe {
+        tzset();
+        ctime_r(&seconds, buffer.as_mut_ptr().cast())
+    };
+    if converted.is_null() {
         return Err(io::Error::last_os_error());
     }
     let end = buffer
@@ -129,9 +136,15 @@ pub fn current_ctime() -> io::Result<Vec<u8>> {
 pub fn file_time(time: SystemTime) -> io::Result<Vec<u8>> {
     let (seconds, nanos) = timestamp(time)?;
     let mut calendar = MaybeUninit::<Calendar>::uninit();
+    // Mirror localtime's timezone refresh for calls outside a database dump,
+    // such as formatting the substituted time in a timestamp warning.
     // SAFETY: localtime_r initializes the supplied tm on a non-NULL return;
     // the glibc Linux tm ABI includes offset and zone after the nine integers.
-    if unsafe { localtime_r(&seconds, calendar.as_mut_ptr()) }.is_null() {
+    let converted = unsafe {
+        tzset();
+        localtime_r(&seconds, calendar.as_mut_ptr())
+    };
+    if converted.is_null() {
         return Err(io::Error::last_os_error());
     }
     let mut buffer = [0_u8; 128];

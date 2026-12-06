@@ -50,10 +50,19 @@ at the end of this audit.
   post-read replay has no override words. A later `MAKEOVERRIDES` definition
   can supply the suffix on the next publication. A literal `override MAKEFLAGS`
   in the Makefile supplies its own replay operands, so post-read replay skips
-  the separate `MAKEOVERRIDES` lookup. A recursive `override MAKEFLAGS` with a
-  literal option prefix and an explicit public or hidden command-variable
-  reference decodes the complete expansion during the read and after it. The
-  post-read decode consumes those operands without a separate lookup.
+  the separate `MAKEOVERRIDES` lookup. A directly authored recursive
+  `override MAKEFLAGS` supplies its complete expanded value during the read
+  and again afterward. The rule covers dynamic option prefixes, public and
+  hidden references with either delimiter, and computed variable names.
+  An option-only source supplies an empty operand list. An escaped braced
+  reference in a simple assignment stays literal until its operand is expanded.
+  A lexical frame containing other names keeps the global flag source active.
+  A lexical `MAKEFLAGS` binding supplies the reader's flag value while that
+  binding is active.
+  Ordinary serial recipe evaluation also decodes a directly authored global
+  flag source through unrelated lexical frames. This also applies when the
+  recipe opens a physical include that authors the source. The override
+  assignments stay visible in the caller and in later goals.
   Canonical flags with the automatic command-line eval reference use the same
   replay path. The encoded eval arguments remain flag data. The original
   command-line source is read again in the next process image after a restart.
@@ -141,6 +150,14 @@ NUL boundaries, rebinding and cancellation.
   leaves the target's inherited privacy in effect when `eval` reads `ifdef`.
   A matching lexical binding and a public variable remain visible.
   [Secondary expansion conditional](../tests/cases/secondary-retained-scope-lexical-ifdef-private-global/Makefile)
+  A computed append inside lexical recipe-time `eval` defers the suffix when
+  the inherited global is private. A visible simple binding expands its
+  suffix immediately.
+  [Computed append effects](../tests/cases/recipe-lexical-computed-hidden-append/Makefile)
+  A computed `?=` for an ordinary named target can see the enclosing lexical
+  binding while reading. The selected binding suppresses the right-hand
+  effects and leaves the file's own variable table empty for that name.
+  [Named conditional](../tests/cases/target-computed-conditional-global-lexical/Makefile)
   A command-line or environment-override binding in a separate caller can
   replace the selected ordinary named file binding in place. The destination
   keeps its definition location and export policy.
@@ -225,6 +242,11 @@ NUL boundaries, rebinding and cancellation.
   Both GNU observations and each rmake build matched the complete streams,
   status and filesystem.
   [Native AArch64 scope job](https://github.com/jeffdasilva/rmake/actions/runs/47601135807/job/145929365206)
+- The signed AArch64 glibc job for PR #1251 retained 12 matching POSIX
+  shell observations in debug and release. A recipe's expanded ignore
+  prefix kept shell errexit active. Shell captures observed sticky POSIX
+  mode after a lexical scope ended and respected explicit target flags.
+  [Native AArch64 POSIX shell job](https://github.com/jeffdasilva/rmake/actions/runs/47604586280/job/145940195652)
 - [Variable metadata](variable-metadata.md), [POSIX mode](posix-mode.md),
   [late built-in disabling](late-builtins.md) and
   [byte-preserving child environments](environment-vectors.md).
@@ -375,6 +397,12 @@ literal delimiter bytes in the child's received flags.
   an explicit include before default selection. One case checks the lifetime
   of lexical POSIX defaults through two nested startup includes.
   [Native AArch64 startup source job](https://github.com/jeffdasilva/rmake/actions/runs/47602149678/job/145932580940)
+- The signed AArch64 glibc job for PR #1255 matched both GNU runs in debug
+  and release on the computed lexical append and default symlink repair
+  cases. All 12 observations retain the exact streams and files. The
+  restart case reads the repaired source as `GNUmakefile` after one
+  restart and keeps the symlink pointing to the generated file.
+  [Native AArch64 source job](https://github.com/jeffdasilva/rmake/actions/runs/47606428682/job/145945957204)
 - The hosted AArch64 glibc debug and release builds matched both GNU
   observations when a target-local `.EXTRA_PREREQS` became active after a
   generated include restarted the process. All six observations retained the
@@ -969,6 +997,13 @@ resource failures and musl NLS remain open. See the
   musl clock witness independently bounded all 12 opening and closing
   database clock fields.
   [Dynamic musl startup database job](https://github.com/jeffdasilva/rmake/actions/runs/47600757846/job/145928186198)
+- The signed native jobs for PR #1252 retained 27 matching database
+  observations across AArch64 glibc debug and release and x86-64 dynamic
+  musl release. The fixed case printed `.12345` for the physical inputs
+  at `1600000000123450000` ns. The original startup header cases also
+  matched, and independent libc samples bounded all 54 dump clocks.
+  [Native AArch64 fixed clock job](https://github.com/jeffdasilva/rmake/actions/runs/47605236283/job/145942226959) ·
+  [Dynamic musl fixed clock job](https://github.com/jeffdasilva/rmake/actions/runs/47605236259/job/145942226775)
 - The hosted AArch64 glibc job for PR #1077 checked a late database dump
   that records the inferred prerequisites `alpha` and `atom` in that order.
   Both builds matched both GNU observations on exit status, stderr and the
@@ -1111,6 +1146,24 @@ and line/target synchronization. Further combinations remain required.
   during fatal-signal shutdown.
   [Hosted development job](https://github.com/jeffdasilva/rmake/actions/runs/47599248935/job/145923409487) ·
   [Cancellation controller](runtime-cancellation.md)
+- The optimized regression job for PR #1235 reached its 90-minute job limit
+  after the GNU graph-progress self-test passed all 720 observations. The
+  release comparison had run for 29 seconds when GitHub canceled it. That
+  comparison took 76 and 85 seconds in two successful earlier jobs. The
+  optimized job now has 120 minutes for the same gates and per-case limits.
+  [Canceled optimized job](https://github.com/jeffdasilva/rmake/actions/runs/47599248935/job/145923409445) ·
+  [Successful comparison on #1228](https://github.com/jeffdasilva/rmake/actions/runs/47598147491/job/145919916982)
+- The signed AArch64 glibc job for PR #1253 used a piped host collector
+  with the one-byte child limit. All 12 GNU and rmake observations
+  returned the expected `SIGXFSZ` wait status with no execution bound,
+  survivors or unexpected file effects. The reports retain the exact
+  stream bytes in each buffering mode and the expected FIFO type and mode.
+  [Native AArch64 file-write interruption job](https://github.com/jeffdasilva/rmake/actions/runs/47605713112/job/145943708804)
+- The signed AArch64 job for PR #1255 again matched 12 cancellation
+  observations. The artifact contains six cancellation reports, one
+  for each build and buffering mode. Restricting the upload to those
+  reports removed the duplicate executable copies.
+  [Native AArch64 report-only upload](https://github.com/jeffdasilva/rmake/actions/runs/47606428682/job/145945957204)
 - A failed reader temporary spool retains one retry for the next built-in
   output. Direct reader info already emitted stays in order. A warning or
   fatal diagnostic pending during another creation failure is replaced by
@@ -1174,6 +1227,18 @@ The hosted dynamic musl build also matched both GNU observations when a
 native callback returned byte `FF` in the C locale. The retained observations
 include the callback output, `.LOADED`, and the ordered marker file.
 [Dynamic musl raw callback run](https://github.com/jeffdasilva/rmake/actions/runs/46872949841/job/143431624549)
+
+The dynamic musl lane also compares two native child launch cases and two
+restart cases using modules and a child built with the reference's pinned
+musl compiler. The private stream stays private. The public restart
+flushes its pending standard streams before exec. In the merged child
+case, the pinned musl child writes its first stdout line before stderr.
+The report retains the executable and compiler identities and all four
+cases' exact streams and filesystem effects. The local pinned musl pair
+matched both GNU observations on all four cases. The signed job for PR
+#1261 retained all 12 matching hosted observations, including the generated
+include and the ordered read and goal markers.
+[Dynamic musl native stdio job](https://github.com/jeffdasilva/rmake/actions/runs/47609888338/job/145956901390)
 
 The signed x86-64 dynamic musl job for PR #1148 passed 39 ordinary cases and
 19 native cases. It retained raw observations for 20 ordinary cases. The
@@ -1336,6 +1401,29 @@ filesystem and all three watched clocks. The version edit rebuilt
 the expected substitutions and reported their respective versions.
 [Native AArch64 GNU sed job](https://github.com/jeffdasilva/rmake/actions/runs/47602425470/job/145933437983) ·
 [Dynamic musl GNU sed job](https://github.com/jeffdasilva/rmake/actions/runs/47602425528/job/145933438113)
+
+The signed AArch64 glibc and x86-64 dynamic musl jobs for PRs #1257 and
+#1256 matched both GNU runs on BusyBox 1.37.0. Each report retains 16
+verified records. The configuration enables BusyBox, `printf`, and usage
+output. The no-op preserved both watched clocks. The header change rebuilt
+`busybox` and `coreutils/printf.o`, and the rebuilt executable printed the
+expected payload.
+[AArch64 BusyBox job](https://github.com/jeffdasilva/rmake/actions/runs/47607293339/job/145948704453) ·
+[Dynamic musl BusyBox job](https://github.com/jeffdasilva/rmake/actions/runs/47606861516/job/145947344158)
+
+The same signed AArch64 job matched both GNU runs on the GNU Make 4.4.1
+parallel FIFO profile. Its 17 records retain recursive FIFO arguments,
+the unchanged no-op timestamps, and a header edit that rebuilt
+`src/version.o` and `make`. The new executable reports `4.4.1-rmake` and
+successfully reads rules from standard input.
+[Native AArch64 GNU Make FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/47607293339/job/145948704453)
+
+The x86-64 dynamic musl lane runs this same GNU Make FIFO profile. The local
+pinned musl pair and the signed job for PR #1262 matched both GNU runs.
+The hosted report retained 17 verified records. The host compiler built a
+glibc-linked child for the fresh and rebuilt smoke checks. Both smoke checks
+matched the reported version and the output from reading rules on standard input.
+[Dynamic musl GNU Make FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/47610606156/job/145959167999)
 
 The hosted development job for PR #1076 retained 58 reports from its signed
 merge checkout. The verified archive held both complete and selected case

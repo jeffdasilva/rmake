@@ -1,0 +1,15 @@
+id = "startup-default-repairs-link-restart"
+requirement = "includes.preload"
+candidate = "required"
+description = "A preload recipe writes through the selected dangling default Makefile link, and the restart retains its logical source name."
+provenance = "Original fixture and exact expectations checked against two bounded pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 4
+
+[environment]
+MAKEFILES = "boot.mk"
+
+[expected]
+exit_code = 0
+stdout = "preload=[] files=[boot.mk]\npreload=[1] files=[boot.mk]\nupper=[1] files=[boot.mk GNUmakefile]\nupper\n"
+stderr = "make: GNUmakefile: No such file or directory\n"

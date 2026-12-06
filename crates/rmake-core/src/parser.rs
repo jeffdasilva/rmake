@@ -3474,7 +3474,12 @@ impl Database {
                             b"MAKEFLAGS" | b".RECIPEPREFIX" | b".VARIABLES"
                         )
                         && ((self.target_read.is_some() && !self.rules_frozen)
-                            || self.ordinary_eval_file_scope(&context).is_some())
+                            || self.ordinary_eval_file_scope(&context).is_some()
+                            || (append_base.is_none()
+                                && self.evaluation_depth != 0
+                                && self.include_depth == 0
+                                && Self::is_ordinary_recipe_reader(&context)
+                                && self.active_eval_file_scope(&context).is_some()))
                         && self
                             .variables
                             .get(spec.name)
@@ -3640,7 +3645,8 @@ impl Database {
     ) -> Result<usize, ExpandError> {
         let authored_override = origin == Origin::Override
             && named_target.is_none()
-            && self.has_authored_makeflags_override_reference();
+            && (self.has_authored_makeflags_override()
+                || self.has_authored_recipe_makeflags_override(&context));
         let flags = self
             .evaluation_lexical_binding(b"MAKEFLAGS")
             .or_else(|| self.variables.get(b"MAKEFLAGS"));
@@ -3984,6 +3990,29 @@ impl Database {
             } else {
                 scope
             };
+            // An ordinary named file reads the global lexical frames after its own table.
+            if kind == Assignment::Conditional
+                && !self.rules_frozen
+                && declaration.head.is_none()
+                && self.evaluation_scope.is_none()
+                && self.target_read.is_none()
+                && context.target_reads.is_none()
+                && !matches!(name.as_slice(), b"MAKEFLAGS" | b".RECIPEPREFIX")
+                && scope.get(&name).is_none()
+                && self.evaluation_bindings.iter().rev().any(|frame| {
+                    frame
+                        .get(&name)
+                        .is_some_and(|binding| !binding.is_private())
+                        && frame.apply_assignment_qualifiers(
+                            &name,
+                            assignment.private,
+                            assignment.export,
+                        )
+                })
+            {
+                let _ = scope.database_lookup(&name);
+                continue;
+            }
             let mut active_conditional = None;
             let mut transfer_command = None;
             let scope = if kind == Assignment::Conditional
@@ -5196,48 +5225,48 @@ impl Database {
         }
     }
 
-    /// A file-located global override can supply its own command operands.
-    /// Simple values can contain literal reference spellings. Recursive values
-    /// can select a reference after a literal flag prefix. A public reference,
-    /// or a hidden reference in POSIX mode, can precede literal operands.
-    pub fn has_authored_makeflags_override_reference(&self) -> bool {
+    /// A global reader override supplies its complete flag source to the decoder.
+    /// Recursive overrides expand as authored. Simple overrides can carry
+    /// literal reference spellings in their stored operands.
+    pub fn has_authored_makeflags_override(&self) -> bool {
         !self.rules_frozen
             && self.evaluation_scope.is_none()
             && self.target_read.is_none()
-            && self.evaluation_bindings.is_empty()
-            && self.variables.get(b"MAKEFLAGS").is_some_and(|binding| {
-                let raw = binding.raw_value();
-                binding.origin() == Origin::Override
-                    && binding
-                        .definition()
-                        .is_some_and(|location| !location.file.is_null())
-                    && match binding.flavor() {
-                        Flavor::Simple => Self::has_command_overrides_reference(raw),
-                        Flavor::Recursive => {
-                            let public = PUBLIC_COMMAND_OVERRIDES_REFERENCE;
-                            let hidden = HIDDEN_COMMAND_OVERRIDES_REFERENCE;
-                            if let Some(prefix) = raw
-                                .strip_suffix(public)
-                                .or_else(|| raw.strip_suffix(hidden))
-                            {
-                                !prefix.contains(&b'$')
-                            } else {
-                                std::iter::once(public)
-                                    .chain(self.posix.then_some(hidden))
-                                    .any(|reference| {
-                                        raw.windows(reference.len())
-                                            .position(|bytes| bytes == reference)
-                                            .is_some_and(|start| {
-                                                let tail = &raw[start + reference.len()..];
-                                                !raw[..start].contains(&b'$')
-                                                    && matches!(tail.first(), Some(b' ' | b'\t'))
-                                                    && !tail.contains(&b'$')
-                                            })
-                                    })
-                            }
-                        }
-                    }
-            })
+            && self
+                .global_authored_makeflags_binding()
+                .is_some_and(|binding| match binding.flavor() {
+                    Flavor::Simple => Self::has_command_overrides_reference(binding.raw_value()),
+                    Flavor::Recursive => true,
+                })
+    }
+
+    fn has_authored_recipe_makeflags_override(&mut self, context: &ExpansionContext<'_>) -> bool {
+        if !Self::is_ordinary_recipe_reader(context)
+            || !self
+                .global_authored_makeflags_binding()
+                .is_some_and(|binding| binding.flavor() == Flavor::Recursive)
+            || self.active_eval_file_scope(context).is_none()
+        {
+            return false;
+        }
+        // Select against the same file declarations as the upcoming expansion.
+        let mut scope = self.evaluation_scope.take().expect("active recipe scope");
+        self.refresh_scoped_variables(&mut scope);
+        let reads_global = !scope.has_local_binding(b"MAKEFLAGS");
+        self.evaluation_scope = Some(scope);
+        reads_global
+    }
+
+    fn global_authored_makeflags_binding(&self) -> Option<&Variable> {
+        if self.evaluation_lexical_binding(b"MAKEFLAGS").is_some() {
+            return None;
+        }
+        self.variables.get(b"MAKEFLAGS").filter(|binding| {
+            binding.origin() == Origin::Override
+                && binding
+                    .definition()
+                    .is_some_and(|location| !location.file.is_null())
+        })
     }
 
     pub fn has_command_overrides_reference(value: &[u8]) -> bool {

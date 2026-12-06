@@ -47,8 +47,8 @@ exceptions / 68 candidate-only cells remain separately gated, with zero exact
 conformance credit. Full frozen rmake-driven `m5-acceptance` and exact-head
 development/optimized/aggregate GitHub CI remain merge gates; the PR records
 their final results. The development gate for the preceding change took nearly
-its 60-minute budget; CI now allows 90 minutes for the growing full gates while
-retaining every required check. Complete M3/M6, resource/decoder/lifecycle, native loading,
+its 60-minute budget. CI raised the budget to 90 minutes at the time and kept
+every required check. Complete M3/M6, resource/decoder/lifecycle, native loading,
 enabled Guile, locales, real exec/stdin, integration and general performance
 parity remain open.
 

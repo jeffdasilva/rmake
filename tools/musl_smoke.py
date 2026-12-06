@@ -27,6 +27,8 @@ import developer_flows
 import directory_reporting
 import integration
 import native_modules
+import native_restart_stdio
+import native_spawn_stdio
 import nls_diagnostics
 import oracle
 import process_restarts
@@ -81,6 +83,9 @@ DEFAULT_LINK_CASES = (
 DIRECTORY_FRAMING_CASES = {
     'directory-explicit-w', 'directory-automatic-C', 'directory-sync-target-stderr-only',
 }
+NATIVE_SPAWN_STDIO_CASES = ('recipe-private', 'recipe-public-merged')
+NATIVE_RESTART_STDIO_CASES = ('private-stdin', 'public')
+GNU_MAKE_FIFO_CASE = 'gnu-make-4.4.1-parallel-fifo'
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
 NLS_DISABLED_WARNING_FIXTURE = 'musl-nls-undefined-variable'
 NLS_DISABLED_WARNING_LOCALES = {
@@ -519,9 +524,52 @@ def cases(root, reference, candidate, compiler):
             'native': native_report, 'process_restarts': restart_report, 'restart_pipe': pipe_report}
 
 
+def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest, reference_runtime):
+    wrapper = {'path': str(compiler), 'sha256': oracle.sha256_file(compiler)}
+    if wrapper != profile['build']['compiler_wrapper']:
+        raise oracle.OracleError('native stdio compiler differs from the verified musl reference compiler')
+    pair = {'gnu-first': profile['binary']['sha256'], 'gnu-second': profile['binary']['sha256'],
+            'candidate': candidate_digest}
+    if oracle.sha256_file(reference) != pair['gnu-first'] or oracle.sha256_file(candidate) != candidate_digest:
+        raise oracle.OracleError('native stdio executables differ from the verified musl pair')
+
+    def bound_to_profile(campaign):
+        return (campaign['oracle_profile'] == profile['profile_id']
+                and {name: binary['sha256'] for name, binary in campaign['binaries'].items()} == pair)
+
+    spawn = native_spawn_stdio.run_campaign(
+        reference, candidate, str(compiler), profile, case_ids=NATIVE_SPAWN_STDIO_CASES,
+        stop_on_unexpected_gnu=True, observe_musl_child=reference_runtime)
+    results = {'compiler_wrapper': wrapper, 'binary_sha256': pair, 'spawn': spawn}
+    campaigns = [spawn]
+    if spawn['passed'] and bound_to_profile(spawn):
+        restart = native_restart_stdio.run_campaign(
+            reference, candidate, str(compiler), profile, case_ids=NATIVE_RESTART_STDIO_CASES,
+            stop_on_unexpected_gnu=True)
+        results['restart'] = restart
+        campaigns.append(restart)
+    for campaign in campaigns:
+        if 'unexpected_gnu' in campaign:
+            results['unexpected_gnu'] = campaign['unexpected_gnu']
+    results['identity_verified'] = (
+        oracle.sha256_file(reference) == pair['gnu-first'] and oracle.sha256_file(candidate) == candidate_digest
+        and oracle.sha256_file(compiler) == wrapper['sha256'] and all(map(bound_to_profile, campaigns))
+    )
+    results['passed'] = results['identity_verified'] and all(campaign['passed'] for campaign in campaigns)
+    return results
+
+
 def project_case(case, root, reference, candidate, report, verify_reference, *, stop_on_unexpected_gnu=False):
+    cache = root / 'integration-cache'
+    if case == GNU_MAKE_FIFO_CASE:
+        # The integration driver verifies the same pinned archive under its project cache name.
+        cache.mkdir(exist_ok=True)
+        try:
+            os.link(root / 'downloads/make-4.4.1.tar.gz', cache / 'gnu-make-4.4.1.tar.gz')
+        except FileExistsError:
+            pass
     arguments = ['--case', case, '--oracle', str(reference), '--candidate', str(candidate),
-                 '--cache', str(root / 'integration-cache'), '--report', str(report)]
+                 '--cache', str(cache), '--report', str(report)]
     if stop_on_unexpected_gnu:
         arguments.append('--stop-on-unexpected-gnu')
     return integration.main(arguments, verify_reference=verify_reference) == 0
@@ -529,7 +577,8 @@ def project_case(case, root, reference, candidate, report, verify_reference, *, 
 
 def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None,
         gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None,
-        developer_flows_report=None, startup_database_short_fraction=False):
+        developer_flows_report=None, busybox_report=None, gnu_make_fifo_report=None,
+        startup_database_short_fraction=False, native_stdio=False):
     env = oracle.clean_environment()
     loader, compiler, sources = build_sysroot(root, env)
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
@@ -567,6 +616,12 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         last_database = database['records'][-1]
         if 'unexpected_gnu' in last_database:
             observations['unexpected_gnu'] = {'case': last_database['id'], 'run': last_database['unexpected_gnu']}
+    if native_stdio and 'unexpected_gnu' not in observations:
+        stdio = native_stdio_cases(reference, candidate, compiler, profile, digest, reference_runtime)
+        observations['native_stdio'] = stdio
+        observations['passed'] = observations['passed'] and stdio['passed']
+        if 'unexpected_gnu' in stdio:
+            observations['unexpected_gnu'] = stdio['unexpected_gnu']
     for name, case, destination, guarded in (
         ('xxhash', 'xxhash-0.8.3', xxhash_report, False),
         ('lua', 'lua-5.4.9', lua_report, False),
@@ -575,6 +630,8 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         ('zstd_pipe', 'zstd-1.5.7-pipe-fallback', zstd_pipe_report, True),
         ('bzip2', 'bzip2-1.0.8', bzip2_report, True),
         ('sed', 'sed-4.10', sed_report, True),
+        ('busybox', 'busybox-1.37.0-executable', busybox_report, True),
+        ('gnu_make_fifo', GNU_MAKE_FIFO_CASE, gnu_make_fifo_report, True),
     ):
         if 'unexpected_gnu' in observations:
             break
@@ -625,58 +682,44 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--report', type=Path, required=True)
-    parser.add_argument('--xxhash-report', type=Path,
-                        help='also compare pinned xxHash using the host compiler and recipe shell')
-    parser.add_argument('--lua-report', type=Path,
-                        help='also compare pinned Lua pipe using the host compiler and recipe shell')
-    parser.add_argument('--lua-fifo-report', type=Path,
-                        help='also compare pinned parallel Lua FIFO using the host compiler and recipe shell')
-    parser.add_argument('--gzip-fifo-report', type=Path,
-                        help='also compare pinned parallel gzip FIFO using the host compiler and recipe shell')
-    parser.add_argument('--zstd-pipe-report', type=Path,
-                        help='also compare pinned Zstandard pipe fallback using the host compiler and recipe shell')
-    parser.add_argument('--bzip2-report', type=Path,
-                        help='also compare pinned serial bzip2 using the host compiler and recipe shell')
-    parser.add_argument('--sed-report', type=Path,
-                        help='also compare pinned serial GNU sed using the host compiler and recipe shell')
-    parser.add_argument('--developer-flows-report', type=Path,
-                        help='also compare catalog install and Cargo clean recovery')
+    host_tools = 'using the host compiler and recipe shell'
+    report_options = {
+        '--xxhash-report': f'also compare pinned xxHash {host_tools}',
+        '--lua-report': f'also compare pinned Lua pipe {host_tools}',
+        '--lua-fifo-report': f'also compare pinned parallel Lua FIFO {host_tools}',
+        '--gzip-fifo-report': f'also compare pinned parallel gzip FIFO {host_tools}',
+        '--zstd-pipe-report': f'also compare pinned Zstandard pipe fallback {host_tools}',
+        '--bzip2-report': f'also compare pinned serial bzip2 {host_tools}',
+        '--sed-report': f'also compare pinned serial GNU sed {host_tools}',
+        '--developer-flows-report': 'also compare catalog install and Cargo clean recovery',
+        '--busybox-report': f'also compare the pinned BusyBox executable profile {host_tools}',
+        '--gnu-make-fifo-report': f'also compare the pinned GNU Make parallel FIFO profile {host_tools}',
+    }
+    for option, description in report_options.items():
+        parser.add_argument(option, type=Path, help=description)
     parser.add_argument('--startup-database-short-fraction', action='store_true',
                         help='include the fixed-clock short-fraction case in the startup database comparison')
+    parser.add_argument('--native-stdio', action='store_true',
+                        help='include the selected native spawn and restart standard-stream cases')
     parser.add_argument('--revision', default=os.environ.get('GITHUB_SHA'))
     args = parser.parse_args()
     report = args.report.resolve()
-    xxhash_report = args.xxhash_report.resolve() if args.xxhash_report is not None else None
-    lua_report = args.lua_report.resolve() if args.lua_report is not None else None
-    lua_fifo_report = args.lua_fifo_report.resolve() if args.lua_fifo_report is not None else None
-    gzip_fifo_report = args.gzip_fifo_report.resolve() if args.gzip_fifo_report is not None else None
-    zstd_pipe_report = args.zstd_pipe_report.resolve() if args.zstd_pipe_report is not None else None
-    bzip2_report = args.bzip2_report.resolve() if args.bzip2_report is not None else None
-    sed_report = args.sed_report.resolve() if args.sed_report is not None else None
-    developer_flows_report = args.developer_flows_report.resolve() if args.developer_flows_report is not None else None
-    if xxhash_report == report:
-        parser.error('--xxhash-report must differ from --report')
-    if lua_report is not None and lua_report in (report, xxhash_report):
-        parser.error('--lua-report must differ from --report and --xxhash-report')
-    if lua_fifo_report is not None and lua_fifo_report in (report, xxhash_report, lua_report):
-        parser.error('--lua-fifo-report must differ from --report, --xxhash-report and --lua-report')
-    if gzip_fifo_report is not None and gzip_fifo_report in (report, xxhash_report, lua_report, lua_fifo_report):
-        parser.error('--gzip-fifo-report must differ from the other report paths')
-    if zstd_pipe_report is not None and zstd_pipe_report in (report, xxhash_report, lua_report, lua_fifo_report, gzip_fifo_report):
-        parser.error('--zstd-pipe-report must differ from the other report paths')
-    if bzip2_report is not None and bzip2_report in (
-        report, xxhash_report, lua_report, lua_fifo_report, gzip_fifo_report, zstd_pipe_report,
-    ):
-        parser.error('--bzip2-report must differ from the other report paths')
-    if sed_report is not None and sed_report in (
-        report, xxhash_report, lua_report, lua_fifo_report, gzip_fifo_report, zstd_pipe_report, bzip2_report,
-    ):
-        parser.error('--sed-report must differ from the other report paths')
-    if developer_flows_report is not None and developer_flows_report in (
-        report, xxhash_report, lua_report, lua_fifo_report, gzip_fifo_report,
-        zstd_pipe_report, bzip2_report, sed_report,
-    ):
-        parser.error('--developer-flows-report must differ from the other report paths')
+    conflict_with = {
+        '--xxhash-report': '--report',
+        '--lua-report': '--report and --xxhash-report',
+        '--lua-fifo-report': '--report, --xxhash-report and --lua-report',
+    }
+    used_reports = {report}
+    report_arguments = {}
+    for option in report_options:
+        name = option.removeprefix('--').replace('-', '_')
+        path = getattr(args, name)
+        if path is not None:
+            path = path.resolve()
+            if path in used_reports:
+                parser.error(f'{option} must differ from {conflict_with.get(option, "the other report paths")}')
+            used_reports.add(path)
+        report_arguments[name] = path
     if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
         parser.error('the musl smoke profile requires x86-64 Linux')
     try:
@@ -685,12 +728,9 @@ def main():
             # The GCC specs and linker arguments embed this exact directory.
             if not re.fullmatch(r'/[a-zA-Z0-9_./-]+', str(root)):
                 raise oracle.OracleError('the musl work directory must have a simple absolute path')
-            passed = run(root, report, args.revision, xxhash_report=xxhash_report,
-                         lua_report=lua_report, lua_fifo_report=lua_fifo_report,
-                         gzip_fifo_report=gzip_fifo_report, zstd_pipe_report=zstd_pipe_report,
-                         bzip2_report=bzip2_report, sed_report=sed_report,
-                         developer_flows_report=developer_flows_report,
-                         startup_database_short_fraction=args.startup_database_short_fraction)
+            passed = run(root, report, args.revision,
+                         startup_database_short_fraction=args.startup_database_short_fraction,
+                         native_stdio=args.native_stdio, **report_arguments)
             return 0 if passed else 1
     except (OSError, subprocess.CalledProcessError, oracle.OracleError, conformance.HarnessError) as error:
         parser.exit(1, f'musl smoke: {error}\n')

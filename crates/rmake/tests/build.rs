@@ -62,6 +62,93 @@ impl Drop for Project {
 }
 
 #[test]
+fn database_clocks_follow_timezone_changed_by_a_loaded_module() {
+    let project = Project::new(b"load ./clock_shift.so\ntarget:\nsource:\n");
+    fs::write(
+        project.0.join("clock_shift.c"),
+        br#"#define _POSIX_C_SOURCE 200809L
+#include <stdlib.h>
+#include <time.h>
+int plugin_is_GPL_compatible;
+int clock_shift_gmk_setup(const void *location) {
+    (void)location;
+    tzset();
+    return setenv("TZ", "RMT-3", 1) == 0;
+}
+"#,
+    )
+    .unwrap();
+    let compile = Command::new("cc")
+        .current_dir(&project.0)
+        .args([
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fPIC",
+            "-shared",
+            "clock_shift.c",
+            "-o",
+            "clock_shift.so",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    project.file("target", b"", 1_600_000_002, 123_450_000);
+    let source = File::create(project.0.join("source")).unwrap();
+    let early_mtime = SystemTime::UNIX_EPOCH - Duration::from_secs(1);
+    source
+        .set_times(FileTimes::new().set_modified(early_mtime))
+        .unwrap();
+
+    let before = rmake_linux::clock::current_seconds().unwrap();
+    let output = project
+        .command()
+        .env("TZ", "UTC0")
+        .args(["-qp", "target", "source"])
+        .output()
+        .unwrap();
+    let after = rmake_linux::clock::current_seconds().unwrap();
+    assert!(output.status.success(), "{:?}", output.status);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        stderr.lines().next(),
+        Some("rmake: source: Timestamp out of range; substituting 2514-05-30 04:53:03.999999999")
+    );
+    assert_eq!(source.metadata().unwrap().modified().unwrap(), early_mtime);
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("#  Last modified 2020-09-13 15:26:42.12345\n"));
+    for prefix in [
+        "# Make data base, printed on ",
+        "# Finished Make data base on ",
+    ] {
+        let printed = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(prefix))
+            .unwrap();
+        let parsed = Command::new("/usr/bin/date")
+            .env_clear()
+            .env("LC_ALL", "C")
+            .env("TZ", "RMT-3")
+            .args(["--date", printed, "+%s"])
+            .output()
+            .unwrap();
+        assert!(parsed.status.success(), "{printed}");
+        let seconds = String::from_utf8(parsed.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!((before..=after).contains(&seconds), "{printed}");
+    }
+}
+
+#[test]
 fn rebuild_then_noop_preserves_artifact_timestamp() {
     let project = Project::new(b"output: input\n\t@cat input > output\n");
     project.file("input", b"new", 2000, 0);
@@ -105,6 +192,89 @@ fn order_only_prerequisite_does_not_invalidate_existing_target() {
     project.file("directory", b"", 2000, 0);
     assert!(project.run(&[]).status.success());
     assert_eq!(fs::read(project.0.join("output")).unwrap(), b"retained");
+}
+
+#[test]
+fn recipe_less_database_goal_distinguishes_freshness_from_an_update() {
+    // A newer input alone leaves the existing recipe-less target current.
+    // Compare it with unchanged clocks, actual edits, and absent or explicit recipes.
+    let cases = [
+        ("target: source\n", 1, Some(0), None, "-p", true),
+        ("target: source\n", 1, Some(0), None, "-qp", true),
+        ("target: source\n", 0, Some(0), None, "-p", true),
+        ("target: source\n", 1, None, None, "-p", false),
+        ("target: source ;\n", 1, Some(0), None, "-p", false),
+        (
+            ".NOTINTERMEDIATE: target\ntarget: source\n",
+            1,
+            Some(0),
+            None,
+            "-p",
+            false,
+        ),
+        ("target: source\n", 1, Some(0), Some(1), "-p", true),
+        ("target: source\n", 1, Some(0), Some(3), "-p", false),
+    ];
+    let base = 1_600_000_000;
+    let secondary = "#  File is secondary (prerequisite of .SECONDARY).";
+    for (rule, source, target, rebuild, mode, expect_secondary) in cases {
+        let recipe = rebuild.map_or_else(String::new, |seconds| {
+            format!(
+                "source: trigger ; @printf refreshed > source; touch -d @{} source\n",
+                base + seconds
+            )
+        });
+        let project = Project::new(format!("{rule}{recipe}").as_bytes());
+        project.file("source", b"", base + source, 0);
+        if let Some(seconds) = target {
+            project.file("target", b"unchanged", base + seconds, 0);
+        }
+        if rebuild.is_some() {
+            project.file("trigger", b"", base + 2, 0);
+        }
+        let output = project.command().args([mode, "target"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (notice, _) = stdout.split_once("# GNU Make").unwrap();
+        let expect_notice = if mode == "-qp" || rebuild.is_some() {
+            ""
+        } else if rule.contains(';') {
+            "rmake: 'target' is up to date.\n"
+        } else {
+            "rmake: Nothing to be done for 'target'.\n"
+        };
+        assert_eq!(notice, expect_notice);
+        let (_, files) = stdout.split_once("\n# Files\n").unwrap();
+        let (_, record) = files.split_once("\ntarget: source\n").unwrap();
+        let (metadata, _) = record.split_once("\n\n").unwrap();
+        assert_eq!(
+            metadata.lines().any(|line| line == secondary),
+            expect_secondary,
+            "{rule} source={source} target={target:?} rebuild={rebuild:?}: {metadata}"
+        );
+        let source_path = project.0.join("source");
+        let source_content = if rebuild.is_some() {
+            b"refreshed".as_slice()
+        } else {
+            b""
+        };
+        assert_eq!(fs::read(&source_path).unwrap(), source_content);
+        assert_eq!(
+            fs::metadata(source_path).unwrap().mtime(),
+            (base + rebuild.unwrap_or(source)) as i64
+        );
+        let target_path = project.0.join("target");
+        if let Some(seconds) = target {
+            assert_eq!(fs::read(&target_path).unwrap(), b"unchanged");
+            assert_eq!(
+                fs::metadata(target_path).unwrap().mtime(),
+                (base + seconds) as i64
+            );
+        } else {
+            assert!(!target_path.exists());
+        }
+    }
 }
 
 #[test]

@@ -34,7 +34,7 @@ jobs:
           python3 tools/rust.py bootstrap 2>&1 | tee artifacts/native-musl/rust-bootstrap.log
       - name: Check the dynamic musl profile
         run: |
-          python3 tools/musl_smoke.py --report artifacts/native-musl/profile.json --startup-database-short-fraction \
+          python3 tools/musl_smoke.py --report artifacts/native-musl/profile.json --startup-database-short-fraction --native-stdio \
             --xxhash-report artifacts/native-musl/xxhash.json \
             --lua-report artifacts/native-musl/lua.json \
             --lua-fifo-report artifacts/native-musl/lua-fifo.json \
@@ -42,6 +42,8 @@ jobs:
             --zstd-pipe-report artifacts/native-musl/zstd-pipe-fallback.json \
             --bzip2-report artifacts/native-musl/bzip2.json \
             --sed-report artifacts/native-musl/sed.json \
+            --busybox-report artifacts/native-musl/busybox-executable.json \
+            --gnu-make-fifo-report artifacts/native-musl/gnu-make-fifo.json \
             --developer-flows-report artifacts/native-musl/developer-flows.json 2>&1 \
             | tee artifacts/native-musl/smoke.log
       - name: Retain the profile and observations
