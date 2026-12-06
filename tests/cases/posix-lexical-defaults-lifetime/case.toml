@@ -1,0 +1,12 @@
+id = "posix-lexical-defaults-lifetime"
+requirement = "language.posix"
+candidate = "required"
+description = "A lexical eval activates sticky POSIX mode and keeps the default bindings in its own frame."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 4
+
+[expected]
+exit_code = 0
+stdout = "before flags=[-c]/default cc=[]/undefined fold=[one two]\nscoped flags=[-ec]/default cc=[c99]/default\nafter flags=[-c]/default cc=[]/undefined fold=[one   two]\n"
+stderr = ""

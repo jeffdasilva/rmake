@@ -3894,6 +3894,19 @@ impl LocalFrame {
         self.values.get(name).map(|binding| &binding.variable)
     }
 
+    pub(crate) fn define_default(&mut self, name: &[u8], value: &[u8]) {
+        let existing = self.get(name);
+        if existing.is_some_and(|binding| binding.origin > Origin::Default) {
+            return;
+        }
+        let mut binding = local(value.to_vec());
+        binding.origin = Origin::Default;
+        if let Some(existing) = existing {
+            binding.scope = existing.scope.clone();
+        }
+        self.insert(name.to_vec(), binding);
+    }
+
     pub(crate) fn has_special_makeflags(&self) -> bool {
         self.get(b"MAKEFLAGS")
             .is_some_and(|binding| binding.scope.special_makeflags.get())

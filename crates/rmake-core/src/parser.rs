@@ -6872,6 +6872,9 @@ impl Database {
                 }
                 if !self.posix && target == b".POSIX" {
                     self.posix = true;
+                    // Reader mode is sticky, while its defaults belong to
+                    // the lexical frame active at the first declaration.
+                    let mut lexical = self.evaluation_bindings.last_mut();
                     for (name, value) in [
                         (b".SHELLFLAGS".as_slice(), b"-ec".as_slice()),
                         (b"CC", b"c99"),
@@ -6881,13 +6884,17 @@ impl Database {
                         (b"SCCSGETFLAGS", b"-s"),
                         (b"ARFLAGS", b"-rv"),
                     ] {
-                        self.variables
-                            .define_literal(name, value, Origin::Default)
-                            .map_err(|err| ParseError {
-                                unlocated: err.is_unlocated(),
-                                location: location.clone(),
-                                message: err.diagnostic(),
-                            })?;
+                        if let Some(frame) = lexical.as_deref_mut() {
+                            frame.define_default(name, value);
+                        } else {
+                            self.variables
+                                .define_literal(name, value, Origin::Default)
+                                .map_err(|err| ParseError {
+                                    unlocated: err.is_unlocated(),
+                                    location: location.clone(),
+                                    message: err.diagnostic(),
+                                })?;
+                        }
                     }
                     continue;
                 }
