@@ -5241,29 +5241,25 @@ impl Database {
                         .is_some_and(|location| !location.file.is_null())
                     && match binding.flavor() {
                         Flavor::Simple => Self::has_command_overrides_reference(raw),
-                        Flavor::Recursive => {
-                            let public = PUBLIC_COMMAND_OVERRIDES_REFERENCE;
-                            let hidden = HIDDEN_COMMAND_OVERRIDES_REFERENCE;
-                            if let Some(prefix) = raw
-                                .strip_suffix(public)
-                                .or_else(|| raw.strip_suffix(hidden))
-                            {
-                                !prefix.contains(&b'$')
-                            } else {
-                                std::iter::once(public)
-                                    .chain(self.posix.then_some(hidden))
-                                    .any(|reference| {
-                                        raw.windows(reference.len())
-                                            .position(|bytes| bytes == reference)
-                                            .is_some_and(|start| {
-                                                let tail = &raw[start + reference.len()..];
-                                                !raw[..start].contains(&b'$')
-                                                    && matches!(tail.first(), Some(b' ' | b'\t'))
-                                                    && !tail.contains(&b'$')
-                                            })
-                                    })
-                            }
-                        }
+                        Flavor::Recursive => [
+                            (PUBLIC_COMMAND_OVERRIDES_REFERENCE, true),
+                            (b" -- ${MAKEOVERRIDES}", true),
+                            (HIDDEN_COMMAND_OVERRIDES_REFERENCE, self.posix),
+                            (b" -- ${-*-command-variables-*-}", self.posix),
+                        ]
+                        .into_iter()
+                        .any(|(reference, allow_tail)| {
+                            raw.windows(reference.len())
+                                .position(|bytes| bytes == reference)
+                                .is_some_and(|start| {
+                                    let tail = &raw[start + reference.len()..];
+                                    !raw[..start].contains(&b'$')
+                                        && (tail.is_empty()
+                                            || (allow_tail
+                                                && matches!(tail.first(), Some(b' ' | b'\t'))
+                                                && !tail.contains(&b'$')))
+                                })
+                        }),
                     }
             })
     }

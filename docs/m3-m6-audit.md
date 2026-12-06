@@ -54,6 +54,9 @@ at the end of this audit.
   literal option prefix and an explicit public or hidden command-variable
   reference decodes the complete expansion during the read and after it. The
   post-read decode consumes those operands without a separate lookup.
+  Parenthesized and braced references follow the same rule. An escaped braced
+  reference in a simple assignment remains literal command-operand data until
+  that operand is expanded.
   Canonical flags with the automatic command-line eval reference use the same
   replay path. The encoded eval arguments remain flag data. The original
   command-line source is read again in the next process image after a restart.
