@@ -76,6 +76,11 @@ jobs:
               ("wait-grouped-glob-physical-prerequisite", "grouped-wildcard-wait-file"),
               ("extra-prereqs-physical-wait", "hidden-wait-file"),
           )
+          scope_cases = (
+              ("physical-pattern-global-caller-control", "physical-pattern-global-caller"),
+              ("physical-pattern-lexical-caller-shadow", "physical-pattern-lexical-caller"),
+              ("ifdef-eval-from-lexical-recipe-include", "physical-include-eval-ifdef"),
+          )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
           reports = Path("artifacts/process-restarts")
@@ -83,7 +88,7 @@ jobs:
           failed = []
           with tempfile.TemporaryDirectory(prefix="rmake-aarch64-language-restart-") as directory:
               workspace = Path(directory)
-              for name, report_prefix in cases:
+              for name, report_prefix in (*cases, *scope_cases):
                   case = conformance.load_case(Path("tests/cases") / name)
                   for kind in ("debug", "release"):
                       candidate = conformance.executable_identity(Path("target") / kind / "rmake")
