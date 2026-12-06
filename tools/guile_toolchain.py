@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import fcntl
 import gzip
 import hashlib
@@ -20,6 +21,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+from threading import Lock
+import urllib.parse
 import urllib.request
 
 import oracle
@@ -27,10 +30,16 @@ import oracle
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / 'oracle/guile/toolchain.json'
 MAX_INDEX = 96 * 1024 * 1024
+PROGRESS_LOCK = Lock()
 
 
 class ProfileError(RuntimeError):
     pass
+
+
+def progress(message, *, stream=None):
+    with PROGRESS_LOCK:
+        print(f'Guile SDK: {message}', file=stream, flush=True)
 
 
 def digest(data):
@@ -102,6 +111,9 @@ def download_bytes(url, limit):
     opener = urllib.request.build_opener(HttpsOnly())
 
     def attempt(candidate):
+        if candidate != url:
+            alternate = urllib.parse.urlsplit(candidate)
+            progress(f'acquiring {PurePosixPath(alternate.path).name} via {alternate.hostname}')
         with opener.open(candidate, timeout=30) as response:
             return response.read(limit + 1)
 
@@ -258,6 +270,32 @@ def wrappers(destination):
         path = binary / name; path.write_text(script); path.chmod(0o755)
 
 
+def acquire_packages(packages, records):
+    archives = [packages / record['url'].rsplit('/', 1)[1] for record in records]
+    if len(set(archives)) != len(archives):
+        raise ProfileError('Guile packages share a cache filename')
+
+    def acquire(archive, record):
+        progress(f'acquiring {archive.name}')
+        try:
+            cached_download(archive, record['url'], record['sha256'], record['size'])
+        except (OSError, ProfileError) as error:
+            progress(f'{archive.name}: {error}', stream=sys.stderr)
+            raise
+        progress(f'verified {archive.name}')
+
+    workers = ThreadPoolExecutor(max_workers=4)
+    try:
+        downloads = [workers.submit(acquire, archive, record)
+                     for archive, record in zip(archives, records, strict=True)]
+        for download in as_completed(downloads):
+            download.result()
+    finally:
+        # Keep the destination locked while already-started downloads finish.
+        workers.shutdown(wait=True, cancel_futures=True)
+    return archives
+
+
 def provision_locked(destination):
     if platform.machine() not in ('x86_64', 'aarch64') or platform.libc_ver() != ('glibc', '2.39'):
         raise ProfileError('pinned Guile SDKs require x86_64 or aarch64 glibc2.39')
@@ -269,20 +307,19 @@ def provision_locked(destination):
     destination.mkdir(parents=True, exist_ok=True)
     (destination / 'home').mkdir(exist_ok=True)
     packages = destination / 'packages'; packages.mkdir(exist_ok=True)
+    progress('authenticating Ubuntu package metadata')
     authentication = authenticate(lock, destination)
-    archives = []
-    for record in lock['packages']:
-        archive = packages / record['url'].rsplit('/', 1)[1]
-        cached_download(archive, record['url'], record['sha256'], record['size'])
-        archives.append(archive)
+    archives = acquire_packages(packages, lock['packages'])
     prefix = prefix_for(destination)
     if any(path.is_symlink() for path in (destination / 'installs', prefix.parent, prefix)):
         raise ProfileError('profile install path is a symlink')
     prefix.parent.mkdir(parents=True, exist_ok=True)
     if prefix.exists():
+        progress('verifying the installed package tree')
         if tree_digest(prefix) != lock['installed_tree_sha256']:
             raise ProfileError('existing immutable profile tree differs')
     else:
+        progress('extracting verified packages')
         with tempfile.TemporaryDirectory(prefix='extract-', dir=prefix.parent) as temporary:
             extracted = Path(temporary) / 'prefix'; extracted.mkdir()
             for archive in archives:
@@ -295,6 +332,7 @@ def provision_locked(destination):
                 raise ProfileError('fresh extracted profile tree differs')
             extracted.replace(prefix)
     wrappers(destination)
+    progress('probing the extracted runtime')
     probe = run([str(destination / 'bin/guile'), '--no-auto-compile', '-c', '(display (+ 20 22))(newline)'],
                 cwd=destination, env=environment(destination), timeout=20)
     if probe.stdout != b'42\n' or probe.stderr:
@@ -305,7 +343,7 @@ def provision_locked(destination):
                'smoke_stdout_hex': probe.stdout.hex(), 'no_system_install': True, 'maintainer_scripts_run': False}
     profile['installed_tree_sha256'] = lock['installed_tree_sha256']
     (destination / 'profile.json').write_text(json.dumps(profile, indent=2) + '\n')
-    print('Verified local Guile3.0.9/GC8.2.6 profile:', destination)
+    print('Verified local Guile3.0.9/GC8.2.6 profile:', destination, flush=True)
     return profile
 
 
