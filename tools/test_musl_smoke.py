@@ -115,16 +115,21 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             'archive-member-byte-width', 'archive-mixed-posix-class',
             'musl-nls-undefined-variable-c', 'musl-nls-undefined-variable-french',
         ))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 42)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 42)
-        self.assertEqual(smoke.ORDINARY_CASES[-14:], (
+        self.assertEqual(smoke.DEFAULT_LINK_CASES, (
+            'startup-default-dangling-priority', 'startup-default-linked-priority',
+        ))
+        self.assertEqual(len(smoke.ORDINARY_CASES), 44)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 44)
+        self.assertEqual(smoke.ORDINARY_CASES[-16:], (
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES, *smoke.TRACE_DIAGNOSTIC_CASES,
+            *smoke.DEFAULT_LINK_CASES,
         ))
         self.assertEqual(smoke.RAW_ORDINARY_CASES, (
             *smoke.LIVE_EXPORT_CASES, *smoke.MUSL_ORDINARY_CASES,
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES, *smoke.TRACE_DIAGNOSTIC_CASES,
+            *smoke.DEFAULT_LINK_CASES,
         ))
 
     def test_only_selected_cases_retain_ordered_raw_observations(self):
@@ -133,6 +138,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             scoped, 'wildcard-class', held, *smoke.MUSL_ORDINARY_CASES,
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES, *smoke.TRACE_DIAGNOSTIC_CASES,
+            *smoke.DEFAULT_LINK_CASES,
         )
         first = smoke.conformance.Observation(
             b'first\x00\xff', b'', 0, None,
@@ -140,13 +146,18 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         second = replace(first, stdout=b'second\x80')
         trial = replace(first, stderr=b'candidate\xff', returncode=2, limit='timeout',
                         leftover_processes=True, filesystem={})
+        observations = dict.fromkeys(case_names, (first, second, trial))
+        observations['startup-default-dangling-priority'] = (
+            replace(first, returncode=2), replace(second, returncode=2), replace(trial, returncode=0),
+        )
+        ordered = [sample for name in case_names for sample in observations[name]]
         native_report = {'passed': True}
         discovery_models = list(smoke.debug_traversal.default_makefile_models())
         discovery_rows = [{'id': model.id, 'pass': True, 'observations': []} for model in discovery_models]
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(smoke, 'ORDINARY_CASES', case_names),
-            patch.object(smoke.conformance, 'execute', side_effect=(first, second, trial) * len(case_names)) as execute,
+            patch.object(smoke.conformance, 'execute', side_effect=ordered) as execute,
             patch.object(smoke, 'startup_usage_cases', return_value={'passed': True, 'results': [{'pass': True}]}),
             patch.object(smoke.debug_traversal, 'run_models', return_value=discovery_rows) as discover,
             patch.object(smoke, 'utf8_wildcard_case', return_value={'passed': True}),
@@ -203,7 +214,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                 self.assertIn('filesystem', row['mismatches'])
                 records = row['observations']
                 self.assertEqual(tuple(records), ('gnu-1', 'gnu-2', 'candidate'))
-                for record, observed in zip(records.values(), (first, second, trial)):
+                for record, observed in zip(records.values(), observations[row['id']]):
                     self.assertEqual(record, {'stdout_hex': observed.stdout.hex(), 'stderr_hex': observed.stderr.hex(),
                                               'returncode': observed.returncode, 'limit': observed.limit,
                                               'leftover_processes': observed.leftover_processes,
@@ -231,15 +242,17 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         first = smoke.conformance.Observation(b'first\n', b'', 0, None, {})
         files = {'work/journal': {'type': 'file', 'mode': 0o644, 'content': 'Qwo='}}
         for name, number in product((*smoke.RAW_ORDINARY_CASES, 'wildcard-class'), (1, 2)):
+            expected_status = 2 if name == 'startup-default-dangling-priority' else 0
+            wrong_status = 0 if expected_status == 2 else 2
             for status, limit, leftovers in (
                 (-signal.SIGSEGV, None, False),
-                (2, None, False),
-                (0, 'timeout', False),
-                (0, None, True),
+                (wrong_status, None, False),
+                (expected_status, 'timeout', False),
+                (expected_status, None, True),
             ):
                 failure = smoke.conformance.Observation(
                     b'partial stdout\x00\xff', b'partial stderr\x80', status, limit, files, leftovers)
-                runs = (first, failure) if number == 2 else (failure,)
+                runs = (replace(first, returncode=expected_status), failure) if number == 2 else (failure,)
                 with (
                     self.subTest(name=name, number=number, status=status, limit=limit, leftovers=leftovers),
                     tempfile.TemporaryDirectory() as folder,

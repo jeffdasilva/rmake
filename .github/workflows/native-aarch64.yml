@@ -61,6 +61,8 @@ jobs:
           cases = (
               ("extra-prereqs-local-restart", "local-prereqs"),
               ("startup-makefiles-vertical-tab-restart", "makefiles-vertical-tab"),
+              ("startup-default-dangling-priority", "default-makefile-dangling-priority"),
+              ("startup-default-linked-priority", "default-makefile-linked-priority"),
               ("preload-source-home-eval", "preload-home-eval"),
               ("preload-source-home-eval-include", "preload-home-eval-include"),
               ("preload-source-home-eval-include-restart", "preload-home-eval-include-restart"),

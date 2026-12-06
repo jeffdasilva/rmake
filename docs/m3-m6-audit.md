@@ -1142,6 +1142,13 @@ conversions, error backtraces and resource acceptance. The reference-variable
 fatal-wait behavior remains open. The independent Guile component safety gate
 continues to be required alongside application comparisons.
 
+Both signed x86-64 glibc Guile jobs for PR #1235 completed cold provisioning
+of the 17 pinned SDK packages with four workers. The component job verified
+the separate Guile-enabled GNU reference and the Rust dispatcher. The
+application job retained all 14 expected debug and release comparison reports.
+[Guile component job](https://github.com/jeffdasilva/rmake/actions/runs/47599248935/job/145923409580) ·
+[Guile application job](https://github.com/jeffdasilva/rmake/actions/runs/47599248935/job/145923409401)
+
 **Evidence**
 
 - [Native modules](native-modules.md),
