@@ -687,7 +687,9 @@ class MuslProjectReportsTests(unittest.TestCase):
         reference = root / 'oracle/bin/make'
         candidate = root / 'target/release/rmake'
         variables = {'MAKE_HOST': smoke.MAKE_HOST, '.INCLUDE_DIRS': ''}
-        profile = {'observed': {'variables': variables}, 'profile_id': 'mock-musl'}
+        profile = {'observed': {'variables': variables}, 'profile_id': 'mock-musl',
+                   'binary': {'sha256': 'rmake-digest'},
+                   'build': {'compiler_wrapper': {'path': str(root / 'cc'), 'sha256': 'rmake-digest'}}}
         with (
             patch.object(smoke, 'build_sysroot', return_value=(root / 'loader', root / 'cc', {})),
             patch.object(smoke, 'build_ucontext', return_value=(root / 'context', {})),
@@ -915,6 +917,50 @@ class MuslProjectReportsTests(unittest.TestCase):
             self.assertEqual(report['unexpected_gnu'], {'case': failure['records'][0]['id'], 'run': 2})
             self.assertFalse(project.exists())
 
+    def test_native_stdio_seals_the_pair_and_retains_first_gnu_failure(self):
+        unexpected = {'case': 'recipe-private', 'engine': 'gnu-first'}
+        for healthy in (True, False):
+            with self.subTest(healthy=healthy), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                summary = root / 'profile.json'
+                with (
+                    self.mock_runtime(root) as (reference, candidate, verify, _),
+                    patch.object(smoke.native_spawn_stdio, 'run_campaign') as spawn,
+                    patch.object(smoke.native_restart_stdio, 'run_campaign') as restart,
+                    patch.object(smoke, 'project_case', return_value=True) as project,
+                ):
+                    profile = verify.return_value
+                    evidence = {'passed': True, 'oracle_profile': profile['profile_id'],
+                                'binaries': {engine: {'sha256': 'rmake-digest'}
+                                             for engine in ('gnu-first', 'gnu-second', 'candidate')}}
+                    partial = {**evidence, 'passed': False, 'unexpected_gnu': unexpected,
+                               'cases': [{'id': unexpected['case'], 'observations': [
+                                   {'engine': 'gnu-first', 'returncode': -9, 'stdout_hex': 'ff'}]}]}
+                    spawn.return_value = evidence if healthy else partial
+                    restart.return_value = evidence
+                    self.assertEqual(smoke.run(root, summary, 'revision', native_stdio=True,
+                                               xxhash_report=root/'xxhash.json'), healthy)
+                    args, options = spawn.call_args
+                    self.assertEqual(args, (reference, candidate, str(root/'cc'), profile))
+                    self.assertEqual(options['case_ids'], ('recipe-private', 'recipe-public-merged'))
+                    self.assertTrue(options['stop_on_unexpected_gnu'])
+                    self.assertEqual(options['observe_musl_child'].keywords,
+                                     {'loader': root/'loader', 'libraries': ()})
+                    results = json.loads(summary.read_text())['cases']
+                    report = results['native_stdio']
+                    self.assertTrue(report['identity_verified'])
+                    if healthy:
+                        restart.assert_called_once_with(
+                            *args, case_ids=('private-stdin', 'public'), stop_on_unexpected_gnu=True)
+                        project.assert_called_once()
+                        self.assertEqual(report['restart'], evidence)
+                    else:
+                        restart.assert_not_called()
+                        project.assert_not_called()
+                        self.assertEqual(report['spawn'], partial)
+                        self.assertEqual(results['unexpected_gnu'], unexpected)
+                        self.assertEqual(verify.call_count, 1)
+
     def test_requested_projects_share_verified_pair_and_contribute_to_acceptance(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -1140,7 +1186,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             expected = {'xxhash_report': xxhash, 'lua_report': lua, 'lua_fifo_report': None,
                         'gzip_fifo_report': None, 'zstd_pipe_report': None, 'bzip2_report': None,
                         'sed_report': None, 'developer_flows_report': None, 'busybox_report': None,
-                        'startup_database_short_fraction': False}
+                        'startup_database_short_fraction': False, 'native_stdio': False}
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
                 patch.object(smoke.platform, 'machine', return_value='x86_64'),
@@ -1185,6 +1231,9 @@ class MuslProjectReportsTests(unittest.TestCase):
                 with patch.object(sys, 'argv', [*with_flows, '--busybox-report', str(busybox)]):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, expected | {'busybox_report': busybox})
+                with patch.object(sys, 'argv', [*with_flows, '--native-stdio']):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs, expected | {'native_stdio': True})
 
                 for conflict in (summary, xxhash):
                     with patch.object(sys, 'argv', [*argv, '--lua-report', str(conflict)]), \
@@ -1242,7 +1291,73 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--busybox-report must differ', stderr.getvalue())
-                self.assertEqual(run.call_count, 9)
+                self.assertEqual(run.call_count, 10)
+
+
+class NativeStdioTests(unittest.TestCase):
+    @staticmethod
+    def compile_probe(arguments, **_kwargs):
+        Path(arguments[-1]).write_bytes(b'compiled fixture')
+
+    def test_spawn_uses_exact_merge_order_only_for_the_verified_musl_child(self):
+        spawn = smoke.native_spawn_stdio
+        runtime = {'libc': ['musl', smoke.MUSL_VERSION], 'interpreter': '/pinned/libc.so',
+                   'libraries': {'/pinned/libc.so': 'loader-digest'}}
+        profile = {'profile_id': 'native-stdio', 'observed': {'runtime': runtime}}
+        glibc_stdout = b'old-out:old-err:child-err\nchild-out\n'
+        musl_stdout = b'old-out:old-err:child-out\nchild-err\n'
+        args = (Path('/verified/gnu'), Path('/verified/rmake'), '/verified/cc', profile)
+        selection = ('recipe-public-merged',)
+
+        def observe(case, root, _executable):
+            filesystem = spawn.h.snapshot({name: root / name for name in ('work', 'home', 'tmp')})
+            filesystem['work/seen'] = spawn.file_entry(b'anchor\narmed-public\nchild-public\n')
+            return spawn.h.Observation(stdout, b'', 0, None, filesystem)
+
+        with (
+            patch.object(spawn.subprocess, 'run', side_effect=self.compile_probe),
+            patch.object(spawn.h, 'executable_identity'),
+            patch.object(spawn.h, 'execute', side_effect=observe) as execute,
+            redirect_stdout(io.StringIO()),
+        ):
+            for observer, stdout in ((None, glibc_stdout), (lambda _: runtime, musl_stdout)):
+                report = spawn.run_campaign(*args, case_ids=selection, observe_musl_child=observer)
+                self.assertTrue(report['passed'])
+                self.assertEqual([row['id'] for row in report['cases']], list(selection))
+                self.assertEqual(report['cases'][0]['expected']['stdout_hex'], stdout.hex())
+            execute.reset_mock()
+            stdout = glibc_stdout
+            report = spawn.run_campaign(*args, case_ids=selection, stop_on_unexpected_gnu=True,
+                                        observe_musl_child=lambda _: runtime)
+            self.assertFalse(report['passed'])
+            self.assertEqual(report['unexpected_gnu'], {'case': selection[0], 'engine': 'gnu-first'})
+            self.assertEqual(report['cases'][0]['observations'][0]['stdout_hex'], glibc_stdout.hex())
+            execute.assert_called_once()
+            execute.reset_mock()
+            with self.assertRaisesRegex(spawn.h.HarnessError, 'verified musl runtime'):
+                spawn.run_campaign(*args, case_ids=selection, observe_musl_child=lambda _: {
+                    **runtime, 'libraries': {'/pinned/libc.so': 'different-digest'}})
+            execute.assert_not_called()
+
+    def test_restart_retains_the_unexpected_reference_and_stops_selected_models(self):
+        restart = smoke.native_restart_stdio
+        with (
+            patch.object(restart.subprocess, 'run', side_effect=self.compile_probe) as compile_probe,
+            patch.object(restart.h, 'executable_identity'),
+            patch.object(restart.h, 'capture', return_value=(b'partial\xff', b'', -9, 'timeout', False)) as capture,
+            redirect_stdout(io.StringIO()),
+        ):
+            report = restart.run_campaign(Path('/verified/gnu'), Path('/verified/rmake'), '/verified/cc',
+                                          {'profile_id': 'native-stdio'}, case_ids=('private-stdin', 'public'),
+                                          stop_on_unexpected_gnu=True)
+            compile_probe.assert_called_once()
+            capture.assert_called_once()
+            self.assertFalse(report['passed'])
+            self.assertEqual(report['unexpected_gnu'], {'case': 'private-stdin', 'engine': 'gnu-first'})
+            [failed] = report['cases']
+            [raw] = failed['observations']
+            self.assertEqual((raw['stdout_hex'], raw['returncode'], raw['limit']), ('7061727469616cff', -9, 'timeout'))
+            self.assertNotIn('two_restart_fixture_hashes', report)
 
 
 if __name__ == '__main__':

@@ -1219,6 +1219,15 @@ native callback returned byte `FF` in the C locale. The retained observations
 include the callback output, `.LOADED`, and the ordered marker file.
 [Dynamic musl raw callback run](https://github.com/jeffdasilva/rmake/actions/runs/46872949841/job/143431624549)
 
+The dynamic musl lane also compares two native child launch cases and two
+restart cases using modules and a child built with the reference's pinned
+musl compiler. The private stream stays private. The public restart
+flushes its pending standard streams before exec. In the merged child
+case, the pinned musl child writes its first stdout line before stderr.
+The report retains the executable and compiler identities and all four
+cases' exact streams and filesystem effects. The local pinned musl pair
+matched both GNU observations on all four cases.
+
 The signed x86-64 dynamic musl job for PR #1148 passed 39 ordinary cases and
 19 native cases. It retained raw observations for 20 ordinary cases. The
 36 independently checked native observations cover 12 cases for finalizer

@@ -81,20 +81,25 @@ def compile_fixture(compiler, source, output, *defines):
                     *defines, str(source), '-o', str(output)], timeout=30, check=True)
 
 
-def prepare_fixtures(root, compiler):
-    stdio, two_restarts = root / 'stdio', root / 'two-restarts'
+def prepare_fixtures(root, compiler, *, include_two_restarts=True):
+    stdio = root / 'stdio'
     stdio.mkdir()
-    two_restarts.mkdir()
     compile_fixture(compiler, FIXTURE / 'stdio_probe.c', stdio / 'stdio_probe.so')
     shutil.copyfile(FIXTURE / 'Makefile', stdio / 'Makefile')
-    for name in ('restart-prelude.mk', 'restart-input.mk'):
-        shutil.copyfile(FIXTURE / name, two_restarts / name)
-    epoch = 1_600_000_000
-    for name, image, stamp in (('probe.so', 'old', epoch), ('replacement.so', 'new', epoch + 2)):
-        destination = two_restarts / name
-        compile_fixture(compiler, SETUP_SOURCE, destination, f'-DIMAGE="{image}"', '-DSETUP_RESULT=1')
-        os.utime(destination, (stamp, stamp))
-    for fixture in (stdio, two_restarts):
+    fixtures = [stdio]
+    two_restarts = None
+    if include_two_restarts:
+        two_restarts = root / 'two-restarts'
+        two_restarts.mkdir()
+        for name in ('restart-prelude.mk', 'restart-input.mk'):
+            shutil.copyfile(FIXTURE / name, two_restarts / name)
+        epoch = 1_600_000_000
+        for name, image, stamp in (('probe.so', 'old', epoch), ('replacement.so', 'new', epoch + 2)):
+            destination = two_restarts / name
+            compile_fixture(compiler, SETUP_SOURCE, destination, f'-DIMAGE="{image}"', '-DSETUP_RESULT=1')
+            os.utime(destination, (stamp, stamp))
+        fixtures.append(two_restarts)
+    for fixture in fixtures:
         (fixture / 'seen').write_bytes(b'anchor\n')
         for path in fixture.iterdir():
             path.chmod(0o644)
@@ -102,7 +107,7 @@ def prepare_fixtures(root, compiler):
     return stdio, two_restarts
 
 
-def check_model(model, runtime, binaries):
+def check_model(model, runtime, binaries, *, stop_on_unexpected_gnu=False):
     case = model.case
     row = {'id': case.id, 'argv': case.args, 'expected': case.expected, 'observations': []}
     roots = {name: runtime / name for name in ('work', 'home', 'tmp', 'bin')}
@@ -129,22 +134,17 @@ def check_model(model, runtime, binaries):
             **h.observation_json(observed), 'engine': name, 'errors': errors,
             'stdout_hex': out.hex(), 'stderr_hex': err.hex(), 'expected_filesystem': filesystem,
         })
+        if stop_on_unexpected_gnu and name != 'candidate' and errors:
+            row['unexpected_gnu'] = {'case': case.id, 'engine': name}
+            break
         if bounded:
             break
     row['passed'] = not bounded and all(not run['errors'] for run in row['observations'])
     return row, bounded
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--oracle', type=Path, required=True)
-    parser.add_argument('--candidate', type=Path, required=True)
-    parser.add_argument('--report', type=Path, required=True)
-    parser.add_argument('--cc', default='/usr/bin/cc')
-    args = parser.parse_args()
-    reference = args.oracle.resolve(strict=True)
-    candidate = args.candidate.resolve(strict=True)
-    profile = oracle.verify(reference)
+def run_campaign(reference, candidate, compiler, profile, *, case_ids=None,
+                 stop_on_unexpected_gnu=False):
     binaries = [('gnu-first', reference), ('gnu-second', reference), ('candidate', candidate)]
     sources = (Path(__file__), FIXTURE / 'Makefile', FIXTURE / 'stdio_probe.c', SETUP_SOURCE,
                FIXTURE / 'restart-prelude.mk', FIXTURE / 'restart-input.mk')
@@ -160,19 +160,42 @@ def main():
         root = Path(directory)
         runtime = root / 'runtime'
         runtime.mkdir()
-        stdio, two_restarts = prepare_fixtures(root, args.cc)
+        stdio_only = case_ids is not None and set(case_ids) <= {model[0] for model in STDIO_MODELS}
+        stdio, two_restarts = prepare_fixtures(root, compiler, include_two_restarts=not stdio_only)
         report['fixture_hashes'] = {path.name: h.sha256_file(path) for path in sorted(stdio.iterdir())}
-        report['two_restart_fixture_hashes'] = {path.name: h.sha256_file(path)
-                                                for path in sorted(two_restarts.iterdir())}
-        models = [*stdio_models(stdio), *two_restart_models(two_restarts)]
+        models = list(stdio_models(stdio))
+        if two_restarts is not None:
+            report['two_restart_fixture_hashes'] = {path.name: h.sha256_file(path)
+                                                    for path in sorted(two_restarts.iterdir())}
+            models.extend(two_restart_models(two_restarts))
+        if case_ids is not None:
+            models = [model for model in models if model.case.id in case_ids]
+        if not models or (case_ids is not None and {model.case.id for model in models} != set(case_ids)):
+            raise h.HarnessError('unknown or empty native restart stdio selection')
         for model in models:
-            row, bounded = check_model(model, runtime, binaries)
+            row, bounded = check_model(model, runtime, binaries, stop_on_unexpected_gnu=stop_on_unexpected_gnu)
             report['cases'].append(row)
             print('PASS' if row['passed'] else 'FAIL', row['id'],
                   [run['errors'] for run in row['observations']], flush=True)
-            if bounded:
+            if 'unexpected_gnu' in row:
+                report['unexpected_gnu'] = row['unexpected_gnu']
+            if bounded or 'unexpected_gnu' in report:
                 break
     report['passed'] = len(report['cases']) == len(models) and all(row['passed'] for row in report['cases'])
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--oracle', type=Path, required=True)
+    parser.add_argument('--candidate', type=Path, required=True)
+    parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--cc', default='/usr/bin/cc')
+    args = parser.parse_args()
+    reference = args.oracle.resolve(strict=True)
+    candidate = args.candidate.resolve(strict=True)
+    profile = oracle.verify(reference)
+    report = run_campaign(reference, candidate, args.cc, profile)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, indent=2) + '\n')
     return int(not report['passed'])

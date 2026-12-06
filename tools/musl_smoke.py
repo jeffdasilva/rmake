@@ -27,6 +27,8 @@ import developer_flows
 import directory_reporting
 import integration
 import native_modules
+import native_restart_stdio
+import native_spawn_stdio
 import nls_diagnostics
 import oracle
 import process_restarts
@@ -81,6 +83,8 @@ DEFAULT_LINK_CASES = (
 DIRECTORY_FRAMING_CASES = {
     'directory-explicit-w', 'directory-automatic-C', 'directory-sync-target-stderr-only',
 }
+NATIVE_SPAWN_STDIO_CASES = ('recipe-private', 'recipe-public-merged')
+NATIVE_RESTART_STDIO_CASES = ('private-stdin', 'public')
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
 NLS_DISABLED_WARNING_FIXTURE = 'musl-nls-undefined-variable'
 NLS_DISABLED_WARNING_LOCALES = {
@@ -519,6 +523,41 @@ def cases(root, reference, candidate, compiler):
             'native': native_report, 'process_restarts': restart_report, 'restart_pipe': pipe_report}
 
 
+def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest, reference_runtime):
+    wrapper = {'path': str(compiler), 'sha256': oracle.sha256_file(compiler)}
+    if wrapper != profile['build']['compiler_wrapper']:
+        raise oracle.OracleError('native stdio compiler differs from the verified musl reference compiler')
+    pair = {'gnu-first': profile['binary']['sha256'], 'gnu-second': profile['binary']['sha256'],
+            'candidate': candidate_digest}
+    if oracle.sha256_file(reference) != pair['gnu-first'] or oracle.sha256_file(candidate) != candidate_digest:
+        raise oracle.OracleError('native stdio executables differ from the verified musl pair')
+
+    def bound_to_profile(campaign):
+        return (campaign['oracle_profile'] == profile['profile_id']
+                and {name: binary['sha256'] for name, binary in campaign['binaries'].items()} == pair)
+
+    spawn = native_spawn_stdio.run_campaign(
+        reference, candidate, str(compiler), profile, case_ids=NATIVE_SPAWN_STDIO_CASES,
+        stop_on_unexpected_gnu=True, observe_musl_child=reference_runtime)
+    results = {'compiler_wrapper': wrapper, 'binary_sha256': pair, 'spawn': spawn}
+    campaigns = [spawn]
+    if spawn['passed'] and bound_to_profile(spawn):
+        restart = native_restart_stdio.run_campaign(
+            reference, candidate, str(compiler), profile, case_ids=NATIVE_RESTART_STDIO_CASES,
+            stop_on_unexpected_gnu=True)
+        results['restart'] = restart
+        campaigns.append(restart)
+    for campaign in campaigns:
+        if 'unexpected_gnu' in campaign:
+            results['unexpected_gnu'] = campaign['unexpected_gnu']
+    results['identity_verified'] = (
+        oracle.sha256_file(reference) == pair['gnu-first'] and oracle.sha256_file(candidate) == candidate_digest
+        and oracle.sha256_file(compiler) == wrapper['sha256'] and all(map(bound_to_profile, campaigns))
+    )
+    results['passed'] = results['identity_verified'] and all(campaign['passed'] for campaign in campaigns)
+    return results
+
+
 def project_case(case, root, reference, candidate, report, verify_reference, *, stop_on_unexpected_gnu=False):
     arguments = ['--case', case, '--oracle', str(reference), '--candidate', str(candidate),
                  '--cache', str(root / 'integration-cache'), '--report', str(report)]
@@ -529,7 +568,7 @@ def project_case(case, root, reference, candidate, report, verify_reference, *, 
 
 def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None,
         gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None,
-        developer_flows_report=None, busybox_report=None, startup_database_short_fraction=False):
+        developer_flows_report=None, busybox_report=None, startup_database_short_fraction=False, native_stdio=False):
     env = oracle.clean_environment()
     loader, compiler, sources = build_sysroot(root, env)
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
@@ -567,6 +606,12 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         last_database = database['records'][-1]
         if 'unexpected_gnu' in last_database:
             observations['unexpected_gnu'] = {'case': last_database['id'], 'run': last_database['unexpected_gnu']}
+    if native_stdio and 'unexpected_gnu' not in observations:
+        stdio = native_stdio_cases(reference, candidate, compiler, profile, digest, reference_runtime)
+        observations['native_stdio'] = stdio
+        observations['passed'] = observations['passed'] and stdio['passed']
+        if 'unexpected_gnu' in stdio:
+            observations['unexpected_gnu'] = stdio['unexpected_gnu']
     for name, case, destination, guarded in (
         ('xxhash', 'xxhash-0.8.3', xxhash_report, False),
         ('lua', 'lua-5.4.9', lua_report, False),
@@ -642,6 +687,8 @@ def main():
         parser.add_argument(option, type=Path, help=description)
     parser.add_argument('--startup-database-short-fraction', action='store_true',
                         help='include the fixed-clock short-fraction case in the startup database comparison')
+    parser.add_argument('--native-stdio', action='store_true',
+                        help='include the selected native spawn and restart standard-stream cases')
     parser.add_argument('--revision', default=os.environ.get('GITHUB_SHA'))
     args = parser.parse_args()
     report = args.report.resolve()
@@ -671,7 +718,7 @@ def main():
                 raise oracle.OracleError('the musl work directory must have a simple absolute path')
             passed = run(root, report, args.revision,
                          startup_database_short_fraction=args.startup_database_short_fraction,
-                         **report_arguments)
+                         native_stdio=args.native_stdio, **report_arguments)
             return 0 if passed else 1
     except (OSError, subprocess.CalledProcessError, oracle.OracleError, conformance.HarnessError) as error:
         parser.exit(1, f'musl smoke: {error}\n')
