@@ -3645,7 +3645,7 @@ impl Database {
     ) -> Result<usize, ExpandError> {
         let authored_override = origin == Origin::Override
             && named_target.is_none()
-            && self.has_authored_makeflags_override_reference();
+            && self.has_authored_makeflags_override();
         let flags = self
             .evaluation_lexical_binding(b"MAKEFLAGS")
             .or_else(|| self.variables.get(b"MAKEFLAGS"));
@@ -5224,42 +5224,24 @@ impl Database {
         }
     }
 
-    /// A file-located global override can supply its own command operands.
-    /// Simple values can contain literal reference spellings. Recursive values
-    /// can select a reference after a literal flag prefix. A public reference,
-    /// or a hidden reference in POSIX mode, can precede literal operands.
-    pub fn has_authored_makeflags_override_reference(&self) -> bool {
+    /// A global reader override supplies its complete flag source to the decoder.
+    /// Recursive overrides expand as authored. Simple overrides can carry
+    /// literal reference spellings in their stored operands.
+    pub fn has_authored_makeflags_override(&self) -> bool {
         !self.rules_frozen
             && self.evaluation_scope.is_none()
             && self.target_read.is_none()
             && self.evaluation_bindings.is_empty()
             && self.variables.get(b"MAKEFLAGS").is_some_and(|binding| {
-                let raw = binding.raw_value();
                 binding.origin() == Origin::Override
                     && binding
                         .definition()
                         .is_some_and(|location| !location.file.is_null())
                     && match binding.flavor() {
-                        Flavor::Simple => Self::has_command_overrides_reference(raw),
-                        Flavor::Recursive => [
-                            (PUBLIC_COMMAND_OVERRIDES_REFERENCE, true),
-                            (b" -- ${MAKEOVERRIDES}", true),
-                            (HIDDEN_COMMAND_OVERRIDES_REFERENCE, self.posix),
-                            (b" -- ${-*-command-variables-*-}", self.posix),
-                        ]
-                        .into_iter()
-                        .any(|(reference, allow_tail)| {
-                            raw.windows(reference.len())
-                                .position(|bytes| bytes == reference)
-                                .is_some_and(|start| {
-                                    let tail = &raw[start + reference.len()..];
-                                    !raw[..start].contains(&b'$')
-                                        && (tail.is_empty()
-                                            || (allow_tail
-                                                && matches!(tail.first(), Some(b' ' | b'\t'))
-                                                && !tail.contains(&b'$')))
-                                })
-                        }),
+                        Flavor::Simple => {
+                            Self::has_command_overrides_reference(binding.raw_value())
+                        }
+                        Flavor::Recursive => true,
                     }
             })
     }

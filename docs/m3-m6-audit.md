@@ -50,16 +50,12 @@ at the end of this audit.
   post-read replay has no override words. A later `MAKEOVERRIDES` definition
   can supply the suffix on the next publication. A literal `override MAKEFLAGS`
   in the Makefile supplies its own replay operands, so post-read replay skips
-  the separate `MAKEOVERRIDES` lookup. A recursive `override MAKEFLAGS` with a
-  literal option prefix and an explicit public or hidden command-variable
-  reference decodes the complete expansion during the read and after it. The
-  post-read decode consumes those operands without a separate lookup.
-  Parenthesized and braced references follow the same rule. An escaped braced
-  reference in a simple assignment remains literal command-operand data until
-  that operand is expanded.
-  When the decoder consumes an authored recursive flag source in full, that
-  source supplies the complete operand list. A computed variable name can
-  supply those operands, and an option-only source leaves the list empty.
+  the separate `MAKEOVERRIDES` lookup. A directly authored recursive
+  `override MAKEFLAGS` supplies its complete expanded value during the read
+  and again afterward. The rule covers dynamic option prefixes, public and
+  hidden references with either delimiter, and computed variable names.
+  An option-only source supplies an empty operand list. An escaped braced
+  reference in a simple assignment stays literal until its operand is expanded.
   Canonical flags with the automatic command-line eval reference use the same
   replay path. The encoded eval arguments remain flag data. The original
   command-line source is read again in the next process image after a restart.

@@ -865,11 +865,9 @@ impl Engine {
                     || (binding.flavor() == Flavor::Simple
                         && !Database::has_command_overrides_reference(raw))
             });
-            let mut complete_recursive_override =
-                authored_binding.is_some_and(|binding| binding.flavor() == Flavor::Recursive);
             let authored_override = !unchanged
                 && name == b"MAKEFLAGS"
-                && self.database.has_authored_makeflags_override_reference();
+                && self.database.has_authored_makeflags_override();
             let reopen_unchanged = unchanged
                 && self.options.sync_mutex.is_some()
                 && binding.is_some_and(|value| nonempty_flag_source(value.raw_value()));
@@ -1008,7 +1006,6 @@ impl Engine {
                                 value.windows(4).position(|part| part == b" -- ")
                             };
                             if let Some(boundary) = boundary {
-                                complete_recursive_override = false;
                                 if reuse_suffix {
                                     command_overrides = Some(value.split_off(boundary + 4));
                                 }
@@ -1032,7 +1029,7 @@ impl Engine {
                 if let Some(jobs) = self.apply_runtime_flag_source(value)? {
                     file_jobs = Some(jobs);
                 }
-                if literal_override || authored_override || complete_recursive_override {
+                if literal_override || authored_override {
                     // The decoder consumed the complete authored source,
                     // including any command assignments it supplied.
                     command_overrides = Some(Vec::new());
