@@ -80,6 +80,11 @@ jobs:
               ("physical-pattern-global-caller-control", "physical-pattern-global-caller"),
               ("physical-pattern-lexical-caller-shadow", "physical-pattern-lexical-caller"),
               ("ifdef-eval-from-lexical-recipe-include", "physical-include-eval-ifdef"),
+              ("posix-lexical-defaults-lifetime", "posix-lexical-defaults"),
+              ("posix-named-target-defaults-lifetime", "posix-named-target-defaults"),
+              ("eager-hidden-private-global-export", "eager-hidden-private-export"),
+              ("eager-target-ifdef-private-inheritance", "eager-target-ifdef-privacy"),
+              ("eager-hidden-private-global-append", "eager-hidden-private-append"),
           )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
