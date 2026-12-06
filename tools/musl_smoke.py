@@ -24,6 +24,7 @@ import conformance
 import database_output
 import debug_traversal
 import developer_flows
+import directory_reporting
 import integration
 import native_modules
 import nls_diagnostics
@@ -77,6 +78,9 @@ DEFAULT_LINK_CASES = (
     'startup-default-dangling-priority',
     'startup-default-linked-priority',
 )
+DIRECTORY_FRAMING_CASES = {
+    'directory-explicit-w', 'directory-automatic-C', 'directory-sync-target-stderr-only',
+}
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
 NLS_DISABLED_WARNING_FIXTURE = 'musl-nls-undefined-variable'
 NLS_DISABLED_WARNING_LOCALES = {
@@ -403,6 +407,19 @@ def startup_database_cases(root, reference, candidate, compiler, loader, profile
     return report
 
 
+def directory_framing_cases(root, reference, candidate):
+    selected = [model for model in directory_reporting.models() if model.id in DIRECTORY_FRAMING_CASES]
+    if {model.id for model in selected} != DIRECTORY_FRAMING_CASES or any(model.modules for model in selected):
+        raise oracle.OracleError('a selected ordinary directory framing case is unavailable')
+    root.mkdir()
+    report = directory_reporting.run_campaign(selected, reference, candidate, None, root, stop_on_unexpected_gnu=True)
+    report['source_hashes'] = {
+        'driver': oracle.sha256_file(Path(directory_reporting.__file__)),
+        'models': oracle.sha256_file(directory_reporting.SOURCES / 'models.toml'),
+    }
+    return report
+
+
 def native_smoke_models():
     selected = {*NATIVE_CASES, *MUSL_PRUNED_RELOAD_SEEN, *NATIVE_GUARDED_CASES}
     models = {model.id: model for model in native_modules.models() if model.id in selected}
@@ -456,6 +473,13 @@ def cases(root, reference, candidate, compiler):
                 'default_makefile_discovery': discovery,
                 'unexpected_gnu': {'case': last_discovery['id'], **last_discovery['unexpected_gnu']}}
 
+    framing = directory_framing_cases(root / 'directory-framing', reference, candidate)
+    last_framing = framing['records'][-1]
+    if 'unexpected_gnu' in last_framing:
+        return {'passed': False, 'ordinary': ordinary, 'startup_usage': usage,
+                'default_makefile_discovery': discovery, 'directory_framing': framing,
+                'unexpected_gnu': {'case': last_framing['id'], 'run': last_framing['unexpected_gnu']}}
+
     utf8_wildcard = utf8_wildcard_case(root / 'utf8-wildcard', reference, candidate)
     parser_diagnostics = parser_diagnostic_cases(root / 'parser-diagnostics', reference, candidate, compiler)
 
@@ -486,10 +510,12 @@ def cases(root, reference, candidate, compiler):
         else:
             os.environ['PATH'] = host_path
     passed = (all(not case['mismatches'] for case in ordinary) and utf8_wildcard['passed']
-              and usage['passed'] and discovery['passed'] and parser_diagnostics['passed'] and native_report['passed']
+              and usage['passed'] and discovery['passed'] and framing['passed']
+              and parser_diagnostics['passed'] and native_report['passed']
               and restart_report['passed'] and pipe_report['passed'])
     return {'passed': passed, 'ordinary': ordinary, 'utf8_wildcard': utf8_wildcard,
-            'startup_usage': usage, 'default_makefile_discovery': discovery, 'parser_diagnostics': parser_diagnostics,
+            'startup_usage': usage, 'default_makefile_discovery': discovery, 'directory_framing': framing,
+            'parser_diagnostics': parser_diagnostics,
             'native': native_report, 'process_restarts': restart_report, 'restart_pipe': pipe_report}
 
 

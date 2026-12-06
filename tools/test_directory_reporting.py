@@ -115,6 +115,34 @@ class DirectoryReportingTests(unittest.TestCase):
             self.assertEqual(events, order)
             self.assertTrue(report['passed'])
 
+    def test_guard_retains_partial_gnu_process_and_filesystem_and_stops(self):
+        failure = h.Observation(b'partial\xff', b'fault', -15, 'timeout', {'work/partial': {'type': 'file'}})
+        for failing_run in (1, 2):
+            calls = []
+
+            def execute(case, runtime, binary):
+                calls.append((case.id, str(binary)))
+                if len(calls) == failing_run:
+                    return failure
+                expected = d.expected_case(self.model, case, runtime, {}).expected
+                return replace(self.good, stdout=bytes.fromhex(expected['stdout_hex']))
+
+            with (
+                self.subTest(failing_run=failing_run),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.object(d, 'prepare', return_value=(self.case, [], self.filesystem)),
+                patch.object(d.h, 'execute', side_effect=execute),
+            ):
+                report = d.run_campaign([self.model, replace(self.model, id='later')], Path('/oracle'),
+                                        Path('/candidate'), None, Path(tmp), stop_on_unexpected_gnu=True)
+            self.assertEqual(calls, [('unit', '/oracle')] * failing_run)
+            row, = report['records']
+            self.assertFalse(report['passed'])
+            self.assertEqual(row['unexpected_gnu'], failing_run)
+            self.assertEqual(len(row['observations']), failing_run)
+            self.assertEqual(row['observations'][-1], d.evidence(failure))
+            self.assertTrue(row['filesystem_errors'][-1])
+
     def test_cli_compiler_is_optional_for_ordinary_selection_and_failures_are_nonzero(self):
         model = d.models()[0]
         with tempfile.TemporaryDirectory() as tmp:

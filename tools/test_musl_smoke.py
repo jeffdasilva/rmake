@@ -154,12 +154,14 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         native_report = {'passed': True}
         discovery_models = list(smoke.debug_traversal.default_makefile_models())
         discovery_rows = [{'id': model.id, 'pass': True, 'observations': []} for model in discovery_models]
+        framing = {'passed': True, 'records': [{}]}
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(smoke, 'ORDINARY_CASES', case_names),
             patch.object(smoke.conformance, 'execute', side_effect=ordered) as execute,
             patch.object(smoke, 'startup_usage_cases', return_value={'passed': True, 'results': [{'pass': True}]}),
             patch.object(smoke.debug_traversal, 'run_models', return_value=discovery_rows) as discover,
+            patch.object(smoke.directory_reporting, 'run_campaign', return_value=framing) as directory,
             patch.object(smoke, 'utf8_wildcard_case', return_value={'passed': True}),
             patch.object(smoke, 'parser_diagnostic_cases', return_value={'passed': True}),
             patch.object(smoke.native_modules, 'run_campaign', return_value=native_report) as native,
@@ -177,6 +179,16 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         self.assertEqual(arguments, [reference, candidate, root / 'default-makefile-discovery', None])
         self.assertEqual(discover.call_args.kwargs, {'stop_on_unexpected_gnu': True})
         self.assertEqual(report['default_makefile_discovery'], {'passed': True, 'results': discovery_rows})
+        directory.assert_called_once()
+        directory_models, *arguments = directory.call_args.args
+        self.assertEqual([(model.id, model.output) for model in directory_models], [
+            ('directory-explicit-w', 'separate'), ('directory-automatic-C', 'separate'),
+            ('directory-sync-target-stderr-only', 'merged'),
+        ])
+        self.assertTrue(all(model.expected['exit_code'] == 0 and not model.modules for model in directory_models))
+        self.assertEqual(arguments, [reference, candidate, None, root / 'directory-framing'])
+        self.assertEqual(directory.call_args.kwargs, {'stop_on_unexpected_gnu': True})
+        self.assertIs(report['directory_framing'], framing)
         native.assert_called_once_with(smoke.native_smoke_models(), reference, candidate, str(root / 'cc'),
                                        root / 'native', guarded_gnu_model_ids=(
                                            'native-raw-byte-result', 'native-fatal-scope-success',
@@ -823,6 +835,36 @@ class MuslProjectReportsTests(unittest.TestCase):
                                  (b'partial\xff'.hex(), b'fault'.hex(), -signal.SIGTERM))
                 self.assertEqual(failure['filesystem']['work/seen']['size'], len(first.created[b'seen']))
                 self.assertFalse((root / 'default-makefile-discovery/reset').exists())
+
+    def test_directory_framing_reference_failure_prevents_later_native_runs(self):
+        cases = smoke.cases
+        failure = {'passed': False, 'records': [
+            {'id': 'directory-explicit-w', 'unexpected_gnu': 1, 'observations': [
+                {'stdout_hex': 'ff', 'returncode': -signal.SIGTERM},
+            ]},
+        ]}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            summary = root / 'profile.json'
+            with (
+                self.mock_runtime(root) as (_, _, verify, _),
+                patch.object(smoke, 'cases', wraps=cases),
+                patch.object(smoke, 'ORDINARY_CASES', ()),
+                patch.object(smoke, 'startup_usage_cases', return_value={'passed': True, 'results': [{}]}),
+                patch.object(smoke.debug_traversal, 'run_models', return_value=[{'pass': True}]),
+                patch.object(smoke.directory_reporting, 'run_campaign', return_value=failure),
+                patch.object(smoke, 'utf8_wildcard_case') as wildcard,
+                patch.object(smoke, 'startup_database_cases') as database,
+                patch.object(smoke, 'project_case') as project,
+            ):
+                self.assertFalse(smoke.run(root, summary, 'revision', xxhash_report=root / 'xxhash.json'))
+                wildcard.assert_not_called()
+                database.assert_not_called()
+                project.assert_not_called()
+                self.assertEqual(verify.call_count, 1)
+            report = json.loads(summary.read_bytes())['cases']
+            self.assertEqual(report['directory_framing'], failure)
+            self.assertEqual(report['unexpected_gnu'], {'case': 'directory-explicit-w', 'run': 1})
 
     def test_startup_database_reference_failure_prevents_project_launch(self):
         failure = {'passed': False, 'records': [
