@@ -1,0 +1,12 @@
+id = "eager-hidden-private-global-append"
+requirement = "variables.rhs-effects"
+candidate = "required"
+description = "An ordinary append in an eager target reader defers its suffix when the inherited simple global is private."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 4
+
+[expected]
+exit_code = 0
+stdout = "public-rhs\neager token=[]/undefined public=[visible-old visible-new]/simple\ntop raw=[$(info hidden-rhs)hidden-new]/recursive\nhidden-rhs\ntop value=[hidden-new]\nrecipe cap=[ready] token=[]/undefined\n"
+stderr = ""

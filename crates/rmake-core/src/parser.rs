@@ -3473,7 +3473,8 @@ impl Database {
                             spec.name,
                             b"MAKEFLAGS" | b".RECIPEPREFIX" | b".VARIABLES"
                         )
-                        && self.ordinary_eval_file_scope(&context).is_some()
+                        && ((self.target_read.is_some() && !self.rules_frozen)
+                            || self.ordinary_eval_file_scope(&context).is_some())
                         && self
                             .variables
                             .get(spec.name)
