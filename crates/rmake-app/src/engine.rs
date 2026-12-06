@@ -1515,6 +1515,7 @@ struct RuleState {
     last_debug_pass: u64,
     stopped: bool,
     stale: bool,
+    unchanged_recipe_less_prerequisites: bool,
     outcome: Outcome,
     dropped: HashSet<Vec<u8>>,
     // A shuffled circular visit removes the current declaration slot while
@@ -17509,6 +17510,23 @@ impl Engine {
         } else {
             self.shuffle.order(target, rule.dependencies.len())
         };
+        let unchanged_recipe_less_prerequisites = before.is_some()
+            && !phony
+            && !rule.record_only
+            && rule.recipes.is_none()
+            && rule.implicit_pattern.is_none()
+            && branch.is_none()
+            && group.is_none()
+            && !self.remaking
+            && !self.parallel_graph()
+            && !self.options.dry_run
+            && !self.options.touch
+            && !self.options.check_symlink_times
+            && self.assumptions.is_none()
+            && self.vpath_dirs.is_empty()
+            && !self.database.has_vpaths()
+            && !target.starts_with(b"-l")
+            && rmake_core::filenames::archive_parts(target).is_none();
         let state = RuleState {
             remake: self.active_makefile_remake.clone(),
             branch,
@@ -17530,6 +17548,7 @@ impl Engine {
             last_debug_pass: self.debug_pass,
             stopped: false,
             stale,
+            unchanged_recipe_less_prerequisites,
             outcome: Outcome {
                 time: before,
                 ..Outcome::default()
@@ -18126,7 +18145,12 @@ impl Engine {
             false
         };
         let inspect = state.inspections.contains_key(&index) || missing_middle;
+        let observe_recipe_less =
+            first && state.unchanged_recipe_less_prerequisites && !occurrence.order_only;
         if inspect {
+            if observe_recipe_less {
+                state.unchanged_recipe_less_prerequisites = false;
+            }
             let epoch = self.graph_epoch;
             let Inspection {
                 outcome: child,
@@ -18156,16 +18180,17 @@ impl Engine {
         } else {
             // Only the edge that actually saw an update can report the
             // changed timestamp independently of the final freshness test.
-            let first_observation = first && !self.file_traversals.has_outcome(dependency);
+            let cached = self.file_traversals.outcome(dependency);
+            let first_observation = first && cached.is_none();
             let observe_debug =
                 first_observation && self.output.debug_mask().has(crate::debug::Mask::BASIC);
             let serial_observation = observe_debug && !self.parallel_graph();
             let observe_automatic = first_observation
                 && self.tracks_serial_prerequisite_change(target, state, occurrence);
-            let mut initial_time = None;
-            let unknown_archive = self
-                .file_traversals
-                .outcome(dependency)
+            let mut initial_time = cached
+                .filter(|_| observe_recipe_less)
+                .map(|child| child.time);
+            let unknown_archive = cached
                 .is_some_and(|child| child.completion == CompletionTime::ArchiveUnknown)
                 && rmake_core::filenames::archive_parts(dependency).is_some();
             let child = if first
@@ -18188,12 +18213,12 @@ impl Engine {
                     dependency,
                     Some(parent),
                     state.depth + 1,
-                    observe_automatic.then_some(&mut initial_time),
+                    (observe_automatic || observe_recipe_less).then_some(&mut initial_time),
                     build_visit,
                     None,
                 )
             } else {
-                let outcome = self.file_traversals.outcome(dependency).copied();
+                let outcome = cached.copied();
                 // A suspended required frame can first see a shared child's
                 // failed completion here, without entering the builder again.
                 if self.parallel_makefile_remakes
@@ -18245,6 +18270,19 @@ impl Engine {
             } else {
                 self.observe_updated(dependency, child)
             };
+            if observe_recipe_less {
+                // GNU checks for a change during this visit before comparing
+                // the prerequisite to its parent's timestamp.
+                state.unchanged_recipe_less_prerequisites = !pending
+                    && !occurrence.hidden
+                    && !dependency.starts_with(b"-l")
+                    && rmake_core::filenames::archive_parts(dependency).is_none()
+                    && matches!(
+                        child.completion,
+                        CompletionTime::Unchanged | CompletionTime::Refresh
+                    )
+                    && initial_time.is_some_and(|before| before.is_some() && child.time == before);
+            }
             let debug = observe_debug
                 && child.debug_time_changed
                 && (serial_observation
@@ -18395,6 +18433,7 @@ impl Engine {
             presentation_drops,
             intermediate_stale,
             changed_edges,
+            unchanged_recipe_less_prerequisites,
             deferred_intermediates,
             depth,
             ..
@@ -19049,7 +19088,10 @@ impl Engine {
                 && !self.parallel_jobs.contains_key(target)
                 && self.debug_timestamp_changed(before, outcome);
         }
-        if !debug_remake
+        let unchanged_recipe_less = unchanged_recipe_less_prerequisites
+            && !always_make
+            && !self.intermediate_policy.no_intermediates;
+        if (!debug_remake || unchanged_recipe_less)
             && !prerequisite_question
             && !outcome.failed
             && !self.special(b".NOTINTERMEDIATE", target, true)

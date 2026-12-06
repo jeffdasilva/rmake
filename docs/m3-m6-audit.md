@@ -388,6 +388,12 @@ literal delimiter bytes in the child's received flags.
   an explicit include before default selection. One case checks the lifetime
   of lexical POSIX defaults through two nested startup includes.
   [Native AArch64 startup source job](https://github.com/jeffdasilva/rmake/actions/runs/47602149678/job/145932580940)
+- The signed AArch64 glibc job for PR #1255 matched both GNU runs in debug
+  and release on the computed lexical append and default symlink repair
+  cases. All 12 observations retain the exact streams and files. The
+  restart case reads the repaired source as `GNUmakefile` after one
+  restart and keeps the symlink pointing to the generated file.
+  [Native AArch64 source job](https://github.com/jeffdasilva/rmake/actions/runs/47606428682/job/145945957204)
 - The hosted AArch64 glibc debug and release builds matched both GNU
   observations when a target-local `.EXTRA_PREREQS` became active after a
   generated include restarted the process. All six observations retained the
@@ -1144,6 +1150,11 @@ and line/target synchronization. Further combinations remain required.
   survivors or unexpected file effects. The reports retain the exact
   stream bytes in each buffering mode and the expected FIFO type and mode.
   [Native AArch64 file-write interruption job](https://github.com/jeffdasilva/rmake/actions/runs/47605713112/job/145943708804)
+- The signed AArch64 job for PR #1255 again matched 12 cancellation
+  observations. The artifact contains six cancellation reports, one
+  for each build and buffering mode. Restricting the upload to those
+  reports removed the duplicate executable copies.
+  [Native AArch64 report-only upload](https://github.com/jeffdasilva/rmake/actions/runs/47606428682/job/145945957204)
 - A failed reader temporary spool retains one retry for the next built-in
   output. Direct reader info already emitted stays in order. A warning or
   fatal diagnostic pending during another creation failure is replaced by
@@ -1369,6 +1380,22 @@ filesystem and all three watched clocks. The version edit rebuilt
 the expected substitutions and reported their respective versions.
 [Native AArch64 GNU sed job](https://github.com/jeffdasilva/rmake/actions/runs/47602425470/job/145933437983) ·
 [Dynamic musl GNU sed job](https://github.com/jeffdasilva/rmake/actions/runs/47602425528/job/145933438113)
+
+The signed AArch64 glibc and x86-64 dynamic musl jobs for PRs #1257 and
+#1256 matched both GNU runs on BusyBox 1.37.0. Each report retains 16
+verified records. The configuration enables BusyBox, `printf`, and usage
+output. The no-op preserved both watched clocks. The header change rebuilt
+`busybox` and `coreutils/printf.o`, and the rebuilt executable printed the
+expected payload.
+[AArch64 BusyBox job](https://github.com/jeffdasilva/rmake/actions/runs/47607293339/job/145948704453) ·
+[Dynamic musl BusyBox job](https://github.com/jeffdasilva/rmake/actions/runs/47606861516/job/145947344158)
+
+The same signed AArch64 job matched both GNU runs on the GNU Make 4.4.1
+parallel FIFO profile. Its 17 records retain recursive FIFO arguments,
+the unchanged no-op timestamps, and a header edit that rebuilt
+`src/version.o` and `make`. The new executable reports `4.4.1-rmake` and
+successfully reads rules from standard input.
+[Native AArch64 GNU Make FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/47607293339/job/145948704453)
 
 The hosted development job for PR #1076 retained 58 reports from its signed
 merge checkout. The verified archive held both complete and selected case
