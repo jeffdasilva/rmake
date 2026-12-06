@@ -140,11 +140,14 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         trial = replace(first, stderr=b'candidate\xff', returncode=2, limit='timeout',
                         leftover_processes=True, filesystem={})
         native_report = {'passed': True}
+        discovery_models = list(smoke.debug_traversal.default_makefile_models())
+        discovery_rows = [{'id': model.id, 'pass': True, 'observations': []} for model in discovery_models]
         with (
             tempfile.TemporaryDirectory() as folder,
             patch.object(smoke, 'ORDINARY_CASES', case_names),
             patch.object(smoke.conformance, 'execute', side_effect=(first, second, trial) * len(case_names)) as execute,
             patch.object(smoke, 'startup_usage_cases', return_value={'passed': True, 'results': [{'pass': True}]}),
+            patch.object(smoke.debug_traversal, 'run_models', return_value=discovery_rows) as discover,
             patch.object(smoke, 'utf8_wildcard_case', return_value={'passed': True}),
             patch.object(smoke, 'parser_diagnostic_cases', return_value={'passed': True}),
             patch.object(smoke.native_modules, 'run_campaign', return_value=native_report) as native,
@@ -155,6 +158,13 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             root = Path(folder)
             reference, candidate = root / 'make', root / 'rmake'
             report = smoke.cases(root, reference, candidate, root / 'cc')
+        discover.assert_called_once()
+        models, *arguments = discover.call_args.args
+        self.assertEqual(list(models), discovery_models)
+        self.assertEqual([model.status for model in discovery_models], [0, 0, 2, 0])
+        self.assertEqual(arguments, [reference, candidate, root / 'default-makefile-discovery', None])
+        self.assertEqual(discover.call_args.kwargs, {'stop_on_unexpected_gnu': True})
+        self.assertEqual(report['default_makefile_discovery'], {'passed': True, 'results': discovery_rows})
         native.assert_called_once_with(smoke.native_smoke_models(), reference, candidate, str(root / 'cc'),
                                        root / 'native', guarded_gnu_model_ids=(
                                            'native-raw-byte-result', 'native-fatal-scope-success',
@@ -554,6 +564,58 @@ class MuslProjectReportsTests(unittest.TestCase):
                                       failure['limit'], failure['leftover_processes']),
                                      (bad[0].hex(), bad[1].hex(), status, limit, leftovers))
                     self.assertEqual(failure['files']['work/partial']['content'], 'Zmlyc3Qgd3JpdGUK')
+
+    def test_default_makefile_discovery_keeps_partial_gnu_evidence_and_stops(self):
+        cases = smoke.cases
+        clean_environment = smoke.oracle.clean_environment
+        first = next(smoke.debug_traversal.default_makefile_models())
+        usage = {'passed': True, 'results': [{'pass': True}]}
+        for failing_run in (1, 2):
+            with self.subTest(failing_run=failing_run), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                report_path = root / 'profile.json'
+                project_path = root / 'xxhash.json'
+                calls = []
+
+                def capture(argv, cwd, environment, timeout):
+                    calls.append(Path(argv[0]).readlink())
+                    self.assertEqual(argv[1:], ['-rR', '--no-print-directory', *first.args])
+                    self.assertEqual(environment['LC_ALL'], 'C')
+                    self.assertEqual(timeout, 12)
+                    (cwd / 'seen').write_bytes(first.created[b'seen'])
+                    if len(calls) == failing_run:
+                        return b'partial\xff', b'fault', -signal.SIGTERM, None, False
+                    return b''.join(first.markers), b'', 0, None, False
+
+                with (
+                    self.mock_runtime(root) as (reference, _, verify, _),
+                    patch.object(smoke, 'cases', wraps=cases),
+                    patch.object(smoke.oracle, 'clean_environment', wraps=clean_environment),
+                    patch.object(smoke, 'ORDINARY_CASES', ()),
+                    patch.object(smoke, 'startup_usage_cases', return_value=usage),
+                    patch.object(smoke.conformance, 'capture', side_effect=capture),
+                    patch.object(smoke, 'utf8_wildcard_case') as wildcard,
+                    patch.object(smoke, 'project_case') as project,
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertFalse(smoke.run(root, report_path, 'revision', xxhash_report=project_path))
+                    self.assertEqual(calls, [reference] * failing_run)
+                    wildcard.assert_not_called()
+                    project.assert_not_called()
+                    verify.assert_called_once()
+                    self.assertEqual(verify.call_args.args, (reference,))
+
+                reports = json.loads(report_path.read_bytes())['cases']
+                self.assertEqual(reports['startup_usage'], usage)
+                self.assertEqual(reports['unexpected_gnu'], {'case': first.id, 'run': failing_run})
+                self.assertFalse(reports['default_makefile_discovery']['passed'])
+                row, = reports['default_makefile_discovery']['results']
+                self.assertEqual(len(row['observations']), failing_run)
+                failure = row['observations'][-1]
+                self.assertEqual((failure['stdout_hex'], failure['stderr_hex'], failure['status']),
+                                 (b'partial\xff'.hex(), b'fault'.hex(), -signal.SIGTERM))
+                self.assertEqual(failure['filesystem']['work/seen']['size'], len(first.created[b'seen']))
+                self.assertFalse((root / 'default-makefile-discovery/reset').exists())
 
     def test_requested_projects_share_verified_pair_and_contribute_to_acceptance(self):
         with tempfile.TemporaryDirectory() as folder:

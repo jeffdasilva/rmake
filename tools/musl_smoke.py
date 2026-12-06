@@ -21,6 +21,7 @@ import tempfile
 import urllib.request
 
 import conformance
+import debug_traversal
 import integration
 import native_modules
 import nls_diagnostics
@@ -405,6 +406,18 @@ def cases(root, reference, candidate, compiler):
         return {'passed': False, 'ordinary': ordinary, 'startup_usage': usage,
                 'unexpected_gnu': {'case': last_usage['id'], **last_usage['unexpected_gnu']}}
 
+    discovery_root = root / 'default-makefile-discovery'
+    discovery_root.mkdir()
+    discovery_rows = debug_traversal.run_models(
+        debug_traversal.default_makefile_models(), reference, candidate, discovery_root, None,
+        stop_on_unexpected_gnu=True)
+    discovery = {'passed': all(row['pass'] for row in discovery_rows), 'results': discovery_rows}
+    last_discovery = discovery_rows[-1]
+    if 'unexpected_gnu' in last_discovery:
+        return {'passed': False, 'ordinary': ordinary, 'startup_usage': usage,
+                'default_makefile_discovery': discovery,
+                'unexpected_gnu': {'case': last_discovery['id'], **last_discovery['unexpected_gnu']}}
+
     utf8_wildcard = utf8_wildcard_case(root / 'utf8-wildcard', reference, candidate)
     parser_diagnostics = parser_diagnostic_cases(root / 'parser-diagnostics', reference, candidate, compiler)
 
@@ -435,10 +448,10 @@ def cases(root, reference, candidate, compiler):
         else:
             os.environ['PATH'] = host_path
     passed = (all(not case['mismatches'] for case in ordinary) and utf8_wildcard['passed']
-              and usage['passed'] and parser_diagnostics['passed'] and native_report['passed']
+              and usage['passed'] and discovery['passed'] and parser_diagnostics['passed'] and native_report['passed']
               and restart_report['passed'] and pipe_report['passed'])
     return {'passed': passed, 'ordinary': ordinary, 'utf8_wildcard': utf8_wildcard,
-            'startup_usage': usage, 'parser_diagnostics': parser_diagnostics,
+            'startup_usage': usage, 'default_makefile_discovery': discovery, 'parser_diagnostics': parser_diagnostics,
             'native': native_report, 'process_restarts': restart_report, 'restart_pipe': pipe_report}
 
 
