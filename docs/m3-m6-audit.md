@@ -894,6 +894,11 @@ resource failures and musl NLS remain open. See the
   `5e270d50538fccbb33c533a70611360b78fd88d700d5ded13203056d06bfb8e2`.
   In GNU 4.4.1, the reader selects the first matching directory entry
   before opening it, so a dangling default does not trigger a lower-name retry.
+- The signed AArch64 glibc job for PR #1224 matched both GNU runs in debug
+  and release for those four default Makefile discovery cases. All 24
+  observations retain the full streams, exit statuses and files. The chosen
+  sources were `GNUmakefile`, `makefile`, no source and the `boot.mk` preload.
+  [Native AArch64 discovery job](https://github.com/jeffdasilva/rmake/actions/runs/47597328131/job/145917271711)
 - The hosted AArch64 glibc job for PR #1077 checked a late database dump
   that records the inferred prerequisites `alpha` and `atom` in that order.
   Both builds matched both GNU observations on exit status, stderr and the
@@ -1038,6 +1043,12 @@ and line/target synchronization. Further combinations remain required.
   [compact pipe pressure](../tests/resource-fd-pipe/README.md),
   [FIFO pressure and protected-directory failures](../tests/resource-fd-fifo/README.md)
   and [overlapping recipe descriptors](../tests/resource-fd-parallel/README.md).
+- The signed AArch64 glibc job for PR #1223 matched both GNU runs in debug
+  and release for the roomy, split and shared output spool cases. All 18
+  observations retained the exact streams and files. The descriptor witness
+  distinguished separate regular files at six descriptors and a shared
+  regular file at five, where stdout and stderr writes stayed in order.
+  [Native AArch64 output spool job](https://github.com/jeffdasilva/rmake/actions/runs/47597048178/job/145916372109)
 - [Jobserver token release](../tests/jobserver-release/README.md) includes a
   held implicit recipe while the parent reports a shell configuration error.
   The word and wordlist index, built-in arity, and intcmp number cases
@@ -1096,6 +1107,13 @@ The fatal recipe scope and high-byte registration cases returned the expected
 status 2. The other ten selected native cases returned status 0.
 [Dynamic musl module job](https://github.com/jeffdasilva/rmake/actions/runs/47505517452/job/145628785374) ·
 [Signed merge revision](https://github.com/jeffdasilva/rmake/commit/6ea26060bc936d451a0eb5c3c28a726c7876cc18)
+
+The signed x86-64 dynamic musl job for PR #1220 matched both GNU runs for
+four callback scope cases. All 12 observations retained the selected parent,
+automatic target, child environment, ordered marker and complete filesystem.
+The environment control retained the same child value without a callback return
+marker.
+[Dynamic musl callback scope job](https://github.com/jeffdasilva/rmake/actions/runs/47596688403/job/145915216053)
 
 The optional Guile application needs broader asynchronous entry points, value
 conversions, error backtraces and resource acceptance. The reference-variable
@@ -1210,6 +1228,14 @@ compact bundle. The Zstandard pipe profile emitted the exact inner `-j1`
 fallback warning during the fresh, no-op and header-rebuild phases. Its smoke
 tests had empty stderr.
 [Compared PR #1086 revision](https://github.com/jeffdasilva/rmake/commit/6b77d3a7f86dd7dcd3b90eab4b8c415aa04e3ef8)
+
+The signed AArch64 glibc job for PR #1219 qualified the serial bzip2 1.0.8
+profile. The optimized build matched both GNU runs in the fresh build, no-op,
+incremental rebuild and compression round-trip. Verification restored and
+hash-checked all 13 records. The no-op preserved the filesystem and watched
+clocks. After the authored `bzlib.c` edit, all three watched output clocks
+advanced.
+[Native AArch64 bzip2 integration job](https://github.com/jeffdasilva/rmake/actions/runs/47596526312/job/145914690454)
 
 The hosted development job for PR #1076 retained 58 reports from its signed
 merge checkout. The verified archive held both complete and selected case
