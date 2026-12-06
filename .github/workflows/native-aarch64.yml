@@ -419,6 +419,11 @@ jobs:
             --candidate target/release/rmake --report artifacts/integration/aarch64-gzip-fifo-optimized.json
           python3 tools/integration.py --case zstd-1.5.7-pipe-fallback --stop-on-unexpected-gnu \
             --candidate target/release/rmake --report artifacts/integration/aarch64-zstd-pipe-fallback-optimized.json
+      - name: Check serial bzip2 integration
+        timeout-minutes: 3
+        run: |
+          python3 tools/integration.py --case bzip2-1.0.8 --stop-on-unexpected-gnu \
+            --candidate target/release/rmake --report artifacts/integration/aarch64-bzip2-optimized.json
       - name: Check the Guile-enabled application
         timeout-minutes: 15
         shell: bash
