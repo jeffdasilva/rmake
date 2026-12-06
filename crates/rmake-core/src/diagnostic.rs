@@ -473,6 +473,10 @@ pub trait TargetReadReceiver {
         false
     }
 
+    fn is_ordinary_explicit_secondary(&self) -> bool {
+        false
+    }
+
     fn named_owner<'a>(&self, owner: ScopeParent<&'a [u8]>) -> ScopeParent<&'a [u8]> {
         ScopeParent {
             target: owner.target,

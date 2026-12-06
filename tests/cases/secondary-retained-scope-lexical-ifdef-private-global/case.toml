@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "secondary-retained-scope-lexical-ifdef-private-global"
+requirement = "scope.secondary-retained"
+candidate = "required"
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "An ifdef in lexical eval during explicit secondary expansion respects the target’s inherited privacy while seeing public and lexical variables."
+provenance = "Original fixture checked against two exact, bounded GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = """
+secondary-private=hidden
+secondary-public=visible
+frame=[local] token=[]/undefined
+secondary-lexical=visible
+recipe token=[]/undefined
+"""
+stderr = ""
