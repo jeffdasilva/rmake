@@ -200,6 +200,11 @@ engine, verifies the configuration and enables only `BUSYBOX`, `PRINTF` and
 `include/platform.h`, newer `busybox` and `coreutils/printf.o` timestamps, and
 exact output from `./busybox printf`.
 
+The native x86-64 dynamic musl job runs the executable profile with the
+optimized Make engines and the host C compiler and shell. It retains the
+configuration, rebuild clocks and executable check alongside the raw streams
+and filesystem.
+
 ## Understand the comparisons
 
 Each selected profile runs GNU Make twice, then the candidate, at the same reset

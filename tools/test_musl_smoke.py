@@ -1098,6 +1098,31 @@ class MuslProjectReportsTests(unittest.TestCase):
                 self.assertEqual(observations['passed'], status == 0)
                 self.assertEqual(observations['developer_flows'], {'report': str(report), 'passed': status == 0})
 
+    def test_busybox_executable_uses_the_guarded_project_runner(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            summary = root / 'profile.json'
+            busybox = root / 'busybox.json'
+            later = root / 'developer-flows.json'
+            with (
+                self.mock_runtime(root) as (reference, candidate, verify, observe),
+                patch.object(smoke, 'project_case', return_value=False) as compare,
+                patch.object(smoke.developer_flows, 'main') as developer_flows,
+            ):
+                self.assertFalse(smoke.run(root, summary, 'revision', busybox_report=busybox,
+                                           developer_flows_report=later))
+                self.assertEqual(compare.call_args.args[:5],
+                                 ('busybox-1.37.0-executable', root, reference, candidate, busybox))
+                self.assertTrue(compare.call_args.kwargs['stop_on_unexpected_gnu'])
+                developer_flows.assert_not_called()
+                verify.assert_called_once()
+                self.assertEqual(verify.call_args.args, (reference,))
+                self.assertEqual(verify.call_args.kwargs['profile_path'], root / 'oracle/profile.json')
+                observe.assert_called_once()
+            observations = json.loads(summary.read_bytes())['cases']
+            self.assertEqual(observations['busybox'], {'report': str(busybox), 'passed': False})
+            self.assertNotIn('developer_flows', observations)
+
     def test_cli_routes_project_profiles_to_distinct_reports(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -1110,10 +1135,12 @@ class MuslProjectReportsTests(unittest.TestCase):
             bzip2 = root / 'bzip2.json'
             sed = root / 'sed.json'
             flows = root / 'developer-flows.json'
+            busybox = root / 'busybox.json'
             argv = ['musl_smoke.py', '--report', str(summary), '--xxhash-report', str(xxhash)]
             expected = {'xxhash_report': xxhash, 'lua_report': lua, 'lua_fifo_report': None,
                         'gzip_fifo_report': None, 'zstd_pipe_report': None, 'bzip2_report': None,
-                        'sed_report': None, 'developer_flows_report': None, 'startup_database_short_fraction': False}
+                        'sed_report': None, 'developer_flows_report': None, 'busybox_report': None,
+                        'startup_database_short_fraction': False}
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
                 patch.object(smoke.platform, 'machine', return_value='x86_64'),
@@ -1147,14 +1174,17 @@ class MuslProjectReportsTests(unittest.TestCase):
                     self.assertEqual(smoke.main(), 0)
                 expected['sed_report'] = sed
                 self.assertEqual(run.call_args.kwargs, expected)
-                with patch.object(sys, 'argv', [*with_sed, '--developer-flows-report', str(flows)]):
+                with_flows = [*with_sed, '--developer-flows-report', str(flows)]
+                with patch.object(sys, 'argv', with_flows):
                     self.assertEqual(smoke.main(), 0)
                 expected['developer_flows_report'] = flows
                 self.assertEqual(run.call_args.kwargs, expected)
-                with patch.object(sys, 'argv', [*with_sed, '--developer-flows-report', str(flows),
-                                               '--startup-database-short-fraction']):
+                with patch.object(sys, 'argv', [*with_flows, '--startup-database-short-fraction']):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, expected | {'startup_database_short_fraction': True})
+                with patch.object(sys, 'argv', [*with_flows, '--busybox-report', str(busybox)]):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs, expected | {'busybox_report': busybox})
 
                 for conflict in (summary, xxhash):
                     with patch.object(sys, 'argv', [*argv, '--lua-report', str(conflict)]), \
@@ -1205,7 +1235,14 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--developer-flows-report must differ', stderr.getvalue())
-                self.assertEqual(run.call_count, 8)
+                for conflict in (summary, xxhash, lua, fifo, gzip, zstd, bzip2, sed, flows):
+                    with patch.object(sys, 'argv', [*with_flows, '--busybox-report', str(conflict)]), \
+                         redirect_stderr(io.StringIO()) as stderr, \
+                         self.assertRaises(SystemExit) as error:
+                        smoke.main()
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn('--busybox-report must differ', stderr.getvalue())
+                self.assertEqual(run.call_count, 9)
 
 
 if __name__ == '__main__':
