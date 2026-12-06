@@ -95,6 +95,7 @@ jobs:
               ("eager-hidden-private-global-append", "eager-hidden-private-append"),
               ("secondary-retained-scope-lexical-ifdef-private-global", "secondary-lexical-ifdef-privacy"),
               ("recipe-lexical-computed-hidden-append", "recipe-lexical-computed-hidden-append"),
+              ("target-computed-conditional-global-lexical", "target-conditional-global-lexical"),
           )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
@@ -663,7 +664,7 @@ jobs:
             .tools/guile-aarch64/references/*-build.log
             .tools/guile-aarch64/provenance/signature-status.txt
             .tools/guile-aarch64/provenance/*.package
-            artifacts/cancellation-aarch64/
+            artifacts/cancellation-aarch64/*/*/effects-*/report.json
             artifacts/clock-skew-aarch64/
             artifacts/developer-flows/
             artifacts/evaluation-aarch64/

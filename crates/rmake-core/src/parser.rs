@@ -3989,6 +3989,29 @@ impl Database {
             } else {
                 scope
             };
+            // An ordinary named file reads the global lexical frames after its own table.
+            if kind == Assignment::Conditional
+                && !self.rules_frozen
+                && declaration.head.is_none()
+                && self.evaluation_scope.is_none()
+                && self.target_read.is_none()
+                && context.target_reads.is_none()
+                && !matches!(name.as_slice(), b"MAKEFLAGS" | b".RECIPEPREFIX")
+                && scope.get(&name).is_none()
+                && self.evaluation_bindings.iter().rev().any(|frame| {
+                    frame
+                        .get(&name)
+                        .is_some_and(|binding| !binding.is_private())
+                        && frame.apply_assignment_qualifiers(
+                            &name,
+                            assignment.private,
+                            assignment.export,
+                        )
+                })
+            {
+                let _ = scope.database_lookup(&name);
+                continue;
+            }
             let mut active_conditional = None;
             let mut transfer_command = None;
             let scope = if kind == Assignment::Conditional

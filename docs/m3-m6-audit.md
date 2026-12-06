@@ -145,6 +145,10 @@ NUL boundaries, rebinding and cancellation.
   the inherited global is private. A visible simple binding expands its
   suffix immediately.
   [Computed append effects](../tests/cases/recipe-lexical-computed-hidden-append/Makefile)
+  A computed `?=` for an ordinary named target can see the enclosing lexical
+  binding while reading. The selected binding suppresses the right-hand
+  effects and leaves the file's own variable table empty for that name.
+  [Named conditional](../tests/cases/target-computed-conditional-global-lexical/Makefile)
   A command-line or environment-override binding in a separate caller can
   replace the selected ordinary named file binding in place. The destination
   keeps its definition location and export policy.
@@ -978,6 +982,13 @@ resource failures and musl NLS remain open. See the
   musl clock witness independently bounded all 12 opening and closing
   database clock fields.
   [Dynamic musl startup database job](https://github.com/jeffdasilva/rmake/actions/runs/47600757846/job/145928186198)
+- The signed native jobs for PR #1252 retained 27 matching database
+  observations across AArch64 glibc debug and release and x86-64 dynamic
+  musl release. The fixed case printed `.12345` for the physical inputs
+  at `1600000000123450000` ns. The original startup header cases also
+  matched, and independent libc samples bounded all 54 dump clocks.
+  [Native AArch64 fixed clock job](https://github.com/jeffdasilva/rmake/actions/runs/47605236283/job/145942226959) ·
+  [Dynamic musl fixed clock job](https://github.com/jeffdasilva/rmake/actions/runs/47605236259/job/145942226775)
 - The hosted AArch64 glibc job for PR #1077 checked a late database dump
   that records the inferred prerequisites `alpha` and `atom` in that order.
   Both builds matched both GNU observations on exit status, stderr and the

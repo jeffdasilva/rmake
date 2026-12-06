@@ -29,7 +29,7 @@ The synthetic failed-launch owner also accounts for active peers. Deferred launc
 failure diagnostics retain their recipe buffer until that logical completion.
 
 `make test-runtime-effects` runs three original native campaigns, each with three
-paired repetitions: 294 expansion/capture/I/O interruption profiles, 76 actual
+paired repetitions: 420 expansion/capture/I/O interruption profiles, 76 actual
 fcntl contention/release/interruption profiles and 64 inherited-PTY profiles.
 The latter cover stdin terminal identity, stdout/stderr diversion, forced lines,
 serial versus parallel modes, default tty spellings and explicit empty imported
