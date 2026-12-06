@@ -774,6 +774,12 @@ the recipe. The French trace text is localized and the child output that
 resembles a trace line keeps its original bytes.
 [Native AArch64 trace run](https://github.com/jeffdasilva/rmake/actions/runs/46868069426/job/143414611216)
 
+The signed dynamic musl job for PR #1233 matched both GNU runs across nine
+C-locale trace observations. Direct and target-synchronized output retained
+the raw `FF` target byte. The changed-prerequisite case reported the newer
+input once, with matching streams, status and complete filesystem.
+[Dynamic musl trace job](https://github.com/jeffdasilva/rmake/actions/runs/47598923231/job/145922383933)
+
 The AArch64 debug and release builds matched both GNU observations for two
 localized recipe-signal diagnostics. All 12 raw observations retain the
 French signal name in ISO-8859-1 and the adjacent diagnostic text in its
@@ -905,6 +911,10 @@ resource failures and musl NLS remain open. See the
   observations retain the full streams, exit statuses and files. The chosen
   sources were `GNUmakefile`, `makefile`, no source and the `boot.mk` preload.
   [Native AArch64 discovery job](https://github.com/jeffdasilva/rmake/actions/runs/47597328131/job/145917271711)
+- The signed x86-64 dynamic musl job for PR #1237 matched both GNU runs on
+  the same four discovery cases. All 12 observations retained the expected
+  chosen sources, streams, statuses and complete filesystem.
+  [Dynamic musl discovery job](https://github.com/jeffdasilva/rmake/actions/runs/47599817272/job/145925209757)
 - The signed AArch64 glibc job for PR #1229 matched both GNU runs in debug
   and release for the single commented version header on successful and
   failed startup database requests. All 12 observations preserved the
@@ -1248,6 +1258,13 @@ hash-checked all 13 records. The no-op preserved the filesystem and watched
 clocks. After the authored `bzlib.c` edit, all three watched output clocks
 advanced.
 [Native AArch64 bzip2 integration job](https://github.com/jeffdasilva/rmake/actions/runs/47596526312/job/145914690454)
+
+The signed x86-64 dynamic musl job for PR #1232 qualified the same serial
+bzip2 profile with the optimized build. The complete streams and filesystem
+matched across both GNU runs and rmake in all four phases. Verification
+restored all 13 records, checked no-op and rebuild clocks, and independently
+decompressed the retained round-trip output.
+[Dynamic musl bzip2 integration job](https://github.com/jeffdasilva/rmake/actions/runs/47598781862/job/145921933379)
 
 The hosted development job for PR #1076 retained 58 reports from its signed
 merge checkout. The verified archive held both complete and selected case
