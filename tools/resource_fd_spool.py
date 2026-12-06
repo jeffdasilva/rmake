@@ -24,7 +24,7 @@ def file_record(value):
             'sha256': hashlib.sha256(raw).hexdigest(), 'content': base64.b64encode(raw).decode()}
 
 
-def run(row, root, runtime, binaries, compiler):
+def run(row, root, runtime, binaries, compiler, *, stop_on_unexpected_gnu=False):
     path = root / row['id']
     path.mkdir()
     for name, value in row['files'].items():
@@ -42,7 +42,9 @@ def run(row, root, runtime, binaries, compiler):
     h.validate_fixture(path)
     case = h.Case(path, row['id'], 'resource.pool', 'required', tuple(row['args']), 6, {}, {})
     observations = []
-    for binary in binaries:
+    unexpected_gnu = None
+    for ordinal, binary in enumerate(binaries, 1):
+        guarded_reference = stop_on_unexpected_gnu and ordinal <= 2
         h.reset_workspace(case, runtime, binary)
         roots = {name: runtime / name for name in ('work', 'home', 'tmp', 'bin')}
         expected = h.snapshot(roots)
@@ -52,25 +54,39 @@ def run(row, root, runtime, binaries, compiler):
         nofile = row['nofile']
         command = ['/usr/bin/prlimit', f'--nofile={nofile}:{nofile}', '--',
                    str(roots['bin'] / 'make'), *case.args]
-        out, err, status, bound, left = h.capture(
-            command, roots['work'], h.clean_environment(runtime), case.timeout,
-            merged=row.get('merged', False))
-        filesystem = h.snapshot(roots)
-        errors = [key for key, bad in (
-            ('stdout', out != row['stdout'].encode()), ('stderr', err != row['stderr'].encode()),
-            ('status', status != row['status']), ('process bounds', bool(bound or left)),
-            ('complete filesystem', filesystem != expected),
-        ) if bad]
-        observations.append({'command': command, 'stdout_hex': out.hex(), 'stderr_hex': err.hex(),
-                             'status': status, 'bound': bound, 'leftovers': left,
-                             'filesystem': filesystem, 'expected_filesystem': expected, 'errors': errors})
-    gnu2 = observations[0] == observations[1] and not observations[0]['errors']
-    return {'model': row, 'gnu2_qualified': gnu2,
-            'passed': gnu2 and all(not item['errors'] for item in observations),
-            'observations': observations, 'compilation': compilation}
+        observation = {'command': command, 'expected_filesystem': expected}
+        try:
+            out, err, status, bound, left = h.capture(
+                command, roots['work'], h.clean_environment(runtime), case.timeout,
+                merged=row.get('merged', False))
+            observation.update(stdout_hex=out.hex(), stderr_hex=err.hex(), status=status,
+                               bound=bound, leftovers=left)
+            filesystem = h.snapshot(roots)
+        except (h.HarnessError, OSError) as error:
+            if not guarded_reference:
+                raise
+            observation.update(observation_error=str(error), errors=['observation'])
+        else:
+            observation['filesystem'] = filesystem
+            observation['errors'] = [key for key, bad in (
+                ('stdout', out != row['stdout'].encode()), ('stderr', err != row['stderr'].encode()),
+                ('status', status != row['status']), ('process bounds', bool(bound or left)),
+                ('complete filesystem', filesystem != expected),
+            ) if bad]
+        observations.append(observation)
+        if guarded_reference and observation['errors']:
+            unexpected_gnu = ordinal
+            break
+    gnu2 = len(observations) >= 2 and observations[0] == observations[1] and not observations[0]['errors']
+    record = {'model': row, 'gnu2_qualified': gnu2,
+              'passed': gnu2 and all(not item['errors'] for item in observations),
+              'observations': observations, 'compilation': compilation}
+    if unexpected_gnu is not None:
+        record['unexpected_gnu'] = unexpected_gnu
+    return record
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle', type=Path, default=ROOT / '.tools/oracle/bin/make')
     parser.add_argument('--candidate', type=Path)
@@ -78,7 +94,9 @@ def main():
     parser.add_argument('--report', type=Path, default=ROOT / 'artifacts/resource-fd-spool/campaign.json')
     parser.add_argument('--case', action='append', default=[])
     parser.add_argument('--cc', default='cc')
-    options = parser.parse_args()
+    parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
+                        help='retain and stop at the first GNU observation outside its authored model')
+    options = parser.parse_args(argv)
     if options.oracle_only == (options.candidate is not None):
         parser.error('supply either --candidate or --oracle-only')
     reference = options.oracle.resolve()
@@ -101,7 +119,13 @@ def main():
             root = Path(temporary)
             runtime = root / 'runtime'
             runtime.mkdir()
-            records = [run(row, root, runtime, binaries, compiler) for row in models]
+            records = []
+            for model in models:
+                record = run(model, root, runtime, binaries, compiler,
+                             stop_on_unexpected_gnu=options.stop_on_unexpected_gnu)
+                records.append(record)
+                if 'unexpected_gnu' in record:
+                    break
     finally:
         os.umask(previous_umask)
     for row in records:
@@ -120,6 +144,11 @@ def main():
         json.dump(report, stream, indent=2)
         stream.write('\n')
     print('Low descriptor spool gate', totals, flush=True)
+    if 'unexpected_gnu' in records[-1]:
+        record = records[-1]
+        print(f"{record['model']['id']}: unexpected GNU run {record['unexpected_gnu']}; stop without replay",
+              flush=True)
+        return 2
     return int(bool(totals['fail']))
 
 

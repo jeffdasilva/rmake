@@ -108,6 +108,26 @@ jobs:
           make --keep-going test-process-restarts test-restart-pipe test-jobserver
           test-native-spawn-stdio test-native-spawn-stdio-release
           test-native-restart-stdio test-native-restart-stdio-release
+      - name: Check output spool stream identity
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          failed=0
+          for kind in debug release; do
+            status=0
+            python3 tools/resource_fd_spool.py --stop-on-unexpected-gnu \
+              --case spool-separate-roomy \
+              --case spool-fd6-separate-identity \
+              --case spool-fd5-shared-identity \
+              --candidate "target/$kind/rmake" \
+              --report "artifacts/resource-fd-spool-aarch64/$kind.json" || status=$?
+            case "$status" in
+              0) ;;
+              1) failed=1 ;;
+              *) exit "$status" ;;
+            esac
+          done
+          exit "$failed"
       - name: Check native module remake and reload
         shell: bash
         timeout-minutes: 3
@@ -584,6 +604,7 @@ jobs:
             artifacts/locales/aarch64-*.json
             artifacts/integration/
             artifacts/process-restarts/
+            artifacts/resource-fd-spool-aarch64/
             artifacts/restart-pipe/
             artifacts/native/
             artifacts/jobserver/interop-*/*.json
