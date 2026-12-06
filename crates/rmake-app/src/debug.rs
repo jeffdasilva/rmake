@@ -105,9 +105,12 @@ impl Requests {
 }
 
 /// Protocol header for debug mode. Explicit --version retains rmake branding.
-pub fn print_compatibility_header(commented: bool) {
+pub fn write_compatibility_header(commented: bool) {
+    if crate::native::has_modules() {
+        let _ = rmake_linux::native::flush_stream(false);
+    }
     let prefix: &[u8] = if commented { b"# " } else { b"" };
-    raw(&[
+    crate::output::write_stdout_parts(&[
         prefix,
         b"GNU Make 4.4.1\n",
         &localized(

@@ -186,7 +186,7 @@ fn print_requested_exit(options: &cli::Options, output: &output::Controller) -> 
 /// Branding is deliberately distinct; exit-phase ordering is still semantic.
 pub(crate) fn print_version(output: &output::Controller) {
     if output.database_requested() {
-        output.print_compatibility_header(true);
+        output.write_compatibility_header(true);
         return;
     }
     if crate::native::has_modules() {

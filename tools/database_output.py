@@ -79,6 +79,7 @@ class Model:
     fixed_input_mtimes: bool = False
     hold_left_worker: bool = False
     worker_release_seen: bytes | None = None
+    merged_output: bool = False
 
 
 @dataclass(frozen=True)
@@ -196,9 +197,12 @@ def models(suite: str = 'core') -> list[Model]:
                       tuple((name, bytes.fromhex(value)) for name, value in row.get('expected_additions_hex', {}).items()),
                       tuple(row.get('expected_removals', [])), row.get('fixed_input_mtimes', False),
                       row.get('hold_left_worker', False),
-                      bytes.fromhex(row['worker_release_seen_hex']) if 'worker_release_seen_hex' in row else None)
+                      bytes.fromhex(row['worker_release_seen_hex']) if 'worker_release_seen_hex' in row else None,
+                      row.get('merged_output', False))
         if not isinstance(model.hold_left_worker, bool):
             raise h.HarnessError('invalid held database worker selection')
+        if not isinstance(model.merged_output, bool):
+            raise h.HarnessError('invalid merged database output selection')
         if model.worker_release_seen is not None and (not model.hold_left_worker or 'seen' not in model.files):
             raise h.HarnessError('pre-release file witness requires the held worker and an input witness file')
         if model.hold_left_worker:
@@ -391,7 +395,8 @@ def prepare(model: Model, directory: Path, runtime: Path, compilations: list[dic
                                  'output_sha256': h.sha256_file(target),
                                  'stdout_hex': out.hex(), 'stderr_hex': err.hex()})
     h.validate_fixture(directory)
-    case = h.Case(directory, model.id, 'database.output', 'required', model.args, 8, model.environment, {})
+    case = h.Case(directory, model.id, 'database.output', 'required', model.args, 8, model.environment, {},
+                  'merged' if model.merged_output else 'separate')
     filesystem = h.snapshot({'work': directory})
     filesystem.update({name: {'type': 'directory', 'mode': 0o755} for name in ('home', 'tmp')})
     if model.seen or 'work/seen' in filesystem:
@@ -494,7 +499,7 @@ def execute(model: Model, case: h.Case, runtime: Path, executable: Path, *,
                 if model.hold_left_worker else None)
     stdout, stderr, status, limit, leftovers = h.capture(
         [str(runtime / 'bin' / 'make'), *case.args], runtime / 'work', h.clean_environment(runtime, case.environment),
-        case.timeout, observe=observer.observe if observer else None,
+        case.timeout, merged=case.output == 'merged', observe=observer.observe if observer else None,
         observe_streams=observer.observe_streams if observer else None)
     libc_ended = libc_time()
     ended = time.time()

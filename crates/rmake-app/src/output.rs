@@ -118,9 +118,16 @@ impl Controller {
         self.0.compatibility_header.set(false);
     }
     pub fn print_compatibility_header(&self, commented: bool) {
-        if !self.0.compatibility_header.replace(true) {
-            crate::debug::print_compatibility_header(commented);
+        if self.write_compatibility_header(commented) {
+            let _ = rmake_linux::native::flush_stream(false);
         }
+    }
+    pub fn write_compatibility_header(&self, commented: bool) -> bool {
+        if self.0.compatibility_header.replace(true) {
+            return false;
+        }
+        crate::debug::write_compatibility_header(commented);
+        true
     }
     pub fn process_lifetime(&self) -> ProcessOutput {
         ProcessOutput(self.clone())
@@ -642,10 +649,14 @@ fn plain_parts(error: bool, parts: &[&[u8]]) {
 }
 
 pub(crate) fn stdout_parts(parts: &[&[u8]]) {
+    write_stdout_parts(parts);
+    let _ = rmake_linux::native::flush_stream(false);
+}
+
+pub(crate) fn write_stdout_parts(parts: &[&[u8]]) {
     let _ = parts
         .iter()
         .try_for_each(|bytes| rmake_linux::output::write_standard(false, bytes));
-    let _ = rmake_linux::native::flush_stream(false);
 }
 
 /// Preserve output preceding a constructor failure without imposing scope-stack
