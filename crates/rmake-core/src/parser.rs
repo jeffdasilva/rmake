@@ -3703,10 +3703,14 @@ impl Database {
                 } else {
                     assignment.spec.value.to_vec()
                 };
-                // Select the caller after preparing the assignment's RHS.
+                // An include opened from a recipe keeps the caller's scope.
+                // Select it after preparing the assignment's RHS.
+                let recipe_include = physical_source
+                    && self.include_depth != 0
+                    && Self::is_ordinary_recipe_reader(context);
                 let caller = if assignment.origin == Origin::File
                     && self.evaluation_depth != 0
-                    && self.is_ordinary_recipe_eval(physical_source, context)
+                    && (recipe_include || self.is_ordinary_recipe_eval(physical_source, context))
                     && let Some(scope) = self.active_eval_file_scope(context)
                 {
                     // A lexical binding masks the file and global tables.

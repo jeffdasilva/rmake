@@ -86,6 +86,10 @@ before storing their values. The six required cases cover reader and recipe
 and a filesystem control. The prepared value is stored without running its
 effects again.
 
+A pattern declaration in a file included from recipe evaluation checks its
+origin against the active caller. A lexical binding can mask a command-line
+value while the declaration's recursive expression stays deferred.
+
 Deferred pattern shell assignments can evaluate nested make statements
 and includes while activating a target. A pattern registered during that
 expansion is considered for the current target only if it follows the
