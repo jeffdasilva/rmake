@@ -1131,6 +1131,12 @@ and line/target synchronization. Further combinations remain required.
   during fatal-signal shutdown.
   [Hosted development job](https://github.com/jeffdasilva/rmake/actions/runs/47599248935/job/145923409487) ·
   [Cancellation controller](runtime-cancellation.md)
+- The signed AArch64 glibc job for PR #1253 used a piped host collector
+  with the one-byte child limit. All 12 GNU and rmake observations
+  returned the expected `SIGXFSZ` wait status with no execution bound,
+  survivors or unexpected file effects. The reports retain the exact
+  stream bytes in each buffering mode and the expected FIFO type and mode.
+  [Native AArch64 file-write interruption job](https://github.com/jeffdasilva/rmake/actions/runs/47605713112/job/145943708804)
 - A failed reader temporary spool retains one retry for the next built-in
   output. Direct reader info already emitted stays in order. A warning or
   fatal diagnostic pending during another creation failure is replaced by

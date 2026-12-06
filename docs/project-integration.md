@@ -161,6 +161,8 @@ must rebuild both outputs. The fresh and rebuilt executables report their
 respective versions and execute a small original Makefile from stdin. Here the
 built GNU executable is an integration output checked by the suite. The parallel
 profile also compares the `lib`, `po` and `doc` announcements.
+The native AArch64 glibc job runs that FIFO profile with the optimized
+rmake build and retains the full comparison report.
 
 ### GNU sed
 
@@ -200,10 +202,10 @@ engine, verifies the configuration and enables only `BUSYBOX`, `PRINTF` and
 `include/platform.h`, newer `busybox` and `coreutils/printf.o` timestamps, and
 exact output from `./busybox printf`.
 
-The native x86-64 dynamic musl job runs the executable profile with the
-optimized Make engines and the host C compiler and shell. It retains the
-configuration, rebuild clocks and executable check alongside the raw streams
-and filesystem.
+The native AArch64 glibc and x86-64 dynamic musl jobs run the executable
+profile with the optimized Make engines and the host C compiler and shell.
+They retain the configuration, rebuild clocks and executable check alongside
+the raw streams and filesystem.
 
 ## Understand the comparisons
 

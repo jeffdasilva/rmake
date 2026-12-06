@@ -513,6 +513,13 @@ jobs:
         run: |
           python3 tools/integration.py --case sed-4.10 --stop-on-unexpected-gnu \
             --candidate target/release/rmake --report artifacts/integration/aarch64-sed-optimized.json
+      - name: Check GNU Make and BusyBox executable integration
+        timeout-minutes: 5
+        run: |
+          python3 tools/integration.py --case gnu-make-4.4.1-parallel-fifo --stop-on-unexpected-gnu \
+            --candidate target/release/rmake --report artifacts/integration/aarch64-gnu-make-fifo-optimized.json
+          python3 tools/integration.py --case busybox-1.37.0-executable --stop-on-unexpected-gnu \
+            --candidate target/release/rmake --report artifacts/integration/aarch64-busybox-optimized.json
       - name: Check the Guile-enabled application
         timeout-minutes: 15
         shell: bash
