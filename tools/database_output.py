@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from collections.abc import Iterable
 import ctypes
 from dataclasses import dataclass, replace
 import datetime
@@ -37,6 +38,13 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / 'tests/database-output'
 EXPECTED_INPUTS = SOURCES / 'expected-inputs.json'
 JSON_SUITES = {'phases': 'phases.json', 'search': 'search-spelling.json', 'library': 'library-search.json'}
+STARTUP_VERSION_CASES = frozenset({
+    'database-phase-startup-version-single-header',
+    'database-phase-startup-version-invalid-debug-single-header',
+})
+AARCH64_HOST = 'aarch64-unknown-linux-gnu'
+X86_VERSION_BANNER = b'# GNU Make 4.4.1\n# Built for x86_64-pc-linux-gnu\n'
+AARCH64_VERSION_BANNER = b'# GNU Make 4.4.1\n# Built for ' + AARCH64_HOST.encode('ascii') + b'\n'
 TOKEN = re.compile(rb'@[A-Z_0-9]+@')
 # GNU uses libc time(NULL), whose Linux vdso/coarse domain can lag the
 # high-resolution realtime clock across a second boundary. Sample that exact
@@ -115,12 +123,38 @@ def expected_source_hashes() -> dict[str, str]:
         'public_input_witness': ROOT / 'tools/fixtures/database_inputs.c'}.items()}
 
 
-def prepare_expected_model(model: Model, execution: Execution) -> Model:
+def verify_aarch64_startup_profile(profile: dict[str, Any], selected: list[Model]) -> dict[str, Any]:
+    if {model.id for model in selected} != STARTUP_VERSION_CASES:
+        raise h.HarnessError('AArch64 startup database check requires the two single-header cases')
+    observed = profile['observed']
+    runtime = observed['runtime']
+    variables = observed['variables']
+    if (runtime['system'], runtime['architecture'], runtime['libc'][0], variables['MAKE_HOST']) != (
+        'Linux', 'aarch64', 'glibc', AARCH64_HOST
+    ) or observed['version_output'].splitlines()[:2] != ['GNU Make 4.4.1', 'Built for ' + AARCH64_HOST]:
+        raise h.HarnessError('verified reference does not match the pinned AArch64 glibc startup profile')
+    features = b'\n.FEATURES := ' + variables['.FEATURES'].encode('ascii') + b'\n'
+    if any(features not in model.stdout for model in selected):
+        raise h.HarnessError('verified AArch64 reference features differ from the authored startup database')
+    return {'profile_id': profile['profile_id'], 'architecture': runtime['architecture'],
+            'libc': runtime['libc'], 'make_host': variables['MAKE_HOST']}
+
+
+def prepare_expected_model(model: Model, execution: Execution, *, aarch64_startup_version: bool = False) -> Model:
     if execution.expected_inputs is None:
+        if aarch64_startup_version:
+            raise h.HarnessError('AArch64 startup database check requires sealed input preparation')
         # Literal-only mode is retained for archived observer controls and unit
         # tests. All three current executable drivers provide preparation.
         return model
-    return replace(model, stdout=portable.render_model(model.stdout, model.dump_count, execution.expected_inputs))
+    stdout = portable.render_model(model.stdout, model.dump_count, execution.expected_inputs)
+    if aarch64_startup_version:
+        if model.id not in STARTUP_VERSION_CASES or not stdout.startswith(X86_VERSION_BANNER):
+            raise h.HarnessError('unexpected authored startup database version banner')
+        # The replay verifies the original template SHA before the second banner
+        # line is specialized. Every other byte retains its existing model.
+        stdout = AARCH64_VERSION_BANNER + stdout[len(X86_VERSION_BANNER):]
+    return replace(model, stdout=stdout)
 
 
 def libc_time() -> int:
@@ -485,53 +519,68 @@ def evidence(execution: Execution) -> dict[str, Any]:
                    if execution.worker_release is not None else {}))
 
 
-def assess(model: Model, runtime: Path, filesystem: dict[str, Any], executions: list[Execution]) -> dict[str, Any]:
-    if len(executions) not in (2, 3):
-        raise h.HarnessError('database assessment requires GNU2 and optional candidate')
+def assess(model: Model, runtime: Path, filesystem: dict[str, Any], executions: Iterable[Execution], *,
+           aarch64_startup_version: bool = False) -> dict[str, Any]:
     expected_errors = []
+    filesystem_errors = []
     observations = []
+    stable = []
+    unexpected_gnu = None
     for execution in executions:
         record = evidence(execution)
         if execution.expected_inputs is not None:
             record['independent_expected_inputs'] = execution.expected_inputs.evidence()
         observations.append(record)
         try:
-            prepared = prepare_expected_model(model, execution)
+            prepared = prepare_expected_model(model, execution, aarch64_startup_version=aarch64_startup_version)
             if execution.expected_inputs is not None:
                 record['prepared_stdout_template_hex'] = prepared.stdout.hex()
             errors = prepared_stream_errors(prepared, runtime, execution)
         except (h.HarnessError, ValueError, KeyError) as error:
             errors = ['independent expected input preparation: ' + str(error)]
         expected_errors.append(errors)
-    filesystem_errors = [execution.observation.filesystem != filesystem for execution in executions]
+        filesystem_errors.append(execution.observation.filesystem != filesystem)
+        stable.append(replace(execution.observation, stdout=model.stdout))
+        if aarch64_startup_version and len(observations) <= 2 and (errors or filesystem_errors[-1]):
+            unexpected_gnu = len(observations)
+            break
+    if unexpected_gnu is None and len(observations) not in (2, 3):
+        raise h.HarnessError('database assessment requires GNU2 and optional candidate')
     # Every engine must first match the whole anchored protocol and independent
     # physical/time relations. The remaining fields compare without exemptions.
-    stable = [replace(execution.observation, stdout=model.stdout) for execution in executions]
-    repeat = h.differences(stable[0], stable[1])
+    repeat = h.differences(stable[0], stable[1]) if len(stable) >= 2 else None
     candidate = h.differences(stable[0], stable[2]) if len(stable) == 3 else None
-    if expected_errors[0] or expected_errors[1]:
+    if repeat is not None and (expected_errors[0] or expected_errors[1]):
         repeat.append('independent-literal-or-relational-model')
     if candidate is not None and (expected_errors[0] or expected_errors[2]):
         candidate.append('independent-literal-or-relational-model')
     return {'passed': not any(expected_errors) and not any(filesystem_errors) and not repeat and not candidate,
             'expected_errors': expected_errors, 'filesystem_errors': filesystem_errors,
             'oracle_repeat_differences': repeat, 'candidate_differences': candidate,
-            'observations': observations}
+            'observations': observations,
+            **({'unexpected_gnu': unexpected_gnu} if unexpected_gnu is not None else {})}
 
 
 def run_campaign(selected: list[Model], oracle: Path, candidate: Path | None, root: Path, *,
-                 expected: portable.Preparation | None = None) -> dict[str, Any]:
+                 expected: portable.Preparation | None = None,
+                 aarch64_startup_profile: dict[str, Any] | None = None) -> dict[str, Any]:
+    native = (verify_aarch64_startup_profile(aarch64_startup_profile, selected)
+              if aarch64_startup_profile is not None else None)
+    if native is not None and expected is None:
+        raise h.HarnessError('AArch64 startup database check requires sealed input preparation')
     inputs = root / 'inputs'
     inputs.mkdir()
     runtime = root / 'runtime'
     runtime.mkdir()
     records = []
+    engines = [oracle, oracle] if candidate is None else [oracle, oracle, candidate]
     for model in selected:
         compilations: list[dict[str, Any]] = []
         case, filesystem = (prepare(model, inputs / safe_relative(model.id), runtime, compilations)
                             if model.compile_shared else prepare(model, inputs / safe_relative(model.id), runtime))
-        executions = [execute(model, case, runtime, binary, expected=expected) for binary in ([oracle, oracle] if candidate is None else [oracle, oracle, candidate])]
-        judgment = assess(model, runtime, filesystem, executions)
+        executions = (execute(model, case, runtime, binary, expected=expected) for binary in engines)
+        judgment = (assess(model, runtime, filesystem, executions, aarch64_startup_version=True)
+                    if native is not None else assess(model, runtime, filesystem, list(executions)))
         records.append({'id': model.id, 'args': list(case.args), 'environment': case.environment,
                         'expected_status': model.expected_status, 'stdout_template_hex': model.stdout.hex(),
                         'stderr_hex': model.stderr.hex(), 'expected_seen_hex': model.seen.hex(),
@@ -539,14 +588,18 @@ def run_campaign(selected: list[Model], oracle: Path, candidate: Path | None, ro
                         'fixed_mtime_ns': model.fixed_mtime_ns, 'expected_filesystem': filesystem,
                         'declared_dump_count': model.dump_count, 'compilations': compilations, **judgment})
         print(('PASS ' if judgment['passed'] else 'FAIL ') + model.id, flush=True)
+        if 'unexpected_gnu' in judgment:
+            break
+    host = 'AArch64 glibc startup single-header selection' if native is not None else 'x86-64'
     return {'classification': 'Original database protocol qualification; no candidate or ordinary-ledger credit' if candidate is None else 'Original database differential protocol; incomplete feature remains unsupported until all selected models pass',
             'oracle_only': candidate is None, 'passed': all(row['passed'] for row in records), 'runtime_path': str(runtime),
             'functional_cpu_affinity': {'driver': sorted(os.sched_getaffinity(0)), 'child_policy': 'Inherited from driver; h.capture does not change affinity. This is functional containment, not elapsed performance evidence.'},
-            'limitations': ['Pinned C locale, UTC, Linux/x86-64 GNU4.4.1 configuration; no broad nondeterminism exemptions',
+            'limitations': [f'Pinned C locale, UTC, Linux/{host} GNU4.4.1 configuration; no broad nondeterminism exemptions',
                             'Physical directory identities checked against declared paths before and after each execution',
                             'Only database opening/closing ctime varies within independently sampled libc time(NULL) bounds; high-resolution realtime retained separately and no widened tolerance applied',
                             'Full transcript snapshots are derived from retained GNU2 observations; original independent assertions are also mandatory'],
-            'totals': {'cases': len(records), 'pass': sum(row['passed'] for row in records), 'fail': sum(not row['passed'] for row in records)}, 'records': records}
+            'totals': {'cases': len(records), 'pass': sum(row['passed'] for row in records), 'fail': sum(not row['passed'] for row in records)}, 'records': records,
+            **({'aarch64_startup_profile': native} if native is not None else {})}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -557,12 +610,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--report', type=Path, default=ROOT / 'artifacts/database-output/campaign.json')
     parser.add_argument('--case', action='append', default=[])
     parser.add_argument('--suite', choices=('core', *JSON_SUITES, 'all'), default='core')
+    parser.add_argument('--aarch64-startup-version', action='store_true',
+                        help='check the two startup single-header cases on verified AArch64 glibc')
     args = parser.parse_args(argv)
     if args.oracle_only == (args.candidate is not None):
         parser.error('supply either --candidate or --oracle-only')
     report: dict[str, Any] = {'passed': False}
     try:
         available = models(args.suite)
+        if args.aarch64_startup_version and not args.case:
+            args.case = sorted(STARTUP_VERSION_CASES)
         unknown = set(args.case) - {model.id for model in available}
         if unknown:
             raise h.HarnessError('unknown database cases: ' + ', '.join(sorted(unknown)))
@@ -575,7 +632,8 @@ def main(argv: list[str] | None = None) -> int:
             root = Path(temporary).resolve()
             report = run_campaign(selected, Path(identities['oracle']['path']),
                                   Path(identities['candidate']['path']) if args.candidate is not None else None, root,
-                                  expected=expected_preparation(profile, root))
+                                  expected=expected_preparation(profile, root),
+                                  aarch64_startup_profile=profile if args.aarch64_startup_version else None)
         report['identities'] = identities
         report['source_hashes'] = {name: h.sha256_file(path) for name, path in {
             'driver': Path(__file__), 'models': SOURCES / 'models.toml', 'phases': SOURCES / 'phases.json',
@@ -583,7 +641,8 @@ def main(argv: list[str] | None = None) -> int:
             'conformance': ROOT / 'tools/conformance.py', 'held_remake': Path(held_remake.__file__),
             'held_worker': held_remake.SOURCES / 'worker.py'}.items()}
         report['source_hashes'].update(expected_source_hashes())
-        status = 0 if report['passed'] else 1
+        status = (2 if any('unexpected_gnu' in row for row in report.get('records', ()))
+                  else 0 if report['passed'] else 1)
     except (h.HarnessError, reference_oracle.OracleError, OSError, ValueError, KeyError) as error:
         report.update(error=str(error), passed=False)
         print('ERROR ' + str(error), flush=True)
