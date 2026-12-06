@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "recipe-lexical-computed-hidden-append"
+requirement = "variables.rhs-effects"
+candidate = "required"
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "A computed append destination in recipe-time lexical eval preserves inherited privacy. The hidden binding defers its suffix while the visible simple binding expands its suffix immediately."
+provenance = "Original fixture checked against two exact, bounded GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = """
+global token=[old]/simple
+public-rhs
+recipe token=[]/undefined visible=[public-old more]/simple
+"""
+stderr = ""

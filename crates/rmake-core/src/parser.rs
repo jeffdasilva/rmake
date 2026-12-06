@@ -3474,7 +3474,12 @@ impl Database {
                             b"MAKEFLAGS" | b".RECIPEPREFIX" | b".VARIABLES"
                         )
                         && ((self.target_read.is_some() && !self.rules_frozen)
-                            || self.ordinary_eval_file_scope(&context).is_some())
+                            || self.ordinary_eval_file_scope(&context).is_some()
+                            || (append_base.is_none()
+                                && self.evaluation_depth != 0
+                                && self.include_depth == 0
+                                && Self::is_ordinary_recipe_reader(&context)
+                                && self.active_eval_file_scope(&context).is_some()))
                         && self
                             .variables
                             .get(spec.name)
