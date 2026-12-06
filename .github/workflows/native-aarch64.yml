@@ -81,6 +81,7 @@ jobs:
               ("extra-prereqs-physical-wait", "hidden-wait-file"),
           )
           scope_cases = (
+              ("cli-eval-nested-lexical-include-posix", "startup-nested-lexical-include-posix"),
               ("physical-pattern-global-caller-control", "physical-pattern-global-caller"),
               ("physical-pattern-lexical-caller-shadow", "physical-pattern-lexical-caller"),
               ("ifdef-eval-from-lexical-recipe-include", "physical-include-eval-ifdef"),
