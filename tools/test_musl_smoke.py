@@ -162,6 +162,10 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                                            'native-source-include-empty-19',
                                            'native-allocation-free', 'native-null-return',
                                            'native-nul-result', 'native-expand-reentrant-native',
+                                           'native-target-read-direct-active',
+                                           'native-target-read-direct-retained',
+                                           'native-target-read-environment-retained',
+                                           'native-target-read-environment-builtin-control',
                                        ))
         self.assertIs(report['native'], native_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
@@ -360,6 +364,8 @@ class MuslNativeModelsTests(unittest.TestCase):
             'native-source-include-null-19', 'native-source-include-empty-19',
             'native-allocation-free', 'native-null-return',
             'native-nul-result', 'native-expand-reentrant-native',
+            'native-target-read-direct-active', 'native-target-read-direct-retained',
+            'native-target-read-environment-retained', 'native-target-read-environment-builtin-control',
         ])
         selected = {model.id: model for model in models}
         shared = {model.id: model for model in smoke.native_modules.models()}
