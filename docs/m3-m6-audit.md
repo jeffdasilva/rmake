@@ -1131,6 +1131,13 @@ and line/target synchronization. Further combinations remain required.
   during fatal-signal shutdown.
   [Hosted development job](https://github.com/jeffdasilva/rmake/actions/runs/47599248935/job/145923409487) ·
   [Cancellation controller](runtime-cancellation.md)
+- The optimized regression job for PR #1235 reached its 90-minute job limit
+  after the GNU graph-progress self-test passed all 720 observations. The
+  release comparison had run for 29 seconds when GitHub canceled it. That
+  comparison took 76 and 85 seconds in two successful earlier jobs. The
+  optimized job now has 120 minutes for the same gates and per-case limits.
+  [Canceled optimized job](https://github.com/jeffdasilva/rmake/actions/runs/47599248935/job/145923409445) ·
+  [Successful comparison on #1228](https://github.com/jeffdasilva/rmake/actions/runs/47598147491/job/145919916982)
 - The signed AArch64 glibc job for PR #1253 used a piped host collector
   with the one-byte child limit. All 12 GNU and rmake observations
   returned the expected `SIGXFSZ` wait status with no execution bound,
