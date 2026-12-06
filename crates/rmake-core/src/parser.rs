@@ -4863,7 +4863,9 @@ impl Database {
                 }
                 let name = &name[..end];
                 let lexical = self.evaluation_lexical_binding(name);
-                let included_file = physical_source && self.include_depth != 0;
+                // Eval buffers inside an include keep the recipe's scope.
+                let recipe_scope = (!physical_source || self.include_depth != 0)
+                    && Self::is_ordinary_recipe_reader(context);
                 // A reader without a target or lexical scope uses the global table,
                 // whether it is reading a source file or evaluating a buffer.
                 let variable = if let Some(binding) = lexical {
@@ -4873,9 +4875,7 @@ impl Database {
                     && self.target_read.is_none()
                 {
                     self.variables.database_lookup(name)
-                } else if (self.evaluation_bindings.is_empty()
-                    || (included_file && Self::is_ordinary_recipe_reader(context))
-                    || self.is_ordinary_recipe_eval(physical_source, context))
+                } else if (self.evaluation_bindings.is_empty() || recipe_scope)
                     && let Some(scope) = self.active_eval_file_scope(context)
                 {
                     // This chain already includes the inherited global table.
