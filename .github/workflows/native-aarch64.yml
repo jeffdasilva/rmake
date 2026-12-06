@@ -96,6 +96,9 @@ jobs:
               ("secondary-retained-scope-lexical-ifdef-private-global", "secondary-lexical-ifdef-privacy"),
               ("recipe-lexical-computed-hidden-append", "recipe-lexical-computed-hidden-append"),
               ("target-computed-conditional-global-lexical", "target-conditional-global-lexical"),
+              ("command-replay-authored-dynamic-prefix-unrelated-lexical", "authored-flags-reader-global"),
+              ("command-replay-authored-dynamic-prefix-lexical-shadow", "authored-flags-reader-shadow"),
+              ("command-replay-authored-recipe-global-lexical", "authored-flags-recipe-global"),
           )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)

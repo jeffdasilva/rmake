@@ -59,6 +59,9 @@ at the end of this audit.
   A lexical frame containing other names keeps the global flag source active.
   A lexical `MAKEFLAGS` binding supplies the reader's flag value while that
   binding is active.
+  Ordinary serial recipe evaluation also decodes a directly authored global
+  flag source through unrelated lexical frames. Its override assignments stay
+  visible to later goals.
   Canonical flags with the automatic command-line eval reference use the same
   replay path. The encoded eval arguments remain flag data. The original
   command-line source is read again in the next process image after a restart.
