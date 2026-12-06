@@ -906,6 +906,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             'gzip_fifo': 'gzip-1.14-parallel-fifo',
             'zstd_pipe': 'zstd-1.5.7-pipe-fallback',
             'bzip2': 'bzip2-1.0.8',
+            'sed': 'sed-4.10',
         }
         profiles = integration.project_profiles(json.loads(integration.MANIFEST.read_bytes()))
         invoke_integration = integration.main
@@ -914,10 +915,10 @@ class MuslProjectReportsTests(unittest.TestCase):
         for (key, profile_id), failing_run in product(guarded_profiles.items(), (1, 2)):
             with self.subTest(profile=profile_id, failing_run=failing_run), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
-                lua, fifo, gzip, zstd, bzip2, summary = (
+                lua, fifo, gzip, zstd, bzip2, sed, summary = (
                     root / name for name in ('lua.json', 'lua-fifo.json', 'gzip-fifo.json', 'zstd-pipe.json',
-                                             'bzip2.json', 'profile.json'))
-                destinations = dict(zip(guarded_profiles, (fifo, gzip, zstd, bzip2), strict=True))
+                                             'bzip2.json', 'sed.json', 'profile.json'))
+                destinations = dict(zip(guarded_profiles, (fifo, gzip, zstd, bzip2, sed), strict=True))
                 project, _ = profiles[profile_id]
                 semantic_change = project.get('header_rebuild')
                 phases = ('fresh', 'noop', 'rebuild', 'smoke')
@@ -970,7 +971,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                 ):
                     self.assertFalse(smoke.run(root, summary, 'revision', lua_report=lua,
                                                lua_fifo_report=fifo, gzip_fifo_report=gzip, zstd_pipe_report=zstd,
-                                               bzip2_report=bzip2))
+                                               bzip2_report=bzip2, sed_report=sed))
 
                 scheduled_projects = ['lua-5.4.9', *guarded_profiles.values()]
                 scheduled_projects = scheduled_projects[:scheduled_projects.index(profile_id) + 1]
@@ -1012,6 +1013,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             gzip = root / 'gzip-fifo.json'
             zstd = root / 'zstd-pipe.json'
             bzip2 = root / 'bzip2.json'
+            sed = root / 'sed.json'
             argv = ['musl_smoke.py', '--report', str(summary), '--xxhash-report', str(xxhash)]
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
@@ -1022,30 +1024,36 @@ class MuslProjectReportsTests(unittest.TestCase):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
                                                         'lua_fifo_report': None, 'gzip_fifo_report': None,
-                                                        'zstd_pipe_report': None, 'bzip2_report': None})
+                                                        'zstd_pipe_report': None, 'bzip2_report': None, 'sed_report': None})
                 lua_and_fifo = [*argv, '--lua-report', str(lua), '--lua-fifo-report', str(fifo)]
                 with patch.object(sys, 'argv', lua_and_fifo):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
                                                         'lua_fifo_report': fifo, 'gzip_fifo_report': None,
-                                                        'zstd_pipe_report': None, 'bzip2_report': None})
+                                                        'zstd_pipe_report': None, 'bzip2_report': None, 'sed_report': None})
                 with_gzip = [*lua_and_fifo, '--gzip-fifo-report', str(gzip)]
                 with patch.object(sys, 'argv', with_gzip):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
                                                         'lua_fifo_report': fifo, 'gzip_fifo_report': gzip,
-                                                        'zstd_pipe_report': None, 'bzip2_report': None})
+                                                        'zstd_pipe_report': None, 'bzip2_report': None, 'sed_report': None})
                 with_zstd = [*with_gzip, '--zstd-pipe-report', str(zstd)]
                 with patch.object(sys, 'argv', with_zstd):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
                                                         'lua_fifo_report': fifo, 'gzip_fifo_report': gzip,
-                                                        'zstd_pipe_report': zstd, 'bzip2_report': None})
-                with patch.object(sys, 'argv', [*with_zstd, '--bzip2-report', str(bzip2)]):
+                                                        'zstd_pipe_report': zstd, 'bzip2_report': None, 'sed_report': None})
+                with_bzip2 = [*with_zstd, '--bzip2-report', str(bzip2)]
+                with patch.object(sys, 'argv', with_bzip2):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
                                                         'lua_fifo_report': fifo, 'gzip_fifo_report': gzip,
-                                                        'zstd_pipe_report': zstd, 'bzip2_report': bzip2})
+                                                        'zstd_pipe_report': zstd, 'bzip2_report': bzip2, 'sed_report': None})
+                with patch.object(sys, 'argv', [*with_bzip2, '--sed-report', str(sed)]):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
+                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': gzip,
+                                                        'zstd_pipe_report': zstd, 'bzip2_report': bzip2, 'sed_report': sed})
 
                 for conflict in (summary, xxhash):
                     with patch.object(sys, 'argv', [*argv, '--lua-report', str(conflict)]), \
@@ -1082,7 +1090,14 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--bzip2-report must differ', stderr.getvalue())
-                self.assertEqual(run.call_count, 5)
+                for conflict in (summary, xxhash, lua, fifo, gzip, zstd, bzip2):
+                    with patch.object(sys, 'argv', [*with_bzip2, '--sed-report', str(conflict)]), \
+                         redirect_stderr(io.StringIO()) as stderr, \
+                         self.assertRaises(SystemExit) as error:
+                        smoke.main()
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn('--sed-report must differ', stderr.getvalue())
+                self.assertEqual(run.call_count, 6)
 
 
 if __name__ == '__main__':

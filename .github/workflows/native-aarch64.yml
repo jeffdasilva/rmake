@@ -489,6 +489,11 @@ jobs:
         run: |
           python3 tools/integration.py --case bzip2-1.0.8 --stop-on-unexpected-gnu \
             --candidate target/release/rmake --report artifacts/integration/aarch64-bzip2-optimized.json
+      - name: Check serial GNU sed integration
+        timeout-minutes: 5
+        run: |
+          python3 tools/integration.py --case sed-4.10 --stop-on-unexpected-gnu \
+            --candidate target/release/rmake --report artifacts/integration/aarch64-sed-optimized.json
       - name: Check the Guile-enabled application
         timeout-minutes: 15
         shell: bash

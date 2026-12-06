@@ -174,6 +174,10 @@ substitutions on an independent input. Both profiles check the build's exact
 recursive announcements. The source archive matches the published SHA-256 and
 the signature from key `155D3FC500C834486D1EEA677FD9FCCB000BEEEE`.
 
+The native AArch64 glibc and x86-64 dynamic musl jobs run the serial profile
+with the optimized rmake build and retain the comparison report and raw records.
+Both profiles build sed with the host C compiler and recipe shell.
+
 ### Zstandard and BusyBox
 
 [Zstandard 1.5.7](https://github.com/facebook/zstd/releases/tag/v1.5.7) builds its

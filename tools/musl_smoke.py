@@ -501,7 +501,7 @@ def project_case(case, root, reference, candidate, report, verify_reference, *, 
 
 
 def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None,
-        gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None):
+        gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None):
     env = oracle.clean_environment()
     loader, compiler, sources = build_sysroot(root, env)
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
@@ -545,6 +545,7 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         ('gzip_fifo', 'gzip-1.14-parallel-fifo', gzip_fifo_report, True),
         ('zstd_pipe', 'zstd-1.5.7-pipe-fallback', zstd_pipe_report, True),
         ('bzip2', 'bzip2-1.0.8', bzip2_report, True),
+        ('sed', 'sed-4.10', sed_report, True),
     ):
         if 'unexpected_gnu' in observations:
             break
@@ -590,6 +591,8 @@ def main():
                         help='also compare pinned Zstandard pipe fallback using the host compiler and recipe shell')
     parser.add_argument('--bzip2-report', type=Path,
                         help='also compare pinned serial bzip2 using the host compiler and recipe shell')
+    parser.add_argument('--sed-report', type=Path,
+                        help='also compare pinned serial GNU sed using the host compiler and recipe shell')
     parser.add_argument('--revision', default=os.environ.get('GITHUB_SHA'))
     args = parser.parse_args()
     report = args.report.resolve()
@@ -599,6 +602,7 @@ def main():
     gzip_fifo_report = args.gzip_fifo_report.resolve() if args.gzip_fifo_report is not None else None
     zstd_pipe_report = args.zstd_pipe_report.resolve() if args.zstd_pipe_report is not None else None
     bzip2_report = args.bzip2_report.resolve() if args.bzip2_report is not None else None
+    sed_report = args.sed_report.resolve() if args.sed_report is not None else None
     if xxhash_report == report:
         parser.error('--xxhash-report must differ from --report')
     if lua_report is not None and lua_report in (report, xxhash_report):
@@ -613,6 +617,10 @@ def main():
         report, xxhash_report, lua_report, lua_fifo_report, gzip_fifo_report, zstd_pipe_report,
     ):
         parser.error('--bzip2-report must differ from the other report paths')
+    if sed_report is not None and sed_report in (
+        report, xxhash_report, lua_report, lua_fifo_report, gzip_fifo_report, zstd_pipe_report, bzip2_report,
+    ):
+        parser.error('--sed-report must differ from the other report paths')
     if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
         parser.error('the musl smoke profile requires x86-64 Linux')
     try:
@@ -624,7 +632,7 @@ def main():
             passed = run(root, report, args.revision, xxhash_report=xxhash_report,
                          lua_report=lua_report, lua_fifo_report=lua_fifo_report,
                          gzip_fifo_report=gzip_fifo_report, zstd_pipe_report=zstd_pipe_report,
-                         bzip2_report=bzip2_report)
+                         bzip2_report=bzip2_report, sed_report=sed_report)
             return 0 if passed else 1
     except (OSError, subprocess.CalledProcessError, oracle.OracleError, conformance.HarnessError) as error:
         parser.exit(1, f'musl smoke: {error}\n')
