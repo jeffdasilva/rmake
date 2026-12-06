@@ -37,6 +37,9 @@ relative paths, modes, file digests, and the clock and identity comparisons
 used to verify the installed package, protected files, and selected target
 removal. File contents are omitted.
 
+The native x86-64 dynamic musl job runs both recovery cases with its signed
+GNU reference profile and retains the report with the other native artifacts.
+
 The three benchmark preconditions require the real oracle and release
 prerequisites, exact failures, and no result file. The positioned Cargo
 completion time is the only variable transcript field. No latency is collected

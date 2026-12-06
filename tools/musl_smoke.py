@@ -23,6 +23,7 @@ import urllib.request
 import conformance
 import database_output
 import debug_traversal
+import developer_flows
 import integration
 import native_modules
 import nls_diagnostics
@@ -501,7 +502,8 @@ def project_case(case, root, reference, candidate, report, verify_reference, *, 
 
 
 def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None,
-        gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None):
+        gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None,
+        developer_flows_report=None):
     env = oracle.clean_environment()
     loader, compiler, sources = build_sysroot(root, env)
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
@@ -564,9 +566,26 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         if guarded and not project['passed']:
             break
     else:
-        verify_reference(reference)
-        if oracle.sha256_file(candidate) != digest or observe_runtime(candidate, loader=loader, libraries=libraries) != observed:
-            raise oracle.OracleError('musl candidate or runtime changed during observation')
+        flows_passed = True
+        if developer_flows_report is not None:
+            flow = {'report': str(developer_flows_report), 'passed': False}
+            arguments = ('--oracle', str(reference), '--candidate', str(candidate),
+                         '--report', str(developer_flows_report),
+                         '--case', developer_flows.CATALOG_DESTINATION_RETRY,
+                         '--case', developer_flows.CLEAN_RETRY)
+            try:
+                flow['passed'] = developer_flows.main(
+                    arguments, profile_path=profile_path, verify_reference=verify_reference) == 0
+            except (OSError, conformance.HarnessError, oracle.OracleError) as error:
+                flow['error'] = str(error)
+                print('FAIL developer flows', error, flush=True)
+            flows_passed = flow['passed']
+            observations['developer_flows'] = flow
+            observations['passed'] = observations['passed'] and flows_passed
+        if flows_passed:
+            verify_reference(reference)
+            if oracle.sha256_file(candidate) != digest or observe_runtime(candidate, loader=loader, libraries=libraries) != observed:
+                raise oracle.OracleError('musl candidate or runtime changed during observation')
     report.parent.mkdir(parents=True, exist_ok=True)
     result = {'reference': profile,
               'candidate': {'revision': revision, 'sha256': digest, 'runtime': observed,
@@ -593,6 +612,8 @@ def main():
                         help='also compare pinned serial bzip2 using the host compiler and recipe shell')
     parser.add_argument('--sed-report', type=Path,
                         help='also compare pinned serial GNU sed using the host compiler and recipe shell')
+    parser.add_argument('--developer-flows-report', type=Path,
+                        help='also compare catalog install and Cargo clean recovery')
     parser.add_argument('--revision', default=os.environ.get('GITHUB_SHA'))
     args = parser.parse_args()
     report = args.report.resolve()
@@ -603,6 +624,7 @@ def main():
     zstd_pipe_report = args.zstd_pipe_report.resolve() if args.zstd_pipe_report is not None else None
     bzip2_report = args.bzip2_report.resolve() if args.bzip2_report is not None else None
     sed_report = args.sed_report.resolve() if args.sed_report is not None else None
+    developer_flows_report = args.developer_flows_report.resolve() if args.developer_flows_report is not None else None
     if xxhash_report == report:
         parser.error('--xxhash-report must differ from --report')
     if lua_report is not None and lua_report in (report, xxhash_report):
@@ -621,6 +643,11 @@ def main():
         report, xxhash_report, lua_report, lua_fifo_report, gzip_fifo_report, zstd_pipe_report, bzip2_report,
     ):
         parser.error('--sed-report must differ from the other report paths')
+    if developer_flows_report is not None and developer_flows_report in (
+        report, xxhash_report, lua_report, lua_fifo_report, gzip_fifo_report,
+        zstd_pipe_report, bzip2_report, sed_report,
+    ):
+        parser.error('--developer-flows-report must differ from the other report paths')
     if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
         parser.error('the musl smoke profile requires x86-64 Linux')
     try:
@@ -632,7 +659,8 @@ def main():
             passed = run(root, report, args.revision, xxhash_report=xxhash_report,
                          lua_report=lua_report, lua_fifo_report=lua_fifo_report,
                          gzip_fifo_report=gzip_fifo_report, zstd_pipe_report=zstd_pipe_report,
-                         bzip2_report=bzip2_report, sed_report=sed_report)
+                         bzip2_report=bzip2_report, sed_report=sed_report,
+                         developer_flows_report=developer_flows_report)
             return 0 if passed else 1
     except (OSError, subprocess.CalledProcessError, oracle.OracleError, conformance.HarnessError) as error:
         parser.exit(1, f'musl smoke: {error}\n')

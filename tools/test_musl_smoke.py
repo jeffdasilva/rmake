@@ -1003,6 +1003,33 @@ class MuslProjectReportsTests(unittest.TestCase):
                                             'returncode': -9, 'limit': 'timeout', 'leftover_processes': False,
                                             'filesystem': {}, 'filesystem_complete': False})
 
+    def test_developer_flows_use_the_private_profile_and_keep_the_result(self):
+        for status in (0, 1):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                summary = root / 'profile.json'
+                report = root / 'developer-flows.json'
+                with self.mock_runtime(root) as (reference, candidate, verify, observe):
+                    def compare(arguments, *, profile_path, verify_reference):
+                        self.assertEqual(arguments, (
+                            '--oracle', str(reference), '--candidate', str(candidate),
+                            '--report', str(report), '--case', 'catalog-install-destination-retry',
+                            '--case', 'clean-invalid-manifest-retry',
+                        ))
+                        self.assertEqual(profile_path, root / 'oracle/profile.json')
+                        self.assertEqual(verify_reference(reference)['profile_id'], 'mock-musl')
+                        self.assertEqual(json.loads(profile_path.read_bytes())['profile_id'], 'mock-musl')
+                        return status
+
+                    with patch.object(smoke.developer_flows, 'main', side_effect=compare) as main:
+                        self.assertEqual(smoke.run(root, summary, 'revision', developer_flows_report=report), status == 0)
+                    main.assert_called_once()
+                    self.assertEqual(verify.call_count, 3 if status == 0 else 2)
+                    self.assertEqual(observe.call_count, 2 if status == 0 else 1)
+                observations = json.loads(summary.read_bytes())['cases']
+                self.assertEqual(observations['passed'], status == 0)
+                self.assertEqual(observations['developer_flows'], {'report': str(report), 'passed': status == 0})
+
     def test_cli_routes_project_profiles_to_distinct_reports(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -1014,7 +1041,11 @@ class MuslProjectReportsTests(unittest.TestCase):
             zstd = root / 'zstd-pipe.json'
             bzip2 = root / 'bzip2.json'
             sed = root / 'sed.json'
+            flows = root / 'developer-flows.json'
             argv = ['musl_smoke.py', '--report', str(summary), '--xxhash-report', str(xxhash)]
+            expected = {'xxhash_report': xxhash, 'lua_report': lua, 'lua_fifo_report': None,
+                        'gzip_fifo_report': None, 'zstd_pipe_report': None, 'bzip2_report': None,
+                        'sed_report': None, 'developer_flows_report': None}
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
                 patch.object(smoke.platform, 'machine', return_value='x86_64'),
@@ -1022,38 +1053,36 @@ class MuslProjectReportsTests(unittest.TestCase):
             ):
                 with patch.object(sys, 'argv', [*argv, '--lua-report', str(lua)]):
                     self.assertEqual(smoke.main(), 0)
-                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': None, 'gzip_fifo_report': None,
-                                                        'zstd_pipe_report': None, 'bzip2_report': None, 'sed_report': None})
+                self.assertEqual(run.call_args.kwargs, expected)
                 lua_and_fifo = [*argv, '--lua-report', str(lua), '--lua-fifo-report', str(fifo)]
                 with patch.object(sys, 'argv', lua_and_fifo):
                     self.assertEqual(smoke.main(), 0)
-                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': None,
-                                                        'zstd_pipe_report': None, 'bzip2_report': None, 'sed_report': None})
+                expected['lua_fifo_report'] = fifo
+                self.assertEqual(run.call_args.kwargs, expected)
                 with_gzip = [*lua_and_fifo, '--gzip-fifo-report', str(gzip)]
                 with patch.object(sys, 'argv', with_gzip):
                     self.assertEqual(smoke.main(), 0)
-                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': gzip,
-                                                        'zstd_pipe_report': None, 'bzip2_report': None, 'sed_report': None})
+                expected['gzip_fifo_report'] = gzip
+                self.assertEqual(run.call_args.kwargs, expected)
                 with_zstd = [*with_gzip, '--zstd-pipe-report', str(zstd)]
                 with patch.object(sys, 'argv', with_zstd):
                     self.assertEqual(smoke.main(), 0)
-                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': gzip,
-                                                        'zstd_pipe_report': zstd, 'bzip2_report': None, 'sed_report': None})
+                expected['zstd_pipe_report'] = zstd
+                self.assertEqual(run.call_args.kwargs, expected)
                 with_bzip2 = [*with_zstd, '--bzip2-report', str(bzip2)]
                 with patch.object(sys, 'argv', with_bzip2):
                     self.assertEqual(smoke.main(), 0)
-                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': gzip,
-                                                        'zstd_pipe_report': zstd, 'bzip2_report': bzip2, 'sed_report': None})
-                with patch.object(sys, 'argv', [*with_bzip2, '--sed-report', str(sed)]):
+                expected['bzip2_report'] = bzip2
+                self.assertEqual(run.call_args.kwargs, expected)
+                with_sed = [*with_bzip2, '--sed-report', str(sed)]
+                with patch.object(sys, 'argv', with_sed):
                     self.assertEqual(smoke.main(), 0)
-                self.assertEqual(run.call_args.kwargs, {'xxhash_report': xxhash, 'lua_report': lua,
-                                                        'lua_fifo_report': fifo, 'gzip_fifo_report': gzip,
-                                                        'zstd_pipe_report': zstd, 'bzip2_report': bzip2, 'sed_report': sed})
+                expected['sed_report'] = sed
+                self.assertEqual(run.call_args.kwargs, expected)
+                with patch.object(sys, 'argv', [*with_sed, '--developer-flows-report', str(flows)]):
+                    self.assertEqual(smoke.main(), 0)
+                expected['developer_flows_report'] = flows
+                self.assertEqual(run.call_args.kwargs, expected)
 
                 for conflict in (summary, xxhash):
                     with patch.object(sys, 'argv', [*argv, '--lua-report', str(conflict)]), \
@@ -1097,7 +1126,14 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--sed-report must differ', stderr.getvalue())
-                self.assertEqual(run.call_count, 6)
+                for conflict in (summary, xxhash, lua, fifo, gzip, zstd, bzip2, sed):
+                    with patch.object(sys, 'argv', [*with_sed, '--developer-flows-report', str(conflict)]), \
+                         redirect_stderr(io.StringIO()) as stderr, \
+                         self.assertRaises(SystemExit) as error:
+                        smoke.main()
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn('--developer-flows-report must differ', stderr.getvalue())
+                self.assertEqual(run.call_count, 7)
 
 
 if __name__ == '__main__':
