@@ -5140,10 +5140,17 @@ impl Expansion<'_, '_> {
         let warnings = self.context.replace_undefined_warnings(false);
         let configuration = (|| {
             let shell = self.variable(b"SHELL")?;
-            let flags_raw = self
-                .lookup(b".SHELLFLAGS")
-                .map_or_else(Vec::new, |v| v.value.clone());
-            let flags = self.expand(&flags_raw)?;
+            let posix = matches!(&self.store,
+                StoreAccess::Database(db) | StoreAccess::Scoped { database: db, .. } if db.posix);
+            let flags = match self.lookup(b".SHELLFLAGS") {
+                // POSIX mode can outlive the scope where its defaults were installed.
+                Some(variable) if posix && variable.origin == Origin::Default => b"-ec".to_vec(),
+                Some(variable) => {
+                    let raw = variable.value.clone();
+                    self.expand(&raw)?
+                }
+                None => Vec::new(),
+            };
             let ifs = if self.lookup(b"IFS").is_some() {
                 Some(self.variable(b"IFS")?)
             } else {

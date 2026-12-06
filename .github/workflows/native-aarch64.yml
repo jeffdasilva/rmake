@@ -87,6 +87,8 @@ jobs:
               ("ifdef-eval-from-lexical-recipe-include", "physical-include-eval-ifdef"),
               ("posix-lexical-defaults-lifetime", "posix-lexical-defaults"),
               ("posix-named-target-defaults-lifetime", "posix-named-target-defaults"),
+              ("posix-shell-expanded-ignore-prefix", "posix-shell-expanded-ignore-prefix"),
+              ("posix-shell-capture-sticky-lexical-mode", "posix-shell-capture-sticky-mode"),
               ("eager-hidden-private-global-export", "eager-hidden-private-export"),
               ("eager-target-ifdef-private-inheritance", "eager-target-ifdef-privacy"),
               ("eager-hidden-private-global-append", "eager-hidden-private-append"),

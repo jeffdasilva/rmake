@@ -1318,6 +1318,14 @@ restored all 13 records, checked no-op and rebuild clocks, and independently
 decompressed the retained round-trip output.
 [Dynamic musl bzip2 integration job](https://github.com/jeffdasilva/rmake/actions/runs/47598781862/job/145921933379)
 
+The signed native jobs for PR #1246 matched both GNU runs on serial GNU sed
+4.10. Each lane retained 17 verified raw records. The no-op preserved the
+filesystem and all three watched clocks. The version edit rebuilt
+`sed/version.o`, `sed/libver.a`, and `sed/sed`. Both executables performed
+the expected substitutions and reported their respective versions.
+[Native AArch64 GNU sed job](https://github.com/jeffdasilva/rmake/actions/runs/47602425470/job/145933437983) ·
+[Dynamic musl GNU sed job](https://github.com/jeffdasilva/rmake/actions/runs/47602425528/job/145933438113)
+
 The hosted development job for PR #1076 retained 58 reports from its signed
 merge checkout. The verified archive held both complete and selected case
 rosters, including the full 19-project report, separate xxHash and Lua self-host
@@ -1371,6 +1379,13 @@ metadata and relative clocks. Three selected self-host flow reports kept
 their existing schema.
 [Development job](https://github.com/jeffdasilva/rmake/actions/runs/46897757735/job/143518691776) ·
 [Optimized job](https://github.com/jeffdasilva/rmake/actions/runs/46897757735/job/143518691891)
+
+The signed dynamic musl job for PR #1248 matched both GNU runs on each
+catalog and Cargo recovery phase. All 12 observations retained the
+expected status 2 on rejection and status 0 on retry. The six filesystem
+witness sets record the restored manifest, completed catalog installation,
+removed selected target tree, and preserved unrelated files.
+[Dynamic musl developer recovery job](https://github.com/jeffdasilva/rmake/actions/runs/47603254574/job/145936056281)
 
 The same candidate digests and sizes observed in #1093 recurred in the #1095
 development job. Both opening snapshots recorded inode `4800398`. After the
