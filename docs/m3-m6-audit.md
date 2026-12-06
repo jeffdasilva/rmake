@@ -208,6 +208,12 @@ NUL boundaries, rebinding and cancellation.
   `.WAIT` file. Both GNU runs and rmake matched the streams, status and
   filesystem in each build.
   [Native AArch64 shell exports and physical prerequisites](https://github.com/jeffdasilva/rmake/actions/runs/47531581665/job/145709745122)
+- The signed AArch64 glibc job for PR #1228 matched both GNU runs in debug
+  and release for three physical reader cases. All 18 observations retained
+  the exact streams, status and unchanged fixtures. Two cases check pattern
+  assignment precedence, and one checks that an `ifdef` in nested eval honors
+  recipe privacy while reading an include.
+  [Native AArch64 reader scope job](https://github.com/jeffdasilva/rmake/actions/runs/47598147824/job/145919917672)
 - [Variable metadata](variable-metadata.md), [POSIX mode](posix-mode.md),
   [late built-in disabling](late-builtins.md) and
   [byte-preserving child environments](environment-vectors.md).
@@ -899,6 +905,12 @@ resource failures and musl NLS remain open. See the
   observations retain the full streams, exit statuses and files. The chosen
   sources were `GNUmakefile`, `makefile`, no source and the `boot.mk` preload.
   [Native AArch64 discovery job](https://github.com/jeffdasilva/rmake/actions/runs/47597328131/job/145917271711)
+- The signed AArch64 glibc job for PR #1229 matched both GNU runs in debug
+  and release for the single commented version header on successful and
+  failed startup database requests. All 12 observations preserved the
+  complete filesystem and exact diagnostics. Verification checked all 24
+  opening and closing clock fields against independently sampled bounds.
+  [Native AArch64 startup database job](https://github.com/jeffdasilva/rmake/actions/runs/47598263067/job/145920299694)
 - The hosted AArch64 glibc job for PR #1077 checked a late database dump
   that records the inferred prerequisites `alpha` and `atom` in that order.
   Both builds matched both GNU observations on exit status, stderr and the
