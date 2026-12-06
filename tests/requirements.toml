@@ -834,14 +834,15 @@ id = "includes.preload"
 title = "MAKEFILES startup reads, default selection and export"
 status = "fixture-ready"
 candidate_status = "partial"
-candidate_required = 77
+candidate_required = 78
 reference = "https://www.gnu.org/software/make/manual/html_node/MAKEFILES-Variable.html"
-fixture_count = 77
+fixture_count = 78
 cases = [
   "startup-default-dangling-priority",
   "startup-default-generated-after-cached-miss",
   "startup-default-generated-explicit-include",
   "startup-default-linked-priority",
+  "startup-default-repairs-link-restart",
   "startup-makefiles-basic",
   "startup-makefiles-cli-overrides-environment",
   "startup-makefiles-creates-main-during-read",

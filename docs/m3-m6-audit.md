@@ -141,6 +141,10 @@ NUL boundaries, rebinding and cancellation.
   leaves the target's inherited privacy in effect when `eval` reads `ifdef`.
   A matching lexical binding and a public variable remain visible.
   [Secondary expansion conditional](../tests/cases/secondary-retained-scope-lexical-ifdef-private-global/Makefile)
+  A computed append inside lexical recipe-time `eval` defers the suffix when
+  the inherited global is private. A visible simple binding expands its
+  suffix immediately.
+  [Computed append effects](../tests/cases/recipe-lexical-computed-hidden-append/Makefile)
   A command-line or environment-override binding in a separate caller can
   replace the selected ordinary named file binding in place. The destination
   keeps its definition location and export policy.
@@ -225,6 +229,11 @@ NUL boundaries, rebinding and cancellation.
   Both GNU observations and each rmake build matched the complete streams,
   status and filesystem.
   [Native AArch64 scope job](https://github.com/jeffdasilva/rmake/actions/runs/47601135807/job/145929365206)
+- The signed AArch64 glibc job for PR #1251 retained 12 matching POSIX
+  shell observations in debug and release. A recipe's expanded ignore
+  prefix kept shell errexit active. Shell captures observed sticky POSIX
+  mode after a lexical scope ended and respected explicit target flags.
+  [Native AArch64 POSIX shell job](https://github.com/jeffdasilva/rmake/actions/runs/47604586280/job/145940195652)
 - [Variable metadata](variable-metadata.md), [POSIX mode](posix-mode.md),
   [late built-in disabling](late-builtins.md) and
   [byte-preserving child environments](environment-vectors.md).

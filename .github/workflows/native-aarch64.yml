@@ -65,6 +65,7 @@ jobs:
               ("startup-default-linked-priority", "default-makefile-linked-priority"),
               ("startup-default-generated-after-cached-miss", "default-makefile-generated-after-miss"),
               ("startup-default-generated-explicit-include", "default-makefile-generated-included"),
+              ("startup-default-repairs-link-restart", "default-makefile-link-restart"),
               ("preload-source-home-eval", "preload-home-eval"),
               ("preload-source-home-eval-include", "preload-home-eval-include"),
               ("preload-source-home-eval-include-restart", "preload-home-eval-include-restart"),
@@ -93,6 +94,7 @@ jobs:
               ("eager-target-ifdef-private-inheritance", "eager-target-ifdef-privacy"),
               ("eager-hidden-private-global-append", "eager-hidden-private-append"),
               ("secondary-retained-scope-lexical-ifdef-private-global", "secondary-lexical-ifdef-privacy"),
+              ("recipe-lexical-computed-hidden-append", "recipe-lexical-computed-hidden-append"),
           )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
