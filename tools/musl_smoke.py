@@ -380,15 +380,15 @@ def startup_usage_cases(root, reference, candidate):
     return {'passed': all(row['pass'] for row in rows), 'results': rows}
 
 
-def startup_database_cases(root, reference, candidate, compiler, loader, profile):
+def startup_database_cases(root, reference, candidate, compiler, loader, profile, *, include_short_fraction=False):
     wrapper = profile['build']['compiler_wrapper']
     if wrapper != {'path': str(compiler), 'sha256': oracle.sha256_file(compiler)}:
         raise oracle.OracleError('startup database compiler wrapper differs from the verified GNU build')
     runtime = profile['observed']['runtime']
     if runtime['interpreter'] != str(loader):
         raise oracle.OracleError('startup database loader differs from the verified GNU runtime')
-    selected = [model for model in database_output.models('phases')
-                if model.id in database_output.STARTUP_VERSION_CASES]
+    case_ids = database_output.STARTUP_DATABASE_CASES if include_short_fraction else database_output.STARTUP_VERSION_CASES
+    selected = [model for model in database_output.models('phases') if model.id in case_ids]
     expected = database_output.expected_preparation(profile, root, compiler=compiler)
     witness = expected.witness
     if witness.compilation['compiler_sha256'] != wrapper['sha256']:
@@ -529,7 +529,7 @@ def project_case(case, root, reference, candidate, report, verify_reference, *, 
 
 def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None,
         gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None,
-        developer_flows_report=None):
+        developer_flows_report=None, startup_database_short_fraction=False):
     env = oracle.clean_environment()
     loader, compiler, sources = build_sysroot(root, env)
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
@@ -560,7 +560,8 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
     digest = oracle.sha256_file(candidate)
     observations = cases(root, reference, candidate, compiler)
     if 'unexpected_gnu' not in observations:
-        database = startup_database_cases(root / 'startup-database', reference, candidate, compiler, loader, profile)
+        database = startup_database_cases(root / 'startup-database', reference, candidate, compiler, loader, profile,
+                                          include_short_fraction=startup_database_short_fraction)
         observations['startup_database'] = database
         observations['passed'] = observations['passed'] and database['passed']
         last_database = database['records'][-1]
@@ -640,6 +641,8 @@ def main():
                         help='also compare pinned serial GNU sed using the host compiler and recipe shell')
     parser.add_argument('--developer-flows-report', type=Path,
                         help='also compare catalog install and Cargo clean recovery')
+    parser.add_argument('--startup-database-short-fraction', action='store_true',
+                        help='include the fixed-clock short-fraction case in the startup database comparison')
     parser.add_argument('--revision', default=os.environ.get('GITHUB_SHA'))
     args = parser.parse_args()
     report = args.report.resolve()
@@ -686,7 +689,8 @@ def main():
                          lua_report=lua_report, lua_fifo_report=lua_fifo_report,
                          gzip_fifo_report=gzip_fifo_report, zstd_pipe_report=zstd_pipe_report,
                          bzip2_report=bzip2_report, sed_report=sed_report,
-                         developer_flows_report=developer_flows_report)
+                         developer_flows_report=developer_flows_report,
+                         startup_database_short_fraction=args.startup_database_short_fraction)
             return 0 if passed else 1
     except (OSError, subprocess.CalledProcessError, oracle.OracleError, conformance.HarnessError) as error:
         parser.exit(1, f'musl smoke: {error}\n')

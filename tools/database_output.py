@@ -42,6 +42,8 @@ STARTUP_VERSION_CASES = frozenset({
     'database-phase-startup-version-single-header',
     'database-phase-startup-version-invalid-debug-single-header',
 })
+SHORT_FRACTION_CASE = 'database-phase-cached-file-time-short-fraction'
+STARTUP_DATABASE_CASES = STARTUP_VERSION_CASES | {SHORT_FRACTION_CASE}
 AARCH64_HOST = 'aarch64-unknown-linux-gnu'
 MUSL_HOST = 'x86_64-pc-linux-musl'
 X86_VERSION_BANNER = b'# GNU Make 4.4.1\n# Built for x86_64-pc-linux-gnu\n'
@@ -129,8 +131,9 @@ def expected_source_hashes() -> dict[str, str]:
 
 
 def verify_startup_profile(profile: dict[str, Any], selected: list[Model], host: str) -> dict[str, Any]:
-    if len(selected) != len(STARTUP_VERSION_CASES) or {model.id for model in selected} != STARTUP_VERSION_CASES:
-        raise h.HarnessError('native startup database check requires the two single-header cases')
+    ids = {model.id for model in selected}
+    if len(selected) != len(ids) or ids not in (STARTUP_VERSION_CASES, STARTUP_DATABASE_CASES):
+        raise h.HarnessError('native startup database check requires the two single-header cases and optional fixed-clock case')
     architecture, libc = {AARCH64_HOST: ('aarch64', 'glibc'), MUSL_HOST: ('x86_64', 'musl')}[host]
     observed = profile['observed']
     runtime = observed['runtime']
@@ -155,12 +158,16 @@ def prepare_expected_model(model: Model, execution: Execution, *, startup_host: 
         return model
     stdout = portable.render_model(model.stdout, model.dump_count, execution.expected_inputs)
     if startup_host is not None:
-        if model.id not in STARTUP_VERSION_CASES or not stdout.startswith(X86_VERSION_BANNER):
+        if model.id not in STARTUP_DATABASE_CASES or not stdout.startswith(X86_VERSION_BANNER):
             raise h.HarnessError('unexpected authored startup database version banner')
-        # The replay verifies the original template SHA before the second banner
-        # line is specialized. Every other byte retains its existing model.
+        # Specialize only the declared host fields after verifying the sealed template.
         banner = {AARCH64_HOST: AARCH64_VERSION_BANNER, MUSL_HOST: MUSL_VERSION_BANNER}[startup_host]
         stdout = banner + stdout[len(X86_VERSION_BANNER):]
+        if model.id == SHORT_FRACTION_CASE:
+            original = b'\nMAKE_HOST := x86_64-pc-linux-gnu\n'
+            if stdout.count(original) != 1:
+                raise h.HarnessError('fixed-clock database model lacks a unique authored MAKE_HOST field')
+            stdout = stdout.replace(original, b'\nMAKE_HOST := ' + startup_host.encode('ascii') + b'\n', 1)
     return replace(model, stdout=stdout)
 
 
@@ -645,7 +652,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--case', action='append', default=[])
     parser.add_argument('--suite', choices=('core', *JSON_SUITES, 'all'), default='core')
     parser.add_argument('--aarch64-startup-version', action='store_true',
-                        help='check the two startup single-header cases on verified AArch64 glibc')
+                        help='check startup single-header cases and an optional fixed-clock case on verified AArch64 glibc')
     args = parser.parse_args(argv)
     if args.oracle_only == (args.candidate is not None):
         parser.error('supply either --candidate or --oracle-only')

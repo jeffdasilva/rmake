@@ -553,6 +553,30 @@ class MuslReferenceProvenanceTests(unittest.TestCase):
 
 
 class MuslStartupDatabaseTests(unittest.TestCase):
+    def test_opt_in_short_fraction_uses_the_same_sealed_musl_campaign(self):
+        database = smoke.database_output
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference, candidate, compiler, loader = (root / name for name in ('make', 'rmake', 'cc', 'ld-musl'))
+            compiler.write_bytes(b'mocked private compiler')
+            digest = hashlib.sha256(compiler.read_bytes()).hexdigest()
+            runtime = {'interpreter': str(loader)}
+            profile = {'build': {'compiler_wrapper': {'path': str(compiler), 'sha256': digest}},
+                       'observed': {'runtime': runtime}}
+            with (patch.object(smoke, 'observe_runtime', return_value=runtime),
+                  patch.object(database, 'expected_preparation') as prepare,
+                  patch.object(database, 'run_campaign', side_effect=lambda *args, **kwargs: {}) as campaign):
+                prepare.return_value.witness.compilation = {'compiler_sha256': digest}
+                expected_ids = [database.STARTUP_VERSION_CASES, database.STARTUP_DATABASE_CASES]
+                for include_short_fraction, ids in zip((False, True), expected_ids, strict=True):
+                    smoke.startup_database_cases(root, reference, candidate, compiler, loader, profile,
+                                                 include_short_fraction=include_short_fraction)
+                    selected, *inputs = campaign.call_args.args
+                    self.assertEqual({model.id for model in selected}, ids)
+                    self.assertEqual(inputs, [reference, candidate, root])
+                    self.assertEqual(campaign.call_args.kwargs, {'expected': prepare.return_value,
+                                                                 'musl_startup_profile': profile})
+
     def test_private_witness_drives_exact_musl_output_and_guarded_raw_reports(self):
         database = smoke.database_output
         models = [model for model in database.models('phases') if model.id in database.STARTUP_VERSION_CASES]
@@ -868,7 +892,7 @@ class MuslProjectReportsTests(unittest.TestCase):
 
     def test_startup_database_reference_failure_prevents_project_launch(self):
         failure = {'passed': False, 'records': [
-            {'id': 'database-phase-startup-version-single-header', 'unexpected_gnu': 2},
+            {'id': smoke.database_output.SHORT_FRACTION_CASE, 'unexpected_gnu': 2},
         ]}
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -879,11 +903,13 @@ class MuslProjectReportsTests(unittest.TestCase):
                 patch.object(smoke, 'startup_database_cases', return_value=failure) as database,
                 patch.object(smoke, 'project_case') as project_case,
             ):
-                self.assertFalse(smoke.run(root, summary, 'revision', xxhash_report=project))
+                self.assertFalse(smoke.run(root, summary, 'revision', xxhash_report=project,
+                                           startup_database_short_fraction=True))
                 project_case.assert_not_called()
                 self.assertEqual(verify.call_count, 1)
                 database.assert_called_once_with(root / 'startup-database', reference, candidate,
-                                                 root / 'cc', root / 'loader', verify.return_value)
+                                                 root / 'cc', root / 'loader', verify.return_value,
+                                                 include_short_fraction=True)
             report = json.loads(summary.read_bytes())['cases']
             self.assertEqual(report['startup_database'], failure)
             self.assertEqual(report['unexpected_gnu'], {'case': failure['records'][0]['id'], 'run': 2})
@@ -1087,7 +1113,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             argv = ['musl_smoke.py', '--report', str(summary), '--xxhash-report', str(xxhash)]
             expected = {'xxhash_report': xxhash, 'lua_report': lua, 'lua_fifo_report': None,
                         'gzip_fifo_report': None, 'zstd_pipe_report': None, 'bzip2_report': None,
-                        'sed_report': None, 'developer_flows_report': None}
+                        'sed_report': None, 'developer_flows_report': None, 'startup_database_short_fraction': False}
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
                 patch.object(smoke.platform, 'machine', return_value='x86_64'),
@@ -1125,6 +1151,10 @@ class MuslProjectReportsTests(unittest.TestCase):
                     self.assertEqual(smoke.main(), 0)
                 expected['developer_flows_report'] = flows
                 self.assertEqual(run.call_args.kwargs, expected)
+                with patch.object(sys, 'argv', [*with_sed, '--developer-flows-report', str(flows),
+                                               '--startup-database-short-fraction']):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs, expected | {'startup_database_short_fraction': True})
 
                 for conflict in (summary, xxhash):
                     with patch.object(sys, 'argv', [*argv, '--lua-report', str(conflict)]), \
@@ -1175,7 +1205,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--developer-flows-report must differ', stderr.getvalue())
-                self.assertEqual(run.call_count, 7)
+                self.assertEqual(run.call_count, 8)
 
 
 if __name__ == '__main__':

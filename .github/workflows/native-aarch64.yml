@@ -276,6 +276,9 @@ jobs:
           for kind in debug release; do
             status=0
             python3 tools/database_output.py --suite phases --aarch64-startup-version \
+              --case database-phase-startup-version-single-header \
+              --case database-phase-startup-version-invalid-debug-single-header \
+              --case database-phase-cached-file-time-short-fraction \
               --candidate "target/$kind/rmake" \
               --report "artifacts/file-owner-aarch64/startup-version-$kind.json" || status=$?
             case "$status" in

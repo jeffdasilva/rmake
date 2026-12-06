@@ -6,6 +6,7 @@ from dataclasses import replace
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import stat
 import tempfile
@@ -333,15 +334,16 @@ class NativeStartupVersionTests(unittest.TestCase):
         stdout = stdout.replace(b'@CTIME_OPEN@', clock).replace(b'@CTIME_CLOSE@', clock)
         return stdout, model.stderr, model.expected_status, None, False
 
-    def run_native(self, capture):
+    def run_native(self, capture, *, cases=()):
         with tempfile.TemporaryDirectory() as directory, patch.object(d.reference_oracle, 'verify', return_value=self.profile), patch.object(
             d.h, 'executable_identity', side_effect=lambda path, **_kwargs: {'path': str(path)}
         ), patch.object(d, 'expected_preparation', return_value=self.preparation), patch.object(
             d, 'libc_time', return_value=1600000000
         ), patch.object(d.h, 'capture', side_effect=capture) as captured:
             output = Path(directory) / 'report.json'
+            selections = [value for case in cases for value in ('--case', case)]
             status = d.main(['--suite', 'phases', '--aarch64-startup-version', '--oracle', '/oracle',
-                             '--candidate', '/candidate', '--report', str(output)])
+                             '--candidate', '/candidate', '--report', str(output), *selections])
             return status, json.loads(output.read_bytes()), captured.call_count
 
     def test_exact_native_startup_selector_reuses_both_sealed_transcripts(self):
@@ -359,6 +361,63 @@ class NativeStartupVersionTests(unittest.TestCase):
                 self.assertEqual(observation['filesystem'], row['expected_filesystem'])
                 self.assertEqual(observation['libc_time_interval'], [1600000000, 1600000000])
                 self.assertEqual(observation['fixed_input_mtimes_ns'], [{'Makefile': row['fixed_mtime_ns']}] * 2)
+
+    def test_selected_native_short_fraction_keeps_sealed_clocks_and_stops_on_gnu_drift(self):
+        model = next(model for model in d.models('phases') if model.id == d.SHORT_FRACTION_CASE)
+        template = model.stdout
+        include_line = self.plans[model.id]['dumps'][0]['include_line']
+        paths = tuple(bytes.fromhex(include_line['original_hex']).removeprefix(b'.INCLUDE_DIRS := ').split())
+        self.preparation = replace(self.preparation, config=replace(self.preparation.config, default_paths=paths))
+        witness = self.preparation.witness
+        previous_numeric = witness.numeric.side_effect
+        numeric = {(18, 8192, 'nearest', 'rounded'): '0', (0, 32, 'nearest', 'rounded'): '0',
+                   (14, 32, 'nearest', 'truncated'): '43'}
+        witness.numeric.side_effect = lambda *args: numeric[args] if args in numeric else previous_numeric(*args)
+
+        def directories(names):
+            [path] = [Path(os.fsdecode(name)) for name in names]
+            metadata = path.stat()
+            entries = ['..', 'src-a.in', 'Makefile', '.']
+            if (path / 'seen').exists():
+                entries.insert(0, 'seen')
+            return [{'errno': 0, 'device': metadata.st_dev, 'inode': metadata.st_ino,
+                     'entries': [{'inode': (path / name).stat().st_ino, 'name_hex': os.fsencode(name).hex()}
+                                 for name in entries]}]
+
+        witness.directories.side_effect = directories
+        cases = (*sorted(d.STARTUP_VERSION_CASES), model.id)
+        anchored = b'#  Last modified 2020-09-13 12:26:40.12345\n'
+        for drift in (False, True):
+            with self.subTest(drift=drift):
+                def capture(command, cwd, *args, **kwargs):
+                    if tuple(command[1:]) != model.args:
+                        return self.capture(command, cwd, *args, **kwargs)
+                    (cwd / 'seen').write_bytes(model.seen)
+                    (cwd / 'seen').chmod(0o644)
+                    stdout = d.AARCH64_VERSION_BANNER + template[len(d.X86_VERSION_BANNER):]
+                    stdout = stdout.replace(b'MAKE_HOST := x86_64-pc-linux-gnu',
+                                            b'MAKE_HOST := aarch64-unknown-linux-gnu')
+                    stdout = d.render_paths(stdout, cwd.parent)
+                    for token, value in ((b'@DEVICE_0@', str(cwd.stat().st_dev).encode()),
+                                         (b'@INODE_0@', str(cwd.stat().st_ino).encode()),
+                                         (b'@CTIME_OPEN@', b'Sun Sep 13 12:26:40 2020'),
+                                         (b'@CTIME_CLOSE@', b'Sun Sep 13 12:26:40 2020')):
+                        stdout = stdout.replace(token, value)
+                    if drift:
+                        stdout = stdout.replace(anchored, anchored.rstrip() + b'0000\n')
+                    return stdout, b'', 0, None, False
+
+                status, report, calls = self.run_native(capture, cases=cases)
+                self.assertEqual((status, calls), (2, 7) if drift else (0, 9))
+                row = report['records'][-1]
+                self.assertEqual(row['id'], model.id)
+                witness_record = row['observations'][-1]
+                self.assertEqual(witness_record['filesystem'], row['expected_filesystem'])
+                self.assertEqual(witness_record['fixed_input_mtimes_ns'], [dict.fromkeys(model.files, model.fixed_mtime_ns)] * 2)
+                self.assertEqual(bytes.fromhex(witness_record['prepared_stdout_template_hex']).count(anchored), 2)
+                if drift:
+                    self.assertEqual(row['unexpected_gnu'], 1)
+                    self.assertIn(anchored.rstrip() + b'0000\n', bytes.fromhex(witness_record['stdout_hex']))
 
     def test_native_startup_guard_retains_first_or_second_gnu_failure(self):
         for failure, bad_capture in ((1, lambda stdout: (stdout[:100], b'partial', -15, 'timeout', False)),
