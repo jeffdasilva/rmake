@@ -369,6 +369,12 @@ literal delimiter bytes in the child's received flags.
   [native standard-stream restarts](../tests/native-restart-stdio/README.md).
   An inherited closed stdin stays closed across reader, recipe, and restart
   execs. An explicitly selected child input can occupy that descriptor.
+- The signed AArch64 glibc job for PR #1245 retained 18 matching
+  observations in both builds. Two cases check the bytes and read order of
+  a `GNUmakefile` written by a startup preload, including a cached miss and
+  an explicit include before default selection. One case checks the lifetime
+  of lexical POSIX defaults through two nested startup includes.
+  [Native AArch64 startup source job](https://github.com/jeffdasilva/rmake/actions/runs/47602149678/job/145932580940)
 - The hosted AArch64 glibc debug and release builds matched both GNU
   observations when a target-local `.EXTRA_PREREQS` became active after a
   generated include restarted the process. All six observations retained the
@@ -898,6 +904,13 @@ The hosted dynamic musl job for PR #1106 passed 31 ordinary cases and retained
 raw observations for 12. The two `HOME` preload cases contributed six matching
 observations of both streams, exit status and the complete filesystem.
 [Dynamic musl preload run](https://github.com/jeffdasilva/rmake/actions/runs/46918668164/job/143593675873)
+
+The signed x86-64 dynamic musl job for PR #1239 retained the exact GNU
+reference configure arguments and flags, private installation prefix, and
+compiler wrapper digest. Verification reconstructed the wrapper from the
+signed source and private loader path, and checked the reported include
+directories against that installation.
+[Dynamic musl reference provenance job](https://github.com/jeffdasilva/rmake/actions/runs/47600291896/job/145926700275)
 
 Broader diagnostic producers, native and Guile callbacks, cache history,
 resource failures and musl NLS remain open. See the

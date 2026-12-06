@@ -152,6 +152,9 @@ pub fn file_time(time: SystemTime) -> io::Result<Vec<u8>> {
     if nanos != 0 {
         use std::io::Write;
         write!(output, ".{nanos:09}")?;
+        while output.last() == Some(&b'0') {
+            output.pop();
+        }
     }
     Ok(output)
 }
@@ -162,15 +165,22 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn cached_file_times_omit_only_an_empty_fraction() {
+    fn cached_file_times_preserve_leading_fractional_zeros_and_trim_trailing_zeros() {
         let whole = UNIX_EPOCH + Duration::from_secs(1_600_000_002);
         let seconds = file_time(whole).unwrap();
         assert_eq!(seconds.len(), 19);
         assert!(!seconds.contains(&b'.'));
-        assert_eq!(
-            file_time(whole + Duration::from_nanos(1)).unwrap(),
-            [seconds.as_slice(), b".000000001"].concat()
-        );
+        for (nanoseconds, suffix) in [
+            (1, b".000000001".as_slice()),
+            (10, b".00000001".as_slice()),
+            (123_450_000, b".12345".as_slice()),
+            (500_000_000, b".5".as_slice()),
+        ] {
+            assert_eq!(
+                file_time(whole + Duration::from_nanos(nanoseconds)).unwrap(),
+                [seconds.as_slice(), suffix].concat()
+            );
+        }
     }
 
     #[test]

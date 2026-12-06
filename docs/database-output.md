@@ -153,6 +153,9 @@ physical identity, cached generation and entry-count state. A diagnostic cannot
 reopen a directory, rerun an implicit search or reconstruct a finished target
 scope. Opening and closing clocks are sampled at the actual emission points.
 Early/fatal, successful, native-finalizer and restart ownership remains explicit.
+Cached physical file times keep leading fractional zeros and omit trailing
+zeros. The fixed-mtime database case checks that `123450000` nanoseconds
+prints as `.12345` while the actual input timestamps remain unchanged.
 
 The [search follow-up](database-search.md) adds eight VPATH/GPATH profiles to the
 original 33. It records argv preparation once, actual file removal/entry,
