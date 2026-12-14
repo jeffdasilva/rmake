@@ -213,9 +213,11 @@ NUL boundaries, rebinding and cancellation.
   shell configuration. Inherited privacy holds through eval in both
   `SHELL` and `.SHELLFLAGS`, including a physical include.
   [Shell configuration fixture](../tests/cases/recipe-shell-conditional-include/Makefile)
-  A computed append inside lexical recipe-time `eval` defers the suffix when
-  the inherited global is private. A visible simple binding expands its
-  suffix immediately.
+  An append evaluated in a file scope defers its suffix when an inherited
+  private global is hidden. A visible simple binding expands its suffix
+  immediately. The same lookup applies in named target reads, secondary
+  expansion, recipe preparation and makefile remakes, including physical
+  includes and computed variable names.
   [Computed append effects](../tests/cases/recipe-lexical-computed-hidden-append/Makefile)
   A computed `?=` for an ordinary named target can see the enclosing lexical
   binding while reading. The selected binding suppresses the right-hand

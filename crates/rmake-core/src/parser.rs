@@ -3477,26 +3477,34 @@ impl Database {
                 context.reborrow(),
             )
         } else {
+            let reads_active_file = || {
+                context.preparing_recipe_environment
+                    || context.preparing_shell_environment
+                    || context.target_reads.as_deref().is_some_and(|reads| {
+                        reads.is_recipe_expansion()
+                            || reads.is_shell_configuration()
+                            || reads.is_secondary_expansion()
+                    })
+            };
             let lookup = match lookup_scope.as_ref() {
                 Some(scope)
                     if spec.kind == Assignment::Append
-                        && origin == Origin::File
+                        && matches!(origin, Origin::File | Origin::Override)
                         && !matches!(
                             spec.name,
                             b"MAKEFLAGS" | b".RECIPEPREFIX" | b".VARIABLES"
                         )
-                        && ((self.target_read.is_some() && !self.rules_frozen)
-                            || self.ordinary_eval_file_scope(&context).is_some()
-                            || (append_base.is_none()
-                                && self.evaluation_depth != 0
-                                && self.include_depth == 0
-                                && Self::is_ordinary_recipe_reader(&context)
-                                && self.active_eval_file_scope(&context).is_some()))
                         && self
                             .variables
                             .get(spec.name)
                             .is_some_and(Variable::is_private)
-                        && scope.get(spec.name).is_none() =>
+                        && scope.get(spec.name).is_none()
+                        && (self.target_read.is_some()
+                            || self.ordinary_eval_file_scope(&context).is_some()
+                            || (append_base.is_none()
+                                && self.evaluation_depth != 0
+                                && reads_active_file()
+                                && self.active_eval_file_scope(&context).is_some())) =>
                 {
                     DefinitionLookup::HiddenGlobalAppend(scope)
                 }
