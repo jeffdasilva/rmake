@@ -607,18 +607,34 @@ hold:
 
 #[test]
 fn database_records_an_unvisited_assumed_new_implicit_input() {
-    for (search, input, rule, statistics) in [
+    for (search, input, assumed_new, rule, statistics) in [
         (
             "VPATH := lib",
             "lib/sample.in",
+            "sample.in",
             "%.out %.peer &: %.mid",
             "# Load=10/1024=1%, Rehash=0, Collisions=0/48=0%",
         ),
         (
             "",
             "sample.in",
+            "sample.in",
             "%.out: %.mid lit | order",
             "# Load=11/1024=1%, Rehash=0, Collisions=0/42=0%",
+        ),
+        (
+            "VPATH := lib",
+            "lib/sample.in",
+            "sample.mid",
+            "%.out %.peer &: %.mid",
+            "# Load=10/1024=1%, Rehash=0, Collisions=0/49=0%",
+        ),
+        (
+            "",
+            "sample.in",
+            "sample.mid",
+            "%.out: %.mid lit | order",
+            "# Load=11/1024=1%, Rehash=0, Collisions=0/41=0%",
         ),
     ] {
         let makefile = format!(
@@ -635,7 +651,7 @@ fn database_records_an_unvisited_assumed_new_implicit_input() {
         let result = project.run(&[
             OsStr::new("-j2"),
             OsStr::new("-W"),
-            OsStr::new("sample.in"),
+            OsStr::new(assumed_new),
             OsStr::new("all"),
         ]);
         assert!(result.status.success(), "{search}: {:?}", result.stderr);

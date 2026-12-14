@@ -869,14 +869,14 @@ Ordinary global `VPATH` and selective `vpath` searches preserve that lookup
 history, including when the input is found locally or no selective search
 applies. Two-slot builds retain those counts for grouped and ungrouped rules
 while a separate recipe is waiting.
-An unvisited inferred input also keeps its lookup history when `-W` has
-already entered the name with an invocation-only logical age.
+An unvisited inferred intermediate and its input keep their lookup history
+when `-W` has already entered either name with an invocation-only logical age.
 In an ordinary serial build, the database retains the completed local
 intermediate's timestamp after cleanup. This includes an implicit group whose
 directory search found the intermediate's input through `VPATH` or `vpath`.
-A failed implicit group leaves its
-waiting parent unupdated when traversal stops. With keep-going, an ordinary
-parent records the failure and observes the recipe owner's timestamp. Keep the
+A failed implicit group leaves its waiting parent unupdated when traversal
+stops. With keep-going, an ordinary parent records the failure and observes the
+recipe owner's timestamp. Keep the
 original goal order when reporting a discrepancy, since earlier goals can
 contribute to the lookup counters. The database cases also cover ordinary
 touch timestamps and when a later prerequisite observes a forced recipe's

@@ -12510,12 +12510,13 @@ impl Engine {
         let [input] = child.rule.dependencies.as_slice() else {
             return None;
         };
-        // A named intermediate can have a file record before the recursive
-        // search prepares and attaches its recipe.
+        // A named intermediate or an assumed-new target can have a file
+        // record before the recursive search attaches its recipe.
         if !child.single_stem_input
             || child.rule.group.is_some()
             || (self.database.file_records.contains(&child.name)
-                && !self.named_intermediate_under_global_policy(&child.name))
+                && !self.named_intermediate_under_global_policy(&child.name)
+                && !self.unvisited_assumed_new_implicit_input(&child.name))
         {
             return None;
         }
