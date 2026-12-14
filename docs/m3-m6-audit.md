@@ -873,6 +873,8 @@ An unvisited inferred intermediate and its input keep their lookup history
 when `-W` has already entered either name with an invocation-only logical age.
 Serial `--shuffle=reverse` with one `-W` operand also retains this history
 when ordinary directory search supplies a physically present stem input.
+A two-rule chain of single stem inputs retains its history for an absent
+`-W` leaf when each rule is the sole candidate for its target.
 In an ordinary serial build, the database retains the completed local
 intermediate's timestamp after cleanup. This includes an implicit group whose
 directory search found the intermediate's input through `VPATH` or `vpath`.

@@ -1712,6 +1712,7 @@ struct ImplicitSelection {
     intermediate_names: Vec<Vec<u8>>,
     single_stem_input: bool,
     found_stem_input: bool,
+    assumed_stem_input: bool,
     recorded_vpath_input: bool,
     sibling_history_prepared: bool,
 }
@@ -1732,6 +1733,7 @@ struct ImplicitSearch {
     archive: bool,
     intermediate_scope: Option<ImplicitScope>,
     branch: Option<usize>,
+    single_stem_chain: bool,
 }
 
 struct ImplicitSearchSession {
@@ -11771,6 +11773,7 @@ impl Engine {
         &mut self,
         target: &[u8],
         attempt: crate::debug::Event<'_>,
+        skip_vpath: bool,
     ) -> Result<ImplicitPresence, ExpandError> {
         if rmake_core::filenames::archive_parts(target).is_none() {
             // The local lookup can announce an invalidated directory
@@ -11779,6 +11782,8 @@ impl Engine {
             crate::debug::emit(&self.output, attempt);
             return if present? {
                 Ok(ImplicitPresence::Local)
+            } else if skip_vpath {
+                Ok(ImplicitPresence::Absent)
             } else {
                 Ok(match self.searched_file(target)? {
                     Some((Some(path), _)) => ImplicitPresence::Search(path),
@@ -12139,7 +12144,13 @@ impl Engine {
             published: HashMap::new(),
             scope_revision: 0,
         };
-        match self.implicit_plan(target, &mut session, false, branch) {
+        match self.implicit_plan(
+            target,
+            &mut session,
+            false,
+            branch,
+            matches!(entry, ImplicitSearchEntry::GraphRoot),
+        ) {
             Ok(None) if session.budget == 0 => {
                 self.fatal(None, b"rmake: implicit rule search resource limit exceeded");
                 Err(())
@@ -12514,11 +12525,11 @@ impl Engine {
     }
 
     fn implicit_child_has_assumed_new_input(&self, child: &ImplicitSelection) -> bool {
-        // A known file with only an assumed age takes the compatibility pass.
-        child.found_stem_input
-            && (self.unvisited_assumed_new_implicit_input(&child.name)
-                || matches!(child.rule.dependencies.as_slice(), [input]
-                    if self.unvisited_assumed_new_implicit_input(&input.name)))
+        child.assumed_stem_input
+            || (child.found_stem_input
+                && (self.unvisited_assumed_new_implicit_input(&child.name)
+                    || matches!(child.rule.dependencies.as_slice(), [input]
+                        if self.unvisited_assumed_new_implicit_input(&input.name))))
     }
 
     fn implicit_vpath_directories<'a>(
@@ -12741,6 +12752,7 @@ impl Engine {
             intermediate_names,
             single_stem_input: _,
             found_stem_input: _,
+            assumed_stem_input: _,
             recorded_vpath_input: _,
             sibling_history_prepared: _,
         } = selection;
@@ -12857,6 +12869,7 @@ impl Engine {
         session: &mut ImplicitSearchSession,
         compatibility: bool,
         branch: Option<usize>,
+        single_stem_chain: bool,
     ) -> Result<Option<ImplicitSelection>, ExpandError> {
         if session.active.len() >= 128 {
             session.budget = 0;
@@ -12873,6 +12886,7 @@ impl Engine {
             archive: false,
             intermediate_scope: None,
             branch,
+            single_stem_chain,
         };
         for archive_search in [false, true] {
             if archive_search && archive_name.is_none() {
@@ -12940,6 +12954,7 @@ impl Engine {
         };
         let mut compatibility_needed = false;
         let mut cancelled = Vec::new();
+        let sole_candidate = candidates.len() == 1;
         let intermediate = !session.active.is_empty();
         let local_search = !intermediate
             && !archive_search
@@ -13023,6 +13038,16 @@ impl Engine {
                 if stem_too_long {
                     continue;
                 }
+                let single_stem_candidate = candidate.rule.secondary.is_none()
+                    && !candidate.rule.terminal
+                    && candidate.rule.dependencies.len() == 1
+                    && candidate.stem_dependencies.contains(&0);
+                // Other candidates and sibling inputs can replay compatibility
+                // searches. Retain this history for a direct single-stem chain.
+                let assumed_stem_history = search.single_stem_chain
+                    && sole_candidate
+                    && single_stem_candidate
+                    && !archive_search;
                 let ordered_vpath_wait = self
                     .ordered_vpath_wait(&candidate.rule.dependencies, &candidate.stem_dependencies);
                 let all_stem_inputs = ordered_vpath_wait
@@ -13079,6 +13104,7 @@ impl Engine {
                 let mut intermediate_names = Vec::new();
                 let mut dependencies: Vec<Dependency> = Vec::new();
                 let mut found_input = false;
+                let mut assumed_input = false;
                 let mut recorded_vpath_input = false;
                 let mut valid = true;
                 let mut order_only = false;
@@ -13324,7 +13350,16 @@ impl Engine {
                                 );
                             }
                             if !dependency.is_wait_barrier() && !explicit {
-                                let presence = self.implicit_presence(name, attempt)?;
+                                // GNU accepts known prerequisites after checking the
+                                // local directory on the compatibility pass.
+                                let compatible_assumed_new = assumed_stem_history
+                                    && compatibility
+                                    && known_record
+                                    && self.unvisited_assumed_new_implicit_input(name)
+                                    && self.plain_implicit_basename(name)
+                                    && self.reverse_assumed_new_vpath_history_allowed();
+                                let presence =
+                                    self.implicit_presence(name, attempt, compatible_assumed_new)?;
                                 found_input |= !matches!(presence, ImplicitPresence::Absent);
                                 if matches!(presence, ImplicitPresence::Local) {
                                     crate::debug::emit(
@@ -13411,6 +13446,7 @@ impl Engine {
                                 }
                                 if known {
                                     if compatibility {
+                                        assumed_input |= compatible_assumed_new;
                                         dependencies.push(dependency);
                                         continue;
                                     }
@@ -13427,9 +13463,13 @@ impl Engine {
                                             event_depth,
                                         ),
                                     );
-                                    if let Some(mut child) =
-                                        self.implicit_plan(name, session, compatibility, None)?
-                                    {
+                                    if let Some(mut child) = self.implicit_plan(
+                                        name,
+                                        session,
+                                        compatibility,
+                                        None,
+                                        !intermediate && assumed_stem_history,
+                                    )? {
                                         // GNU keeps a successful child's preparations even if
                                         // a later prerequisite rejects the parent candidate.
                                         // A mixed rule prepares only the stem-derived child,
@@ -13508,10 +13548,7 @@ impl Engine {
                         archive_search,
                         debug_depth + session.active.len() + 1,
                     );
-                    let single_stem_input = candidate.rule.secondary.is_none()
-                        && !candidate.rule.terminal
-                        && candidate.rule.dependencies.len() == 1
-                        && candidate.stem_dependencies.contains(&0)
+                    let single_stem_input = single_stem_candidate
                         && matches!(dependencies.as_slice(), [input] if !input.hidden);
                     let mut selected = std::mem::take(&mut candidate.rule);
                     // A pattern barrier cannot cross into the target's explicit prerequisites.
@@ -13526,6 +13563,7 @@ impl Engine {
                         prepared_scope: search.intermediate_scope.take().map(Box::new),
                         single_stem_input,
                         found_stem_input: single_stem_input && found_input,
+                        assumed_stem_input: single_stem_input && assumed_input,
                         recorded_vpath_input,
                         sibling_history_prepared: false,
                     };
@@ -22731,6 +22769,7 @@ mod tests {
                     prepared_scope: None,
                     single_stem_input: false,
                     found_stem_input: false,
+                    assumed_stem_input: false,
                     recorded_vpath_input: false,
                     sibling_history_prepared: false,
                 },

@@ -626,21 +626,26 @@ hold:
 
 #[test]
 fn database_records_assumed_new_children_during_reverse_shuffle() {
-    for (search, leaf, rule, table_load, lookups) in [
+    for (search, leaf, rule, statistics) in [
         (
             "VPATH := lib",
-            "lib/sample.in",
+            Some("lib/sample.in"),
             "%.out %.peer &: %.mid",
-            10,
-            [48, 49],
+            [(10, 48), (10, 49)],
         ),
         (
             "vpath %.in lib",
-            "sample.in",
+            Some("sample.in"),
             "%.out: %.mid lit | order",
-            11,
-            [42, 41],
+            [(11, 42), (11, 41)],
         ),
+        (
+            "VPATH := lib",
+            None,
+            "%.out %.peer &: %.mid",
+            [(10, 52), (9, 45)],
+        ),
+        ("vpath %.in lib", None, "%.out: %.mid", [(9, 42), (8, 37)]),
     ] {
         let makefile = format!(
             "{search}\n.PHONY: all done\nall: sample.out .WAIT done\n\
@@ -648,11 +653,13 @@ fn database_records_assumed_new_children_during_reverse_shuffle() {
                 {rule} ; @touch -d @1700000002 $*.out $*.peer\n\
                 %.mid: %.in ; @touch -d @1700000001 $@\n",
         );
-        for (assumed, lookups) in ["sample.in", "sample.mid"].into_iter().zip(lookups) {
+        for (assumed, (table_load, lookups)) in
+            ["sample.in", "sample.mid"].into_iter().zip(statistics)
+        {
             for print_at_startup in [false, true] {
                 let project = Project::new(makefile.as_bytes());
                 fs::create_dir(project.0.join("lib")).unwrap();
-                for name in [leaf, "lit", "order"] {
+                for name in leaf.into_iter().chain(["lit", "order"]) {
                     project.file(name, b"fixture\n", 1_700_000_000, 0);
                 }
                 let mut command = project.command();
@@ -668,7 +675,12 @@ fn database_records_assumed_new_children_during_reverse_shuffle() {
                     "# files hash-table stats:\n# Load={table_load}/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"
                 );
                 assert!(stdout.contains(&stats), "{search}, {assumed}: {stdout}");
-                assert_eq!(fs::read(project.0.join(leaf)).unwrap(), b"fixture\n");
+                if let Some(leaf) = leaf {
+                    assert_eq!(fs::read(project.0.join(leaf)).unwrap(), b"fixture\n");
+                } else {
+                    assert!(!project.0.join("sample.in").exists());
+                    assert!(!project.0.join("lib/sample.in").exists());
+                }
                 assert_eq!(
                     fs::metadata(project.0.join("sample.out")).unwrap().mtime(),
                     1_700_000_002
