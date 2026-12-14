@@ -663,6 +663,7 @@ fn database_records_assumed_new_children_during_reverse_shuffle() {
                     project.file(name, b"fixture\n", 1_700_000_000, 0);
                 }
                 let mut command = project.command();
+                command.env("TZ", "UTC0");
                 command.args(["-j1", "--shuffle=reverse", "-W", assumed]);
                 if print_at_startup {
                     command.arg("-p");
@@ -675,6 +676,16 @@ fn database_records_assumed_new_children_during_reverse_shuffle() {
                     "# files hash-table stats:\n# Load={table_load}/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"
                 );
                 assert!(stdout.contains(&stats), "{search}, {assumed}: {stdout}");
+                let middle_clock = stdout
+                    .lines()
+                    .skip_while(|line| !line.starts_with("sample.mid:"))
+                    .take_while(|line| !line.is_empty())
+                    .find(|line| line.starts_with("#  Last modified "));
+                let expected_clock = match assumed {
+                    "sample.in" => "#  Last modified 2023-11-14 22:13:21",
+                    _ => "#  Last modified 2514-05-30 01:53:03.107374182",
+                };
+                assert_eq!(middle_clock, Some(expected_clock), "{search}, {assumed}");
                 if let Some(leaf) = leaf {
                     assert_eq!(fs::read(project.0.join(leaf)).unwrap(), b"fixture\n");
                 } else {

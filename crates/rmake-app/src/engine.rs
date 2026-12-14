@@ -12574,6 +12574,26 @@ impl Engine {
             })
     }
 
+    fn reverse_assumed_new_local_intermediate(&self, target: &[u8]) -> bool {
+        self.reverse_assumed_new_vpath_history_allowed()
+            && self.intermediates.contains(target)
+            && self.plain_implicit_basename(target)
+            && self.assumed_time(target).is_none()
+            && self.database.rules.get(target).is_some_and(|rule| {
+                rule.implicit_pattern.is_some()
+                    && rule.double_colon.is_none()
+                    && rule.group.is_none()
+                    && matches!(rule.dependencies.as_slice(), [input]
+                    if !input.hidden
+                        && !input.order_only
+                        && self.plain_implicit_basename(&input.name)
+                        && !self.database.rules.contains_key(&input.name)
+                        && self.assumptions.as_ref().is_some_and(|files| {
+                            files.is_new_time(files.published_age(&input.name))
+                        }))
+            })
+    }
+
     fn plain_implicit_basename(&self, name: &[u8]) -> bool {
         !name.contains(&b'/')
             && !name.starts_with(b"-l")
@@ -18233,6 +18253,21 @@ impl Engine {
                         // completed double-colon chain or a local implicit
                         // child produced for a group.
                         child = self.observe_updated(dependency, child);
+                    } else if observe_intermediate
+                        && !pending
+                        && child.ran
+                        && !child.failed
+                        && !child.question_outdated
+                        && child.completion == CompletionTime::Refresh
+                        && child.time.is_some()
+                        && state.rule.implicit_pattern.is_some()
+                        && state.group.as_ref().is_none_or(|group| group.run.implicit)
+                        && !self.reopened_include_times.contains(dependency)
+                        && self.reverse_assumed_new_local_intermediate(dependency)
+                    {
+                        // The parent consumes the local timestamp recorded
+                        // when the intermediate recipe completed.
+                        self.database_unchecked_times.get_mut().remove(dependency);
                     }
                     merge_child(&mut state.outcome, child);
                     waiting |= pending;
