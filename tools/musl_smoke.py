@@ -595,7 +595,7 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         zlib_staged_shared_report=None,
         gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None,
         developer_flows_report=None, busybox_report=None, gnu_make_fifo_report=None,
-        startup_database_short_fraction=False, native_stdio=False):
+        gnu_patch_fifo_report=None, startup_database_short_fraction=False, native_stdio=False):
     env = oracle.clean_environment()
     loader, compiler, sources = build_sysroot(root, env)
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
@@ -650,6 +650,7 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         ('sed', 'sed-4.10', sed_report, True),
         ('busybox', 'busybox-1.37.0-executable', busybox_report, True),
         ('gnu_make_fifo', GNU_MAKE_FIFO_CASE, gnu_make_fifo_report, True),
+        ('gnu_patch_fifo', 'patch-2.8-parallel-fifo', gnu_patch_fifo_report, True),
     ):
         if 'unexpected_gnu' in observations:
             break
@@ -713,6 +714,7 @@ def main():
         '--developer-flows-report': 'also compare catalog install and Cargo clean recovery',
         '--busybox-report': f'also compare the pinned BusyBox executable profile {host_tools}',
         '--gnu-make-fifo-report': f'also compare the pinned GNU Make parallel FIFO profile {host_tools}',
+        '--gnu-patch-fifo-report': f'also compare the pinned GNU Patch parallel FIFO profile {host_tools}',
     }
     for option, description in report_options.items():
         parser.add_argument(option, type=Path, help=description)

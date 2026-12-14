@@ -45,6 +45,7 @@ jobs:
             --sed-report artifacts/native-musl/sed.json \
             --busybox-report artifacts/native-musl/busybox-executable.json \
             --gnu-make-fifo-report artifacts/native-musl/gnu-make-fifo.json \
+            --gnu-patch-fifo-report artifacts/native-musl/gnu-patch-fifo.json \
             --developer-flows-report artifacts/native-musl/developer-flows.json 2>&1 \
             | tee artifacts/native-musl/smoke.log
       - name: Retain the profile and observations
