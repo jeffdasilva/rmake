@@ -1,0 +1,16 @@
+id = "pattern-shell-nested-reader-lexical-caller"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "Keep the lexical caller when a shell configuration include runs an eval in a second included source."
+provenance = "Original nested include and eval pattern declaration checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "all", "VALUE=command"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+setup before launch value=[command]/command line
+pattern read target=[setup] mark=[command]/command line
+goal value=[pattern]/file flavor=[recursive]
+'''

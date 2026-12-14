@@ -265,10 +265,13 @@ NUL boundaries, rebinding and cancellation.
   User-defined calls record the initial body lookup and the lookup in the
   argument frame when a literal callee has a body. An empty callee still
   evaluates its arguments before returning an empty result.
-- Ordinary file-origin pattern declarations in recipe `eval` buffers use the
-  active caller for the origin check. A target-local override or matching
-  lexical `let` binding can mask the global command-line value through
-  direct and nested evaluation. The global controls verify precedence when that
+- File-origin pattern declarations use the active caller for the origin check
+  during recipe expansion, shell configuration, export preparation, and
+  secondary expansion. An eager named assignment uses its destination scope.
+  A target-local override or matching lexical `let` binding can mask the
+  global command-line value. A runtime include keeps that
+  scope for declarations in the file and for `eval` calls inside it.
+  The global controls verify precedence when that
   binding is visible. The declaration keeps its assignment's expansion phase.
   The conditional comparison checks the raw declaration, origin, lookup history
   and absence of RHS effects when assignment is suppressed. Local debug and

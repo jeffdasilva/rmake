@@ -1,0 +1,17 @@
+id = "pattern-eager-active-destination-caller-shadow"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "Use the visited destination’s retained file context when a recipe reads its eager named assignment."
+provenance = "Original eager pattern reader and later recipe checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "all", "VALUE=command"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+visited target=[other] value=[destination-shadow]/override
+pattern read target=[other] mark=[destination-shadow]/override
+setup before launch value=[caller-shadow]/override
+goal value=[pattern]/file flavor=[recursive]
+'''

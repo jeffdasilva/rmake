@@ -3792,20 +3792,27 @@ impl Database {
                 } else {
                     assignment.spec.value.to_vec()
                 };
-                // An include opened from a recipe keeps the caller's scope.
-                // Select it after preparing the assignment's RHS.
-                let recipe_include = physical_source
-                    && self.include_depth != 0
-                    && Self::is_ordinary_recipe_reader(context);
-                let caller = if assignment.origin == Origin::File
-                    && self.evaluation_depth != 0
-                    && (recipe_include || self.is_ordinary_recipe_eval(physical_source, context))
-                    && let Some(scope) = self.active_eval_file_scope(context)
-                {
-                    // A lexical binding masks the file and global tables.
-                    self.evaluation_lexical_binding(&name)
-                        .is_none()
-                        .then_some(scope)
+                // Runtime declarations keep the scope that expanded them.
+                // Select the caller after preparing the assignment's RHS.
+                let scoped_read = context.preparing_recipe_environment
+                    || context.preparing_shell_environment
+                    || context.target_reads.as_deref().is_some_and(|reads| {
+                        reads.is_recipe_expansion()
+                            || reads.is_shell_configuration()
+                            || reads.is_secondary_expansion()
+                    });
+                let caller_scope = if self.target_read.is_some() {
+                    self.evaluation_scope.as_ref()
+                } else if scoped_read && (!physical_source || self.include_depth != 0) {
+                    self.active_eval_file_scope(context)
+                } else {
+                    None
+                };
+                let file_eval = assignment.origin == Origin::File && self.evaluation_depth != 0;
+                let caller = if file_eval && self.evaluation_lexical_binding(&name).is_some() {
+                    None
+                } else if file_eval && let Some(scope) = caller_scope {
+                    Some(scope)
                 } else if assignment.origin == Origin::File
                     && assignment.spec.kind == Assignment::Simple
                 {
