@@ -21583,22 +21583,16 @@ impl Engine {
                         .jobserver
                         .as_ref()
                         .is_some_and(|server| !server.uses_compact_pipe());
-                    let forced_lookup = force
+                    let forced_direct_launch = force
                         && !self.remaking
                         && remake.is_none()
                         && direct
                         && (!parallel || noncompact_jobserver)
-                        && !one_shell
-                        && !modes.touch
-                        && (modes.dry_run != modes.question)
-                        && matches!(
-                            err.kind(),
-                            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-                        );
+                        && !one_shell;
                     if (executable_launch_failed
                         || err.kind() == io::ErrorKind::ArgumentListTooLong
                         || matches!(err.raw_os_error(), Some(ENAMETOOLONG | ELOOP)))
-                        && (!modes.active() || forced_lookup)
+                        && (!modes.active() || forced_direct_launch)
                         && let Some(path) = previous_executable.as_deref()
                     {
                         if sync_mode == crate::output::Mode::Recurse

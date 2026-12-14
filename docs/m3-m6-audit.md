@@ -626,6 +626,12 @@ covers mixed required and optional failure policies.
   recursive output synchronization. The forced direct lookup recheck also
   applies with an owned two-slot pipe jobserver and no other scheduled recipe.
   Target synchronization keeps the forced recipe's direct output order.
+  Forced direct launches in dry-run, query and touch modes also recheck the
+  prior executable after `ENOTDIR`, symlink, pathname or argument limit errors.
+  Combined modes retain the ordering in pipe and FIFO recursion, and the next
+  forced recipe line runs after an ignored launch failure.
+  [Combined query fixture](../tests/cases/recipe-executable-prior-launch-forced-lookup-borrowed-fifo-combined-query/case.toml) ·
+  [Touch fixture](../tests/cases/recipe-executable-prior-launch-forced-touch-borrowed-fifo-dry/case.toml)
   Cleanup after a real child error follows the recipe's cleanup policy.
   Ordinary archive-member recipes also recheck the prior executable, including
   implicit and double-colon rules. Recipes that remake included makefiles
