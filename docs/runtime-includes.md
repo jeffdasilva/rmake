@@ -57,7 +57,9 @@ running. The clock is sampled after the opening recipe finishes expanding and
 before its child starts. Expansion can change the local timestamp or expose a
 search-path replacement. Once observed, the local time survives a later touch
 or removal by a child. The dependent compares the retained time when the phony
-recipe completes.
+recipe completes. A missing local timestamp or search result also survives a
+later child recreating the local file. A second successful include can reset a
+missing observation and expose the recreated file.
 
 A recipe that remakes a makefile also records successful phony includes.
 If the remake phase settles in the same process, later goals use the

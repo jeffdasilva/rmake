@@ -1895,6 +1895,7 @@ pub struct Engine {
     path_observations: HashMap<Vec<u8>, PathObservation>,
     ordinary_include_open_times: bool,
     reopened_include_times: HashSet<Vec<u8>>,
+    running_phony_include_observations: HashMap<Vec<u8>, Result<PathObservation, ExpandError>>,
     resolved_names: HashMap<Vec<u8>, Vec<u8>>,
     ignored_vpath: HashSet<Vec<u8>>,
     archive_reads: RefCell<Option<Box<ArchiveReads>>>,
@@ -2488,6 +2489,7 @@ impl Engine {
             path_observations: HashMap::new(),
             ordinary_include_open_times: false,
             reopened_include_times: HashSet::new(),
+            running_phony_include_observations: HashMap::new(),
             resolved_names: HashMap::new(),
             ignored_vpath: HashSet::new(),
             archive_reads: RefCell::new(None),
@@ -2689,15 +2691,22 @@ impl Engine {
             })
     }
 
-    fn sample_running_phony_include_times(&self) {
+    fn sample_running_phony_include_times(&mut self) {
         // The new recipe has finished expanding. Its child can now change
         // the opened file or release the child already updating it.
-        for name in &self.reopened_include_times {
-            if self.has_running_phony_recipe(name)
-                && !self.database_times.borrow().contains_key(name)
-            {
-                self.modified(name);
-            }
+        let reopened: Vec<_> = self
+            .reopened_include_times
+            .iter()
+            .filter(|name| {
+                self.has_running_phony_recipe(name)
+                    && !self.running_phony_include_observations.contains_key(*name)
+            })
+            .cloned()
+            .collect();
+        for name in reopened {
+            let observation = self.find_vpath(&name, false);
+            self.running_phony_include_observations
+                .insert(name, observation);
         }
     }
 
@@ -2769,13 +2778,17 @@ impl Engine {
             // A later graph visit consumes that observation before searching.
             self.retain_database_time(&name, None);
             self.reopened_include_times.remove(&name);
+            self.running_phony_include_observations.remove(&name);
             self.database_unchecked_times.get_mut().remove(&name);
             if let Some(outcome) = self.file_traversals.outcome_mut(&name) {
                 outcome.time = None;
             }
             self.path_observations.insert(name, None);
         } else {
-            let recorded_time = self.database_times.get_mut().get(&name).copied();
+            let recorded_time = match self.running_phony_include_observations.get(&name) {
+                Some(Ok(observation)) => Some(observation.as_ref().and_then(|(_, time)| *time)),
+                _ => self.database_times.get_mut().get(&name).copied(),
+            };
             let running_phony = self.has_running_phony_recipe(&name);
             // Phony classification supplies a missing time without a stat.
             // A successful late open resets that time for the next file visit.
@@ -2792,6 +2805,7 @@ impl Engine {
             // Reopening only resets a missing time. An existing physical
             // observation and the earlier update verdict keep their owners.
             self.database_times.get_mut().remove(&name);
+            self.running_phony_include_observations.remove(&name);
             if self
                 .path_observations
                 .get(&name)
@@ -10211,21 +10225,7 @@ impl Engine {
             self.release_assumed_new(&target);
         }
         outcome.time = if job.phony {
-            // A late include can restore the physical clock while this job runs.
-            let reopened_time = (!pending && self.reopened_include_times.contains(&target))
-                .then(|| {
-                    self.database_times
-                        .get_mut()
-                        .get(&target)
-                        .copied()
-                        .flatten()
-                })
-                .flatten();
-            if reopened_time.is_some() {
-                self.reopened_include_times.remove(&target);
-                self.database_unchecked_times.get_mut().remove(&target);
-            }
-            reopened_time
+            None
         } else if pending || outcome.completion.preserves() {
             outcome.time
         } else {
@@ -11965,6 +11965,7 @@ impl Engine {
             .then(|| self.aliases.resolve(target).to_vec());
         let target = alias.as_deref().unwrap_or(target);
         if outcome.failed {
+            self.running_phony_include_observations.remove(target);
             return outcome;
         }
         // A successful reopen leaves an earlier completed file unchecked
@@ -11989,7 +11990,10 @@ impl Engine {
             return outcome;
         }
         outcome.search_after_update = false;
-        match self.find_vpath(target, false) {
+        let observation = reopened_include
+            .then(|| self.running_phony_include_observations.remove(target))
+            .flatten();
+        match observation.unwrap_or_else(|| self.find_vpath(target, false)) {
             Ok(observation) => {
                 self.database_unchecked_times.borrow_mut().remove(target);
                 outcome.time = observation.as_ref().and_then(|(_, time)| *time);
