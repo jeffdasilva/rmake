@@ -118,18 +118,27 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         self.assertEqual(smoke.DEFAULT_LINK_CASES, (
             'startup-default-dangling-priority', 'startup-default-linked-priority',
         ))
-        self.assertEqual(len(smoke.ORDINARY_CASES), 44)
-        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 44)
-        self.assertEqual(smoke.ORDINARY_CASES[-16:], (
+        self.assertEqual(smoke.EVALUATION_SCOPE_CASES, (
+            'secondary-conditional-implicit',
+            'secondary-conditional-parallel-static-pattern',
+            'secondary-conditional-physical-include',
+            'command-replay-authored-parallel-recipe-global-lexical',
+            'command-replay-authored-recipe-simple-reference-data',
+            'command-replay-authored-recipe-target-literal-flags-shadow',
+            'command-replay-authored-recipe-target-override-alias',
+        ))
+        self.assertEqual(len(smoke.ORDINARY_CASES), 51)
+        self.assertEqual(len(set(smoke.ORDINARY_CASES)), 51)
+        self.assertEqual(smoke.ORDINARY_CASES[-23:], (
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES, *smoke.TRACE_DIAGNOSTIC_CASES,
-            *smoke.DEFAULT_LINK_CASES,
+            *smoke.DEFAULT_LINK_CASES, *smoke.EVALUATION_SCOPE_CASES,
         ))
         self.assertEqual(smoke.RAW_ORDINARY_CASES, (
             *smoke.LIVE_EXPORT_CASES, *smoke.MUSL_ORDINARY_CASES,
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES, *smoke.TRACE_DIAGNOSTIC_CASES,
-            *smoke.DEFAULT_LINK_CASES,
+            *smoke.DEFAULT_LINK_CASES, *smoke.EVALUATION_SCOPE_CASES,
         ))
 
     def test_only_selected_cases_retain_ordered_raw_observations(self):
@@ -138,7 +147,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             scoped, 'wildcard-class', held, *smoke.MUSL_ORDINARY_CASES,
             *smoke.LANGUAGE_RESTART_CASES, *smoke.RUNTIME_FLAG_CASES,
             *smoke.LATE_PHONY_INCLUDE_CASES, *smoke.PRELOAD_HOME_CASES, *smoke.TRACE_DIAGNOSTIC_CASES,
-            *smoke.DEFAULT_LINK_CASES,
+            *smoke.DEFAULT_LINK_CASES, *smoke.EVALUATION_SCOPE_CASES,
         )
         first = smoke.conformance.Observation(
             b'first\x00\xff', b'', 0, None,

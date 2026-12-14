@@ -80,6 +80,15 @@ DEFAULT_LINK_CASES = (
     'startup-default-dangling-priority',
     'startup-default-linked-priority',
 )
+EVALUATION_SCOPE_CASES = (
+    'secondary-conditional-implicit',
+    'secondary-conditional-parallel-static-pattern',
+    'secondary-conditional-physical-include',
+    'command-replay-authored-parallel-recipe-global-lexical',
+    'command-replay-authored-recipe-simple-reference-data',
+    'command-replay-authored-recipe-target-literal-flags-shadow',
+    'command-replay-authored-recipe-target-override-alias',
+)
 DIRECTORY_FRAMING_CASES = {
     'directory-explicit-w', 'directory-automatic-C', 'directory-sync-target-stderr-only',
 }
@@ -104,6 +113,7 @@ RAW_ORDINARY_CASES = (
     *LIVE_EXPORT_CASES, *MUSL_ORDINARY_CASES, *LANGUAGE_RESTART_CASES,
     *RUNTIME_FLAG_CASES, *LATE_PHONY_INCLUDE_CASES,
     *PRELOAD_HOME_CASES, *TRACE_DIAGNOSTIC_CASES, *DEFAULT_LINK_CASES,
+    *EVALUATION_SCOPE_CASES,
 )
 ORDINARY_CASES = (
     'diagnostic-raw-target-override-and-user-warning',
@@ -129,6 +139,7 @@ ORDINARY_CASES = (
     *PRELOAD_HOME_CASES,
     *TRACE_DIAGNOSTIC_CASES,
     *DEFAULT_LINK_CASES,
+    *EVALUATION_SCOPE_CASES,
 )
 NATIVE_CASES = {'native-setup-result-negative-one',
                 'native-setup-result-negative-one-optional-explicit-and-repeat'}
