@@ -70,6 +70,11 @@ at the end of this audit.
   A suppressed conditional in secondary expansion can retain the canonical
   global source. Its public or hidden suffix replays at the attempted
   assignment's origin without evaluating the conditional's right-hand side.
+  An unscoped Makefile reader also replays the selected canonical source.
+  The read can still consume its public suffix after POSIX mode activates.
+  When a generated source restarts the reader, the conditional runs during
+  the new read and a recursive child receives the resulting operands as
+  command assignments.
   Ordinary serial recipe evaluation also decodes a directly authored global
   flag source through unrelated lexical frames. This also applies when the
   recipe opens a physical include that authors the source. The override

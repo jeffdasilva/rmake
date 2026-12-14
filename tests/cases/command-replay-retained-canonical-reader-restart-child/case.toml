@@ -1,0 +1,27 @@
+id = "command-replay-retained-canonical-reader-restart-child"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "Replay retained global flags in a physical include before and after a restart and pass the resulting operands to a recursive child."
+provenance = "Original retained flag reader case checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "MARK=from-cli", "all"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+read restart=[] mark=[from-cli]/command line side=[]/undefined
+retained public=[MAKEOVERRIDES] hidden=[] origin=[file]/recursive
+alias phase=[read] mark=[]/undefined
+reader restart=[] mark=[from-public]/override side=[undefined]/override
+alias phase=[run] mark=[from-public]/override
+alias phase=[run] mark=[from-public]/override
+read restart=[1] mark=[from-cli]/command line side=[]/undefined
+retained public=[MAKEOVERRIDES] hidden=[] origin=[file]/recursive
+alias phase=[read] mark=[]/undefined
+reader restart=[1] mark=[from-public]/override side=[undefined]/override
+alias phase=[run] mark=[from-public]/override
+goal restart=[1] mark=[from-public]/override side=[undefined]/override rebuilt=[generated]
+alias phase=[run] mark=[from-public]/override
+child restart=[] level=[1] mark=[from-public]/command line side=[override]/command line
+'''

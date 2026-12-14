@@ -733,7 +733,7 @@ struct AssignmentBinding {
 #[derive(Clone, Copy)]
 enum FlagResetSource {
     FileAssignment,
-    RetainedSecondaryGlobal,
+    RetainedGlobalConditional,
     Other,
 }
 
@@ -3576,7 +3576,21 @@ impl Database {
                 None => !self.canonical_flags_published || self.variables.has_special_makeflags(0),
             };
         if replay_flags {
-            let source = if origin == Origin::File
+            let global_reader =
+                !self.rules_frozen && self.evaluation_scope.is_none() && self.target_read.is_none();
+            let secondary_eval = self.evaluation_depth != 0
+                && context
+                    .target_reads
+                    .as_deref()
+                    .is_some_and(|reads| reads.is_secondary_expansion());
+            let retained_global = matches!(flag_binding, Some(ConditionalFlagBinding::Global))
+                && !context.preparing_shell_environment
+                && definition.is_some_and(|location| {
+                    (global_reader && !location.file.is_null()) || secondary_eval
+                });
+            let source = if retained_global {
+                FlagResetSource::RetainedGlobalConditional
+            } else if origin == Origin::File
                 && definition.is_some()
                 && self.evaluation_depth == 0
                 && self.evaluation_scope.is_none()
@@ -3584,16 +3598,6 @@ impl Database {
                 && self.evaluation_bindings.is_empty()
             {
                 FlagResetSource::FileAssignment
-            } else if matches!(flag_binding, Some(ConditionalFlagBinding::Global))
-                && definition.is_some()
-                && self.evaluation_depth != 0
-                && !context.preparing_shell_environment
-                && context
-                    .target_reads
-                    .as_deref()
-                    .is_some_and(|reads| reads.is_secondary_expansion())
-            {
-                FlagResetSource::RetainedSecondaryGlobal
             } else {
                 FlagResetSource::Other
             };
@@ -3705,8 +3709,8 @@ impl Database {
             .or_else(|| self.variables.get(b"MAKEFLAGS"));
         let encoded_overrides = flags.is_some_and(|variable| {
             let raw = variable.raw_value();
-            // A suppressed secondary conditional decodes the retained
-            // canonical suffix at the attempted assignment's origin.
+            // A suppressed conditional can replay the retained canonical
+            // suffix at the attempted assignment's origin.
             let replay_canonical_overrides = self.canonical_flags_published
                 && variable.flavor() == Flavor::Recursive
                 && variable.definition().is_none()
@@ -3716,7 +3720,7 @@ impl Database {
                         variable.origin() == Origin::EnvironmentOverride
                             && raw.ends_with(PUBLIC_COMMAND_OVERRIDES_REFERENCE)
                     }
-                    FlagResetSource::RetainedSecondaryGlobal => true,
+                    FlagResetSource::RetainedGlobalConditional => true,
                     FlagResetSource::Other => false,
                 };
             !authored_override
