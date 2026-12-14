@@ -94,12 +94,19 @@ jobs:
               ("eager-target-ifdef-private-inheritance", "eager-target-ifdef-privacy"),
               ("eager-hidden-private-global-append", "eager-hidden-private-append"),
               ("secondary-retained-scope-lexical-ifdef-private-global", "secondary-lexical-ifdef-privacy"),
+              ("secondary-conditional-implicit", "secondary-conditional-implicit"),
+              ("secondary-conditional-parallel-static-pattern", "secondary-conditional-parallel-static-pattern"),
+              ("secondary-conditional-physical-include", "secondary-conditional-physical-include"),
               ("recipe-lexical-computed-hidden-append", "recipe-lexical-computed-hidden-append"),
               ("target-computed-conditional-global-lexical", "target-conditional-global-lexical"),
               ("command-replay-authored-dynamic-prefix-unrelated-lexical", "authored-flags-reader-global"),
               ("command-replay-authored-dynamic-prefix-lexical-shadow", "authored-flags-reader-shadow"),
               ("command-replay-authored-recipe-global-lexical", "authored-flags-recipe-global"),
               ("command-replay-authored-recipe-included-global-lexical", "authored-flags-recipe-include"),
+              ("command-replay-authored-parallel-recipe-global-lexical", "authored-flags-recipe-parallel"),
+              ("command-replay-authored-recipe-simple-reference-data", "authored-flags-recipe-simple-data"),
+              ("command-replay-authored-recipe-target-literal-flags-shadow", "authored-flags-recipe-target-shadow"),
+              ("command-replay-authored-recipe-target-override-alias", "authored-flags-recipe-target-alias"),
           )
           reference = (oracle.PREFIX / "bin/make").resolve()
           profile = oracle.verify(reference)
