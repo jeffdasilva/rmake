@@ -12140,8 +12140,7 @@ impl Engine {
             && parent.single_stem_input
             && let [child] = children.as_slice()
         {
-            let retain_vpath =
-                vpath_history && parent.rule.group.is_none() && !child.recorded_vpath_input;
+            let retain_vpath = vpath_history && !child.recorded_vpath_input;
             if retain_vpath || self.plain_implicit_history_allowed() {
                 let prefix = if retain_vpath
                     && self.shuffle.preserves_order()
@@ -12389,10 +12388,12 @@ impl Engine {
 
     fn implicit_vpath_sibling_history_allowed(&self, candidate: &ImplicitCandidate) -> bool {
         self.ordinary_implicit_vpath_history_allowed()
-            || (matches!(
-                candidate.rule.dependencies.as_slice(),
-                [normal, first, last] if !normal.order_only && first.order_only && last.order_only
-            ) && candidate.stem_dependencies == [0, 1, 2]
+            || (candidate.rule.group.is_none()
+                && matches!(
+                    candidate.rule.dependencies.as_slice(),
+                    [normal, first, last] if !normal.order_only && first.order_only && last.order_only
+                )
+                && candidate.stem_dependencies == [0, 1, 2]
                 && self.fixed_seed_implicit_vpath_history_allowed())
     }
 
@@ -12915,8 +12916,7 @@ impl Engine {
                     && !candidate.rule.terminal
                     && self.database.database_history().is_some()
                     && ((self.plain_implicit_history_allowed() && self.shuffle.preserves_order())
-                        || (candidate.rule.group.is_none()
-                            && self.implicit_vpath_sibling_history_allowed(candidate)))
+                        || self.implicit_vpath_sibling_history_allowed(candidate))
                     && self.plain_implicit_history_name(target, sibling_history_prefix)
                     && {
                         let mut names = HashSet::new();

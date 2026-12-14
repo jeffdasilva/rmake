@@ -428,6 +428,44 @@ fn database_records_inferred_children_of_grouped_targets() {
 }
 
 #[test]
+fn database_records_inferred_children_of_groups_during_directory_search() {
+    for (search, inputs, statistics) in [
+        (
+            "VPATH := lib",
+            "%.mid",
+            "# Load=10/1024=1%, Rehash=0, Collisions=0/51=0%",
+        ),
+        (
+            "vpath %.in lib",
+            "%.mid lit | order",
+            "# Load=12/1024=1%, Rehash=0, Collisions=0/49=0%",
+        ),
+    ] {
+        let makefile = format!(
+            "{search}\n.PHONY: all done\nall: sample.out .WAIT done\n\
+                done: ; @$(eval MAKEFLAGS += -p):\n\
+                %.out %.peer &: {inputs} ; @touch -d @1700000002 $*.out $*.peer\n\
+                %.mid: %.in ; @touch -d @1700000001 $@\n",
+        );
+        let project = Project::new(makefile.as_bytes());
+        fs::create_dir(project.0.join("lib")).unwrap();
+        for name in ["lib/sample.in", "lit", "order"] {
+            project.file(name, b"fixture\n", 1_700_000_000, 0);
+        }
+        let result = project.run(&[OsStr::new("-j1"), OsStr::new("all")]);
+        assert!(result.status.success(), "{search}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{search}: {:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("# files hash-table stats:\n{statistics}")),
+            "{search}: {stdout}"
+        );
+        assert!(project.0.join("sample.out").is_file());
+        assert!(project.0.join("sample.peer").is_file());
+    }
+}
+
+#[test]
 fn database_records_implicit_child_lookups_with_a_running_peer() {
     let project = Project::new(
         br#".PHONY: all hold done

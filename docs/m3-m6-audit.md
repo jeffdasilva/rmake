@@ -852,6 +852,9 @@ inputs in both startup and late-print modes. The lookup history also survives a
 parallel build with a separate running recipe and no directory search. An implicit
 group records its ordinary inferred child's history with one stem-derived
 input, including when other normal or order-only inputs accompany that child.
+Serial implicit groups preserve that lookup history with ordinary global
+`VPATH` and selective `vpath` searches, including when the input is found
+locally or no selective search applies.
 In an ordinary serial build, the database retains the completed local
 intermediate's timestamp after cleanup. Keep the original goal order when
 reporting a discrepancy, since earlier goals can contribute to the lookup
