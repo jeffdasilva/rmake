@@ -21672,15 +21672,11 @@ impl Engine {
                     const ELOOP: i32 = 40;
                     let sync_mode = self.output.mode();
                     let modes = MakefileModes::from_options(&self.options);
-                    let noncompact_jobserver = self
-                        .jobserver
-                        .as_ref()
-                        .is_some_and(|server| !server.uses_compact_pipe());
                     let forced_direct_launch = force
                         && !self.remaking
                         && remake.is_none()
                         && direct
-                        && (!parallel || noncompact_jobserver)
+                        && (!parallel || self.jobserver.is_some())
                         && !one_shell;
                     if (executable_launch_failed
                         || err.kind() == io::ErrorKind::ArgumentListTooLong

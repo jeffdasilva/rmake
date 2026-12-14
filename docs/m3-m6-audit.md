@@ -640,6 +640,10 @@ covers mixed required and optional failure policies.
   forced recipe line runs after an ignored launch failure.
   [Combined query fixture](../tests/cases/recipe-executable-prior-launch-forced-lookup-borrowed-fifo-combined-query/case.toml) ·
   [Touch fixture](../tests/cases/recipe-executable-prior-launch-forced-touch-borrowed-fifo-dry/case.toml)
+  Compact pipe jobservers retain the same diagnostic when the previous
+  executable ran. The checks cover owned dry-run and touch paths and a
+  recursive query at seven to nine descriptors.
+  [Descriptor-limit fixture](../tests/cases/recipe-executable-prior-launch-forced-compact-pipe/case.toml)
   Cleanup after a real child error follows the recipe's cleanup policy.
   Ordinary archive-member recipes also recheck the prior executable, including
   implicit and double-colon rules. Recipes that remake included makefiles
