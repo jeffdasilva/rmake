@@ -282,6 +282,17 @@ NUL boundaries, rebinding and cancellation.
   prefix kept shell errexit active. Shell captures observed sticky POSIX
   mode after a lexical scope ended and respected explicit target flags.
   [Native AArch64 POSIX shell job](https://github.com/jeffdasilva/rmake/actions/runs/47604586280/job/145940195652)
+- The signed AArch64 glibc job for PR #1278 at `fb47a964f` and the signed
+  x86-64 dynamic musl job for PR #1286 at `64c852663` matched two GNU Make
+  4.4.1 runs on seven shared cases. Three secondary-expansion cases cover
+  implicit rules, parallel static patterns and physical includes. Four
+  recipe cases cover parallel global replay, escaped simple operands,
+  target-local literal shadowing and a target-local override alias.
+  AArch64 retained 42 matching observations across debug and release.
+  The musl release job retained 21. Each comparison preserves both
+  streams, status 0 and the complete unchanged fixture filesystem.
+  [Native AArch64 evaluation scope job](https://github.com/jeffdasilva/rmake/actions/runs/49236569500/job/151472754640) ·
+  [Dynamic musl evaluation scope job](https://github.com/jeffdasilva/rmake/actions/runs/49240031856/job/151484070761)
 - [Variable metadata](variable-metadata.md), [POSIX mode](posix-mode.md),
   [late built-in disabling](late-builtins.md) and
   [byte-preserving child environments](environment-vectors.md).
