@@ -58,8 +58,9 @@ at the end of this audit.
   reference in a simple assignment stays literal until its operand is expanded.
   A lexical frame containing other names keeps the global flag source active.
   A lexical `MAKEFLAGS` binding supplies the reader's flag value while that
-  binding is active. An eager named target assignment also decodes the
-  selected source when its right-hand side authors a global override.
+  binding is active. An eager named target assignment decodes the selected
+  source when its right-hand side authors a global override or evaluates a
+  conditional that retains canonical flags.
   A target-local source supplies its own operands, while a physical include
   can author the override through the same target context. Explicit secondary
   expansion likewise decodes from the active scope. An included source can
@@ -103,8 +104,8 @@ at the end of this audit.
   Dry-run, question, and touch modes still replay the suffix when evaluating
   a recursive recipe. A target-local or lexical binding keeps its flag behavior.
   Shell configuration and recipe export preparation also replay the retained
-  suffix. Repeated shell configuration can use canonical flags published in
-  the file's own variable table during the preceding command preparation.
+  suffix. A later conditional can select canonical flags published in the
+  current file table, an inherited parent table, or an active lexical frame.
   Export preparation for `$(shell ...)` and `!=` also replays the selected
   canonical suffix. The replayed values are visible while expanding the export
   and in the Makefile evaluation that resumes after the shell exits.

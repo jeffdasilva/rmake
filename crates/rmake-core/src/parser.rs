@@ -3368,7 +3368,7 @@ impl Database {
                 self.reset_assigned_flags(
                     origin,
                     None,
-                    FlagResetSource::Other,
+                    FlagResetSource::RetainedCanonicalConditional,
                     context.reborrow(),
                 )?;
             }
@@ -3583,16 +3583,19 @@ impl Database {
                 && (context.preparing_recipe_environment
                     || context.preparing_shell_environment
                     || reads.is_some_and(|reads| reads.is_shell_configuration()));
-            let scoped_eval = self.evaluation_depth != 0
-                && reads.is_some_and(|reads| {
-                    reads.is_secondary_expansion() || reads.is_recipe_expansion()
-                });
+            let scoped_eval = self.is_eager_target_eval()
+                || (self.evaluation_depth != 0
+                    && reads.is_some_and(|reads| {
+                        reads.is_secondary_expansion() || reads.is_recipe_expansion()
+                    }));
             let retained_canonical = definition.is_some_and(|location| match flag_binding {
                 Some(ConditionalFlagBinding::Global) => {
                     (global_reader && !location.file.is_null()) || scoped_eval || preparation_eval
                 }
-                // Earlier command preparation can normalize the flags into this file table.
-                Some(ConditionalFlagBinding::Current) => preparation_eval,
+                // An earlier replay can normalize flags in the current file or an ancestor.
+                Some(ConditionalFlagBinding::Current | ConditionalFlagBinding::Outer(_)) => {
+                    scoped_eval || preparation_eval
+                }
                 _ => false,
             });
             let source = if retained_canonical {
@@ -5323,11 +5326,15 @@ impl Database {
             && self.has_global_authored_makeflags_override(false)
     }
 
-    fn refresh_makeflags_file_scope(&mut self, context: &ExpansionContext<'_>) -> bool {
-        let eager_target_read = !self.rules_frozen
+    fn is_eager_target_eval(&self) -> bool {
+        !self.rules_frozen
             && self.evaluation_depth != 0
             && self.target_read.is_some()
-            && self.evaluation_scope.is_some();
+            && self.evaluation_scope.is_some()
+    }
+
+    fn refresh_makeflags_file_scope(&mut self, context: &ExpansionContext<'_>) -> bool {
+        let eager_target_read = self.is_eager_target_eval();
         let runtime_file_read = context.target_reads.as_deref().is_some_and(|reads| {
             let secondary_read = reads.is_secondary_expansion() && self.evaluation_scope.is_some();
             let recipe_read = (reads.is_recipe_body() || reads.is_makefile_remake_recipe_body())
