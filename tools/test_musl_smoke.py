@@ -217,6 +217,9 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                                            'native-recipe-shell-eval-include',
                                            'native-recipe-shellflags-expand',
                                            'native-recipe-shellflags-lexical-shadow',
+                                           'native-finalizer-shell-query-current',
+                                           'native-finalizer-shell-query-unload',
+                                           'native-finalizer-shell-query-restart',
                                        ))
         self.assertIs(report['native'], native_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
@@ -426,6 +429,11 @@ class MuslNativeModelsTests(unittest.TestCase):
         )
         pruned = tuple('native-pruned-remake-reload-' + name
                        for name in ('phony', 'double-colon', 'admitted-control', 'mixed'))
+        query = {
+            'native-finalizer-shell-query-current': (0, b'read-\n'),
+            'native-finalizer-shell-query-unload': (1, b'read-\nremake\n'),
+            'native-finalizer-shell-query-restart': (1, b'read-\nread-1\ngoal\n'),
+        }
         models = smoke.native_smoke_models()
         self.assertEqual([model.id for model in models], [
             *previous, *pruned, 'native-raw-byte-result',
@@ -439,6 +447,7 @@ class MuslNativeModelsTests(unittest.TestCase):
             'native-target-read-environment-retained', 'native-target-read-environment-builtin-control',
             'native-recipe-shell-eval-include', 'native-recipe-shellflags-expand',
             'native-recipe-shellflags-lexical-shadow',
+            *query,
         ])
         selected = {model.id: model for model in models}
         shared = {model.id: model for model in smoke.native_modules.models()}
@@ -465,6 +474,14 @@ class MuslNativeModelsTests(unittest.TestCase):
         for model in models:
             with self.subTest(model=model.id):
                 original = shared[model.id]
+                if model.id in query:
+                    status, phases = query[model.id]
+                    self.assertIn(model.id, smoke.NATIVE_GUARDED_CASES)
+                    self.assertEqual(model.expected, {'exit_code': status, 'stdout_hex': '', 'stderr_hex': ''})
+                    self.assertEqual(model.seen, b'anchor\n' + phases + b'stdout-before=[closed]\nspawned\n'
+                                     b'result=[captured|13|override]\nstdout-after=[closed]\n')
+                    self.assertEqual(model, replace(original, expected=model.expected, seen=model.seen))
+                    continue
                 if model.id not in pruned:
                     self.assertEqual(model, original)
                     continue

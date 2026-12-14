@@ -1543,6 +1543,18 @@ restored and hash-checked 640 raw records, including the Zstandard pipe
 fallback with an innermost `-j1` build.
 [Exact project comparison](https://github.com/jeffdasilva/rmake/pull/1007)
 
+The signed AArch64 glibc job for PR #1321 and the signed x86-64 dynamic musl
+job for PR #1326 each matched both GNU runs for all ten stages of the shared
+zlib profile. Verification restored 32 records per job, including the common
+configuration and input, and matched all 30 observed status, stream and
+filesystem results per job. Both jobs recorded the eight staged entries
+removed and restored, kept the unrelated staged file and its metadata, and
+passed the versioned compression checks with the host-built shared library.
+[AArch64 staged zlib job](https://github.com/jeffdasilva/rmake/actions/runs/49260890812/job/151554293629) ·
+[AArch64 signed checkout](https://github.com/jeffdasilva/rmake/commit/62852f9bd9e29036a9900c545b87ce831b3c31f5) ·
+[Dynamic musl staged zlib job](https://github.com/jeffdasilva/rmake/actions/runs/49265626462/job/151570482168) ·
+[Dynamic musl signed checkout](https://github.com/jeffdasilva/rmake/commit/b165fc04f0d8e5c69ddcae55ad03a4e206f036ef)
+
 At `6b77d3a7`, the default debug and release builds each matched two
 GNU Make 4.4.1 runs across all 19 project profiles using the pinned x86-64 glibc
 reference. Verification restored and hash-checked all 640 raw parts from the

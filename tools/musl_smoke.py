@@ -145,6 +145,12 @@ ORDINARY_CASES = (
 )
 NATIVE_CASES = {'native-setup-result-negative-one',
                 'native-setup-result-negative-one-optional-explicit-and-repeat'}
+# The pinned musl loader defers finalization after dlclose until process exit.
+MUSL_FINALIZER_QUERY_PHASES = {
+    'native-finalizer-shell-query-current': b'read-\n',
+    'native-finalizer-shell-query-unload': b'read-\nremake\n',
+    'native-finalizer-shell-query-restart': b'read-\nread-1\ngoal\n',
+}
 NATIVE_GUARDED_CASES = (
     'native-raw-byte-result',
     'native-fatal-scope-success',
@@ -166,6 +172,7 @@ NATIVE_GUARDED_CASES = (
     'native-recipe-shell-eval-include',
     'native-recipe-shellflags-expand',
     'native-recipe-shellflags-lexical-shadow',
+    *MUSL_FINALIZER_QUERY_PHASES,
 )
 # The pinned musl loader keeps images mapped after dlclose. A reload can
 # repeat setup, while constructors and finalizers run once per mapped image.
@@ -448,6 +455,12 @@ def native_smoke_models():
         raise oracle.OracleError('a selected musl smoke model is unavailable')
     ordinary = [model for model in models.values() if model.id in NATIVE_CASES]
     pruned = [replace(models[name], seen=seen) for name, seen in MUSL_PRUNED_RELOAD_SEEN.items()]
+    capture = (b'stdout-before=[closed]\nspawned\nresult=[captured|13|override]\n'
+               b'stdout-after=[closed]\n')
+    for name, phases in MUSL_FINALIZER_QUERY_PHASES.items():
+        model = models[name]
+        models[name] = replace(model, expected={**model.expected, 'stderr_hex': ''},
+                               seen=b'anchor\n' + phases + capture)
     guarded = [models[name] for name in NATIVE_GUARDED_CASES]
     return [*ordinary, *pruned, *guarded]
 
