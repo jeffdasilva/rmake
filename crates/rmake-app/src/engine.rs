@@ -18645,9 +18645,20 @@ impl Engine {
                 .is_some_and(|files| files.is_new_time(before));
         let mask = self.output.debug_mask();
         let always_make = self.always_make();
+        let show_prerequisites = mask.has(crate::debug::Mask::BASIC);
+        // A forced visit can leave a recipe-less target current. Record that
+        // freshness decision even when prerequisite diagnostics are disabled.
+        let forced_recipe_less = always_make
+            && !self.remaking
+            && branch.is_none()
+            && group.is_none()
+            && before.is_some()
+            && (!phony || assumed_phony || reopened_phony)
+            && !rule.record_only
+            && rule.recipes.is_none();
         let mut natural_remake = comparison.is_none();
         let mut dependencies_changed = false;
-        if mask.has(crate::debug::Mask::BASIC)
+        if (show_prerequisites || forced_recipe_less)
             && before.is_some()
             && (!phony || assumed_phony || reopened_phony)
             && !outcome.failed
@@ -18685,7 +18696,7 @@ impl Engine {
                     }
                 }
                 // A missing peer makes the whole group absent for the trace.
-                if comparison.is_none() || index >= owner_dependency_count {
+                if !show_prerequisites || comparison.is_none() || index >= owner_dependency_count {
                     continue;
                 }
                 use crate::debug::Prerequisite;
@@ -18722,7 +18733,7 @@ impl Engine {
         let debug_remake = stale && !outcome.failed && !prerequisite_question;
         let mut recipe_invalidated_time = false;
         let double_without_prerequisites = branch.is_some() && rule.dependencies.is_empty();
-        let no_recipe_no_changes = mask.has(crate::debug::Mask::BASIC)
+        let no_recipe_no_changes = show_prerequisites
             && !outcome.failed
             && !outcome.question_outdated
             && !double_without_prerequisites
@@ -18732,18 +18743,7 @@ impl Engine {
             && rule.recipes.is_none()
             && !always_make
             && !dependencies_changed;
-        let forced_current_target = always_make
-            && mask.has(crate::debug::Mask::BASIC)
-            && !self.remaking
-            && branch.is_none()
-            && group.is_none()
-            && before.is_some()
-            && (!phony || assumed_phony || reopened_phony)
-            && !rule.record_only
-            && rule.recipes.is_none()
-            && !natural_remake;
-        // Always-make leaves a target without a recipe current when its
-        // ordinary prerequisites do not require updating it.
+        let forced_current_target = forced_recipe_less && !natural_remake;
         let report_remake = debug_remake && !no_recipe_no_changes && !forced_current_target;
         if debug_remake && double_without_prerequisites {
             crate::debug::emit(
@@ -19086,8 +19086,8 @@ impl Engine {
                 && !self.parallel_jobs.contains_key(target)
                 && self.debug_timestamp_changed(before, outcome);
         }
-        let unchanged_recipe_less = unchanged_recipe_less_prerequisites
-            && !always_make
+        let unchanged_recipe_less = ((unchanged_recipe_less_prerequisites && !always_make)
+            || forced_current_target)
             && !self.intermediate_policy.no_intermediates;
         if (!debug_remake || unchanged_recipe_less)
             && !prerequisite_question
