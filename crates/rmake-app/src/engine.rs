@@ -12615,13 +12615,38 @@ impl Engine {
             && !self.options.check_symlink_times
             && !self.shuffle.enabled()
             && self.intermediates.contains(target)
-            && self.plain_implicit_basename(target)
+            && self.has_plain_inferred_rule(target)
+    }
+
+    fn has_plain_inferred_rule(&self, target: &[u8]) -> bool {
+        self.plain_implicit_basename(target)
             && self.database.rules.get(target).is_some_and(|rule| {
                 rule.implicit_pattern.is_some()
                     && rule.double_colon.is_none()
                     && rule.group.is_none()
                     && rule.dependencies.len() == 1
             })
+    }
+
+    fn known_plain_inferred_prerequisite(&self, target: &[u8]) -> bool {
+        if !self.has_plain_inferred_rule(target) {
+            return false;
+        }
+        let running = self.intermediates.contains(target)
+            && self
+                .parallel_jobs
+                .primary
+                .get(target)
+                .is_some_and(|job| job.child.is_some());
+        running
+            || (self.file_traversals.outcome(target).is_some_and(|outcome| {
+                outcome.completion == CompletionTime::Unchanged
+                    && !outcome.ran
+                    && !outcome.failed
+                    && !outcome.fatal
+                    && !outcome.search_after_update
+                    && outcome.time.is_some()
+            }) && !self.pending(target))
     }
 
     fn reverse_assumed_new_intermediate_input_time(&self, target: &[u8]) -> Option<SystemTime> {
@@ -13353,10 +13378,19 @@ impl Engine {
                                         || (modes.only_question() && live_modes.only_question())
                                 }
                                 && !self.database.has_vpaths();
+                            let root_stem_search =
+                                root_local_search && single_stem_candidate && !deferred;
+                            let parallel_direct_stem_search = root_stem_search
+                                && self.parallel_graph()
+                                && self.plain_implicit_history_allowed()
+                                && self.has_requested_goal_name(target)
+                                && self.plain_implicit_basename(target);
                             let refresh_declared_directory = !deferred
                                 && ((ordinary_local_search
                                     && (relative_directory || fixed_nonterminal))
-                                    || single_mode_basename)
+                                    || single_mode_basename
+                                    || (parallel_direct_stem_search
+                                        && self.plain_implicit_basename(name)))
                                 && rmake_core::filenames::archive_parts(name).is_none()
                                 && !self.aliases.contains_source_or_destination(name)
                                 && self.database.rules.get(name).is_some_and(|rule| {
@@ -13366,16 +13400,18 @@ impl Engine {
                                         && rule.implicit_pattern.is_none()
                                         && !rule.default_recipe
                                 });
-                            let refresh_settled_intermediate_directory = root_local_search
-                                && single_stem_candidate
-                                && !deferred
+                            // A direct goal can find a target record another
+                            // goal already installed for this prerequisite.
+                            let refresh_inferred_directory = (root_stem_search
                                 && self
                                     .settled_assumed_new_intermediate_input_time(name)
-                                    .is_some();
+                                    .is_some())
+                                || (parallel_direct_stem_search
+                                    && self.known_plain_inferred_prerequisite(name));
                             if !dependency.is_wait_barrier()
                                 && (candidate.rule.group.is_some()
                                     || refresh_declared_directory
-                                    || refresh_settled_intermediate_directory)
+                                    || refresh_inferred_directory)
                             {
                                 let directory = match name.iter().rposition(|&byte| byte == b'/') {
                                     None => b".".as_slice(),

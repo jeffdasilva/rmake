@@ -808,7 +808,7 @@ fn parallel_direct_goal_rechecks_the_input_of_an_intermediate_it_waited_for() {
         project.file("sample.in", b"input\n", 1_700_000_000, 0);
         project.file("sample.final", b"previous\n", 1_700_000_005, 0);
         let mut command = project.command();
-        command.args(["-j2", "--jobserver-style=pipe"]);
+        command.args(["-j2", "--jobserver-style=pipe", "-p"]);
         if assumed_new {
             command.args(["-W", "sample.in"]);
         }
@@ -818,6 +818,12 @@ fn parallel_direct_goal_rechecks_the_input_of_an_intermediate_it_waited_for() {
             .unwrap();
         assert!(output.status.success(), "{:?}", output.stderr);
         assert!(project.0.join("scan.ready").exists());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.lines().any(|line| line.starts_with("# . (device ")
+                && line.ends_with(": No files, no impossibilities so far.")),
+            "{stdout}"
+        );
         let target = project.0.join("sample.final");
         let (contents, mtime): (&[u8], i64) = if assumed_new {
             (b"|sample.mid\n", 1_700_000_004)
@@ -827,6 +833,77 @@ fn parallel_direct_goal_rechecks_the_input_of_an_intermediate_it_waited_for() {
         assert_eq!(fs::read(&target).unwrap(), contents);
         assert_eq!(fs::metadata(target).unwrap().mtime(), mtime);
     }
+}
+
+#[test]
+fn parallel_direct_goal_opens_the_directory_for_a_completed_inferred_prerequisite() {
+    let makefile = b".SECONDEXPANSION:\n.PHONY: before-scan\n\
+        before-scan: $$(shell touch -d @1700000000 scan.ready)\n\
+        %.out: %.mid ; @touch unexpected\n\
+        %.final: %.mid ; @touch unexpected\n\
+        %.mid: %.in ; @touch unexpected\n";
+    let project = Project::new(makefile);
+    for (name, time) in [
+        ("sample.in", 1_700_000_000),
+        ("sample.mid", 1_700_000_001),
+        ("sample.out", 1_700_000_002),
+        ("sample.final", 1_700_000_005),
+    ] {
+        project.file(name, b"existing\n", time, 0);
+    }
+    let output = project
+        .command()
+        .args([
+            "-j2",
+            "--jobserver-style=pipe",
+            "-p",
+            "sample.out",
+            "before-scan",
+            "sample.final",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(project.0.join("scan.ready").exists());
+    assert!(!project.0.join("unexpected").exists());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.lines().any(|line| line.starts_with("# . (device ")
+            && line.ends_with(": No files, no impossibilities so far.")),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn parallel_direct_goal_opens_the_directory_for_a_declared_prerequisite() {
+    let makefile = b".SECONDEXPANSION:\n.PHONY: before-scan\n\
+        before-scan: $$(shell touch -d @1700000000 scan.ready)\n\
+        sample.mid: sample.in ; @touch unexpected\n\
+        %.final: %.mid ; @touch unexpected\n";
+    let project = Project::new(makefile);
+    project.file("sample.in", b"input\n", 1_700_000_000, 0);
+    project.file("sample.mid", b"intermediate\n", 1_700_000_001, 0);
+    project.file("sample.final", b"existing\n", 1_700_000_005, 0);
+    let output = project
+        .command()
+        .args([
+            "-j2",
+            "--jobserver-style=pipe",
+            "-p",
+            "before-scan",
+            "sample.final",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(project.0.join("scan.ready").exists());
+    assert!(!project.0.join("unexpected").exists());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.lines().any(|line| line.starts_with("# . (device ")
+            && line.ends_with(": No files, no impossibilities so far.")),
+        "{stdout}"
+    );
 }
 
 #[test]
