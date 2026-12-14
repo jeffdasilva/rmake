@@ -1592,9 +1592,10 @@ enum ScopedExpansionSite {
     Secondary,
 }
 
-enum RequiredIncludeReads {
-    Ignore,
-    Missing,
+enum IncludeClockReads {
+    Optional,
+    OptionalMissingOrPhony,
+    ReopenedPhony,
     All,
 }
 
@@ -2587,19 +2588,19 @@ impl Engine {
             && !self.remaking
             && self.active_makefile_remake.is_none()
             && !MakefileModes::from_options(&self.options).active()
-            && (self.parallel_jobs.is_empty() || self.one_running_ordinary_recipe());
+            && (site == ScopedExpansionSite::RecipeBody
+                || self.parallel_jobs.is_empty()
+                || self.one_running_ordinary_recipe());
         let first_recipe_include = observe_recipe_includes.then(|| {
-            let required = match site {
-                ScopedExpansionSite::RecipeBody if self.parallel_jobs.is_empty() => {
-                    RequiredIncludeReads::All
+            let reads = match site {
+                _ if self.parallel_jobs.is_empty() => IncludeClockReads::All,
+                ScopedExpansionSite::RecipeBody if self.one_running_ordinary_recipe() => {
+                    IncludeClockReads::OptionalMissingOrPhony
                 }
-                ScopedExpansionSite::RecipeBody => RequiredIncludeReads::Missing,
-                ScopedExpansionSite::ShellConfiguration if self.parallel_jobs.is_empty() => {
-                    RequiredIncludeReads::All
-                }
-                _ => RequiredIncludeReads::Ignore,
+                ScopedExpansionSite::RecipeBody => IncludeClockReads::ReopenedPhony,
+                _ => IncludeClockReads::Optional,
             };
-            (self.database.makefiles.len(), required)
+            (self.database.makefiles.len(), reads)
         });
         let ordinary_goal = !self.remaking
             && self.active_makefile_remake.is_none()
@@ -2648,8 +2649,8 @@ impl Engine {
         for (name, opened) in open_results {
             self.retain_include_open_time(name, opened);
         }
-        if let Some((first, required)) = first_recipe_include {
-            self.retain_scoped_include_open_times(first, required);
+        if let Some((first, reads)) = first_recipe_include {
+            self.retain_scoped_include_open_times(first, reads);
         }
         result
     }
@@ -2672,7 +2673,7 @@ impl Engine {
         .then_some(job)
     }
 
-    fn retain_scoped_include_open_times(&mut self, first: usize, required: RequiredIncludeReads) {
+    fn retain_scoped_include_open_times(&mut self, first: usize, reads: IncludeClockReads) {
         // The reader records the directive's optional policy and the
         // selected file identity together.
         let observations: Vec<_> = self
@@ -2681,12 +2682,17 @@ impl Engine {
             .iter()
             .skip(first)
             .filter(|file| {
-                let include_required = match required {
-                    RequiredIncludeReads::Ignore => false,
-                    RequiredIncludeReads::Missing => file.missing,
-                    RequiredIncludeReads::All => true,
+                let observe = match reads {
+                    IncludeClockReads::Optional => file.optional,
+                    IncludeClockReads::OptionalMissingOrPhony => {
+                        file.optional || file.missing || self.special(b".PHONY", &file.name, false)
+                    }
+                    IncludeClockReads::ReopenedPhony => {
+                        !file.missing && self.special(b".PHONY", &file.name, false)
+                    }
+                    IncludeClockReads::All => true,
                 };
-                (file.optional || include_required) && !self.file_traversals.has_outcome(&file.name)
+                observe && !self.file_traversals.has_outcome(&file.name)
             })
             .map(|file| (file.name.clone(), !file.missing))
             .collect();
@@ -2745,7 +2751,7 @@ impl Engine {
             let reopened_phony = recorded_time.is_none_or(|time| time.is_none())
                 && ((self.vpath_dirs.is_empty() && !self.database.has_vpaths()) || !self.remaking)
                 && !name.starts_with(b"-l")
-                && !self.parallel_graph()
+                && (!self.parallel_graph() || !self.pending(&name))
                 && !MakefileModes::from_options(&self.options).active()
                 && !self.file_traversals.has_outcome(&name)
                 && self.special(b".PHONY", &name, false);
@@ -10331,7 +10337,6 @@ impl Engine {
         let reopened_phony = phony
             && self.reopened_include_times.contains(target)
             && !self.remaking
-            && !self.parallel_graph()
             && !MakefileModes::from_options(&self.options).active();
         if phony && !reopened_phony {
             return Ok(None);
@@ -20681,12 +20686,12 @@ impl Engine {
                     && (self.parallel_jobs.is_empty() || self.one_running_ordinary_recipe())
                     && !MakefileModes::from_options(&self.options).active())
                 .then(|| {
-                    let required = if self.parallel_jobs.is_empty() {
-                        RequiredIncludeReads::All
+                    let reads = if self.parallel_jobs.is_empty() {
+                        IncludeClockReads::All
                     } else {
-                        RequiredIncludeReads::Ignore
+                        IncludeClockReads::Optional
                     };
-                    (self.database.makefiles.len(), required)
+                    (self.database.makefiles.len(), reads)
                 });
                 let direct_heads = self.direct_named_head_reads();
                 let mut target_reads = TargetReads {
@@ -20768,8 +20773,8 @@ impl Engine {
                                 emitted_order.push(name.clone());
                             }
                             Err(err) => {
-                                if let Some((first, required)) = first_export_include {
-                                    self.retain_scoped_include_open_times(first, required);
+                                if let Some((first, reads)) = first_export_include {
+                                    self.retain_scoped_include_open_times(first, reads);
                                 }
                                 self.expansion_error(variable.definition(), &err);
                                 return self.failed_recipe_preparation(
@@ -20784,8 +20789,8 @@ impl Engine {
                         child.env_remove(os(name));
                     }
                 }
-                if let Some((first, required)) = first_export_include {
-                    self.retain_scoped_include_open_times(first, required);
+                if let Some((first, reads)) = first_export_include {
+                    self.retain_scoped_include_open_times(first, reads);
                 }
                 // A selected slot has already emitted or skipped MAKEFLAGS.
                 // Later export expansions cannot revise that child entry.

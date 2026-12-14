@@ -44,7 +44,13 @@ A `GPATH` directory that does not match the replacement still allows an
 existing local source to supply its clock. When a successful late-opened
 source disappears and its replacement matches `GPATH`, the permanent name
 carries the pending clock observation. The direct goal summary and dependent
-recipe report that name. The maintained cases cover ordinary serial visits.
+recipe report that name.
+
+Opening a phony source before its recipe is scheduled also restores its clock
+during parallel goal execution. A successful required include can establish
+it while unrelated recipe children are running. The maintained cases verify
+the dependent's freshness and the permanent `GPATH` name through files
+written by the recipe children.
 
 The original fixtures cover the current, removed and stale cases. GNU Make
 4.4.1 `src/read.c` (`eval_makefile`), `src/file.c` (`snap_deps`) and
