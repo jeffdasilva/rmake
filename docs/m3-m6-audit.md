@@ -1355,9 +1355,22 @@ complete filesystems.
 [AArch64 shell configuration job](https://github.com/jeffdasilva/rmake/actions/runs/49242896012/job/151493503019) ·
 [Signed checkout](https://github.com/jeffdasilva/rmake/commit/bff98b7342187bcaf27f6d12cd2e8a2c5b41b97f)
 
-The dynamic musl smoke gate selects the same three models. The local pinned
-musl release comparison matched both GNU runs for all three cases using a
-shared module built with the pinned musl compiler.
+The signed x86-64 dynamic musl job for PR #1301 matched both GNU runs for the
+same three models in the release build. All nine observations retained status
+0, exact streams, ordered callback markers and complete filesystems. The
+shared module was built with the pinned musl compiler.
+[Dynamic musl shell configuration job](https://github.com/jeffdasilva/rmake/actions/runs/49247477817/job/151508910667) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/6792ef22702eb8b96193642546d7703a675966a9)
+
+The signed AArch64 glibc job for PR #1303 retained 18 matching observations
+across three finalizer query cases in debug and release. Querying a current
+module returned status 0 and ran one finalizer with stdout closed. Querying a
+stale module returned status 1 after unloading it with stdout open. The
+include rebuild and restart also returned status 1, with a second read and one
+finalizer with stdout closed. Both status-1 cases preserved recipe expansion
+markers and suppressed the recipe bodies.
+[AArch64 finalizer query job](https://github.com/jeffdasilva/rmake/actions/runs/49248347011/job/151511852336) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/c86b0e963213a403ecbf69b2a6d797d346aeccd6)
 
 The optional Guile application needs broader asynchronous entry points, value
 conversions, error backtraces and resource acceptance. The reference-variable
