@@ -273,6 +273,12 @@ NUL boundaries, rebinding and cancellation.
   User-defined calls record the initial body lookup and the lookup in the
   argument frame when a literal callee has a body. An empty callee still
   evaluates its arguments before returning an empty result.
+- A local named-scope and export matrix at `eb21cb7c8` matched both pinned
+  GNU Make 4.4.1 runs in all 172 cases in each build. The cases cover
+  conditional assignments, appends and export policy changes through lexical
+  eval and physical includes. They check recipe, shell and recursive child
+  environments, including selected POSIX, grouped, double-colon, static pattern
+  and implicit rule cases.
 - File-origin pattern declarations use the active caller for the origin check
   during recipe expansion, shell configuration, export preparation, and
   secondary expansion. An eager named assignment uses its destination scope.
@@ -921,6 +927,15 @@ Ordinary global `VPATH` and selective `vpath` searches preserve that lookup
 history, including when the input is found locally or no selective search
 applies. Two-slot builds retain those counts for grouped and ungrouped rules
 while a separate recipe is waiting.
+Serial local rules with several stem-derived children also retain attachment
+and lookup history when literal prerequisites are present, including tested
+order-only inputs. With startup or late `-p`, eight additional full database
+comparisons matched both pinned GNU runs in debug and release, and ten prior
+matches were preserved. A preexisting input still has a differing intermediate
+marker. A mixed rule with global `VPATH` still differs in child clocks and
+lookup counts.
+[Mixed implicit prerequisites](https://github.com/jeffdasilva/rmake/pull/1356)
+
 An unvisited inferred intermediate and its input keep their lookup history
 when `-W` has already entered either name with an invocation-only logical age.
 Serial `--shuffle=reverse` with one `-W` operand also retains this history
@@ -944,6 +959,23 @@ The stop path also retains the separate states of completed, waiting and
 unvisited double-colon branches. A direct parallel goal waiting for a shared
 intermediate rechecks the assumed input after the intermediate completes.
 The goal still uses the intermediate's recorded timestamp for `$?`.
+
+When a shared intermediate is initially missing, the parent drops the
+provisional stale verdict once the completed intermediate and its existing
+input are current against the effective target clock. Both builds matched both
+GNU runs completely in 17 repaired held cases. Ten more matched status,
+stderr, filesystem effects and stdout outside the existing directory
+summaries. All 102 held controls preserved prior results.
+[Completed intermediate timestamps](https://github.com/jeffdasilva/rmake/pull/1354)
+
+A grouped goal yields to the command-line goal scan when a pending normal
+prerequisite finishes during the current scan on the assumed-new input path.
+The earlier goal can then dispatch first. Both builds matched the GNU wait
+advisory in 16 controlled cases and kept it in 24 cases with a live sibling
+worker. Status and filesystem effects matched. Unheld completions can vary,
+and some held cases retain a sibling database timestamp difference.
+[Grouped launch order](https://github.com/jeffdasilva/rmake/pull/1357)
+
 In an ordinary serial build, the database retains the completed local
 intermediate's timestamp after cleanup. This includes an implicit group whose
 directory search found the intermediate's input through `VPATH` or `vpath`.
@@ -1395,6 +1427,13 @@ and line/target synchronization. Further combinations remain required.
   same checkout retained 42 matching spool, pipe and capped-stdout controls.
   [Dynamic musl stdin and FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/49293615050/job/151667144303) ·
   [Signed checkout](https://github.com/jeffdasilva/rmake/commit/a80e16fb746321669ffed1feca613a32d108d83c)
+- The signed x86-64 dynamic musl job for PR #1352 matched both GNU runs
+  across six overlapping-recipe models. Ten workers overlapped at the
+  eight-descriptor limit under both pipe and FIFO jobservers. All 18
+  authenticated observations retained the expected ready and done records,
+  streams, status, final files and process cleanup.
+  [Dynamic musl recipe overlap job](https://github.com/jeffdasilva/rmake/actions/runs/49297252315/job/151679831540) ·
+  [Signed checkout](https://github.com/jeffdasilva/rmake/commit/3cd168380f082d32819af908cffca8efe30c5300)
 
 ## Native modules and Guile
 
