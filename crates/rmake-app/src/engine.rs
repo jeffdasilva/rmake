@@ -12527,6 +12527,7 @@ impl Engine {
         }
         if self.database.file_records.contains(&input.name)
             && !self.ordinary_explicit_recipe_leaf(&input.name)
+            && !self.unvisited_assumed_new_implicit_input(&input.name)
         {
             return None;
         }
@@ -12535,6 +12536,16 @@ impl Engine {
             child.rule.stem.as_deref()?,
             child.rule.implicit_pattern.as_deref()?,
         ))
+    }
+
+    fn unvisited_assumed_new_implicit_input(&self, name: &[u8]) -> bool {
+        !self.database.rules.contains_key(name)
+            && !self.file_traversals.has_outcome(name)
+            && !self.ignores_file_rules(name)
+            && self
+                .assumptions
+                .as_ref()
+                .is_some_and(|files| files.is_new_time(files.published_age(name)))
     }
 
     fn ordinary_explicit_recipe_leaf(&self, name: &[u8]) -> bool {
