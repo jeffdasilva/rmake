@@ -1462,6 +1462,7 @@ impl ParallelJobs {
 /// Rule observations borrowed until recipe dispatch.
 struct RecipeInputs<'a> {
     phony: bool,
+    reopened_phony: bool,
     before: Option<SystemTime>,
     branch: Option<usize>,
     record_suffix_stem_lookup: bool,
@@ -1477,6 +1478,7 @@ struct RecipeInputs<'a> {
 /// subsequent command configuration and exports are evaluated after completion.
 struct RecipeState {
     branch: Option<usize>,
+    reopened_phony: bool,
     // Snapshot the effective policy while sharing the root's one-shot error.
     remake: Option<MakefileRemake>,
     output: Option<std::rc::Rc<crate::output::Buffer>>,
@@ -2597,7 +2599,9 @@ impl Engine {
             && (site == ScopedExpansionSite::RecipeBody
                 || self.parallel_jobs.is_empty()
                 || self.one_running_ordinary_recipe());
-        let first_recipe_include = if remake_recipe_body {
+        let first_recipe_include = if remake_recipe_body
+            || (self.remaking && site == ScopedExpansionSite::ShellConfiguration)
+        {
             Some((
                 self.database.makefiles.len(),
                 IncludeClockReads::ReopenedPhony,
@@ -2686,9 +2690,9 @@ impl Engine {
         .then_some(job)
     }
 
-    fn has_running_phony_recipe(&self, name: &[u8]) -> bool {
+    fn running_phony_recipe(&self, name: &[u8]) -> Option<&ParallelJob> {
         // A stopped remake can leave a child to be drained during ordinary goals.
-        self.parallel_jobs.primary.get(name).is_some_and(|job| {
+        self.parallel_jobs.primary.get(name).filter(|job| {
             job.phony && job.child.is_some() && self.remaking == job.continuation.remake.is_some()
         })
     }
@@ -2700,7 +2704,7 @@ impl Engine {
             .reopened_include_times
             .iter()
             .filter(|name| {
-                self.has_running_phony_recipe(name)
+                self.running_phony_recipe(name).is_some()
                     && !self.running_phony_include_observations.contains_key(*name)
             })
             .cloned()
@@ -2713,32 +2717,33 @@ impl Engine {
     }
 
     fn retain_scoped_include_open_times(&mut self, first: usize, reads: IncludeClockReads) {
-        // The reader records the directive's optional policy and the
-        // selected file identity together.
-        let observations: Vec<_> = self
-            .database
-            .makefiles
-            .iter()
-            .skip(first)
-            .filter(|file| {
-                let observe = match reads {
-                    IncludeClockReads::Optional => file.optional,
-                    IncludeClockReads::OptionalMissingOrPhony => {
-                        file.optional || file.missing || self.special(b".PHONY", &file.name, false)
-                    }
-                    IncludeClockReads::ReopenedPhony => {
-                        !file.missing && self.special(b".PHONY", &file.name, false)
-                    }
-                    IncludeClockReads::All => true,
-                };
-                observe
+        // Keep reader order so a later failure can replace a clock reopened
+        // earlier in the same expansion.
+        for index in first..self.database.makefiles.len() {
+            let file = &self.database.makefiles[index];
+            let observe = match reads {
+                IncludeClockReads::Optional => file.optional,
+                IncludeClockReads::OptionalMissingOrPhony => {
+                    file.optional || file.missing || self.special(b".PHONY", &file.name, false)
+                }
+                IncludeClockReads::ReopenedPhony => {
+                    !file.missing && self.special(b".PHONY", &file.name, false)
+                }
+                IncludeClockReads::All => true,
+            };
+            let opened = !file.missing;
+            let failed_reopen = file.read_error.is_some()
+                && self.running_phony_recipe(&file.name).is_some_and(|job| {
+                    job.continuation.reopened_phony
+                        || self.reopened_include_times.contains(&file.name)
+                });
+            if failed_reopen
+                || (observe
                     && (!self.file_traversals.has_outcome(&file.name)
-                        || (!file.missing && self.has_running_phony_recipe(&file.name)))
-            })
-            .map(|file| (file.name.clone(), !file.missing))
-            .collect();
-        for (name, opened) in observations {
-            self.retain_include_open_time(name, opened);
+                        || (opened && self.running_phony_recipe(&file.name).is_some())))
+            {
+                self.retain_include_open_time(file.name.clone(), opened);
+            }
         }
     }
 
@@ -2791,7 +2796,7 @@ impl Engine {
                 Some(Ok(observation)) => Some(observation.as_ref().and_then(|(_, time)| *time)),
                 _ => self.database_times.get_mut().get(&name).copied(),
             };
-            let running_phony = self.has_running_phony_recipe(&name);
+            let running_phony = self.running_phony_recipe(&name).is_some();
             // Phony classification supplies a missing time without a stat.
             // A successful late open resets that time for the next file visit.
             let reopened_phony = recorded_time.is_none_or(|time| time.is_none())
@@ -7162,31 +7167,44 @@ impl Engine {
         use rmake_core::filenames::{archive_parts, without_dot_prefix};
 
         let goals = &self.options.goals;
-        let mut has_subdirectory_goal = false;
-        // CLI decoding strips leading ./ before ordinary mode admission.
-        // Other relative aliases and expanded identities stay guarded.
-        if !goals.is_empty()
+        let has_optional_sources = read_files.iter().any(|(file, skip)| file.optional && !skip);
+        let plain_name = |name: &[u8]| {
+            !matches!(name, b"" | b"." | b"..")
+                && !name.contains(&b'/')
+                && !name.starts_with(b"~")
+                && !name.starts_with(b"-l")
+                && archive_parts(name).is_none()
+        };
+        // Directory search can add a prefix to an ordinary filename. Distinct
+        // unqualified sources and goals retain distinct identities under search.
+        if (!goals.is_empty() || has_optional_sources)
             && (self.database.has_vpaths()
                 || !self.vpath_dirs.is_empty()
-                || !self.gpath_dirs.is_empty()
-                || goals.iter().any(|goal| {
-                    if goal.starts_with(b"~")
-                        || goal.starts_with(b"-l")
-                        || archive_parts(goal).is_some()
-                    {
-                        return true;
-                    }
-                    if !goal.contains(&b'/') {
-                        return false;
-                    }
-                    has_subdirectory_goal = true;
-                    goal.split(|&byte| byte == b'/')
-                        .any(|component| matches!(component, b"" | b"." | b".."))
+                || !self.gpath_dirs.is_empty())
+            && (!goals.iter().all(|goal| plain_name(goal))
+                || read_files.iter().any(|(file, skip)| {
+                    let name = without_dot_prefix(&file.name);
+                    !*skip && (!plain_name(name) || self.is_makefile_goal(name, named_sources))
                 }))
         {
             return false;
         }
-        let has_optional_sources = read_files.iter().any(|(file, skip)| file.optional && !skip);
+        let mut has_subdirectory_goal = false;
+        // CLI decoding strips leading ./ before ordinary mode admission.
+        // Other relative aliases and expanded identities stay guarded.
+        if goals.iter().any(|goal| {
+            if goal.starts_with(b"~") || goal.starts_with(b"-l") || archive_parts(goal).is_some() {
+                return true;
+            }
+            if !goal.contains(&b'/') {
+                return false;
+            }
+            has_subdirectory_goal = true;
+            goal.split(|&byte| byte == b'/')
+                .any(|component| matches!(component, b"" | b"." | b".."))
+        }) {
+            return false;
+        }
         if has_optional_sources && !self.optional_mode_sources_settle(read_files, named_sources) {
             return false;
         }
@@ -7959,9 +7977,6 @@ impl Engine {
         if self.options.check_symlink_times
             || self.assumptions.is_some()
             || !self.options.include_directories.is_empty()
-            || self.database.has_vpaths()
-            || !self.vpath_dirs.is_empty()
-            || !self.gpath_dirs.is_empty()
         {
             return false;
         }
@@ -9948,6 +9963,7 @@ impl Engine {
         blocking_reap: bool,
     ) {
         let recipe_branch = job.continuation.branch;
+        let reopened_phony = job.continuation.reopened_phony;
         let (result, failed_dispatch) = match completion {
             JobCompletion::Child(result) => (Some(result), false),
             JobCompletion::FailedDispatch => (None, true),
@@ -10226,7 +10242,18 @@ impl Engine {
         if !pending && !outcome.completion.preserves() {
             self.release_assumed_new(&target);
         }
-        outcome.time = if job.phony {
+        outcome.time = if reopened_phony
+            && launched
+            && !pending
+            && !self.reopened_include_times.contains(&target)
+        {
+            // Keep the first visit's observation, including a later read failure.
+            self.database_times
+                .get_mut()
+                .get(&target)
+                .copied()
+                .flatten()
+        } else if job.phony {
             None
         } else if pending || outcome.completion.preserves() {
             outcome.time
@@ -19157,6 +19184,7 @@ impl Engine {
                         .unwrap_or(&[]),
                     RecipeInputs {
                         phony,
+                        reopened_phony,
                         before,
                         branch,
                         record_suffix_stem_lookup: !implicit_group
@@ -19930,6 +19958,7 @@ impl Engine {
     ) -> Execution {
         let RecipeInputs {
             phony,
+            reopened_phony,
             before,
             branch,
             record_suffix_stem_lookup,
@@ -20279,6 +20308,7 @@ impl Engine {
         }
         let state = RecipeState {
             branch,
+            reopened_phony,
             remake: self.active_makefile_remake.clone(),
             output,
             expanded,
@@ -20525,6 +20555,7 @@ impl Engine {
     ) -> Execution {
         let RecipeState {
             branch,
+            reopened_phony,
             remake,
             output,
             mut expanded,
@@ -20856,19 +20887,25 @@ impl Engine {
                 let mut inherited_mflags = false;
                 let first_required_export_include =
                     observe_preparation_failure.then_some(self.database.makefiles.len());
-                let first_export_include = (self.ordinary_include_open_times
-                    && !self.remaking
-                    && self.active_makefile_remake.is_none()
-                    && (self.parallel_jobs.is_empty() || self.one_running_ordinary_recipe())
-                    && !MakefileModes::from_options(&self.options).active())
-                .then(|| {
-                    let reads = if self.parallel_jobs.is_empty() {
-                        IncludeClockReads::All
-                    } else {
-                        IncludeClockReads::Optional
-                    };
-                    (self.database.makefiles.len(), reads)
-                });
+                let first_export_include = if self.remaking {
+                    Some((
+                        self.database.makefiles.len(),
+                        IncludeClockReads::ReopenedPhony,
+                    ))
+                } else {
+                    (self.ordinary_include_open_times
+                        && self.active_makefile_remake.is_none()
+                        && (self.parallel_jobs.is_empty() || self.one_running_ordinary_recipe())
+                        && !MakefileModes::from_options(&self.options).active())
+                    .then(|| {
+                        let reads = if self.parallel_jobs.is_empty() {
+                            IncludeClockReads::All
+                        } else {
+                            IncludeClockReads::Optional
+                        };
+                        (self.database.makefiles.len(), reads)
+                    })
+                };
                 let direct_heads = self.direct_named_head_reads();
                 let mut target_reads = TargetReads {
                     visits: &self.file_traversals,
@@ -21208,6 +21245,7 @@ impl Engine {
                         trailing_optional_worker: None,
                         continuation: RecipeState {
                             branch,
+                            reopened_phony,
                             remake,
                             output,
                             expanded,
@@ -22897,6 +22935,8 @@ mod tests {
         engine.options.goals = vec![b"named".to_vec(), b"all".to_vec()];
         assert!(engine.ordinary_mode_remakes_settle(&reads, None, modes, false));
         engine.vpath_dirs.push(b"search".to_vec());
+        assert!(engine.ordinary_mode_remakes_settle(&reads, None, modes, false));
+        engine.options.goals = vec![b"search/left.gen".to_vec()];
         assert!(!engine.ordinary_mode_remakes_settle(&reads, None, modes, false));
         engine.vpath_dirs.clear();
         for goal in ["~/all", "-lwidget", "archive.a(member)"] {
@@ -23083,7 +23123,10 @@ mod tests {
         reads.pop();
 
         engine.vpath_dirs.push(b"search".to_vec());
+        assert!(engine.ordinary_mode_remakes_settle(&reads, None, modes, false));
+        engine.options.goals = vec![b"optional.gen".to_vec()];
         assert!(!engine.ordinary_mode_remakes_settle(&reads, None, modes, false));
+        engine.options.goals = vec![b"all".to_vec()];
         engine.vpath_dirs.clear();
         engine
             .database

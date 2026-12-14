@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-vpath-parallel-dry"
+requirement = "includes.remake"
+candidate = "required"
+description = "A VPATH makefile update uses parallel real recipes before restoring dry-run after restart."
+provenance = "Original concurrent source-remake case checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-n", "all"]
+timeout_seconds = 8
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+read rst=[] flags=[nrR]
+read rst=[1] flags=[nrR]
+printf 'goal rst=[%s] flags=[%s]\n' '1' 'nrR' > goal.txt
+'''

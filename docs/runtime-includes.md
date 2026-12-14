@@ -51,6 +51,9 @@ during parallel goal execution. A successful required include can establish
 it while unrelated recipe children are running. The maintained cases verify
 the dependent's freshness and the permanent `GPATH` name through files
 written by the recipe children.
+A real parallel recipe keeps the clock from that first visit through its
+last command. A failed include during the job still clears the observation
+before the dependent compares its prerequisites.
 
 An include can also open the phony source while its own recipe child is
 running. The clock is sampled after the opening recipe finishes expanding and
@@ -60,15 +63,27 @@ or removal by a child. The dependent compares the retained time when the phony
 recipe completes. A missing local timestamp or search result also survives a
 later child recreating the local file. A second successful include can reset a
 missing observation and expose the recreated file.
+If an include fails after opening the held source earlier, the reader marks
+the source missing and clears its sampled clock and search result. Another
+successful include can sample a fresh clock before the held recipe finishes.
 
 A recipe that remakes a makefile also records successful phony includes.
 During a parallel remake, a phony prerequisite can be held in its own recipe
 while a sibling reads the file. Its dependent uses the sampled clock and
 search result before the makefile update completes.
+Includes evaluated while expanding exported values, `SHELL`, or `.SHELLFLAGS`
+also reopen the clock during a remake. A read before the first visit can keep
+the current phony prerequisite and its dependent from rebuilding.
 If the remake phase settles in the same process, later goals use the
 reopened clock, including a local source or a permanent `GPATH` replacement.
 When a generated makefile triggers a restart, the new process reads its
 sources and establishes their clocks again.
+
+During dry-run, query, or touch, directory search still permits parallel
+remakes of distinct unqualified makefiles that were left unnamed on the
+command line. The unnamed makefile recipes run with ordinary update flags.
+After a changed source triggers a restart, the requested mode is restored for
+the ordinary goals. An unchanged source leaves the current process in place.
 
 The original fixtures cover the current, removed and stale cases. GNU Make
 4.4.1 `src/read.c` (`eval_makefile`), `src/file.c` (`snap_deps`) and

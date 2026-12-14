@@ -449,6 +449,10 @@ literal delimiter bytes in the child's received flags.
   [interrupted include metadata reads](include-stat-interruptions.md).
   A parallel remake preserves the sampled clock and permanent search path
   when a sibling opens a phony prerequisite whose own recipe is still running.
+  Exports and shell preparation also acquire these observations. Each reread
+  publishes its result in order, and real recipe completion preserves a clock
+  acquired before the phony target's first visit. Distinct unnamed makefile
+  remakes under directory search preserve the requested mode for ordinary goals.
 - [Early absolute-path selection](early-abspath.md) and
   [Linux absolute-path bounds](abspath-bounds.md).
 - [Imported restart state](restart-state.md),
