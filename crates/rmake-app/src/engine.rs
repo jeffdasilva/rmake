@@ -1711,6 +1711,7 @@ struct ImplicitSelection {
     explicit_names: Vec<Vec<u8>>,
     intermediate_names: Vec<Vec<u8>>,
     single_stem_input: bool,
+    found_stem_input: bool,
     recorded_vpath_input: bool,
     sibling_history_prepared: bool,
 }
@@ -12164,13 +12165,17 @@ impl Engine {
         let history = self.database.database_history();
         let vpath_history =
             placement == ImplicitPlacement::Root && self.implicit_child_vpath_history_allowed();
+        // Reversed assumed-new children retain lookup history without deferring path observation.
         let defer_vpath_history = vpath_history && !self.parallel_graph();
         let single_child_input = if history.is_some()
             && placement == ImplicitPlacement::Root
             && parent.single_stem_input
             && let [child] = children.as_slice()
         {
-            let retain_vpath = vpath_history && !child.recorded_vpath_input;
+            let retain_vpath = !child.recorded_vpath_input
+                && (vpath_history
+                    || (self.reverse_assumed_new_vpath_history_allowed()
+                        && self.implicit_child_has_assumed_new_input(child)));
             if retain_vpath || self.plain_implicit_history_allowed() {
                 let prefix = if retain_vpath
                     && defer_vpath_history
@@ -12358,17 +12363,22 @@ impl Engine {
     }
 
     fn implicit_child_vpath_history_allowed(&self) -> bool {
+        // Implicit lookup uses declaration order under reverse traversal.
+        let reverse_history = self.shuffle.is_reverse()
+            && !self.parallel_graph()
+            && self.assumptions.is_none()
+            && self.reverse_implicit_vpath_routes_allowed();
+        (self.shuffle.preserves_order() || reverse_history)
+            && self.implicit_child_vpath_searches_allowed()
+    }
+
+    fn implicit_child_vpath_searches_allowed(&self) -> bool {
         let selective = self
             .database
             .database_vpaths()
             .flat_map(|path| path.directories);
-        // Implicit lookup uses declaration order under reverse traversal.
-        let reverse_history = self.shuffle.is_reverse()
-            && !self.parallel_graph()
-            && self.reverse_implicit_vpath_history_allowed();
         self.ordinary_implicit_history_allowed()
             && self.gpath_dirs.is_empty()
-            && (self.shuffle.preserves_order() || reverse_history)
             && (!self.vpath_dirs.is_empty() || self.database.has_vpaths())
             && selective.chain(&self.vpath_dirs).all(|directory| {
                 let path = directory.strip_suffix(b"/").unwrap_or(directory);
@@ -12433,8 +12443,8 @@ impl Engine {
                 && self.fixed_seed_implicit_vpath_history_allowed())
     }
 
-    fn reverse_implicit_vpath_history_allowed(&self) -> bool {
-        if self.assumptions.is_some() || self.options.check_symlink_times {
+    fn reverse_implicit_vpath_routes_allowed(&self) -> bool {
+        if self.options.check_symlink_times {
             return false;
         }
         if !self.database.has_vpaths() {
@@ -12451,6 +12461,23 @@ impl Engine {
                         }) && self.database.vpath_directories(literal).next().is_some()
                     })
             })
+    }
+
+    fn reverse_assumed_new_vpath_history_allowed(&self) -> bool {
+        self.shuffle.is_reverse()
+            && !self.parallel_graph()
+            && self.options.old_files.is_empty()
+            && self.options.new_files.len() == 1
+            && self.reverse_implicit_vpath_routes_allowed()
+            && self.implicit_child_vpath_searches_allowed()
+    }
+
+    fn implicit_child_has_assumed_new_input(&self, child: &ImplicitSelection) -> bool {
+        // A known file with only an assumed age takes the compatibility pass.
+        child.found_stem_input
+            && (self.unvisited_assumed_new_implicit_input(&child.name)
+                || matches!(child.rule.dependencies.as_slice(), [input]
+                    if self.unvisited_assumed_new_implicit_input(&input.name)))
     }
 
     fn implicit_vpath_directories<'a>(
@@ -12672,6 +12699,7 @@ impl Engine {
             explicit_names: _,
             intermediate_names,
             single_stem_input: _,
+            found_stem_input: _,
             recorded_vpath_input: _,
             sibling_history_prepared: _,
         } = selection;
@@ -12977,9 +13005,16 @@ impl Engine {
                     && (all_stem_inputs || mixed_stem_index.is_some())
                     && candidate.rule.secondary.is_none()
                     && !candidate.rule.terminal
-                    && self.database.database_history().is_some()
+                    && self.database.database_history().is_some();
+                let vpath_sibling_history = record_sibling_history
+                    && self.implicit_vpath_sibling_history_allowed(candidate);
+                let reverse_assumed_new_history = record_sibling_history
+                    && mixed_stem_index.is_some()
+                    && self.reverse_assumed_new_vpath_history_allowed();
+                let record_sibling_history = record_sibling_history
                     && ((self.plain_implicit_history_allowed() && self.shuffle.preserves_order())
-                        || self.implicit_vpath_sibling_history_allowed(candidate))
+                        || reverse_assumed_new_history
+                        || vpath_sibling_history)
                     && self.plain_implicit_history_name(target, sibling_history_prefix)
                     && {
                         let mut names = HashSet::new();
@@ -13002,6 +13037,7 @@ impl Engine {
                 let mut explicit_names = Vec::new();
                 let mut intermediate_names = Vec::new();
                 let mut dependencies: Vec<Dependency> = Vec::new();
+                let mut found_input = false;
                 let mut recorded_vpath_input = false;
                 let mut valid = true;
                 let mut order_only = false;
@@ -13248,6 +13284,7 @@ impl Engine {
                             }
                             if !dependency.is_wait_barrier() && !explicit {
                                 let presence = self.implicit_presence(name, attempt)?;
+                                found_input |= !matches!(presence, ImplicitPresence::Absent);
                                 if matches!(presence, ImplicitPresence::Local) {
                                     crate::debug::emit(
                                         &self.output,
@@ -13364,10 +13401,12 @@ impl Engine {
                                             && child.prepared_scope.is_none()
                                             && (self.plain_implicit_history_allowed()
                                                 || (!child.recorded_vpath_input
-                                                    && self
-                                                        .implicit_vpath_sibling_history_allowed(
-                                                            candidate,
-                                                        )))
+                                                    && (vpath_sibling_history
+                                                        || (reverse_assumed_new_history
+                                                        && self
+                                                            .implicit_child_has_assumed_new_input(
+                                                                &child,
+                                                            )))))
                                             && let Some(history) = self.database.database_history()
                                             && let Some(input) = self.plain_implicit_child_input(
                                                 target,
@@ -13445,6 +13484,7 @@ impl Engine {
                         intermediate_names,
                         prepared_scope: search.intermediate_scope.take().map(Box::new),
                         single_stem_input,
+                        found_stem_input: single_stem_input && found_input,
                         recorded_vpath_input,
                         sibling_history_prepared: false,
                     };
@@ -22648,6 +22688,7 @@ mod tests {
                     intermediate_names: Vec::new(),
                     prepared_scope: None,
                     single_stem_input: false,
+                    found_stem_input: false,
                     recorded_vpath_input: false,
                     sibling_history_prepared: false,
                 },

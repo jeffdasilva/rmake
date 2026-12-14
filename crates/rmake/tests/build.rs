@@ -625,6 +625,60 @@ hold:
 }
 
 #[test]
+fn database_records_assumed_new_children_during_reverse_shuffle() {
+    for (search, leaf, rule, table_load, lookups) in [
+        (
+            "VPATH := lib",
+            "lib/sample.in",
+            "%.out %.peer &: %.mid",
+            10,
+            [48, 49],
+        ),
+        (
+            "vpath %.in lib",
+            "sample.in",
+            "%.out: %.mid lit | order",
+            11,
+            [42, 41],
+        ),
+    ] {
+        let makefile = format!(
+            "{search}\n.PHONY: all done\nall: sample.out .WAIT done\n\
+                done: ; @$(eval MAKEFLAGS += -p):\n\
+                {rule} ; @touch -d @1700000002 $*.out $*.peer\n\
+                %.mid: %.in ; @touch -d @1700000001 $@\n",
+        );
+        for (assumed, lookups) in ["sample.in", "sample.mid"].into_iter().zip(lookups) {
+            for print_at_startup in [false, true] {
+                let project = Project::new(makefile.as_bytes());
+                fs::create_dir(project.0.join("lib")).unwrap();
+                for name in [leaf, "lit", "order"] {
+                    project.file(name, b"fixture\n", 1_700_000_000, 0);
+                }
+                let mut command = project.command();
+                command.args(["-j1", "--shuffle=reverse", "-W", assumed]);
+                if print_at_startup {
+                    command.arg("-p");
+                }
+                let result = command.arg("all").output().unwrap();
+                assert!(result.status.success(), "{assumed}: {:?}", result.stderr);
+                assert!(result.stderr.is_empty(), "{assumed}: {:?}", result.stderr);
+                let stdout = String::from_utf8(result.stdout).unwrap();
+                let stats = format!(
+                    "# files hash-table stats:\n# Load={table_load}/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"
+                );
+                assert!(stdout.contains(&stats), "{search}, {assumed}: {stdout}");
+                assert_eq!(fs::read(project.0.join(leaf)).unwrap(), b"fixture\n");
+                assert_eq!(
+                    fs::metadata(project.0.join("sample.out")).unwrap().mtime(),
+                    1_700_000_002
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn database_records_an_unvisited_assumed_new_implicit_input() {
     for (search, input, assumed_new, rule, statistics) in [
         (
