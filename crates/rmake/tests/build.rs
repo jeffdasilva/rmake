@@ -686,6 +686,51 @@ fn database_records_an_unvisited_assumed_new_implicit_input() {
 }
 
 #[test]
+fn database_records_an_unvisited_assumed_old_local_implicit_input() {
+    for (mention, pattern, recipe, statistics) in [
+        (
+            "unused: sample.in",
+            "%.out: %.mid",
+            "touch -d @1700000003 $@",
+            "# Load=10/1024=1%, Rehash=0, Collisions=0/37=0%",
+        ),
+        (
+            "",
+            "%.out %.peer &: %.mid",
+            "touch -d @1700000003 $*.out $*.peer",
+            "# Load=10/1024=1%, Rehash=0, Collisions=0/36=0%",
+        ),
+    ] {
+        let makefile = format!(
+            "{mention}\n.PHONY: all done\nall: sample.out\n\
+                done: ; @$(eval MAKEFLAGS += -p):\n\
+                {pattern} ; @{recipe}\n\
+                %.mid: %.in ; @touch -d @1700000001 $@\n",
+        );
+        let project = Project::new(makefile.as_bytes());
+        project.file("sample.in", b"existing input\n", 1_700_000_000, 0);
+
+        let result = project
+            .command()
+            .args(["-p", "-o", "sample.in", "all"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("# files hash-table stats:\n{statistics}")),
+            "{stdout}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("sample.in")).unwrap(),
+            b"existing input\n"
+        );
+        assert!(!project.0.join("sample.mid").exists());
+    }
+}
+
+#[test]
 fn database_records_a_stem_child_with_multiple_literal_prerequisites() {
     // Keep GNU Make's measured file-table lookup counts for each input
     // order, including the order-only prerequisite.

@@ -882,6 +882,23 @@ contribute to the lookup counters. The database cases also cover ordinary
 touch timestamps and when a later prerequisite observes a forced recipe's
 physical timestamp after an earlier failure.
 
+GNU Make 4.4.1 can remove a preexisting local input named by `-o`. Startup
+publishes a successful old-file record in `src/main.c`. The implicit
+candidate scan in `src/implicit.c` can mark a non-explicit prerequisite
+intermediate before checking whether the candidate applies. Cleanup in
+`src/file.c` uses that intermediate flag and the successful update status.
+Two GNU runs in disposable fixtures removed `sample.in` after rejecting a
+candidate that mentioned it, including when the winning rule used only
+`sample.ok` and when no rule succeeded. Named `.PRECIOUS`, `.SECONDARY` and
+`.NOTINTERMEDIATE` entries, as well as an explicit prerequisite mention,
+protect the local input. The searched
+`lib/sample.in` copy survived. For a visited intermediate, `check_dep` in
+`src/remake.c` can still search for an implicit recipe for the old file. The
+disposable controls also observed secondary expansion and updates of
+prerequisites discovered by that search. rmake preserves the preexisting
+input. Cases with different filesystem effects remain outside the exact
+compatibility coverage.
+
 The native AArch64 glibc gate covers three C and C.UTF-8 locale cases and the
 startup debug-option and directory-error diagnostics in C and a pinned French
 locale. It runs the startup usage and getopt models on both build profiles

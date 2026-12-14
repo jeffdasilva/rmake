@@ -12558,6 +12558,7 @@ impl Engine {
         if self.database.file_records.contains(&input.name)
             && !self.ordinary_explicit_recipe_leaf(&input.name)
             && !self.unvisited_assumed_new_implicit_input(&input.name)
+            && !self.unvisited_assumed_old_implicit_input(&input.name)
         {
             return None;
         }
@@ -12576,6 +12577,20 @@ impl Engine {
                 .assumptions
                 .as_ref()
                 .is_some_and(|files| files.is_new_time(files.published_age(name)))
+    }
+
+    fn unvisited_assumed_old_implicit_input(&self, name: &[u8]) -> bool {
+        // The local leaf's existing invocation record participates in
+        // attaching the inferred rule, even though its update is suppressed.
+        self.plain_implicit_history_allowed()
+            && self
+                .assumptions
+                .as_ref()
+                .is_some_and(|files| files.is_old_time(files.published_age(name)))
+            && !self.database.rules.contains_key(name)
+            && !self.file_traversals.has_outcome(name)
+            && !self.database.rules.contains_key(b".DEFAULT".as_slice())
+            && self.database.implicit_candidates(name).is_empty()
     }
 
     fn ordinary_explicit_recipe_leaf(&self, name: &[u8]) -> bool {
