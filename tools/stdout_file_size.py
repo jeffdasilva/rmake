@@ -25,7 +25,7 @@ def file_record(value, mode=0o644):
             'sha256': hashlib.sha256(raw).hexdigest(), 'content': base64.b64encode(raw).decode()}
 
 
-def execute(model, inputs, runtime, binaries, emit, native, locale):
+def execute(model, inputs, runtime, binaries, emit, native, locale, *, stop_on_unexpected_gnu=False):
     fixture = inputs / model['id']
     fixture.mkdir()
     for name, contents in model['files'].items():
@@ -46,7 +46,8 @@ def execute(model, inputs, runtime, binaries, emit, native, locale):
                   model.get('env', {}), {})
     expected_stderr = bytes.fromhex(model['stderr_hex']) if 'stderr_hex' in model else model['stderr'].encode()
     observations = []
-    for binary in binaries:
+    unexpected_gnu = None
+    for ordinal, binary in enumerate(binaries, 1):
         h.reset_workspace(case, runtime, binary)
         roots = {name: runtime / name for name in ('work', 'home', 'tmp', 'bin')}
         expected = h.snapshot(roots)
@@ -69,10 +70,72 @@ def execute(model, inputs, runtime, binaries, emit, native, locale):
         observations.append({'command': command, 'stdout_hex': out.hex(), 'stderr_hex': err.hex(),
                              'status': status, 'bound': bound, 'leftovers': left, 'filesystem': filesystem,
                              'expected_filesystem': expected, 'errors': errors})
-    repeated = observations[0] == observations[1]
-    qualified = repeated and not observations[0]['errors']
-    return {'model': model, 'observations': observations, 'gnu2_qualified': qualified,
-            'passed': qualified and all(not item['errors'] for item in observations[2:])}
+        unexpected_repeat = ordinal == 2 and observations[0] != observations[1]
+        if stop_on_unexpected_gnu and ordinal <= 2 and (errors or unexpected_repeat):
+            unexpected_gnu = f'gnu-{"first" if ordinal == 1 else "second"}'
+            break
+    qualified = len(observations) >= 2 and observations[0] == observations[1] and not observations[0]['errors']
+    record = {'model': model, 'observations': observations, 'gnu2_qualified': qualified,
+              'passed': qualified and all(not item['errors'] for item in observations[2:])}
+    if unexpected_gnu:
+        record['unexpected_gnu'] = unexpected_gnu
+    return record
+
+
+def select_models(case_ids=()):
+    models = json.loads(MODELS.read_bytes())['models']
+    if unknown := set(case_ids) - {row['id'] for row in models}:
+        raise h.HarnessError(f'unknown case: {", ".join(sorted(unknown))}')
+    return [row for row in models if not case_ids or row['id'] in case_ids]
+
+
+def run_campaign(models, binaries, compiler, profile, *, locale=None, stop_on_unexpected_gnu=False):
+    if locale is None and any(row.get('locale') in ('fr', 'native-fr') for row in models):
+        raise h.HarnessError('selected stdout cases require a verified locale')
+    previous = os.umask(0o022)
+    try:
+        with tempfile.TemporaryDirectory(prefix='rmake-file-size-') as temp:
+            root = Path(temp)
+            inputs, runtime = root / 'inputs', root / 'runtime'
+            inputs.mkdir()
+            runtime.mkdir()
+            emit = inputs / 'emit'
+            native = inputs / 'native_probe.so'
+            build = []
+            for output, flags, src in ((emit, [], 'emit.c'), (native, ['-shared', '-fPIC'], 'native.c')):
+                cc = [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-O2', *flags,
+                      '-o', str(output), str(FIXTURES / src)]
+                out, err, status, bound, left = h.capture(
+                    cc, inputs, {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}, 10)
+                if status or bound or left:
+                    raise h.HarnessError(f'output witness compilation failed: {status}, {err!r}')
+                build.append({'command': cc, 'stdout_hex': out.hex(), 'stderr_hex': err.hex(),
+                              'sha256': h.sha256_file(output)})
+            rows = []
+            for model in models:
+                row = execute(model, inputs, runtime, binaries, emit, native, locale,
+                              stop_on_unexpected_gnu=stop_on_unexpected_gnu)
+                rows.append(row)
+                if 'unexpected_gnu' in row:
+                    break
+    finally:
+        os.umask(previous)
+    identities = {role: {'path': str(binary), 'sha256': h.sha256_file(binary)}
+                  for role, binary in zip(('gnu-first', 'gnu-second', 'candidate'), binaries)}
+    report = {'oracle_profile': profile['profile_id'], 'oracle_sha256': identities['gnu-first']['sha256'],
+              'candidate_sha256': identities.get('candidate', {}).get('sha256'), 'binaries': identities,
+              'functional_cpu_affinity': sorted(os.sched_getaffinity(0)), 'build': build,
+              'source_hashes': {str(path.relative_to(ROOT)): h.sha256_file(path) for path in
+                                (Path(__file__).resolve(), MODELS, FIXTURES / 'launch.py',
+                                 FIXTURES / 'emit.c', FIXTURES / 'native.c')},
+              'locale_profile': locale, 'results': rows, 'passed': all(row['passed'] for row in rows)}
+    if 'unexpected_gnu' in rows[-1]:
+        last = rows[-1]
+        report['unexpected_gnu'] = {'case': last['model']['id'], 'engine': last['unexpected_gnu']}
+    for row in rows:
+        print(row['model']['id'], row['gnu2_qualified'], row['passed'],
+              [item['errors'] for item in row['observations']], flush=True)
+    return report
 
 
 def main():
@@ -92,53 +155,20 @@ def main():
     if candidate is not None:
         binaries.append(candidate)
     profile = oracle.verify(reference)
-    models = json.loads(MODELS.read_bytes())['models']
-    if args.case:
-        if unknown := set(args.case) - {row['id'] for row in models}:
-            parser.error(f'unknown case: {", ".join(sorted(unknown))}')
-        models = [row for row in models if row['id'] in args.case]
+    try:
+        models = select_models(args.case)
+    except h.HarnessError as error:
+        parser.error(str(error))
     locale = None
     if any(row.get('locale') in ('fr', 'native-fr') for row in models):
         key = json.loads((nls_diagnostics.DATA / 'models.json').read_bytes())['reference_catalog_sha256']
         _, _, _, locale = nls_diagnostics.prepare_reference(reference, key, args.locale_root)
-    previous = os.umask(0o022)
-    try:
-        with tempfile.TemporaryDirectory(prefix='rmake-file-size-') as temp:
-            root = Path(temp)
-            inputs, runtime = root / 'inputs', root / 'runtime'
-            inputs.mkdir()
-            runtime.mkdir()
-            emit = inputs / 'emit'
-            native = inputs / 'native_probe.so'
-            build = []
-            for output, flags, src in ((emit, [], 'emit.c'), (native, ['-shared', '-fPIC'], 'native.c')):
-                cc = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O2', *flags,
-                      '-o', str(output), str(FIXTURES / src)]
-                out, err, status, bound, left = h.capture(
-                    cc, inputs, {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}, 10)
-                if status or bound or left:
-                    raise h.HarnessError(f'output witness compilation failed: {status}, {err!r}')
-                build.append({'command': cc, 'stdout_hex': out.hex(), 'stderr_hex': err.hex(),
-                              'sha256': h.sha256_file(output)})
-            rows = [execute(row, inputs, runtime, binaries, emit, native, locale)
-                    for row in models]
-    finally:
-        os.umask(previous)
-    report = {'oracle_profile': profile['profile_id'], 'oracle_sha256': h.sha256_file(reference),
-              'candidate_sha256': h.sha256_file(candidate) if candidate is not None else None,
-              'functional_cpu_affinity': sorted(os.sched_getaffinity(0)), 'build': build,
-              'source_hashes': {str(path.relative_to(ROOT)): h.sha256_file(path) for path in
-                                (Path(__file__).resolve(), MODELS, FIXTURES / 'launch.py',
-                                 FIXTURES / 'emit.c', FIXTURES / 'native.c')},
-              'locale_profile': locale, 'results': rows}
+    report = run_campaign(models, binaries, 'cc', profile, locale=locale)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     with args.report.open('w') as stream:
         json.dump(report, stream, indent=2)
         stream.write('\n')
-    for row in rows:
-        print(row['model']['id'], row['gnu2_qualified'], row['passed'],
-              [item['errors'] for item in row['observations']])
-    return int(any(not row['passed'] for row in rows))
+    return int(not report['passed'])
 
 
 if __name__ == '__main__':

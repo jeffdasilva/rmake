@@ -1004,6 +1004,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                     self.mock_runtime(root) as (reference, candidate, verify, _),
                     patch.object(smoke.native_spawn_stdio, 'run_campaign') as spawn,
                     patch.object(smoke.native_restart_stdio, 'run_campaign') as restart,
+                    patch.object(smoke.stdout_file_size, 'run_campaign') as capped_stdout,
                     patch.object(smoke, 'project_case', return_value=True) as project,
                 ):
                     profile = verify.return_value
@@ -1015,6 +1016,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                                    {'engine': 'gnu-first', 'returncode': -9, 'stdout_hex': 'ff'}]}]}
                     spawn.return_value = evidence if healthy else partial
                     restart.return_value = evidence
+                    capped_stdout.return_value = evidence
                     self.assertEqual(smoke.run(root, summary, 'revision', native_stdio=True,
                                                xxhash_report=root/'xxhash.json'), healthy)
                     args, options = spawn.call_args
@@ -1035,10 +1037,23 @@ class MuslProjectReportsTests(unittest.TestCase):
                                 'two-restarts-load-read-named', 'two-restarts-load-read-stdin',
                                 'two-restarts-load-cli-named', 'two-restarts-load-cli-stdin',
                             ), stop_on_unexpected_gnu=True, finalize_unloaded_module=False)
+                        capped_stdout.assert_called_once()
+                        models, binaries, compiler, observed_profile = capped_stdout.call_args.args
+                        self.assertEqual([model['id'] for model in models], [
+                            'child-only-stdout', 'synchronized-newline-write-stdout',
+                            'help-stdout-close-failure', 'version-stdout-close-failure',
+                            'native-libc-stdout-ferror', 'native-host-stdout-ferror',
+                        ])
+                        self.assertEqual(binaries, [reference, reference, candidate])
+                        self.assertEqual(compiler, str(root/'cc'))
+                        self.assertEqual(observed_profile, profile)
+                        self.assertEqual(capped_stdout.call_args.kwargs, {'stop_on_unexpected_gnu': True})
                         project.assert_called_once()
                         self.assertEqual(report['restart'], evidence)
+                        self.assertEqual(report['capped_stdout'], evidence)
                     else:
                         restart.assert_not_called()
+                        capped_stdout.assert_not_called()
                         project.assert_not_called()
                         self.assertEqual(report['spawn'], partial)
                         self.assertEqual(results['unexpected_gnu'], unexpected)

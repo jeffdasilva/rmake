@@ -39,6 +39,7 @@ import restart_pipe
 import rust
 import signal_mask
 import startup_usage
+import stdout_file_size
 
 TARGET = 'x86_64-unknown-linux-musl'
 MAKE_HOST = 'x86_64-pc-linux-musl'
@@ -100,6 +101,14 @@ NATIVE_SPAWN_STDIO_CASES = (
     'recipe-private', 'recipe-public-merged', 'shell-stderr-full', 'assignment-private-full',
 )
 NATIVE_RESTART_STDIO_CASES = ('private-stdin', 'public')
+NATIVE_CAPPED_STDOUT_CASES = {
+    'child-only-stdout',
+    'synchronized-newline-write-stdout',
+    'help-stdout-close-failure',
+    'version-stdout-close-failure',
+    'native-libc-stdout-ferror',
+    'native-host-stdout-ferror',
+}
 NATIVE_FENV_CASES = {
     'native-fenv-query-default',
     'native-fenv-constructor-setup',
@@ -629,6 +638,12 @@ def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest
             stop_on_unexpected_gnu=True, finalize_unloaded_module=False)
         results['restart'] = restart
         campaigns.append(restart)
+    if campaigns[-1]['passed'] and bound_to_profile(campaigns[-1]):
+        capped_stdout = stdout_file_size.run_campaign(
+            stdout_file_size.select_models(NATIVE_CAPPED_STDOUT_CASES),
+            [reference, reference, candidate], str(compiler), profile, stop_on_unexpected_gnu=True)
+        results['capped_stdout'] = capped_stdout
+        campaigns.append(capped_stdout)
     for campaign in campaigns:
         if 'unexpected_gnu' in campaign:
             results['unexpected_gnu'] = campaign['unexpected_gnu']
