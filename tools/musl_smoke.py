@@ -33,6 +33,8 @@ import native_spawn_stdio
 import nls_diagnostics
 import oracle
 import process_restarts
+import resource_fd_pipe
+import resource_fd_spool
 import restart_pipe
 import rust
 import signal_mask
@@ -110,6 +112,12 @@ NATIVE_SIGNAL_MASK_CASES = {
     'native-live-block-and-child-reset',
     'self-exec-live-signal-mask',
     'clear-launch-native-mask-control',
+}
+RESOURCE_FD_PIPE_CASES = {
+    'created-pipe-7',
+    'recursive-pipe-7',
+    'recursive-pipe-8',
+    'borrowed-wire-fd8-self-exec',
 }
 GNU_MAKE_FIFO_CASE = 'gnu-make-4.4.1-parallel-fifo'
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
@@ -571,12 +579,25 @@ def cases(root, reference, candidate, compiler):
               and parser_diagnostics['passed'] and native_report['passed']
               and fenv_report['passed'] and mask_report['passed'] and restart_report['passed']
               and pipe_report['passed'])
-    return {'passed': passed, 'ordinary': ordinary, 'utf8_wildcard': utf8_wildcard,
-            'startup_usage': usage, 'default_makefile_discovery': discovery, 'directory_framing': framing,
-            'parser_diagnostics': parser_diagnostics,
-            'native': native_report, 'native_fenv': fenv_report, 'native_signal_mask': mask_report,
-            'process_restarts': restart_report,
-            'restart_pipe': pipe_report}
+    spool_report = resource_fd_spool.run_campaign(resource_fd_spool.select_models(musl=True),
+                                                 [reference, reference, candidate], str(compiler),
+                                                 stop_on_unexpected_gnu=True)
+    report = {'passed': passed and spool_report['passed'], 'ordinary': ordinary, 'utf8_wildcard': utf8_wildcard,
+              'startup_usage': usage, 'default_makefile_discovery': discovery, 'directory_framing': framing,
+              'parser_diagnostics': parser_diagnostics,
+              'native': native_report, 'native_fenv': fenv_report, 'native_signal_mask': mask_report,
+              'process_restarts': restart_report, 'restart_pipe': pipe_report, 'resource_fd_spool': spool_report}
+    if 'unexpected_gnu' in spool_report:
+        report['unexpected_gnu'] = spool_report['unexpected_gnu']
+        return report
+    pipe_pressure_report = resource_fd_pipe.run_campaign(resource_fd_pipe.select_models(RESOURCE_FD_PIPE_CASES),
+                                                        [reference, reference, candidate], str(compiler),
+                                                        stop_on_unexpected_gnu=True)
+    report['resource_fd_pipe'] = pipe_pressure_report
+    report['passed'] = report['passed'] and pipe_pressure_report['passed']
+    if 'unexpected_gnu' in pipe_pressure_report:
+        report['unexpected_gnu'] = pipe_pressure_report['unexpected_gnu']
+    return report
 
 
 def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest, reference_runtime):

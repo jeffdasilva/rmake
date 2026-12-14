@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright 2026 Jeff DaSilva
- * Descriptor-free Linux recipe launch via the public libc spawn API. */
+ * Linux recipe launch with borrowed descriptors via the public libc spawn API. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -40,20 +40,20 @@ int rmake_compact_pipe_budget(unsigned minimum, unsigned wake_minimum,
 {
     *wake_budget = 1;
     *roomy_budget = 0;
-#ifdef __GLIBC__
     struct rlimit limit;
     if (getrlimit(RLIMIT_NOFILE, &limit) != 0)
         return 0;
+#ifdef __GLIBC__
     *roomy_budget = limit.rlim_cur >= roomy;
     if (limit.rlim_cur >= wake_minimum || !glibc_at_least(29))
         return 0;
     *wake_budget = 0;
     return limit.rlim_cur < minimum;
 #else
-    (void)minimum;
-    (void)wake_minimum;
     (void)roomy;
-    return 0;
+    /* The musl spawn call needs descriptors for its exec-error pipe. */
+    *wake_budget = limit.rlim_cur >= wake_minimum;
+    return limit.rlim_cur < minimum;
 #endif
 }
 
@@ -95,12 +95,12 @@ int rmake_spawn_inherited(const char *path, char *const argv[],
                           char *const envp[], int preserve_pipe_ignore,
                           const int descriptors[5], int *pid)
 {
-#ifdef __GLIBC__
     int recursive_pipe = descriptors[3] >= 0;
-    /* From 2.29, a spawn dup2 action with equal source/destination clears
-       CLOEXEC in the child without opening or modifying the parent's pair. */
+    /* An identity dup2 action clears CLOEXEC on the child's wire slots. */
+#ifdef __GLIBC__
     if (!glibc_at_least(recursive_pipe ? 29 : 27))
         return -1;
+#endif
     if (preserve_pipe_ignore) {
         struct sigaction current;
         if (sigaction(SIGPIPE, NULL, &current) < 0)
@@ -149,13 +149,4 @@ int rmake_spawn_inherited(const char *path, char *const argv[],
     if (!error)
         *pid = child;
     return error;
-#else
-    (void)path;
-    (void)argv;
-    (void)envp;
-    (void)preserve_pipe_ignore;
-    (void)descriptors;
-    (void)pid;
-    return -1;
-#endif
 }

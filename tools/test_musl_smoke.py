@@ -163,6 +163,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         native_report = {'passed': True}
         fenv_report = {'passed': True, 'records': [{}]}
         mask_report = {'passed': True, 'records': [{}]}
+        spool_report = {'passed': True, 'records': [{}]}
+        pipe_pressure_report = {'passed': True, 'records': [{}]}
         discovery_models = list(smoke.debug_traversal.default_makefile_models())
         discovery_rows = [{'id': model.id, 'pass': True, 'observations': []} for model in discovery_models]
         framing = {'passed': True, 'records': [{}]}
@@ -178,6 +180,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             patch.object(smoke.native_modules, 'run_campaign', return_value=native_report) as native,
             patch.object(smoke.native_fenv, 'run_campaign', return_value=fenv_report) as fenv,
             patch.object(smoke.signal_mask, 'run_campaign', return_value=mask_report) as mask,
+            patch.object(smoke.resource_fd_spool, 'run_campaign', return_value=spool_report) as spool,
+            patch.object(smoke.resource_fd_pipe, 'run_campaign', return_value=pipe_pressure_report) as pressure,
             patch.object(smoke.process_restarts, 'run', return_value={'passed': True}),
             patch.object(smoke.restart_pipe, 'run', return_value={'passed': True}),
             redirect_stdout(io.StringIO()),
@@ -243,6 +247,27 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         self.assertEqual(mask_binaries, [reference, reference, candidate])
         self.assertEqual(mask_compiler, str(root / 'cc'))
         self.assertIs(report['native_signal_mask'], mask_report)
+        spool.assert_called_once()
+        spool_models, spool_binaries, spool_compiler = spool.call_args.args
+        self.assertEqual([(model['id'], model['nofile'], model['status']) for model in spool_models], [
+            ('musl-spool-fd8-separate-identity', 8, 0),
+            ('musl-spool-fd7-shared-identity', 7, 0),
+            ('musl-spool-fd7-separate-launch-exhausted', 7, 2),
+            ('musl-spool-fd6-shared-launch-exhausted', 6, 2),
+        ])
+        self.assertEqual(spool_binaries, [reference, reference, candidate])
+        self.assertEqual(spool_compiler, str(root / 'cc'))
+        self.assertEqual(spool.call_args.kwargs, {'stop_on_unexpected_gnu': True})
+        self.assertIs(report['resource_fd_spool'], spool_report)
+        pressure.assert_called_once()
+        pressure_models, pressure_binaries, pressure_compiler = pressure.call_args.args
+        self.assertEqual([model['id'] for model in pressure_models], [
+            'created-pipe-7', 'recursive-pipe-7', 'recursive-pipe-8', 'borrowed-wire-fd8-self-exec',
+        ])
+        self.assertEqual(pressure_binaries, [reference, reference, candidate])
+        self.assertEqual(pressure_compiler, str(root / 'cc'))
+        self.assertEqual(pressure.call_args.kwargs, {'stop_on_unexpected_gnu': True})
+        self.assertIs(report['resource_fd_pipe'], pipe_pressure_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
         archive = [call.args[0] for call in execute.call_args_list if call.args[0].id == 'archive-member-byte-width']

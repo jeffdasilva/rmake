@@ -125,5 +125,35 @@
         "goal": ""
       }
     }
+  ],
+  "musl_overrides": [
+    {
+      "base": "spool-fd6-separate-identity",
+      "id": "musl-spool-fd8-separate-identity",
+      "nofile": 8
+    },
+    {
+      "base": "spool-fd5-shared-identity",
+      "id": "musl-spool-fd7-shared-identity",
+      "nofile": 7
+    },
+    {
+      "base": "spool-fd6-separate-identity",
+      "id": "musl-spool-fd7-separate-launch-exhausted",
+      "nofile": 7,
+      "stdout": "",
+      "stderr": "make: ./stream-id: No file descriptors available\nmake: *** [Makefile:2: all] Error 127\n",
+      "status": 2,
+      "created": {}
+    },
+    {
+      "base": "spool-fd5-shared-identity",
+      "id": "musl-spool-fd6-shared-launch-exhausted",
+      "nofile": 6,
+      "stdout": "make: ./stream-id: No file descriptors available\nmake: *** [Makefile:2: all] Error 127\n",
+      "stderr": "",
+      "status": 2,
+      "created": {}
+    }
   ]
 }

@@ -20,3 +20,9 @@ their usual buffering and order.
 The `runtime-output-owned-fifo-bounded-wait-*` cases cover the same retry
 at descriptor limits where fatal signal delivery uses the existing bounded
 wait. Both target output paths keep their original spool lifetime.
+
+The x86-64 dynamic musl smoke job runs the compiled stream witness at
+descriptor limit 8 with split streams and at limit 7 with a shared stream.
+Both recipes run through the same spool, including the follow-up command that
+creates `goal`. Reducing either limit by one produces the exact descriptor
+exhaustion diagnostic in the corresponding stream and leaves `goal` absent.

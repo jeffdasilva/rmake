@@ -9991,6 +9991,9 @@ impl Engine {
             self.recipe_reaps = self.recipe_reaps.wrapping_add(1);
         }
         if launched {
+            // The reaped child can still hold a pidfd. Release it before
+            // continuation launches another recipe under a descriptor limit.
+            drop(job.child.take());
             self.load.reaped();
             if let Some(buffer) = &output {
                 buffer.child_reaped(true);
