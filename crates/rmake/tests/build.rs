@@ -997,6 +997,7 @@ touch -d @1700000000 worker.exited
             .args([
                 "-j2",
                 "--jobserver-style=pipe",
+                "--debug=j",
                 "-W",
                 "sample.in",
                 "sample.out",
@@ -1007,6 +1008,17 @@ touch -d @1700000000 worker.exited
             .unwrap();
         assert!(output.status.success(), "{:?}", output.stderr);
         assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let dispatched: Vec<_> = stdout
+            .lines()
+            .filter(|line| line.starts_with("Putting child "))
+            .filter_map(|line| {
+                let (_, target) = line.split_once(" (")?;
+                let (target, _) = target.split_once(") PID ")?;
+                matches!(target, "sample.out" | "sample.final").then_some(target)
+            })
+            .collect();
+        assert_eq!(dispatched, ["sample.out", "sample.final"]);
         assert!(project.0.join("worker.exited").exists());
         assert_eq!(fs::read(project.0.join("sample.final")).unwrap(), expected);
         for name in ["sample.final", "sample.twin"] {

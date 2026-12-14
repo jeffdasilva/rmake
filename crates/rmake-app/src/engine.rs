@@ -18379,14 +18379,24 @@ impl Engine {
                 }
             }
         }
+        let shared_input_settled_in_pass = !state.waited_for_prerequisites
+            && normal_prerequisite_was_pending
+            && !state.outcome.failed
+            && !state.outcome.question_outdated;
+        if !waiting
+            && shared_input_settled_in_pass
+            && state.last_epoch != Some(self.graph_epoch)
+            && self
+                .implicit_goal_peer_for_new_input(target, &state)
+                .is_some()
+        {
+            // GNU returns to the goal chain after observing its running
+            // prerequisite, even if a later visit reaps it during this scan.
+            waiting = true;
+        }
         if !waiting {
-            // A later prerequisite visit can reap the intermediate before
-            // this frame suspends. The group still needs its peer comparison.
             let recheck_group_input = resumed_assumed_group_input
-                || (!state.waited_for_prerequisites
-                    && normal_prerequisite_was_pending
-                    && !state.outcome.failed
-                    && !state.outcome.question_outdated
+                || (shared_input_settled_in_pass
                     && self.observe_implicit_goal_peer(target, &mut state, true));
             let recheck_implicit_goal_input = self.parallel_graph()
                 && state.depth == 0
@@ -18537,36 +18547,7 @@ impl Engine {
         state: &mut RuleState,
         report_missing_peer: bool,
     ) -> bool {
-        if state.stopped
-            || state.depth != 0
-            || state.branch.is_some()
-            || !state.visited_group_prerequisites()
-            || state.before.is_none()
-            || !self.plain_parallel_assumed_new_history_allowed()
-            || !self.plain_implicit_basename(target)
-        {
-            return false;
-        }
-        let mut inputs = state.rule.normal_prerequisites();
-        let Some(input) = inputs.next() else {
-            return false;
-        };
-        if inputs.next().is_some() || state.dropped.contains(input) {
-            return false;
-        }
-        let input_time = if state.waited_for_prerequisites {
-            self.assumed_new_intermediate_input_time(input)
-        } else {
-            self.settled_assumed_new_intermediate_input_time(input)
-        };
-        if input_time <= state.comparison {
-            return false;
-        }
-        let Some(peer) = state
-            .group
-            .as_deref()
-            .and_then(|group| self.implicit_goal_peer(target, group))
-        else {
+        let Some(peer) = self.implicit_goal_peer_for_new_input(target, state) else {
             return false;
         };
         // The first pass installs the implicit group. GNU checks its peer
@@ -18582,6 +18563,37 @@ impl Engine {
         state.comparison = state.comparison.min(time);
         state.stale |= time.is_none();
         true
+    }
+
+    fn implicit_goal_peer_for_new_input<'a>(
+        &self,
+        target: &[u8],
+        state: &'a RuleState,
+    ) -> Option<&'a [u8]> {
+        if state.stopped
+            || state.depth != 0
+            || state.branch.is_some()
+            || !state.visited_group_prerequisites()
+            || state.before.is_none()
+            || !self.plain_parallel_assumed_new_history_allowed()
+            || !self.plain_implicit_basename(target)
+        {
+            return None;
+        }
+        let mut inputs = state.rule.normal_prerequisites();
+        let input = inputs.next()?;
+        if inputs.next().is_some() || state.dropped.contains(input) {
+            return None;
+        }
+        let input_time = if state.waited_for_prerequisites {
+            self.assumed_new_intermediate_input_time(input)
+        } else {
+            self.settled_assumed_new_intermediate_input_time(input)
+        };
+        if input_time <= state.comparison {
+            return None;
+        }
+        self.implicit_goal_peer(target, state.group.as_deref()?)
     }
 
     fn implicit_goal_peer<'a>(&self, target: &[u8], group: &'a GroupState) -> Option<&'a [u8]> {
