@@ -58,7 +58,10 @@ at the end of this audit.
   reference in a simple assignment stays literal until its operand is expanded.
   A lexical frame containing other names keeps the global flag source active.
   A lexical `MAKEFLAGS` binding supplies the reader's flag value while that
-  binding is active.
+  binding is active. An eager named target assignment also decodes the
+  selected source when its right-hand side authors a global override.
+  A target-local source supplies its own operands, while a physical include
+  can author the override through the same target context.
   Ordinary serial recipe evaluation also decodes a directly authored global
   flag source through unrelated lexical frames. This also applies when the
   recipe opens a physical include that authors the source. The override

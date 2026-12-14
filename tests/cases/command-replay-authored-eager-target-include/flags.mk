@@ -1,0 +1,1 @@
+override MAKEFLAGS = $(SWITCH) -- $(MAKEOVERRIDES)

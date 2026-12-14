@@ -3644,15 +3644,15 @@ impl Database {
         mut context: ExpansionContext<'_>,
     ) -> Result<usize, ExpandError> {
         let authored_assignment = origin == Origin::Override && named_target.is_none();
-        let reads_recipe_scope = authored_assignment
+        let reads_file_scope = authored_assignment
             && self.evaluation_lexical_binding(b"MAKEFLAGS").is_none()
-            && self.refresh_recipe_makeflags_scope(&context);
+            && self.refresh_makeflags_file_scope(&context);
         let file_flags = self
             .evaluation_scope
             .as_ref()
-            .filter(|_| reads_recipe_scope)
+            .filter(|_| reads_file_scope)
             .and_then(|scope| scope.local_binding(b"MAKEFLAGS"));
-        let authored_override = if reads_recipe_scope {
+        let authored_override = if reads_file_scope {
             file_flags.map_or_else(
                 || self.has_global_authored_makeflags_override(),
                 |binding| {
@@ -5250,17 +5250,20 @@ impl Database {
             && self.has_global_authored_makeflags_override()
     }
 
-    fn refresh_recipe_makeflags_scope(&mut self, context: &ExpansionContext<'_>) -> bool {
-        if context.preparing_shell_environment
-            || !context.target_reads.as_deref().is_some_and(|reads| {
+    fn refresh_makeflags_file_scope(&mut self, context: &ExpansionContext<'_>) -> bool {
+        let eager_target_read = !self.rules_frozen
+            && self.evaluation_depth != 0
+            && self.target_read.is_some()
+            && self.evaluation_scope.is_some();
+        let recipe_read =
+            context.target_reads.as_deref().is_some_and(|reads| {
                 reads.is_recipe_body() || reads.is_makefile_remake_recipe_body()
-            })
-            || self.active_eval_file_scope(context).is_none()
-        {
+            }) && self.active_eval_file_scope(context).is_some();
+        if context.preparing_shell_environment || !(eager_target_read || recipe_read) {
             return false;
         }
         // Classify flags against the same file declarations as the upcoming expansion.
-        let mut scope = self.evaluation_scope.take().expect("active recipe scope");
+        let mut scope = self.evaluation_scope.take().expect("active file scope");
         self.refresh_scoped_variables(&mut scope);
         self.evaluation_scope = Some(scope);
         true
