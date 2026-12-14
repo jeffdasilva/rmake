@@ -230,10 +230,15 @@ NUL boundaries, rebinding and cancellation.
   reads its dependencies in the live scope.
   Recipe and shell environments copy inherited export policy during assembly.
   Changes to the selected binding itself are visible at emission.
+  When an exported value runs a conditional, the lookup retains the selected
+  file's scope through lexical eval and physical includes. A matching lexical
+  binding stays visible. Recursive children receive values produced by the
+  ordered export effects after their recipe text expands.
   Shell functions reserve names under the initial export policy and recheck
   the live export-all setting before emitting each selected binding.
   [Target-local binding](../tests/cases/shell-export-later-scoped-binding/Makefile) ·
-  [Unreserved global binding](../tests/cases/shell-export-unreserved-global-binding/Makefile)
+  [Unreserved global binding](../tests/cases/shell-export-unreserved-global-binding/Makefile) ·
+  [Recursive child export](../tests/cases/export-conditional-recursive-environment/Makefile)
   Standalone export and unexport lists record the visible-scope lookup for
   each name before updating its policy or creating an empty global binding.
   A list lookup refreshes the global .VARIABLES cache when that special

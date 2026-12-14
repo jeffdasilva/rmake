@@ -4258,6 +4258,7 @@ pub(crate) fn expand_environment_database(
         return Ok(Vec::new());
     };
     let mut expansion = scoped_database_expansion(db, variables, context);
+    expansion.context.preparing_recipe_environment = true;
     let result = expansion.environment_variable(selection.name, variable, selection.layer);
     expansion.finish_database_expansion(result)
 }

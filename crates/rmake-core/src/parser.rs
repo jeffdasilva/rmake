@@ -4964,8 +4964,9 @@ impl Database {
                 let name = &name[..end];
                 let lexical = self.evaluation_lexical_binding(name);
                 // Runtime eval and includes can still be reading a file's scope.
-                let file_scope = !context.preparing_shell_environment
-                    && context.target_reads.as_deref().is_some_and(|reads| {
+                let file_scope = context.preparing_recipe_environment
+                    || context.preparing_shell_environment
+                    || context.target_reads.as_deref().is_some_and(|reads| {
                         reads.is_secondary_expansion()
                             || ((reads.is_recipe_body()
                                 || reads.is_makefile_remake_recipe_body()
