@@ -35,6 +35,7 @@ import oracle
 import process_restarts
 import restart_pipe
 import rust
+import signal_mask
 import startup_usage
 
 TARGET = 'x86_64-unknown-linux-musl'
@@ -103,6 +104,12 @@ NATIVE_FENV_CASES = {
     'native-fenv-saved-eval',
     'native-fenv-nested-exceptions',
     'native-fenv-finalizer',
+}
+NATIVE_SIGNAL_MASK_CASES = {
+    'eager-to-read-signal-mask',
+    'native-live-block-and-child-reset',
+    'self-exec-live-signal-mask',
+    'clear-launch-native-mask-control',
 }
 GNU_MAKE_FIFO_CASE = 'gnu-make-4.4.1-parallel-fifo'
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
@@ -541,6 +548,8 @@ def cases(root, reference, candidate, compiler):
     fenv_root = root / 'native-fenv'
     fenv_root.mkdir()
     fenv_report = native_fenv.run_campaign(fenv_models, reference, candidate, str(compiler), fenv_root)
+    mask_models = signal_mask.select_models(NATIVE_SIGNAL_MASK_CASES)
+    mask_report = signal_mask.run_campaign(mask_models, [reference, reference, candidate], str(compiler))
     restart_root = root / 'restart'
     restart_root.mkdir()
     restart_report = process_restarts.run(restarts, reference, candidate, None, restart_root)
@@ -560,11 +569,13 @@ def cases(root, reference, candidate, compiler):
     passed = (all(not case['mismatches'] for case in ordinary) and utf8_wildcard['passed']
               and usage['passed'] and discovery['passed'] and framing['passed']
               and parser_diagnostics['passed'] and native_report['passed']
-              and fenv_report['passed'] and restart_report['passed'] and pipe_report['passed'])
+              and fenv_report['passed'] and mask_report['passed'] and restart_report['passed']
+              and pipe_report['passed'])
     return {'passed': passed, 'ordinary': ordinary, 'utf8_wildcard': utf8_wildcard,
             'startup_usage': usage, 'default_makefile_discovery': discovery, 'directory_framing': framing,
             'parser_diagnostics': parser_diagnostics,
-            'native': native_report, 'native_fenv': fenv_report, 'process_restarts': restart_report,
+            'native': native_report, 'native_fenv': fenv_report, 'native_signal_mask': mask_report,
+            'process_restarts': restart_report,
             'restart_pipe': pipe_report}
 
 
@@ -587,9 +598,14 @@ def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest
     results = {'compiler_wrapper': wrapper, 'binary_sha256': pair, 'spawn': spawn}
     campaigns = [spawn]
     if spawn['passed'] and bound_to_profile(spawn):
+        restart_cases = (
+            *NATIVE_RESTART_STDIO_CASES,
+            'two-restarts-load-read-named', 'two-restarts-load-read-stdin',
+            'two-restarts-load-cli-named', 'two-restarts-load-cli-stdin',
+        )
         restart = native_restart_stdio.run_campaign(
-            reference, candidate, str(compiler), profile, case_ids=NATIVE_RESTART_STDIO_CASES,
-            stop_on_unexpected_gnu=True)
+            reference, candidate, str(compiler), profile, case_ids=restart_cases,
+            stop_on_unexpected_gnu=True, finalize_unloaded_module=False)
         results['restart'] = restart
         campaigns.append(restart)
     for campaign in campaigns:

@@ -1429,6 +1429,20 @@ markers and suppressed the recipe bodies.
 [AArch64 finalizer query job](https://github.com/jeffdasilva/rmake/actions/runs/49248347011/job/151511852336) ·
 [Signed checkout](https://github.com/jeffdasilva/rmake/commit/c86b0e963213a403ecbf69b2a6d797d346aeccd6)
 
+The signed dynamic musl job for PR #1331 retained nine matching finalizer
+query observations. Query statuses were 0, 1 and 1. The status-1 cases
+retained the remake and restart markers and suppressed the recipe bodies.
+In each case the finalizer captured the child's output and status 13 while
+the parent's stdout descriptor stayed closed.
+
+The same signed job retained 15 matching observations for five native
+floating-point cases. The musl-compiled module checked default rounding,
+constructor and setup changes, nested evaluation and restoration, sticky
+exception flags through nested expansion, and rounding state at finalization.
+Both GNU runs and rmake matched exact streams, status, markers and files.
+[Dynamic musl finalizer and floating-point job](https://github.com/jeffdasilva/rmake/actions/runs/49271374111/job/151590210703) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/c688015314a1561af464d78acddb3618cd72fae9)
+
 The optional Guile application needs broader asynchronous entry points, value
 conversions, error backtraces and resource acceptance. The reference-variable
 fatal-wait behavior remains open. The independent Guile component safety gate
@@ -1448,6 +1462,20 @@ The separate Guile component safety job for PR #1315 passed on the same
 signed checkout. Its provenance records match all 17 pinned SDK packages
 and the separate Guile-enabled GNU reference build.
 [Guile component safety job](https://github.com/jeffdasilva/rmake/actions/runs/49255489181/job/151535941304)
+
+The signed Guile application jobs for PR #1324 matched both GNU runs on
+two literal backtrace models and three nested port models. The AArch64
+release job retained 15 verified observations. The x86-64 debug and release
+job retained 30. The backtrace cases check the one-frame and three-frame
+diagnostics and toggling backtrace output within one process. The port
+cases check nested output and error capture, recovery after a Scheme
+exception, and restoration of the enclosing ports. The separate component
+safety job on the same checkout verified all 17 pinned SDK packages and
+its Guile-enabled GNU reference.
+[AArch64 application job](https://github.com/jeffdasilva/rmake/actions/runs/49264246170/job/151565737551) ·
+[x86-64 application job](https://github.com/jeffdasilva/rmake/actions/runs/49264246144/job/151565738006) ·
+[Component safety job](https://github.com/jeffdasilva/rmake/actions/runs/49264246144/job/151565737691) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/a1030786c72e39b2299cf55d0833a825d329b1d6)
 
 Both signed x86-64 glibc Guile jobs for PR #1235 completed cold provisioning
 of the 17 pinned SDK packages with four workers. The component job verified
@@ -1622,6 +1650,16 @@ The hosted report retained 17 verified records. The host compiler built a
 glibc-linked child for the fresh and rebuilt smoke checks. Both smoke checks
 matched the reported version and the output from reading rules on standard input.
 [Dynamic musl GNU Make FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/47610606156/job/145959167999)
+
+The signed dynamic musl job for PR #1328 matched both GNU runs for the GNU
+Patch 2.8 FIFO profile. The 17 restored records include the shared
+configuration and input and all 15 full build and executable observations.
+The comparison matched the recursive `lib`, `src`, and `tests`
+announcements, kept the no-op files and timestamps, rebuilt `src/version.o`
+and `src/patch` after the version edit, and applied a unified diff with both
+versions of the host-built executable.
+[Dynamic musl GNU Patch FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/49268143581/job/151579146313) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/d1596e5a20a7d5e5f15a5e9e40b1276f7e0d1eba)
 
 The hosted development job for PR #1076 retained 58 reports from its signed
 merge checkout. The verified archive held both complete and selected case

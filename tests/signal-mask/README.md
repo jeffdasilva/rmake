@@ -18,3 +18,9 @@ Run `tools/signal_mask.py --candidate PATH --report PATH`, or use
 `--oracle-only`. The oracle executes twice with the same verified input.
 The gate checks exact streams, exit status, full filesystem and containment.
 The focused case is `eager-to-read-signal-mask`.
+
+The x86-64 dynamic musl smoke job runs the eager-to-reader transition, the
+live native block and child reset, the real self-exec, and the clear-mask
+control. It builds the entry witness and native modules with the pinned musl
+compiler. The self-exec fixture writes the include through Make's `file`
+builtin and runs the separate compiled child witness before restarting.

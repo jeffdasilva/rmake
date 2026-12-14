@@ -162,6 +162,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         ordered = [sample for name in case_names for sample in observations[name]]
         native_report = {'passed': True}
         fenv_report = {'passed': True, 'records': [{}]}
+        mask_report = {'passed': True, 'records': [{}]}
         discovery_models = list(smoke.debug_traversal.default_makefile_models())
         discovery_rows = [{'id': model.id, 'pass': True, 'observations': []} for model in discovery_models]
         framing = {'passed': True, 'records': [{}]}
@@ -176,6 +177,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             patch.object(smoke, 'parser_diagnostic_cases', return_value={'passed': True}),
             patch.object(smoke.native_modules, 'run_campaign', return_value=native_report) as native,
             patch.object(smoke.native_fenv, 'run_campaign', return_value=fenv_report) as fenv,
+            patch.object(smoke.signal_mask, 'run_campaign', return_value=mask_report) as mask,
             patch.object(smoke.process_restarts, 'run', return_value={'passed': True}),
             patch.object(smoke.restart_pipe, 'run', return_value={'passed': True}),
             redirect_stdout(io.StringIO()),
@@ -232,6 +234,15 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         ])
         self.assertEqual(fenv_arguments, [reference, candidate, str(root / 'cc'), root / 'native-fenv'])
         self.assertIs(report['native_fenv'], fenv_report)
+        mask.assert_called_once()
+        mask_models, mask_binaries, mask_compiler = mask.call_args.args
+        self.assertEqual([model['id'] for model in mask_models], [
+            'eager-to-read-signal-mask', 'native-live-block-and-child-reset',
+            'self-exec-live-signal-mask', 'clear-launch-native-mask-control',
+        ])
+        self.assertEqual(mask_binaries, [reference, reference, candidate])
+        self.assertEqual(mask_compiler, str(root / 'cc'))
+        self.assertIs(report['native_signal_mask'], mask_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
         archive = [call.args[0] for call in execute.call_args_list if call.args[0].id == 'archive-member-byte-width']
@@ -994,7 +1005,11 @@ class MuslProjectReportsTests(unittest.TestCase):
                     self.assertTrue(report['identity_verified'])
                     if healthy:
                         restart.assert_called_once_with(
-                            *args, case_ids=('private-stdin', 'public'), stop_on_unexpected_gnu=True)
+                            *args, case_ids=(
+                                'private-stdin', 'public',
+                                'two-restarts-load-read-named', 'two-restarts-load-read-stdin',
+                                'two-restarts-load-cli-named', 'two-restarts-load-cli-stdin',
+                            ), stop_on_unexpected_gnu=True, finalize_unloaded_module=False)
                         project.assert_called_once()
                         self.assertEqual(report['restart'], evidence)
                     else:
@@ -1449,6 +1464,18 @@ class NativeStdioTests(unittest.TestCase):
             [raw] = failed['observations']
             self.assertEqual((raw['stdout_hex'], raw['returncode'], raw['limit']), ('7061727469616cff', -9, 'timeout'))
             self.assertNotIn('two_restart_fixture_hashes', report)
+
+    def test_two_restarts_keep_the_provenance_and_only_defer_the_old_finalizer(self):
+        restart = smoke.native_restart_stdio
+        fixture = Path('/unused')
+        for ordinary, musl in zip(restart.two_restart_models(fixture),
+                                  restart.two_restart_models(fixture, finalize_unloaded_module=False),
+                                  strict=True):
+            with self.subTest(case=ordinary.case.id):
+                self.assertEqual(ordinary.updates['seen'].count(b'dtor-old\n'), 1)
+                retained = ordinary.updates['seen'].replace(b'dtor-old\n', b'')
+                self.assertTrue(retained.endswith(b'dtor-new\n'))
+                self.assertEqual(musl, replace(ordinary, updates={**ordinary.updates, 'seen': retained}))
 
 
 if __name__ == '__main__':

@@ -55,7 +55,8 @@ def stdio_models(fixture):
                          stderr, 'Makefile' if stdin else None, updates)
 
 
-def two_restart_models(fixture):
+def two_restart_models(fixture, *, finalize_unloaded_module=True):
+    unload = b'dtor-old\n' if finalize_unloaded_module else b''
     for phase in ('read', 'cli'):
         for stdin in (False, True):
             kind = 'stdin' if stdin else 'named'
@@ -66,7 +67,7 @@ def two_restart_models(fixture):
             loaded = b'seeded probe.so' if phase == 'read' else b'seeded'
             visible = b'1' if stdin else b'0'
             seen = (b'anchor\nctor-old\nsetup-old\nread-|' + loaded + b'|old|2|' + visible + b'\n'
-                    b'dtor-old\nremake-module\nctor-new\nsetup-new\n'
+                    + unload + b'remake-module\nctor-new\nsetup-new\n'
                     b'read-1|' + loaded + b'|new|2|' + visible + b'\n'
                     b'remake-include\nctor-new\nsetup-new\n'
                     b'read-2|' + loaded + b'|new|3|' + visible + b'\n'
@@ -144,7 +145,7 @@ def check_model(model, runtime, binaries, *, stop_on_unexpected_gnu=False):
 
 
 def run_campaign(reference, candidate, compiler, profile, *, case_ids=None,
-                 stop_on_unexpected_gnu=False):
+                 stop_on_unexpected_gnu=False, finalize_unloaded_module=True):
     binaries = [('gnu-first', reference), ('gnu-second', reference), ('candidate', candidate)]
     sources = (Path(__file__), FIXTURE / 'Makefile', FIXTURE / 'stdio_probe.c', SETUP_SOURCE,
                FIXTURE / 'restart-prelude.mk', FIXTURE / 'restart-input.mk')
@@ -167,7 +168,7 @@ def run_campaign(reference, candidate, compiler, profile, *, case_ids=None,
         if two_restarts is not None:
             report['two_restart_fixture_hashes'] = {path.name: h.sha256_file(path)
                                                     for path in sorted(two_restarts.iterdir())}
-            models.extend(two_restart_models(two_restarts))
+            models.extend(two_restart_models(two_restarts, finalize_unloaded_module=finalize_unloaded_module))
         if case_ids is not None:
             models = [model for model in models if model.case.id in case_ids]
         if not models or (case_ids is not None and {model.case.id for model in models} != set(case_ids)):

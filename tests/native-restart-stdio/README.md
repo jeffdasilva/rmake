@@ -17,3 +17,8 @@ native load from `--eval` or a Makefile with named or stdin input. The checks
 cover constructor and setup order, the replaced module's bytes, the three
 reads, the final exported recipe value, and removal of the stdin source before
 goal expansion. The fixture reuses the original `tests/native/setup_result.c`.
+
+The x86-64 dynamic musl smoke job runs all four two-restart cases with GNU Make
+and rmake under the pinned musl loader. The first exec drops the old module's
+still-mapped image. The witnesses record the new module's constructor and setup
+on each subsequent read and its finalizer at the final process exit.
