@@ -13215,6 +13215,14 @@ impl Engine {
                     [index] if candidate.rule.dependencies.len() > 1 => Some(*index),
                     _ => None,
                 };
+                let local_mixed_stem_inputs = !all_stem_inputs
+                    && candidate.stem_dependencies.len() > 1
+                    && sole_candidate
+                    && candidate.rule.group.is_none()
+                    && !self.parallel_graph()
+                    && self.assumptions.is_none()
+                    && self.shuffle.preserves_order()
+                    && self.plain_implicit_history_allowed();
                 let sibling_history_prefix =
                     if chain && all_stem_inputs && candidate.rule.dependencies.len() == 2 {
                         self.implicit_history_directory_prefix(target)
@@ -13227,7 +13235,7 @@ impl Engine {
                     && !archive_search
                     && search.branch.is_none()
                     && candidate.rule.dependencies.len() > 1
-                    && (all_stem_inputs || mixed_stem_index.is_some())
+                    && (all_stem_inputs || mixed_stem_index.is_some() || local_mixed_stem_inputs)
                     && candidate.rule.secondary.is_none()
                     && !candidate.rule.terminal
                     && self.database.database_history().is_some();
@@ -13258,7 +13266,7 @@ impl Engine {
                         })
                     };
                 let record_wait_sibling_history = record_sibling_history && ordered_vpath_wait;
-                let mut plan = Vec::new();
+                let mut plan: Vec<ImplicitSelection> = Vec::new();
                 let mut explicit_names = Vec::new();
                 let mut intermediate_names = Vec::new();
                 let mut dependencies: Vec<Dependency> = Vec::new();
@@ -13653,13 +13661,19 @@ impl Engine {
                                     )? {
                                         // GNU keeps a successful child's preparations even if
                                         // a later prerequisite rejects the parent candidate.
-                                        // A mixed rule prepares only the stem-derived child,
-                                        // with any preceding input already resolved directly.
+                                        // For a mixed rule, preceding inputs must be direct
+                                        // prerequisites or already prepared stem-derived children.
                                         if record_sibling_history
                                             && (all_stem_inputs
                                                 || (mixed_stem_index == Some(index)
                                                     && dependencies.len() == index
-                                                    && plan.is_empty()))
+                                                    && plan.is_empty())
+                                                || (local_mixed_stem_inputs
+                                                    && stem_derived
+                                                    && dependencies.len() == index
+                                                    && plan.iter().all(|prior| {
+                                                        prior.sibling_history_prepared
+                                                    })))
                                             && child.prepared_scope.is_none()
                                             && (self.plain_implicit_history_allowed()
                                                 || (!child.recorded_vpath_input

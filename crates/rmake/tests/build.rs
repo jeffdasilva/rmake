@@ -1578,6 +1578,56 @@ fn database_records_a_stem_child_with_multiple_literal_prerequisites() {
 }
 
 #[test]
+fn database_records_multiple_stem_children_with_literal_prerequisites() {
+    // Both invocation forms retain GNU Make's file and string lookup history.
+    for (print_at_startup, string_lookups) in [(false, 44), (true, 41)] {
+        let enable_print = if print_at_startup {
+            ""
+        } else {
+            "$(eval MAKEFLAGS += -p)"
+        };
+        let source = format!(
+            "%.final: literal %.mid %.aux | gate\n\
+             \t@{enable_print}touch -d @1600000043.500 $@\n\
+             %.mid: %.in\n\
+             \t@touch -d @1600000040.125 $@\n\
+             %.aux: %.in\n\
+             \t@touch -d @1600000041.250 $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file("Makefile", source.as_bytes(), 1_600_000_000, 0);
+        for name in ["x.in", "literal", "gate"] {
+            project.file(name, b"", 1_600_000_000, 0);
+        }
+
+        let mut command = project.command();
+        command.arg("-s");
+        if print_at_startup {
+            command.arg("-p");
+        }
+        let result = command.arg("x.final").output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains(
+                "# files hash-table stats:\n# Load=9/1024=1%, Rehash=0, Collisions=0/40=0%"
+            ),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!(
+                "# strcache performance: lookups = {string_lookups} /"
+            )),
+            "{stdout}"
+        );
+        assert!(project.0.join("x.final").exists());
+        assert!(!project.0.join("x.mid").exists());
+        assert!(!project.0.join("x.aux").exists());
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\
