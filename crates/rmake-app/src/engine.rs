@@ -12134,7 +12134,8 @@ impl Engine {
             .collect();
         let history = self.database.database_history();
         let vpath_history =
-            placement == ImplicitPlacement::Root && self.ordinary_implicit_vpath_history_allowed();
+            placement == ImplicitPlacement::Root && self.implicit_child_vpath_history_allowed();
+        let defer_vpath_history = vpath_history && !self.parallel_graph();
         let single_child_input = if history.is_some()
             && placement == ImplicitPlacement::Root
             && parent.single_stem_input
@@ -12143,6 +12144,7 @@ impl Engine {
             let retain_vpath = vpath_history && !child.recorded_vpath_input;
             if retain_vpath || self.plain_implicit_history_allowed() {
                 let prefix = if retain_vpath
+                    && defer_vpath_history
                     && self.shuffle.preserves_order()
                     && self.assumptions.is_none()
                     && !self.options.check_symlink_times
@@ -12152,7 +12154,7 @@ impl Engine {
                     b""
                 };
                 let input = self.plain_implicit_child_input(&parent.name, child, prefix);
-                if retain_vpath && input.is_some() {
+                if retain_vpath && defer_vpath_history && input.is_some() {
                     self.deferred_implicit_vpath.insert(child.name.clone());
                 }
                 input
@@ -12168,7 +12170,7 @@ impl Engine {
                     || children.iter().any(|child| child.sibling_history_prepared)
             })
             .cloned();
-        let vpath_sibling_history = vpath_history
+        let vpath_sibling_history = defer_vpath_history
             || (placement == ImplicitPlacement::Root
                 && self.fixed_seed_implicit_vpath_history_allowed());
         for child in &children {
@@ -12323,14 +12325,19 @@ impl Engine {
     }
 
     fn ordinary_implicit_vpath_history_allowed(&self) -> bool {
+        !self.parallel_graph() && self.implicit_child_vpath_history_allowed()
+    }
+
+    fn implicit_child_vpath_history_allowed(&self) -> bool {
         let selective = self
             .database
             .database_vpaths()
             .flat_map(|path| path.directories);
         // Implicit lookup uses declaration order under reverse traversal.
-        let reverse_history =
-            self.shuffle.is_reverse() && self.reverse_implicit_vpath_history_allowed();
-        self.serial_implicit_history_allowed()
+        let reverse_history = self.shuffle.is_reverse()
+            && !self.parallel_graph()
+            && self.reverse_implicit_vpath_history_allowed();
+        self.ordinary_implicit_history_allowed()
             && self.gpath_dirs.is_empty()
             && (self.shuffle.preserves_order() || reverse_history)
             && (!self.vpath_dirs.is_empty() || self.database.has_vpaths())
@@ -12387,7 +12394,7 @@ impl Engine {
     }
 
     fn implicit_vpath_sibling_history_allowed(&self, candidate: &ImplicitCandidate) -> bool {
-        self.ordinary_implicit_vpath_history_allowed()
+        self.implicit_child_vpath_history_allowed()
             || (candidate.rule.group.is_none()
                 && matches!(
                     candidate.rule.dependencies.as_slice(),

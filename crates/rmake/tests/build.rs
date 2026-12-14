@@ -499,6 +499,55 @@ hold:
 }
 
 #[test]
+fn database_records_parallel_inferred_child_lookups_during_directory_search() {
+    for (search, goals, rule, statistics) in [
+        (
+            "VPATH := lib",
+            "hold sample.out",
+            "%.out %.peer &: %.mid",
+            "# Load=11/1024=1%, Rehash=0, Collisions=0/56=0%",
+        ),
+        (
+            "vpath %.in lib",
+            "sample.out hold",
+            "%.out: %.mid lit | order",
+            "# Load=12/1024=1%, Rehash=0, Collisions=0/52=0%",
+        ),
+    ] {
+        let makefile = format!(
+            r#"{search}
+.PHONY: all hold done
+all: {goals} .WAIT done
+done: ; @$(eval MAKEFLAGS += -p):
+hold:
+	@printf ready > gate-ready; i=0; while test ! -f gate-release; do i=$$((i+1)); test "$$i" -lt 200 || exit 1; sleep 0.01; done
+{rule}
+	@i=0; while test ! -f gate-ready; do i=$$((i+1)); test "$$i" -lt 200 || exit 1; sleep 0.01; done; touch -d @1700000002 $*.out $*.peer; printf release > gate-release
+%.mid: %.in ; @touch -d @1700000001 $@
+"#,
+        );
+        let project = Project::new(makefile.as_bytes());
+        fs::create_dir(project.0.join("lib")).unwrap();
+        for name in ["lib/sample.in", "lit", "order"] {
+            project.file(name, b"fixture\n", 1_700_000_000, 0);
+        }
+        let result = project.run(&[OsStr::new("-j2"), OsStr::new("all")]);
+        assert!(result.status.success(), "{search}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{search}: {:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("# files hash-table stats:\n{statistics}")),
+            "{search}: {stdout}"
+        );
+        assert_eq!(fs::read(project.0.join("gate-ready")).unwrap(), b"ready");
+        assert_eq!(
+            fs::read(project.0.join("gate-release")).unwrap(),
+            b"release"
+        );
+    }
+}
+
+#[test]
 fn database_records_a_stem_child_with_multiple_literal_prerequisites() {
     // Keep GNU Make's measured file-table lookup counts for each input
     // order, including the order-only prerequisite.
