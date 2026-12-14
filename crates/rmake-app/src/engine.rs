@@ -12451,6 +12451,17 @@ impl Engine {
             && self.gpath_dirs.is_empty()
     }
 
+    fn single_global_vpath_route(&self) -> bool {
+        let [directory] = self.vpath_dirs.as_slice() else {
+            return false;
+        };
+        !self.database.has_vpaths()
+            && self.plain_implicit_basename(directory)
+            && !matches!(directory.as_slice(), b"" | b"." | b"..")
+            && (self.gpath_dirs.is_empty()
+                || (self.gpath_dirs.len() == 1 && self.gpath_dirs.contains(directory)))
+    }
+
     fn named_intermediate_under_global_policy(&self, name: &[u8]) -> bool {
         self.intermediate_policy.no_intermediates
             && self.plain_implicit_history_allowed()
@@ -13382,7 +13393,7 @@ impl Engine {
                                 root_local_search && single_stem_candidate && !deferred;
                             let parallel_direct_stem_search = root_stem_search
                                 && self.parallel_graph()
-                                && self.plain_implicit_history_allowed()
+                                && self.ordinary_implicit_history_allowed()
                                 && self.has_requested_goal_name(target)
                                 && self.plain_implicit_basename(target);
                             let refresh_declared_directory = !deferred
@@ -13390,7 +13401,9 @@ impl Engine {
                                     && (relative_directory || fixed_nonterminal))
                                     || single_mode_basename
                                     || (parallel_direct_stem_search
-                                        && self.plain_implicit_basename(name)))
+                                        && self.plain_implicit_basename(name)
+                                        && (self.plain_implicit_history_allowed()
+                                            || self.single_global_vpath_route())))
                                 && rmake_core::filenames::archive_parts(name).is_none()
                                 && !self.aliases.contains_source_or_destination(name)
                                 && self.database.rules.get(name).is_some_and(|rule| {
@@ -13407,6 +13420,7 @@ impl Engine {
                                     .settled_assumed_new_intermediate_input_time(name)
                                     .is_some())
                                 || (parallel_direct_stem_search
+                                    && self.plain_implicit_history_allowed()
                                     && self.known_plain_inferred_prerequisite(name));
                             if !dependency.is_wait_barrier()
                                 && (candidate.rule.group.is_some()

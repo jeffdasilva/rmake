@@ -907,6 +907,50 @@ fn parallel_direct_goal_opens_the_directory_for_a_declared_prerequisite() {
 }
 
 #[test]
+fn parallel_declared_prerequisite_observes_the_directory_before_name_search() {
+    let makefile = b".SECONDEXPANSION:\n.PHONY: before-scan\n\
+        before-scan: $$(shell touch -d @1700000000 scan.ready)\n\
+        sample.mid: sample.in ; @touch unexpected\n\
+        %.final: %.mid ; @printf '%s\\n' '$<' > $@; touch -d @1700000004 $@\n";
+    for retain_search_path in [false, true] {
+        let mut source = b"VPATH := lib\n".to_vec();
+        if retain_search_path {
+            source.extend_from_slice(b"GPATH := lib\n");
+        }
+        source.extend_from_slice(makefile);
+        let project = Project::new(&source);
+        fs::create_dir(project.0.join("lib")).unwrap();
+        project.file("lib/sample.in", b"input\n", 1_700_000_000, 0);
+        project.file("lib/sample.mid", b"existing\n", 1_700_000_001, 0);
+        let output = project
+            .command()
+            .args([
+                "-j2",
+                "--jobserver-style=pipe",
+                "-p",
+                "before-scan",
+                "sample.final",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(project.0.join("scan.ready").exists());
+        assert!(!project.0.join("sample.mid").exists());
+        assert!(!project.0.join("unexpected").exists());
+        assert_eq!(
+            fs::read(project.0.join("sample.final")).unwrap(),
+            b"lib/sample.mid\n"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.lines().any(|line| line.starts_with("# . (device ")
+                && line.ends_with(": No files, no impossibilities so far.")),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn parallel_stop_retains_the_waiting_parent_and_unread_implicit_search_directory() {
     let makefile = b".PRECIOUS: %.mid\n.PHONY: all outer done\n\
         outer: all\n\
