@@ -5232,19 +5232,12 @@ impl Database {
         !self.rules_frozen
             && self.evaluation_scope.is_none()
             && self.target_read.is_none()
-            && self
-                .global_authored_makeflags_binding()
-                .is_some_and(|binding| match binding.flavor() {
-                    Flavor::Simple => Self::has_command_overrides_reference(binding.raw_value()),
-                    Flavor::Recursive => true,
-                })
+            && self.has_global_authored_makeflags_override()
     }
 
     fn has_authored_recipe_makeflags_override(&mut self, context: &ExpansionContext<'_>) -> bool {
         if !Self::is_ordinary_recipe_reader(context)
-            || !self
-                .global_authored_makeflags_binding()
-                .is_some_and(|binding| binding.flavor() == Flavor::Recursive)
+            || !self.has_global_authored_makeflags_override()
             || self.active_eval_file_scope(context).is_none()
         {
             return false;
@@ -5257,15 +5250,19 @@ impl Database {
         reads_global
     }
 
-    fn global_authored_makeflags_binding(&self) -> Option<&Variable> {
+    fn has_global_authored_makeflags_override(&self) -> bool {
         if self.evaluation_lexical_binding(b"MAKEFLAGS").is_some() {
-            return None;
+            return false;
         }
-        self.variables.get(b"MAKEFLAGS").filter(|binding| {
+        self.variables.get(b"MAKEFLAGS").is_some_and(|binding| {
             binding.origin() == Origin::Override
                 && binding
                     .definition()
                     .is_some_and(|location| !location.file.is_null())
+                && match binding.flavor() {
+                    Flavor::Simple => Self::has_command_overrides_reference(binding.raw_value()),
+                    Flavor::Recursive => true,
+                }
         })
     }
 
