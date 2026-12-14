@@ -12310,6 +12310,15 @@ impl Engine {
             && self.gpath_dirs.is_empty()
     }
 
+    fn named_intermediate_under_global_policy(&self, name: &[u8]) -> bool {
+        self.intermediate_policy.no_intermediates
+            && self.plain_implicit_history_allowed()
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && (self.special(b".INTERMEDIATE", name, false)
+                || self.special(b".SECONDARY", name, false))
+    }
+
     fn ordinary_implicit_vpath_history_allowed(&self) -> bool {
         let selective = self
             .database
@@ -12488,7 +12497,12 @@ impl Engine {
         let [input] = child.rule.dependencies.as_slice() else {
             return None;
         };
-        if !child.single_stem_input || self.database.file_records.contains(&child.name) {
+        // A named intermediate can have a file record before the recursive
+        // search prepares and attaches its recipe.
+        if !child.single_stem_input
+            || (self.database.file_records.contains(&child.name)
+                && !self.named_intermediate_under_global_policy(&child.name))
+        {
             return None;
         }
         if ![parent, &child.name, &input.name]
@@ -12630,9 +12644,12 @@ impl Engine {
                 rule.append_prerequisites(declaration);
             }
         }
+        // The named policy retains the child's intermediate identity even
+        // when the global policy or a requested goal suppresses cleanup.
         if descendant
-            && !self.database.explicit_names.contains(&name)
-            && !self.has_requested_goal_name(&name)
+            && ((!self.database.explicit_names.contains(&name)
+                && !self.has_requested_goal_name(&name))
+                || self.named_intermediate_under_global_policy(&name))
         {
             self.intermediates.insert(name.clone());
         }

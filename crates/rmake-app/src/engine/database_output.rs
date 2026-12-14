@@ -393,11 +393,10 @@ impl Engine {
         let inferred_not_intermediate = no_intermediates
             && selected_intermediate
             && branch.is_none()
-            && rule.is_some_and(|rule| rule.implicit_pattern.is_some())
-            && !named_intermediate
-            && !named_secondary;
-        // The post-read policy marks named intermediates before any visit.
-        view.intermediate = (selected_intermediate && !inferred_not_intermediate)
+            && rule.is_some_and(|rule| rule.implicit_pattern.is_some());
+        // Attachment can give a named intermediate the global marker as well.
+        view.intermediate = (selected_intermediate
+            && (!inferred_not_intermediate || named_intermediate || named_secondary))
             || (!detached_head
                 && named_intermediate
                 && if branch.is_none() {
