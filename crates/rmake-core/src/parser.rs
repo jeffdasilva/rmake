@@ -5252,10 +5252,9 @@ impl Database {
 
     fn refresh_recipe_makeflags_scope(&mut self, context: &ExpansionContext<'_>) -> bool {
         if context.preparing_shell_environment
-            || !context
-                .target_reads
-                .as_deref()
-                .is_some_and(|reads| reads.is_recipe_body())
+            || !context.target_reads.as_deref().is_some_and(|reads| {
+                reads.is_recipe_body() || reads.is_makefile_remake_recipe_body()
+            })
             || self.active_eval_file_scope(context).is_none()
         {
             return false;

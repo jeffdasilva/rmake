@@ -70,6 +70,10 @@ at the end of this audit.
   and in the next goal. When a target-local `MAKEFLAGS` is visible, a
   recipe decodes that source's own operands. Its literal assignment or
   recursive override reference stays active while the global source is hidden.
+  During a generated include remake, the recipe decodes its authored global
+  or target-local operands. A recursive child of the remake recipe receives
+  its flag operands as command assignments. The restarted parent replays the
+  original command line.
   Canonical flags with the automatic command-line eval reference use the same
   replay path. The encoded eval arguments remain flag data. The original
   command-line source is read again in the next process image after a restart.

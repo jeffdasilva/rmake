@@ -478,6 +478,11 @@ pub trait TargetReadReceiver {
         self.is_ordinary_recipe_body()
     }
 
+    /// A recipe body being expanded to remake a makefile.
+    fn is_makefile_remake_recipe_body(&self) -> bool {
+        false
+    }
+
     fn is_ordinary_explicit_secondary(&self) -> bool {
         false
     }

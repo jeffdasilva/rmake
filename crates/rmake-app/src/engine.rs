@@ -1184,6 +1184,7 @@ struct TargetReads<'a> {
     branches: &'a mut HashMap<(Vec<u8>, usize), VariableStore>,
     direct_heads: bool,
     recipe_body: bool,
+    remake_recipe_body: bool,
     secondary_expansion: bool,
 }
 
@@ -1217,6 +1218,10 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
 
     fn is_recipe_body(&self) -> bool {
         self.recipe_body
+    }
+
+    fn is_makefile_remake_recipe_body(&self) -> bool {
+        self.remake_recipe_body
     }
 
     fn is_secondary_expansion(&self) -> bool {
@@ -2601,6 +2606,7 @@ impl Engine {
             branches: &mut self.database_branch_contexts,
             direct_heads,
             recipe_body: ordinary_goal && site == ScopedExpansionSite::RecipeBody,
+            remake_recipe_body: self.remaking && site == ScopedExpansionSite::RecipeBody,
             secondary_expansion: site == ScopedExpansionSite::Secondary,
         };
         let mut open_results = Vec::new();
@@ -20614,6 +20620,7 @@ impl Engine {
                     branches: &mut self.database_branch_contexts,
                     direct_heads,
                     recipe_body: false,
+                    remake_recipe_body: false,
                     secondary_expansion: false,
                 };
                 for (name, selection) in selected {
