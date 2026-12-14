@@ -1,0 +1,18 @@
+id = "command-replay-authored-eager-target-shadow"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "Decode the target-local flag source while evaluating a named target assignment during startup reading."
+provenance = "Original eager target reader case checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "MARK=from-cli", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+shadow=[target]/override inside=[inside] mark=[]/undefined side=[]/undefined
+related phase=[read] mark=[]/undefined side=[]/undefined
+switch phase=[run]
+alias phase=[run] mark=[]/undefined
+recipe phase=[run] mark=[from-public]/environment side=[undefined]/environment
+'''

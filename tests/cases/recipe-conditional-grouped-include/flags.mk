@@ -1,0 +1,1 @@
+$(eval $(value CHECK))

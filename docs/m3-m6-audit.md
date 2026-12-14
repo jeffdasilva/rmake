@@ -58,13 +58,38 @@ at the end of this audit.
   reference in a simple assignment stays literal until its operand is expanded.
   A lexical frame containing other names keeps the global flag source active.
   A lexical `MAKEFLAGS` binding supplies the reader's flag value while that
-  binding is active.
+  binding is active. An eager named target assignment also decodes the
+  selected source when its right-hand side authors a global override.
+  A target-local source supplies its own operands, while a physical include
+  can author the override through the same target context. Explicit secondary
+  expansion likewise decodes from the active scope. An included source can
+  author a global override, and a target-local `MAKEFLAGS` supplies its own
+  operands while it is visible. An anonymous eval in implicit secondary
+  expansion also decodes its authored global override. A later expansion
+  failure reports the assignments that already took effect.
+  A suppressed conditional in secondary expansion can retain the canonical
+  global source. Its public or hidden suffix replays at the attempted
+  assignment's origin without evaluating the conditional's right-hand side.
+  An unscoped Makefile reader also replays the selected canonical source.
+  The read can still consume its public suffix after POSIX mode activates.
+  When a generated source restarts the reader, the conditional runs during
+  the new read and a recursive child receives the resulting operands as
+  command assignments.
   Ordinary serial recipe evaluation also decodes a directly authored global
   flag source through unrelated lexical frames. This also applies when the
   recipe opens a physical include that authors the source. The override
   assignments stay visible in the caller and in later goals. A simple
   override in the same recipe scope preserves an escaped parenthesized
   `MAKEOVERRIDES` reference in its operand until that operand is expanded.
+  With two job slots, a recipe also decodes a global override through an
+  unrelated lexical frame. The operands keep override origin in the caller
+  and in the next goal. When a target-local `MAKEFLAGS` is visible, a
+  recipe decodes that source's own operands. Its literal assignment or
+  recursive override reference stays active while the global source is hidden.
+  During a generated include remake, the recipe decodes its authored global
+  or target-local operands. A recursive child of the remake recipe receives
+  its flag operands as command assignments. The restarted parent replays the
+  original command line.
   Canonical flags with the automatic command-line eval reference use the same
   replay path. The encoded eval arguments remain flag data. The original
   command-line source is read again in the next process image after a restart.
@@ -148,10 +173,23 @@ NUL boundaries, rebinding and cancellation.
   chain before applying qualifiers. It publishes updated privacy before the
   caller's origin lookup, including when the caller inherits that named file.
   A lexical binding can stop the caller lookup.
-  During ordinary explicit secondary expansion, an unrelated lexical binding
-  leaves the target's inherited privacy in effect when `eval` reads `ifdef`.
-  A matching lexical binding and a public variable remain visible.
-  [Secondary expansion conditional](../tests/cases/secondary-retained-scope-lexical-ifdef-private-global/Makefile)
+  During secondary expansion, an unrelated lexical binding leaves the active
+  file's inherited privacy in effect when `eval` reads `ifdef`. A matching
+  lexical binding, a local file binding and a public variable remain visible.
+  This holds for conditionals in physical includes and nested evaluation,
+  and for parallel static patterns, grouped peers and double-colon and
+  implicit rules.
+  [Secondary expansion conditional](../tests/cases/secondary-retained-scope-lexical-ifdef-private-global/Makefile) ·
+  [Nested physical include](../tests/cases/secondary-conditional-physical-include/Makefile)
+  During ordinary goal recipes, conditionals select the active file scope
+  through parallel execution and later double-colon branches. Includes and
+  nested eval keep this selection in grouped and archive member recipes.
+  [Grouped recipe include](../tests/cases/recipe-conditional-grouped-include/Makefile) ·
+  [Later double-colon branch](../tests/cases/recipe-conditional-later-double-colon/Makefile)
+  Conditionals also keep the active file scope when the recipe expands
+  shell configuration. Inherited privacy holds through eval in both
+  `SHELL` and `.SHELLFLAGS`, including a physical include.
+  [Shell configuration fixture](../tests/cases/recipe-shell-conditional-include/Makefile)
   A computed append inside lexical recipe-time `eval` defers the suffix when
   the inherited global is private. A visible simple binding expands its
   suffix immediately.
@@ -249,6 +287,17 @@ NUL boundaries, rebinding and cancellation.
   prefix kept shell errexit active. Shell captures observed sticky POSIX
   mode after a lexical scope ended and respected explicit target flags.
   [Native AArch64 POSIX shell job](https://github.com/jeffdasilva/rmake/actions/runs/47604586280/job/145940195652)
+- The signed AArch64 glibc job for PR #1278 at `fb47a964f` and the signed
+  x86-64 dynamic musl job for PR #1286 at `64c852663` matched two GNU Make
+  4.4.1 runs on seven shared cases. Three secondary-expansion cases cover
+  implicit rules, parallel static patterns and physical includes. Four
+  recipe cases cover parallel global replay, escaped simple operands,
+  target-local literal shadowing and a target-local override alias.
+  AArch64 retained 42 matching observations across debug and release.
+  The musl release job retained 21. Each comparison preserves both
+  streams, status 0 and the complete unchanged fixture filesystem.
+  [Native AArch64 evaluation scope job](https://github.com/jeffdasilva/rmake/actions/runs/49236569500/job/151472754640) ·
+  [Dynamic musl evaluation scope job](https://github.com/jeffdasilva/rmake/actions/runs/49240031856/job/151484070761)
 - [Variable metadata](variable-metadata.md), [POSIX mode](posix-mode.md),
   [late built-in disabling](late-builtins.md) and
   [byte-preserving child environments](environment-vectors.md).
@@ -793,8 +842,10 @@ The database now records accepted implicit rules before a recipe enables
 cases still differ. A serial two-rule implicit chain with one immediate
 stem-derived prerequisite per rule retains the attached child's lookup
 history in the startup and late-print cases. A serial parent rule with one
-stem-derived child and a trailing literal input also preserves the child's
-search and attachment history. Keep the original goal order when reporting a
+stem-derived child and multiple literal inputs also preserves the child's
+search and attachment history. The mixed prerequisites can include order-only
+inputs in both startup and late-print modes. The lookup history also survives a
+parallel build with a separate running recipe and no directory search. Keep the original goal order when reporting a
 discrepancy, since earlier goals can contribute to the lookup counters. The database cases also
 cover ordinary touch timestamps and when a later prerequisite observes a
 forced recipe's physical timestamp after an earlier failure.

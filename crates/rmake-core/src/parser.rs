@@ -730,6 +730,13 @@ struct AssignmentBinding {
     flags: Option<ConditionalFlagBinding>,
 }
 
+#[derive(Clone, Copy)]
+enum FlagResetSource {
+    FileAssignment,
+    RetainedGlobalConditional,
+    Other,
+}
+
 #[derive(Clone)]
 struct TargetRead {
     target: Vec<u8>,
@@ -3358,7 +3365,12 @@ impl Database {
                 && context.has_makeflags()
                 && self.evaluation_bindings[index].has_special_makeflags()
             {
-                self.reset_assigned_flags(origin, None, false, context.reborrow())?;
+                self.reset_assigned_flags(
+                    origin,
+                    None,
+                    FlagResetSource::Other,
+                    context.reborrow(),
+                )?;
             }
             return Ok(AssignmentBinding {
                 retained: Some(ScopedAssignmentBinding::Lexical(index)),
@@ -3564,13 +3576,32 @@ impl Database {
                 None => !self.canonical_flags_published || self.variables.has_special_makeflags(0),
             };
         if replay_flags {
-            let ordinary_file_assignment = origin == Origin::File
+            let global_reader =
+                !self.rules_frozen && self.evaluation_scope.is_none() && self.target_read.is_none();
+            let secondary_eval = self.evaluation_depth != 0
+                && context
+                    .target_reads
+                    .as_deref()
+                    .is_some_and(|reads| reads.is_secondary_expansion());
+            let retained_global = matches!(flag_binding, Some(ConditionalFlagBinding::Global))
+                && !context.preparing_shell_environment
+                && definition.is_some_and(|location| {
+                    (global_reader && !location.file.is_null()) || secondary_eval
+                });
+            let source = if retained_global {
+                FlagResetSource::RetainedGlobalConditional
+            } else if origin == Origin::File
                 && definition.is_some()
                 && self.evaluation_depth == 0
                 && self.evaluation_scope.is_none()
                 && self.target_read.is_none()
-                && self.evaluation_bindings.is_empty();
-            self.reset_assigned_flags(origin, None, ordinary_file_assignment, context.reborrow())?;
+                && self.evaluation_bindings.is_empty()
+            {
+                FlagResetSource::FileAssignment
+            } else {
+                FlagResetSource::Other
+            };
+            self.reset_assigned_flags(origin, None, source, context.reborrow())?;
         }
         Ok(AssignmentBinding {
             retained,
@@ -3640,30 +3671,60 @@ impl Database {
         &mut self,
         origin: Origin,
         named_target: Option<&[u8]>,
-        ordinary_file_assignment: bool,
+        source: FlagResetSource,
         mut context: ExpansionContext<'_>,
     ) -> Result<usize, ExpandError> {
-        let authored_override = origin == Origin::Override
-            && named_target.is_none()
-            && (self.has_authored_makeflags_override()
-                || self.has_authored_recipe_makeflags_override(&context));
+        let authored_assignment = origin == Origin::Override && named_target.is_none();
+        let reads_file_scope = authored_assignment
+            && self.evaluation_lexical_binding(b"MAKEFLAGS").is_none()
+            && self.refresh_makeflags_file_scope(&context);
+        let file_flags = self
+            .evaluation_scope
+            .as_ref()
+            .filter(|_| reads_file_scope)
+            .and_then(|scope| scope.local_binding(b"MAKEFLAGS"));
+        let authored_override = if reads_file_scope {
+            file_flags.map_or_else(
+                || {
+                    // Implicit secondary eval can author a definition without a file name.
+                    let secondary_eval = self.evaluation_depth != 0
+                        && context
+                            .target_reads
+                            .as_deref()
+                            .is_some_and(|reads| reads.is_secondary_expansion());
+                    self.has_global_authored_makeflags_override(secondary_eval)
+                },
+                |binding| {
+                    binding
+                        .definition()
+                        .is_some_and(|location| !location.file.is_null())
+                },
+            )
+        } else {
+            authored_assignment && self.has_authored_makeflags_override()
+        };
         let flags = self
             .evaluation_lexical_binding(b"MAKEFLAGS")
+            .or(file_flags)
             .or_else(|| self.variables.get(b"MAKEFLAGS"));
         let encoded_overrides = flags.is_some_and(|variable| {
             let raw = variable.raw_value();
-            // Under -e the file assignment can leave the original canonical
-            // value in place. The live setter decodes that public suffix at
-            // the attempted assignment's origin, even after .POSIX enables
-            // the hidden suffix for subsequent publications.
-            let replay_public_overrides = ordinary_file_assignment
-                && self.canonical_flags_published
-                && variable.origin() == Origin::EnvironmentOverride
+            // A suppressed conditional can replay the retained canonical
+            // suffix at the attempted assignment's origin.
+            let replay_canonical_overrides = self.canonical_flags_published
                 && variable.flavor() == Flavor::Recursive
                 && variable.definition().is_none()
-                && raw.ends_with(PUBLIC_COMMAND_OVERRIDES_REFERENCE);
+                && match source {
+                    FlagResetSource::FileAssignment => {
+                        // Under -e an ordinary assignment can retain the public suffix.
+                        variable.origin() == Origin::EnvironmentOverride
+                            && raw.ends_with(PUBLIC_COMMAND_OVERRIDES_REFERENCE)
+                    }
+                    FlagResetSource::RetainedGlobalConditional => true,
+                    FlagResetSource::Other => false,
+                };
             !authored_override
-                && !replay_public_overrides
+                && !replay_canonical_overrides
                 && Self::has_command_overrides_reference(raw)
         });
         let value = self.expand_with(b"$(MAKEFLAGS)", context.reborrow())?;
@@ -4406,8 +4467,12 @@ impl Database {
             });
             let destination = (!matches!(owner, ConditionalFlagBinding::Current)).then_some(target);
             database.evaluation_scope = Some(std::mem::take(read));
-            let result =
-                database.reset_assigned_flags(assignment.origin, destination, false, context);
+            let result = database.reset_assigned_flags(
+                assignment.origin,
+                destination,
+                FlagResetSource::Other,
+                context,
+            );
             *read = database.evaluation_scope.take().expect("named flag scope");
             let extent = result?;
             read.qualify_named_flags(owner, assignment.private, assignment.export);
@@ -4893,24 +4958,21 @@ impl Database {
                 }
                 let name = &name[..end];
                 let lexical = self.evaluation_lexical_binding(name);
-                // Eval buffers inside an include keep the recipe's scope.
-                let recipe_scope = (!physical_source || self.include_depth != 0)
-                    && Self::is_ordinary_recipe_reader(context);
-                // Explicit secondary expansion also starts in the file table.
-                let secondary_scope = !physical_source
-                    && self.include_depth == 0
-                    && !context.preparing_shell_environment
-                    && context
-                        .target_reads
-                        .as_deref()
-                        .is_some_and(|reads| reads.is_ordinary_explicit_secondary());
-                let active_scope = if self.target_read.is_some() && !self.rules_frozen {
-                    self.evaluation_scope.as_ref()
-                } else if self.evaluation_bindings.is_empty() || recipe_scope || secondary_scope {
-                    self.active_eval_file_scope(context)
-                } else {
-                    None
-                };
+                // Runtime eval and includes can still be reading a file's scope.
+                let file_scope = !context.preparing_shell_environment
+                    && context.target_reads.as_deref().is_some_and(|reads| {
+                        reads.is_secondary_expansion()
+                            || ((reads.is_recipe_body() || reads.is_shell_configuration())
+                                && (!physical_source || self.include_depth != 0))
+                    });
+                let active_scope =
+                    if (self.target_read.is_some() && !self.rules_frozen) || file_scope {
+                        self.evaluation_scope.as_ref()
+                    } else if self.evaluation_bindings.is_empty() {
+                        self.active_eval_file_scope(context)
+                    } else {
+                        None
+                    };
                 // A reader without a target or lexical scope uses the global table,
                 // whether it is reading a source file or evaluating a buffer.
                 let variable = if let Some(binding) = lexical {
@@ -5232,25 +5294,31 @@ impl Database {
         !self.rules_frozen
             && self.evaluation_scope.is_none()
             && self.target_read.is_none()
-            && self.has_global_authored_makeflags_override()
+            && self.has_global_authored_makeflags_override(false)
     }
 
-    fn has_authored_recipe_makeflags_override(&mut self, context: &ExpansionContext<'_>) -> bool {
-        if !Self::is_ordinary_recipe_reader(context)
-            || !self.has_global_authored_makeflags_override()
-            || self.active_eval_file_scope(context).is_none()
-        {
+    fn refresh_makeflags_file_scope(&mut self, context: &ExpansionContext<'_>) -> bool {
+        let eager_target_read = !self.rules_frozen
+            && self.evaluation_depth != 0
+            && self.target_read.is_some()
+            && self.evaluation_scope.is_some();
+        let runtime_file_read = context.target_reads.as_deref().is_some_and(|reads| {
+            let secondary_read = reads.is_secondary_expansion() && self.evaluation_scope.is_some();
+            let recipe_read = (reads.is_recipe_body() || reads.is_makefile_remake_recipe_body())
+                && self.active_eval_file_scope(context).is_some();
+            secondary_read || recipe_read
+        });
+        if context.preparing_shell_environment || !(eager_target_read || runtime_file_read) {
             return false;
         }
-        // Select against the same file declarations as the upcoming expansion.
-        let mut scope = self.evaluation_scope.take().expect("active recipe scope");
+        // Classify flags against the same file declarations as the upcoming expansion.
+        let mut scope = self.evaluation_scope.take().expect("active file scope");
         self.refresh_scoped_variables(&mut scope);
-        let reads_global = !scope.has_local_binding(b"MAKEFLAGS");
         self.evaluation_scope = Some(scope);
-        reads_global
+        true
     }
 
-    fn has_global_authored_makeflags_override(&self) -> bool {
+    fn has_global_authored_makeflags_override(&self, allow_anonymous_definition: bool) -> bool {
         if self.evaluation_lexical_binding(b"MAKEFLAGS").is_some() {
             return false;
         }
@@ -5258,7 +5326,7 @@ impl Database {
             binding.origin() == Origin::Override
                 && binding
                     .definition()
-                    .is_some_and(|location| !location.file.is_null())
+                    .is_some_and(|location| allow_anonymous_definition || !location.file.is_null())
                 && match binding.flavor() {
                     Flavor::Simple => Self::has_command_overrides_reference(binding.raw_value()),
                     Flavor::Recursive => true,

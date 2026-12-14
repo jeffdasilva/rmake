@@ -131,9 +131,22 @@ lookup totals, and the physical clock of the materialized intermediate.
 
 An existing ungrouped target without a recipe can stay current when a normal
 prerequisite is newer and keeps the same timestamp throughout its visit. The
-serial database records that target as secondary. A prerequisite recipe that
-rewrites the file and restores its timestamp has the same result. A changed
-prerequisite timestamp or `.NOTINTERMEDIATE` can suppress the marker.
+serial database records that target as secondary, including with `-n` or `-t`.
+A prerequisite recipe that rewrites the file and restores its timestamp has
+the same result in an ordinary run. A changed prerequisite timestamp or
+`.NOTINTERMEDIATE` can suppress the marker.
+With `-B`, the database records an existing recipe-less target as secondary
+when its normal prerequisites do not require an update to that target.
+With `-L`, the current-target decision uses the effective timestamp of each
+prerequisite after considering both the link chain and the referent. A referent
+can change while a newer link keeps the effective timestamp unchanged.
+Inputs from `.EXTRA_PREREQS` participate according to their normal or order-only
+role. Automatic variables omit them.
+An empty `.NOTINTERMEDIATE:` records the global policy on the file heads known
+at read time and on intermediate files attached by implicit search. Named
+`.INTERMEDIATE` and `.SECONDARY` declarations take precedence at read time.
+An implicit chain can attach a named intermediate. Its database entry carries
+both policy markers and the timestamp observed by the parent after the build.
 
 The ordinary VPATH models also exercise symlink-clock selection and assumed
 times on unrelated command-line names. The retained database keeps the

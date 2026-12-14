@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "recipe-conditional-archive-include"
+requirement = "scope.recipe-conditional"
+candidate = "required"
+args = ["-rR", "-j2", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "Keep archive member file scope through a recipe include."
+provenance = "Original fixture checked against two exact, bounded GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = """
+condition=hidden
+condition=local
+condition=visible
+expanded=sample.a token=[]/undefined local=[target-local]/file
+recipe=sample.a token=[]/undefined local=[target-local]/file
+"""
+stderr = ""

@@ -473,7 +473,26 @@ pub trait TargetReadReceiver {
         false
     }
 
+    /// A recipe body being expanded during ordinary goal execution.
+    fn is_recipe_body(&self) -> bool {
+        self.is_ordinary_recipe_body()
+    }
+
+    /// A recipe body being expanded to remake a makefile.
+    fn is_makefile_remake_recipe_body(&self) -> bool {
+        false
+    }
+
     fn is_ordinary_explicit_secondary(&self) -> bool {
+        false
+    }
+
+    /// The reader is evaluating prerequisites in a selected scope.
+    fn is_secondary_expansion(&self) -> bool {
+        self.is_ordinary_explicit_secondary()
+    }
+
+    fn is_shell_configuration(&self) -> bool {
         false
     }
 

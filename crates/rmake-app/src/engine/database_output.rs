@@ -175,7 +175,7 @@ impl Engine {
             .values()
             .map(|owner| owner.original.as_slice())
             .collect();
-        let archive_reads = self.archive_vpath_reads.borrow();
+        let archive_reads = self.archive_reads.borrow();
         let permanent_archive_original_names: HashSet<_> = archive_reads
             .iter()
             .flat_map(|reads| reads.permanent_containers.values().map(Vec::as_slice))
@@ -386,10 +386,19 @@ impl Engine {
                 .and_then(|variables| variables.get(b"*"))
                 .map(|variable| variable.raw_value())
         });
-        // The post-read policy marks named intermediates before any visit.
-        view.intermediate = self.intermediates.contains(name)
+        let no_intermediates = self.intermediate_policy.no_intermediates;
+        let named_intermediate = self.special(b".INTERMEDIATE", name, false);
+        let named_secondary = self.special(b".SECONDARY", name, false);
+        let selected_intermediate = self.intermediates.contains(name);
+        let inferred_not_intermediate = no_intermediates
+            && selected_intermediate
+            && branch.is_none()
+            && rule.is_some_and(|rule| rule.implicit_pattern.is_some());
+        // Attachment can give a named intermediate the global marker as well.
+        view.intermediate = (selected_intermediate
+            && (!inferred_not_intermediate || named_intermediate || named_secondary))
             || (!detached_head
-                && self.special(b".INTERMEDIATE", name, false)
+                && named_intermediate
                 && if branch.is_none() {
                     self.file_traversals
                         .visit(name)
@@ -412,13 +421,26 @@ impl Engine {
                             .get(name)
                             .is_none_or(Option::is_none)
                 });
-        view.not_intermediate = self.special(b".NOTINTERMEDIATE", name, true);
-        let named_secondary = self.special(b".SECONDARY", name, false);
-        view.secondary = named_secondary
-            || match &branch_key {
-                Some(key) => self.database_branch_secondary.contains(key),
-                None => self.database_secondary.contains(name),
+        // Empty special targets apply to the heads present during the read.
+        // Built-in suffix rules enter the file table in a separate phase.
+        let read_time_head = is_head
+            && (no_intermediates || self.intermediate_policy.all_secondary)
+            && if view.builtin {
+                name == b".SUFFIXES"
+                    || rmake_core::parser::words(rmake_core::parser::DEFAULT_SUFFIXES)
+                        .any(|suffix| suffix == name)
+            } else {
+                name == b".DEFAULT" || self.intermediate_policy.read_time_file(name)
             };
+        view.not_intermediate = self.special(b".NOTINTERMEDIATE", name, true)
+            || inferred_not_intermediate
+            || (no_intermediates && read_time_head && !named_secondary && !named_intermediate);
+        view.secondary = named_secondary
+            || (!no_intermediates
+                && match &branch_key {
+                    Some(key) => self.database_branch_secondary.contains(key),
+                    None => self.database_secondary.contains(name),
+                });
         let mut also_make = Vec::new();
         if let Some(rule) = rule
             && let Some(group) = rule.group.as_deref()
@@ -445,7 +467,7 @@ impl Engine {
         };
         if let Some(leaf) = outcome.and_then(|outcome| outcome.database_assumed_old_vpath_leaf) {
             view.implicit_tried |= matches!(leaf, AssumedOldVpathLeaf::Unruled);
-            view.secondary = true;
+            view.secondary |= !no_intermediates;
         }
         let observed = self.path_observations.get(name);
         let times = self.database_times.borrow();
@@ -539,20 +561,8 @@ impl Engine {
         {
             view.time = FileTime::Missing;
         }
-        // Secondary declarations mark the read-time file records as
-        // intermediate, with empty .SECONDARY reaching only each head.
-        // The default record is registered at startup without a graph rule.
-        // Built-in suffix transformations enter the file table later.
-        let globally_intermediate = is_head
-            && !view.not_intermediate
-            && self.intermediate_policy.all_secondary
-            && if view.builtin {
-                name == b".SUFFIXES"
-                    || rmake_core::parser::words(rmake_core::parser::DEFAULT_SUFFIXES)
-                        .any(|suffix| suffix == name)
-            } else {
-                name == b".DEFAULT" || self.intermediate_policy.global_intermediate(name)
-            };
+        let globally_intermediate =
+            self.intermediate_policy.all_secondary && read_time_head && !view.not_intermediate;
         // An unvisited record or a query that observed no file retains
         // its intermediate marker.
         // In grouped rules the reported time can stay unchecked after

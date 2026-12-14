@@ -34,6 +34,9 @@ Reasons use the target and prerequisite results available when the recipe is
 ready. For example, a regular prerequisite hypothetically updated by dry-run
 can count as updated even while its file is missing. A phony prerequisite
 keeps separate freshness rules.
+If the archive container is absent, its member's timestamp remains unchecked.
+The member's trace lists changed prerequisites or reports `unknown reasons`.
+A present archive with a missing member reports `target does not exist`.
 
 ## Evidence and remaining work
 

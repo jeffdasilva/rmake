@@ -1183,8 +1183,9 @@ struct TargetReads<'a> {
     recipes: &'a mut HashMap<Vec<u8>, VariableStore>,
     branches: &'a mut HashMap<(Vec<u8>, usize), VariableStore>,
     direct_heads: bool,
-    ordinary_recipe_body: bool,
-    ordinary_explicit_secondary: bool,
+    recipe_body: bool,
+    remake_recipe_body: bool,
+    expansion_site: ScopedExpansionSite,
 }
 
 impl TargetReads<'_> {
@@ -1212,11 +1213,23 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
     }
 
     fn is_ordinary_recipe_body(&self) -> bool {
-        self.ordinary_recipe_body
+        self.direct_heads && self.recipe_body
     }
 
-    fn is_ordinary_explicit_secondary(&self) -> bool {
-        self.ordinary_explicit_secondary
+    fn is_recipe_body(&self) -> bool {
+        self.recipe_body
+    }
+
+    fn is_makefile_remake_recipe_body(&self) -> bool {
+        self.remake_recipe_body
+    }
+
+    fn is_secondary_expansion(&self) -> bool {
+        self.expansion_site == ScopedExpansionSite::Secondary
+    }
+
+    fn is_shell_configuration(&self) -> bool {
+        self.expansion_site == ScopedExpansionSite::ShellConfiguration
     }
 
     fn named_owner<'a>(&self, mut owner: ScopeParent<&'a [u8]>) -> ScopeParent<&'a [u8]> {
@@ -1572,7 +1585,7 @@ enum ScopedExpansionSite {
     Other,
     RecipeBody,
     ShellConfiguration,
-    ExplicitSecondary,
+    Secondary,
 }
 
 enum RequiredIncludeReads {
@@ -1658,10 +1671,11 @@ enum JobCompletion {
 type JobResult = (Vec<u8>, u64, JobCompletion);
 
 #[derive(Default)]
-struct ArchiveVpathReads {
+struct ArchiveReads {
     members: HashSet<Vec<u8>>,
     archives: HashSet<Vec<u8>>,
     paths: HashMap<Vec<u8>, Vec<u8>>,
+    unchecked_member_times: HashSet<Vec<u8>>,
     permanent_containers: HashMap<FileRecordId, Vec<u8>>,
 }
 
@@ -1877,7 +1891,7 @@ pub struct Engine {
     reopened_include_times: HashSet<Vec<u8>>,
     resolved_names: HashMap<Vec<u8>, Vec<u8>>,
     ignored_vpath: HashSet<Vec<u8>>,
-    archive_vpath_reads: RefCell<Option<Box<ArchiveVpathReads>>>,
+    archive_reads: RefCell<Option<Box<ArchiveReads>>>,
     archive_completion_times: HashMap<Vec<u8>, ArchiveCompletion>,
     initial_flags: Vec<u8>,
     initial_gnu_flags: Vec<u8>,
@@ -2470,7 +2484,7 @@ impl Engine {
             reopened_include_times: HashSet::new(),
             resolved_names: HashMap::new(),
             ignored_vpath: HashSet::new(),
-            archive_vpath_reads: RefCell::new(None),
+            archive_reads: RefCell::new(None),
             archive_completion_times: HashMap::new(),
             initial_flags,
             initial_gnu_flags: Vec::new(),
@@ -2583,7 +2597,7 @@ impl Engine {
             };
             (self.database.makefiles.len(), required)
         });
-        let ordinary_file_scope = direct_heads
+        let ordinary_goal = !self.remaking
             && self.active_makefile_remake.is_none()
             && !MakefileModes::from_options(&self.options).active();
         let mut target_reads = TargetReads {
@@ -2595,9 +2609,9 @@ impl Engine {
             recipes: &mut self.database_contexts,
             branches: &mut self.database_branch_contexts,
             direct_heads,
-            ordinary_recipe_body: ordinary_file_scope && site == ScopedExpansionSite::RecipeBody,
-            ordinary_explicit_secondary: ordinary_file_scope
-                && site == ScopedExpansionSite::ExplicitSecondary,
+            recipe_body: ordinary_goal && site == ScopedExpansionSite::RecipeBody,
+            remake_recipe_body: self.remaking && site == ScopedExpansionSite::RecipeBody,
+            expansion_site: site,
         };
         let mut open_results = Vec::new();
         let mut output =
@@ -4139,7 +4153,7 @@ impl Engine {
                     .is_some_and(|rule| rule.dependencies.iter().all(|dep| dep.hidden)),
             );
             let extra_records = match self.database.snap_extra_prerequisites(
-                self.intermediate_policy.all_secondary,
+                self.intermediate_policy.all_secondary || self.intermediate_policy.no_intermediates,
                 &mut runtime_context(
                     None,
                     &mut RuntimeOutput::new(
@@ -8491,7 +8505,7 @@ impl Engine {
             self.special(b".INTERMEDIATE", target, false)
                 || self.special(b".SECONDARY", target, false)
                 || (!self.intermediate_policy.no_intermediates
-                    && (self.intermediate_policy.global_intermediate(target)
+                    && (self.intermediate_policy.read_time_file(target)
                         || self.intermediates.contains(target))
                     && !self.special_for_rule(b".NOTINTERMEDIATE", target))
         };
@@ -10356,7 +10370,7 @@ impl Engine {
                         self.record_merged_goal_reports(owners, path);
                     }
                     self.file_traversals.set_outcome(path, outcome);
-                    self.archive_vpath_reads
+                    self.archive_reads
                         .get_mut()
                         .as_mut()
                         .expect("successful archive search records the path")
@@ -10903,7 +10917,7 @@ impl Engine {
         }
         self.intermediate_policy.renamed(from, to, merged);
         if let Some(owner) = tentative_archive {
-            if let Some(reads) = self.archive_vpath_reads.get_mut()
+            if let Some(reads) = self.archive_reads.get_mut()
                 && reads.archives.remove(from)
             {
                 reads.archives.insert(to.to_vec());
@@ -11298,7 +11312,7 @@ impl Engine {
             .to_vec();
         let local_time = self.name_time(&container);
         let rebuilt_from = if refresh && local_time.is_some() && !self.moved_archives.is_empty() {
-            self.archive_vpath_reads
+            self.archive_reads
                 .get_mut()
                 .as_ref()
                 .and_then(|reads| reads.paths.get(target))
@@ -11365,7 +11379,7 @@ impl Engine {
             self.check_clock_skew(name, container_time);
         }
         if let Some(path) = &path {
-            let mut reads = self.archive_vpath_reads.borrow_mut();
+            let mut reads = self.archive_reads.borrow_mut();
             let reads = reads.get_or_insert_with(Default::default);
             reads.members.insert(target.to_vec());
             let owner = self.database.file_records.id(path);
@@ -11413,7 +11427,22 @@ impl Engine {
             .as_ref()
             .map(|path| [path.as_slice(), b"(", member, b")"].concat());
         if location.container_time.is_none() {
+            // An absent container leaves the member's own timestamp unchecked.
+            // Keep the initial observation for trace even if a prerequisite
+            // creates the container before the member's recipe starts.
+            if !location.refresh {
+                self.archive_reads
+                    .borrow_mut()
+                    .get_or_insert_with(Default::default)
+                    .unchecked_member_times
+                    .insert(target.to_vec());
+            }
             return Ok(resolved.map(|name| (Some(name), None)));
+        }
+        if !location.refresh
+            && let Some(reads) = self.archive_reads.borrow_mut().as_mut()
+        {
+            reads.unchecked_member_times.remove(target);
         }
         // A rebuilt archive member retains its prior hash filename. The local
         // container timestamp is refreshed, but its member date can still be
@@ -11421,7 +11450,7 @@ impl Engine {
         let previous = location
             .refresh
             .then(|| {
-                self.archive_vpath_reads
+                self.archive_reads
                     .borrow()
                     .as_ref()
                     .and_then(|reads| reads.paths.get(target).cloned())
@@ -11464,17 +11493,14 @@ impl Engine {
     }
 
     fn retained_permanent_archive(&self, path: &[u8]) -> bool {
-        self.archive_vpath_reads
-            .borrow()
-            .as_ref()
-            .is_some_and(|reads| {
-                !reads.permanent_containers.is_empty()
-                    && self
-                        .database
-                        .file_records
-                        .id(path)
-                        .is_some_and(|id| reads.permanent_containers.contains_key(&id))
-            })
+        self.archive_reads.borrow().as_ref().is_some_and(|reads| {
+            !reads.permanent_containers.is_empty()
+                && self
+                    .database
+                    .file_records
+                    .id(path)
+                    .is_some_and(|id| reads.permanent_containers.contains_key(&id))
+        })
     }
 
     fn archive_observation(
@@ -11502,7 +11528,7 @@ impl Engine {
                 .map(|(observation, _)| observation);
         }
         if self
-            .archive_vpath_reads
+            .archive_reads
             .borrow()
             .as_ref()
             .is_some_and(|reads| reads.archives.contains(target))
@@ -12269,19 +12295,31 @@ impl Engine {
         }
     }
 
-    fn serial_implicit_history_allowed(&self) -> bool {
+    fn ordinary_implicit_history_allowed(&self) -> bool {
         self.options.no_rules
             && !self.remaking
             && self.active_makefile_remake.is_none()
-            && !self.parallel_graph()
             && !MakefileModes::from_options(&self.options).active()
     }
 
+    fn serial_implicit_history_allowed(&self) -> bool {
+        self.ordinary_implicit_history_allowed() && !self.parallel_graph()
+    }
+
     fn plain_implicit_history_allowed(&self) -> bool {
-        self.serial_implicit_history_allowed()
+        self.ordinary_implicit_history_allowed()
             && !self.database.has_vpaths()
             && self.vpath_dirs.is_empty()
             && self.gpath_dirs.is_empty()
+    }
+
+    fn named_intermediate_under_global_policy(&self, name: &[u8]) -> bool {
+        self.intermediate_policy.no_intermediates
+            && self.plain_implicit_history_allowed()
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && (self.special(b".INTERMEDIATE", name, false)
+                || self.special(b".SECONDARY", name, false))
     }
 
     fn ordinary_implicit_vpath_history_allowed(&self) -> bool {
@@ -12404,7 +12442,8 @@ impl Engine {
     }
 
     fn local_inferred_intermediate(&self, target: &[u8]) -> bool {
-        self.plain_implicit_history_allowed()
+        !self.parallel_graph()
+            && self.plain_implicit_history_allowed()
             && self.assumptions.is_none()
             && !self.options.check_symlink_times
             && !self.shuffle.enabled()
@@ -12462,7 +12501,12 @@ impl Engine {
         let [input] = child.rule.dependencies.as_slice() else {
             return None;
         };
-        if !child.single_stem_input || self.database.file_records.contains(&child.name) {
+        // A named intermediate can have a file record before the recursive
+        // search prepares and attaches its recipe.
+        if !child.single_stem_input
+            || (self.database.file_records.contains(&child.name)
+                && !self.named_intermediate_under_global_policy(&child.name))
+        {
             return None;
         }
         if ![parent, &child.name, &input.name]
@@ -12604,9 +12648,12 @@ impl Engine {
                 rule.append_prerequisites(declaration);
             }
         }
+        // The named policy retains the child's intermediate identity even
+        // when the global policy or a requested goal suppresses cleanup.
         if descendant
-            && !self.database.explicit_names.contains(&name)
-            && !self.has_requested_goal_name(&name)
+            && ((!self.database.explicit_names.contains(&name)
+                && !self.has_requested_goal_name(&name))
+                || self.named_intermediate_under_global_policy(&name))
         {
             self.intermediates.insert(name.clone());
         }
@@ -12846,7 +12893,7 @@ impl Engine {
                 let all_stem_inputs = ordered_vpath_wait
                     || candidate.stem_dependencies.len() == candidate.rule.dependencies.len();
                 let mixed_stem_index = match candidate.stem_dependencies.as_slice() {
-                    [index] if candidate.rule.dependencies.len() == 2 => Some(*index),
+                    [index] if candidate.rule.dependencies.len() > 1 => Some(*index),
                     _ => None,
                 };
                 let sibling_history_prefix =
@@ -12943,7 +12990,13 @@ impl Engine {
                             );
                             explicit_word = !percent;
                             let variables = variables.as_mut().expect("initialized file scope");
-                            let value = self.expand(variables, &rewritten, None);
+                            let value = self.with_scoped_expansion(
+                                None,
+                                ScopedExpansionSite::Secondary,
+                                |database, context| {
+                                    database.expand_in(variables, &rewritten, context)
+                                },
+                            );
                             if intermediate {
                                 let scope = search
                                     .intermediate_scope
@@ -13619,15 +13672,6 @@ impl Engine {
             return Ok(());
         };
         let grouped_double = rule.grouped_double_id().is_some();
-        let site = if branch.is_none()
-            && rule.group.is_none()
-            && rule.implicit_pattern.is_none()
-            && rmake_core::filenames::archive_parts(target).is_none()
-        {
-            ScopedExpansionSite::ExplicitSecondary
-        } else {
-            ScopedExpansionSite::Other
-        };
         let mut variables = self.rule_variables(target, branch)?;
         // GNU attributes secondary-expansion messages to the selected recipe,
         // including for prerequisite clauses read from other files.
@@ -13675,7 +13719,7 @@ impl Engine {
             let occurrence = &rule.dependencies[index];
             let value = self.with_scoped_expansion(
                 rule.prerequisite_location.as_ref(),
-                site,
+                ScopedExpansionSite::Secondary,
                 |database, context| database.expand_in(&mut variables, &occurrence.name, context),
             )?;
             let order_only = occurrence.order_only;
@@ -17519,9 +17563,6 @@ impl Engine {
             && group.is_none()
             && !self.remaking
             && !self.parallel_graph()
-            && !self.options.dry_run
-            && !self.options.touch
-            && !self.options.check_symlink_times
             && self.assumptions.is_none()
             && self.vpath_dirs.is_empty()
             && !self.database.has_vpaths()
@@ -18272,9 +18313,9 @@ impl Engine {
             };
             if observe_recipe_less {
                 // GNU checks for a change during this visit before comparing
-                // the prerequisite to its parent's timestamp.
+                // the prerequisite to its parent's timestamp. Hidden normal
+                // prerequisites participate in freshness as well.
                 state.unchanged_recipe_less_prerequisites = !pending
-                    && !occurrence.hidden
                     && !dependency.starts_with(b"-l")
                     && rmake_core::filenames::archive_parts(dependency).is_none()
                     && matches!(
@@ -18647,9 +18688,20 @@ impl Engine {
                 .is_some_and(|files| files.is_new_time(before));
         let mask = self.output.debug_mask();
         let always_make = self.always_make();
+        let show_prerequisites = mask.has(crate::debug::Mask::BASIC);
+        // A forced visit can leave a recipe-less target current. Record that
+        // freshness decision even when prerequisite diagnostics are disabled.
+        let forced_recipe_less = always_make
+            && !self.remaking
+            && branch.is_none()
+            && group.is_none()
+            && before.is_some()
+            && (!phony || assumed_phony || reopened_phony)
+            && !rule.record_only
+            && rule.recipes.is_none();
         let mut natural_remake = comparison.is_none();
         let mut dependencies_changed = false;
-        if mask.has(crate::debug::Mask::BASIC)
+        if (show_prerequisites || forced_recipe_less)
             && before.is_some()
             && (!phony || assumed_phony || reopened_phony)
             && !outcome.failed
@@ -18687,7 +18739,7 @@ impl Engine {
                     }
                 }
                 // A missing peer makes the whole group absent for the trace.
-                if comparison.is_none() || index >= owner_dependency_count {
+                if !show_prerequisites || comparison.is_none() || index >= owner_dependency_count {
                     continue;
                 }
                 use crate::debug::Prerequisite;
@@ -18724,7 +18776,7 @@ impl Engine {
         let debug_remake = stale && !outcome.failed && !prerequisite_question;
         let mut recipe_invalidated_time = false;
         let double_without_prerequisites = branch.is_some() && rule.dependencies.is_empty();
-        let no_recipe_no_changes = mask.has(crate::debug::Mask::BASIC)
+        let no_recipe_no_changes = show_prerequisites
             && !outcome.failed
             && !outcome.question_outdated
             && !double_without_prerequisites
@@ -18734,18 +18786,7 @@ impl Engine {
             && rule.recipes.is_none()
             && !always_make
             && !dependencies_changed;
-        let forced_current_target = always_make
-            && mask.has(crate::debug::Mask::BASIC)
-            && !self.remaking
-            && branch.is_none()
-            && group.is_none()
-            && before.is_some()
-            && (!phony || assumed_phony || reopened_phony)
-            && !rule.record_only
-            && rule.recipes.is_none()
-            && !natural_remake;
-        // Always-make leaves a target without a recipe current when its
-        // ordinary prerequisites do not require updating it.
+        let forced_current_target = forced_recipe_less && !natural_remake;
         let report_remake = debug_remake && !no_recipe_no_changes && !forced_current_target;
         if debug_remake && double_without_prerequisites {
             crate::debug::emit(
@@ -19088,8 +19129,8 @@ impl Engine {
                 && !self.parallel_jobs.contains_key(target)
                 && self.debug_timestamp_changed(before, outcome);
         }
-        let unchanged_recipe_less = unchanged_recipe_less_prerequisites
-            && !always_make
+        let unchanged_recipe_less = ((unchanged_recipe_less_prerequisites && !always_make)
+            || forced_current_target)
             && !self.intermediate_policy.no_intermediates;
         if (!debug_remake || unchanged_recipe_less)
             && !prerequisite_question
@@ -19951,7 +19992,13 @@ impl Engine {
             let prerequisites;
             let reason = if phony {
                 TraceReason::Phony
-            } else if before.is_none() {
+            } else if before.is_none()
+                && self
+                    .archive_reads
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|reads| !reads.unchecked_member_times.contains(target))
+            {
                 TraceReason::Missing
             } else {
                 let newer = match self.expand(&mut variables, b"$?", None) {
@@ -19971,6 +20018,8 @@ impl Engine {
                                     && self.file_traversals.outcome(&dependency.name).is_some_and(
                                         |child| {
                                             child.time.is_none()
+                                                && child.completion
+                                                    != CompletionTime::ArchiveUnknown
                                                 && (child.completion != CompletionTime::AssumeNew
                                                     || self.special(
                                                         b".PHONY",
@@ -20595,8 +20644,9 @@ impl Engine {
                     recipes: &mut self.database_contexts,
                     branches: &mut self.database_branch_contexts,
                     direct_heads,
-                    ordinary_recipe_body: false,
-                    ordinary_explicit_secondary: false,
+                    recipe_body: false,
+                    remake_recipe_body: false,
+                    expansion_site: ScopedExpansionSite::Other,
                 };
                 for (name, selection) in selected {
                     self.database.refresh_scoped_variables(variables);

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "trace-archive-container-absent"
+requirement = "cli.trace"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "--trace"]
+timeout_seconds = 5
+description = "Report an unchecked archive member when its container is absent."
+provenance = "Original rmake fixture with independently specified streams and exit status, compared with two pinned GNU Make runs."
+
+[expected]
+exit_code = 0
+stdout_hex = "4d616b6566696c653a333a207570646174652074617267657420276c69622e61286d656d6265722e6f29272064756520746f3a20756e6b6e6f776e20726561736f6e730a7072696e746620226d656d6265725c6e220a6d656d6265720a"
+stderr_hex = ""

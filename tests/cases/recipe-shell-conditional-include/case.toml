@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "recipe-shell-conditional-include"
+requirement = "scope.shell-configuration-conditional"
+candidate = "required"
+args = ["-rR", "-j2", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "An eval inside an include keeps the file scope when the recipe selects SHELL."
+provenance = "Original fixture checked against two exact, bounded GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = """
+token=hidden
+local=visible
+func=child
+token=hidden
+local=visible
+recipe
+"""
+stderr = ""

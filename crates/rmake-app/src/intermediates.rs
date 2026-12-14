@@ -14,10 +14,9 @@ pub struct Policy {
     intermediate: HashSet<Vec<u8>>,
     secondary: HashSet<Vec<u8>>,
     not_intermediate: HashSet<Vec<u8>>,
-    // Only global .SECONDARY needs this read-time inventory. Keep other
-    // policies small rather than embedding another table in every engine.
+    // An empty .SECONDARY or .NOTINTERMEDIATE marks the read-time file records.
     #[allow(clippy::box_collection)]
-    secondary_files: Option<Box<HashSet<Vec<u8>>>>,
+    read_time_files: Option<Box<HashSet<Vec<u8>>>>,
 }
 
 #[derive(Debug)]
@@ -93,33 +92,36 @@ impl Policy {
         Ok(())
     }
 
-    /// Global secondary flags apply to records entered before dependencies
-    /// are frozen, not names introduced by later deferred expansion.
+    /// Capture the file records present when special targets are processed.
     fn capture_files(&mut self, database: &Database) {
-        if self.all_secondary {
+        if self.no_intermediates {
+            self.read_time_files = Some(Box::new(
+                database.file_records.names().map(Vec::from).collect(),
+            ));
+        } else if self.all_secondary {
             let mut names = database.explicit_names.clone();
             names.extend(database.rules.keys().cloned());
             names.extend(database.target_scopes.keys().cloned());
             names.extend(database.makefiles.iter().map(|file| file.name.clone()));
-            self.secondary_files = Some(Box::new(names));
+            self.read_time_files = Some(Box::new(names));
         }
     }
 
     pub fn capture_extra_records(&mut self, records: Vec<Vec<u8>>) {
-        if let Some(files) = &mut self.secondary_files {
+        if let Some(files) = &mut self.read_time_files {
             files.extend(records);
         }
     }
 
-    pub fn global_intermediate(&self, target: &[u8]) -> bool {
-        self.secondary_files
+    pub fn read_time_file(&self, target: &[u8]) -> bool {
+        self.read_time_files
             .as_ref()
             .is_some_and(|names| names.contains(target))
     }
 
     pub fn renamed(&mut self, from: &[u8], to: &[u8], merged: bool) {
-        if !merged
-            && let Some(names) = &mut self.secondary_files
+        if (!merged || self.no_intermediates)
+            && let Some(names) = &mut self.read_time_files
             && names.contains(from)
         {
             names.insert(to.to_vec());

@@ -201,6 +201,10 @@ fn recipe_less_database_goal_distinguishes_freshness_from_an_update() {
     let cases = [
         ("target: source\n", 1, Some(0), None, "-p", true),
         ("target: source\n", 1, Some(0), None, "-qp", true),
+        ("target: source\n", 1, Some(0), None, "-np", true),
+        ("target: source\n", 1, Some(0), None, "-tp", true),
+        ("target: source\n", 0, Some(1), None, "-Bp", true),
+        ("target: source\n", 1, Some(0), None, "-Bp", false),
         ("target: source\n", 0, Some(0), None, "-p", true),
         ("target: source\n", 1, None, None, "-p", false),
         ("target: source ;\n", 1, Some(0), None, "-p", false),
@@ -274,6 +278,248 @@ fn recipe_less_database_goal_distinguishes_freshness_from_an_update() {
         } else {
             assert!(!target_path.exists());
         }
+    }
+}
+
+#[test]
+fn recipe_less_database_goal_uses_effective_symlink_time() {
+    let base = 1_600_000_000;
+    let secondary = "#  File is secondary (prerequisite of .SECONDARY).";
+    for (payload_after, expect_secondary) in [(2, true), (5, false)] {
+        let project = Project::new(
+            format!(
+                "target: source\nsource: trigger ; @touch -d @{} payload\n",
+                base + payload_after
+            )
+            .as_bytes(),
+        );
+        project.file("target", b"retained", base, 0);
+        project.file("payload", b"payload", base + 1, 0);
+        project.file("trigger", b"", base + 4, 0);
+        let link = project.0.join("source");
+        std::os::unix::fs::symlink("payload", &link).unwrap();
+        let set_link_time = Command::new("touch")
+            .current_dir(&project.0)
+            .args(["-h", "-d", "@1600000003", "source"])
+            .output()
+            .unwrap();
+        assert!(set_link_time.status.success(), "{:?}", set_link_time.stderr);
+
+        let output = project.command().args(["-Lp", "target"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, files) = stdout.split_once("\n# Files\n").unwrap();
+        let (_, record) = files.split_once("\ntarget: source\n").unwrap();
+        let (metadata, _) = record.split_once("\n\n").unwrap();
+        assert_eq!(
+            metadata.lines().any(|line| line == secondary),
+            expect_secondary
+        );
+        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from("payload"));
+        assert_eq!(
+            fs::symlink_metadata(&link).unwrap().mtime(),
+            (base + 3) as i64
+        );
+        assert_eq!(
+            fs::metadata(link).unwrap().mtime(),
+            (base + payload_after) as i64
+        );
+        assert_eq!(fs::read(project.0.join("target")).unwrap(), b"retained");
+        assert_eq!(
+            fs::metadata(project.0.join("target")).unwrap().mtime(),
+            base as i64
+        );
+    }
+}
+
+#[test]
+fn recipe_less_database_goal_observes_hidden_prerequisite_changes() {
+    let base = 1_600_000_000;
+    let secondary = "#  File is secondary (prerequisite of .SECONDARY).";
+    for (update, after, expect_secondary) in [
+        ("touch -d @1600000002 hidden", Some(2), true),
+        ("touch -d @1600000005 hidden", Some(5), false),
+        ("rm hidden", None, false),
+    ] {
+        let project = Project::new(
+            format!(
+                "target: .EXTRA_PREREQS := hidden\ntarget: source\nhidden: trigger ; @{update}\n"
+            )
+            .as_bytes(),
+        );
+        project.file("target", b"retained", base, 0);
+        project.file("source", b"", base + 1, 0);
+        project.file("hidden", b"hidden input", base + 2, 0);
+        project.file("trigger", b"", base + 4, 0);
+
+        let output = project.command().args(["-p", "target"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, files) = stdout.split_once("\n# Files\n").unwrap();
+        let (_, record) = files.split_once("\ntarget: source hidden\n").unwrap();
+        let (metadata, _) = record.split_once("\n\n").unwrap();
+        assert_eq!(
+            metadata.lines().any(|line| line == secondary),
+            expect_secondary,
+            "{update}: {metadata}"
+        );
+        let hidden = project.0.join("hidden");
+        if let Some(seconds) = after {
+            assert_eq!(
+                fs::metadata(hidden).unwrap().mtime(),
+                (base + seconds) as i64
+            );
+        } else {
+            assert!(!hidden.exists());
+        }
+        assert_eq!(fs::read(project.0.join("target")).unwrap(), b"retained");
+    }
+}
+
+#[test]
+fn database_records_implicit_child_lookups_with_a_running_peer() {
+    let project = Project::new(
+        br#".PHONY: all hold done
+all: hold sample.out .WAIT done
+done: ; @$(eval MAKEFLAGS += -p):
+hold:
+	@printf ready > gate-ready; i=0; while test ! -f gate-release; do i=$$((i+1)); test "$$i" -lt 200 || exit 1; sleep 0.01; done
+%.out: %.mid lit | order
+	@i=0; while test ! -f gate-ready; do i=$$((i+1)); test "$$i" -lt 200 || exit 1; sleep 0.01; done; printf release > gate-release
+%.mid: %.in ; @:
+"#,
+    );
+    for name in ["sample.in", "lit", "order"] {
+        project.file(name, b"fixture\n", 1_700_000_000, 0);
+    }
+
+    let result = project.run(&[OsStr::new("-j2"), OsStr::new("all")]);
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        stdout
+            .contains("# files hash-table stats:\n# Load=12/1024=1%, Rehash=0, Collisions=0/46=0%"),
+        "{stdout}"
+    );
+    assert_eq!(fs::read(project.0.join("gate-ready")).unwrap(), b"ready");
+    assert_eq!(
+        fs::read(project.0.join("gate-release")).unwrap(),
+        b"release"
+    );
+}
+
+#[test]
+fn database_records_a_stem_child_with_multiple_literal_prerequisites() {
+    // Keep GNU Make's measured file-table lookup counts for each input
+    // order, including the order-only prerequisite.
+    for (prerequisites, lookups) in [("%.mid lit | order", 41), ("lit %.mid | order", 42)] {
+        for print_at_startup in [false, true] {
+            let source = format!(
+                ".PHONY: all done\nall: sample.out .WAIT done\n\
+                 done: ; @$(eval MAKEFLAGS += -p):\n\
+                 %.out: {prerequisites} ; @:\n%.mid: %.in ; @:\n"
+            );
+            let project = Project::new(source.as_bytes());
+            for name in ["sample.in", "lit", "order"] {
+                project.file(name, b"", 1_700_000_000, 0);
+            }
+
+            let mut command = project.command();
+            command.arg("-j1");
+            if print_at_startup {
+                command.arg("-p");
+            }
+            let result = command.arg("all").output().unwrap();
+            assert!(result.status.success(), "{:?}", result.stderr);
+            assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+            let stdout = String::from_utf8(result.stdout).unwrap();
+            let expected = format!(
+                "# files hash-table stats:\n# Load=11/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"
+            );
+            assert!(stdout.contains(&expected), "{prerequisites:?}: {stdout}");
+        }
+    }
+}
+
+#[test]
+fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
+    let project = Project::new(
+        b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\
+          LATE := deferred\nall: $$(LATE) inferred.out\n\
+          %.out: %.mid ; @printf out > $@\n\
+          %.mid: %.in ; @printf mid > $@\n",
+    );
+    project.file("all", b"all", 1_600_000_000, 0);
+    project.file("deferred", b"deferred", 1_600_000_001, 0);
+    project.file("inferred.in", b"input", 1_600_000_001, 0);
+
+    let output = project.command().args(["-p", "all"]).output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let (_, files) = stdout.split_once("\n# Files\n").unwrap();
+    let record = |rule| {
+        let needle = format!("\n{rule}\n");
+        let (_, record) = files.split_once(needle.as_str()).unwrap();
+        record.split_once("\n\n").unwrap().0
+    };
+    let not_intermediate = "#  File is a prerequisite of .NOTINTERMEDIATE.";
+    let secondary = "#  File is secondary (prerequisite of .SECONDARY).";
+    let intermediate = "#  File is an intermediate prerequisite.";
+    for rule in ["all: deferred inferred.out", "inferred.mid: inferred.in"] {
+        let metadata = record(rule);
+        assert!(metadata.contains(not_intermediate), "{metadata}");
+        assert!(!metadata.contains(intermediate), "{metadata}");
+        assert!(!metadata.contains(secondary), "{metadata}");
+    }
+    let deferred = record("deferred:");
+    assert!(!deferred.contains(not_intermediate), "{deferred}");
+    assert!(!deferred.contains(secondary), "{deferred}");
+    let keep = record("keep:");
+    assert!(keep.contains(secondary), "{keep}");
+    assert!(!keep.contains(not_intermediate), "{keep}");
+    assert_eq!(fs::read(project.0.join("inferred.mid")).unwrap(), b"mid");
+    assert_eq!(fs::read(project.0.join("inferred.out")).unwrap(), b"out");
+}
+
+#[test]
+fn database_reports_named_intermediates_attached_by_global_policy() {
+    for (declaration, secondary) in [(".INTERMEDIATE", false), (".SECONDARY", true)] {
+        let project = Project::new(
+            format!(
+                ".NOTINTERMEDIATE:\n{declaration}: target.mid\n\
+                 %.out: %.mid ; @printf out > $@; touch -d @1600000006 $@\n\
+                 %.mid: %.in ; @printf mid > $@; touch -d @1600000005 $@\n"
+            )
+            .as_bytes(),
+        );
+        project.file("target.in", b"input", 1_600_000_001, 0);
+
+        let output = project
+            .command()
+            .env("TZ", "UTC")
+            .args(["-p", "target.out"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, files) = stdout.split_once("\n# Files\n").unwrap();
+        let (_, record) = files.split_once("\ntarget.mid: target.in\n").unwrap();
+        let (metadata, _) = record.split_once("\n\n").unwrap();
+        assert!(metadata.contains("#  File is an intermediate prerequisite."));
+        assert!(metadata.contains("#  File is a prerequisite of .NOTINTERMEDIATE."));
+        assert_eq!(
+            metadata.contains("#  File is secondary (prerequisite of .SECONDARY)."),
+            secondary
+        );
+        assert!(metadata.contains("#  Last modified 2020-09-13 12:26:45"));
+        assert!(stdout.contains("# strcache performance: lookups = 29 /"));
+        assert_eq!(fs::read(project.0.join("target.mid")).unwrap(), b"mid");
+        assert_eq!(fs::read(project.0.join("target.out")).unwrap(), b"out");
     }
 }
 

@@ -164,6 +164,7 @@ def models() -> list[Model]:
     result.extend(startup_exit_models())
     result.extend(loaded_scope_models())
     result.extend(target_read_models())
+    result.extend(recipe_shell_configuration_models())
     result.extend(secondary_scope_models())
     result.extend(retained_double_branch_models())
     result.extend(finalizer_shell_models())
@@ -882,6 +883,49 @@ caller: export TRIGGER = $(probe_eval_guard dest: FIRST := $$(info before=[$$(.S
               b'ready\ncaller:;@$(info shell=[$(shell printf \'%s\' "$$TRIGGER")]):\n',
               b'selected=[first|dest]\n:\nretained=[second|dest]\nshell=[ready]\n:\n',
               b'retained\neval-returned\n', args=('-n',)),
+    ]
+
+
+def recipe_shell_configuration_models() -> list[Model]:
+    header = b'''load probe_api.so
+private TOKEN := private
+all: LOCAL := local
+define CHECK
+ifdef TOKEN
+$(file >>seen,token=visible)
+else
+$(file >>seen,token=hidden)
+endif
+ifdef LOCAL
+$(file >>seen,local=visible)
+endif
+$(file >>seen,scope=[$@|$(origin @)|$(FRAME)|$(origin TOKEN)])
+endef
+.PHONY: all
+'''
+    hidden = b'token=hidden\nlocal=visible\nscope=[all|automatic|lexical|undefined]\n'
+    visible = b'token=visible\nlocal=visible\nscope=[all|automatic||automatic]\n'
+    flag_recipe = b'all:\n\t@printf \'flags=[%s]\\n\' "$$-"\n'
+
+    def model(name, source, stdout, marks, **files):
+        return Model('native-recipe-' + name,
+                     {'Makefile': header + source, 'seen': b'anchor\n', **files},
+                     {'exit_code': 0, 'stdout_hex': stdout.hex(), 'stderr_hex': ''},
+                     b'anchor\n' + marks, args=('-rR', '--no-print-directory', '-j2', 'all'))
+
+    return [
+        model('shell-eval-include',
+              b'VALUE := /bin/sh\nSHELL = $(let FRAME,lexical,$(probe_eval_guard include shell-scope.mk))\n'
+              b'all:\n\t@$(info capture=[$(shell printf child)])printf \'recipe\\n\'\n',
+              b'capture=[child]\nrecipe\n', (hidden + b'eval-returned\n') * 2,
+              **{'shell-scope.mk': b'$(eval $(value CHECK))\n'}),
+        model('shellflags-expand',
+              b'VALUE := -ec\nCALLBACK = $(eval $(value CHECK))$(VALUE)\n'
+              b'all: .SHELLFLAGS = $(let FRAME,lexical,$(probe_expand_guard $$(CALLBACK)))\n' + flag_recipe,
+              b'flags=[e]\n', hidden + b'expand-returned\n'),
+        model('shellflags-lexical-shadow',
+              b'VALUE := -ec\nall: .SHELLFLAGS = $(let TOKEN,lexical,$(probe_eval_guard $(value CHECK)))\n' + flag_recipe,
+              b'flags=[e]\n', visible + b'eval-returned\n'),
     ]
 
 

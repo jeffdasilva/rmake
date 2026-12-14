@@ -1,0 +1,18 @@
+id = "command-replay-retained-canonical-explicit-posix-conditional"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "Replay the selected canonical hidden suffix at file origin when an explicit secondary conditional retains it."
+provenance = "Original retained flag conditional checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "MARK=from-cli", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+related phase=[read] mark=[]/undefined side=[]/undefined
+alias phase=[run] mark=[]/undefined
+selected origin=[file] flavor=[recursive] public=[] hidden=[-*-command-variables-*-]
+canonical mark=[from-cli]/file side=[undefined]/environment
+recipe phase=[run] mark=[from-cli]/file side=[undefined]/environment
+'''
