@@ -976,20 +976,12 @@ impl Engine {
                 let written_suffix = canonical
                     .and_then(|(extent, reference)| reference.map(|reference| (extent, reference)));
                 let reuse_suffix = written_suffix.is_some_and(|(_, reference)| {
-                    if reference == PUBLIC_COMMAND_OVERRIDES_REFERENCE {
-                        crate::command_variables::has_default_snapshot(&self.database.variables)
-                            || self.database.variables.get(b"MAKEOVERRIDES").is_some_and(
-                                |overrides| {
-                                    overrides.origin() == Origin::File
-                                        && overrides.definition().is_some()
-                                        && overrides.flavor() == Flavor::Recursive
-                                        && !overrides.raw_value().is_empty()
-                                },
-                            )
-                    } else {
-                        // The published POSIX suffix refers to the snapshot directly.
-                        crate::command_variables::has_automatic_snapshot(&self.database.variables)
-                    }
+                    // The public suffix owns the expanded operands at any alias origin.
+                    // The published POSIX suffix refers to the snapshot directly.
+                    reference == PUBLIC_COMMAND_OVERRIDES_REFERENCE
+                        || crate::command_variables::has_automatic_snapshot(
+                            &self.database.variables,
+                        )
                 });
                 let expression = [b"$(".as_slice(), name, b")"].concat();
                 match self.expand_global(&expression, None) {

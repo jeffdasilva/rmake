@@ -41,9 +41,9 @@ at the end of this audit.
   An unchanged `MAKEFLAGS` replay also records its encoded command-line eval
   reference when present.
   When the reader changes canonical `MAKEFLAGS`, post-read command replay
-  consumes the already expanded default command-variable suffix. The ordinary
-  non-POSIX suffix also reuses the result of a file-defined recursive
-  `MAKEOVERRIDES` so its expansion effects run once before the first recipe.
+  consumes the already expanded public command-variable suffix. Its
+  `MAKEOVERRIDES` effects run once during this decode regardless of the alias's
+  origin, including overrides and command-line definitions.
   A changed canonical POSIX suffix that directly names the automatic
   command-line snapshot replays that expanded snapshot. When the reader
   republishes canonical `MAKEFLAGS` without its public override suffix,

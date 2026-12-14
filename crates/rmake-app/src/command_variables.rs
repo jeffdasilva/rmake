@@ -61,15 +61,6 @@ pub fn prepare(variables: &mut VariableStore, names: &[Vec<u8>]) -> Result<bool,
         .is_some_and(|variable| !variable.raw_value().is_empty()))
 }
 
-pub(crate) fn has_default_snapshot(variables: &VariableStore) -> bool {
-    variables.get(b"MAKEOVERRIDES").is_some_and(|binding| {
-        binding.origin() == Origin::Default
-            && binding.flavor() == Flavor::Recursive
-            && binding.definition().is_none()
-            && binding.raw_value() == DEFAULT_OVERRIDES
-    }) && has_automatic_snapshot(variables)
-}
-
 pub(crate) fn has_automatic_snapshot(variables: &VariableStore) -> bool {
     variables.get(SNAPSHOT).is_some_and(|binding| {
         binding.origin() == Origin::Automatic
