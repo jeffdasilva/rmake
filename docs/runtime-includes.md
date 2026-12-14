@@ -52,6 +52,12 @@ it while unrelated recipe children are running. The maintained cases verify
 the dependent's freshness and the permanent `GPATH` name through files
 written by the recipe children.
 
+A recipe that remakes a makefile also records successful phony includes.
+If the remake phase settles in the same process, later goals use the
+reopened clock, including a local source or a permanent `GPATH` replacement.
+When a generated makefile triggers a restart, the new process reads its
+sources and establishes their clocks again.
+
 The original fixtures cover the current, removed and stale cases. GNU Make
 4.4.1 `src/read.c` (`eval_makefile`), `src/file.c` (`snap_deps`) and
 `src/remake.c` (`update_file_1` and `notice_finished_file`) were consulted for

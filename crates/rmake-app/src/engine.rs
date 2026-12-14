@@ -2579,6 +2579,7 @@ impl Engine {
         operation: impl FnOnce(&mut Database, ExpansionContext<'_>) -> T,
     ) -> T {
         let direct_heads = self.direct_named_head_reads();
+        let remake_recipe_body = self.remaking && site == ScopedExpansionSite::RecipeBody;
         let observe_recipe_includes = self.ordinary_include_open_times
             && !direct_heads
             && matches!(
@@ -2591,17 +2592,24 @@ impl Engine {
             && (site == ScopedExpansionSite::RecipeBody
                 || self.parallel_jobs.is_empty()
                 || self.one_running_ordinary_recipe());
-        let first_recipe_include = observe_recipe_includes.then(|| {
-            let reads = match site {
-                _ if self.parallel_jobs.is_empty() => IncludeClockReads::All,
-                ScopedExpansionSite::RecipeBody if self.one_running_ordinary_recipe() => {
-                    IncludeClockReads::OptionalMissingOrPhony
-                }
-                ScopedExpansionSite::RecipeBody => IncludeClockReads::ReopenedPhony,
-                _ => IncludeClockReads::Optional,
-            };
-            (self.database.makefiles.len(), reads)
-        });
+        let first_recipe_include = if remake_recipe_body {
+            Some((
+                self.database.makefiles.len(),
+                IncludeClockReads::ReopenedPhony,
+            ))
+        } else {
+            observe_recipe_includes.then(|| {
+                let reads = match site {
+                    _ if self.parallel_jobs.is_empty() => IncludeClockReads::All,
+                    ScopedExpansionSite::RecipeBody if self.one_running_ordinary_recipe() => {
+                        IncludeClockReads::OptionalMissingOrPhony
+                    }
+                    ScopedExpansionSite::RecipeBody => IncludeClockReads::ReopenedPhony,
+                    _ => IncludeClockReads::Optional,
+                };
+                (self.database.makefiles.len(), reads)
+            })
+        };
         let ordinary_goal = !self.remaking
             && self.active_makefile_remake.is_none()
             && !MakefileModes::from_options(&self.options).active();
@@ -2615,7 +2623,7 @@ impl Engine {
             branches: &mut self.database_branch_contexts,
             direct_heads,
             recipe_body: ordinary_goal && site == ScopedExpansionSite::RecipeBody,
-            remake_recipe_body: self.remaking && site == ScopedExpansionSite::RecipeBody,
+            remake_recipe_body,
             expansion_site: site,
         };
         let mut open_results = Vec::new();
@@ -2749,10 +2757,9 @@ impl Engine {
             // Phony classification supplies a missing time without a stat.
             // A successful late open resets that time for the next file visit.
             let reopened_phony = recorded_time.is_none_or(|time| time.is_none())
-                && ((self.vpath_dirs.is_empty() && !self.database.has_vpaths()) || !self.remaking)
                 && !name.starts_with(b"-l")
                 && (!self.parallel_graph() || !self.pending(&name))
-                && !MakefileModes::from_options(&self.options).active()
+                && (self.remaking || !MakefileModes::from_options(&self.options).active())
                 && !self.file_traversals.has_outcome(&name)
                 && self.special(b".PHONY", &name, false);
             if recorded_time != Some(None) && !reopened_phony {
