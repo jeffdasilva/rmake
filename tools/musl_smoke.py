@@ -92,7 +92,9 @@ EVALUATION_SCOPE_CASES = (
 DIRECTORY_FRAMING_CASES = {
     'directory-explicit-w', 'directory-automatic-C', 'directory-sync-target-stderr-only',
 }
-NATIVE_SPAWN_STDIO_CASES = ('recipe-private', 'recipe-public-merged')
+NATIVE_SPAWN_STDIO_CASES = (
+    'recipe-private', 'recipe-public-merged', 'shell-stderr-full', 'assignment-private-full',
+)
 NATIVE_RESTART_STDIO_CASES = ('private-stdin', 'public')
 GNU_MAKE_FIFO_CASE = 'gnu-make-4.4.1-parallel-fifo'
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'

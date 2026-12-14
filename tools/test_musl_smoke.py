@@ -956,7 +956,9 @@ class MuslProjectReportsTests(unittest.TestCase):
                                                xxhash_report=root/'xxhash.json'), healthy)
                     args, options = spawn.call_args
                     self.assertEqual(args, (reference, candidate, str(root/'cc'), profile))
-                    self.assertEqual(options['case_ids'], ('recipe-private', 'recipe-public-merged'))
+                    self.assertEqual(options['case_ids'], (
+                        'recipe-private', 'recipe-public-merged', 'shell-stderr-full', 'assignment-private-full',
+                    ))
                     self.assertTrue(options['stop_on_unexpected_gnu'])
                     self.assertEqual(options['observe_musl_child'].keywords,
                                      {'loader': root/'loader', 'libraries': ()})

@@ -1316,6 +1316,11 @@ matched both GNU observations on all four cases. The signed job for PR
 include and the ordered read and goal markers.
 [Dynamic musl native stdio job](https://github.com/jeffdasilva/rmake/actions/runs/47609888338/job/145956901390)
 
+The same dynamic musl gate exercises native stderr redirected to `/dev/full`
+during `$(shell ...)` and a private failing stream during `!=`. The local
+pinned musl release comparison matched all six observations, including the
+child effects, stderr restoration marker, exact streams and status.
+
 The signed x86-64 dynamic musl job for PR #1148 passed 39 ordinary cases and
 19 native cases. It retained raw observations for 20 ordinary cases. The
 36 independently checked native observations cover 12 cases for finalizer
