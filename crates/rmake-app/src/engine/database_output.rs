@@ -584,13 +584,17 @@ impl Engine {
                 // The destination's own stem is separate from imported $*.
                 view.stem = None;
             }
+            let waiting_on_failed_group =
+                outcome.database_result == DatabaseResult::InterruptedByParallelGroupFailure;
             view.updated = !matches!(
                 outcome.database_result,
                 DatabaseResult::UnfinishedUpdate
                     | DatabaseResult::UnfinishedRecipeExpansion
                     | DatabaseResult::UnfinishedHeldRecipeInclude
-            );
-            view.status = if !view.updated {
+            ) && !waiting_on_failed_group;
+            view.status = if waiting_on_failed_group {
+                FileStatus::DependenciesRunning
+            } else if !view.updated {
                 FileStatus::Unattempted
             } else if detached_head
                 || outcome.database_result == DatabaseResult::MergedArchiveContainer

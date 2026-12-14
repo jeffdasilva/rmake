@@ -371,6 +371,10 @@ enum DatabaseResult {
     StoppedAfterChildFailure,
     // A completed failure whose prerequisite consumer may still sample its time.
     ContinuedAfterChildFailure,
+    // A reaped implicit group failed during ordinary parallel traversal.
+    FailedParallelImplicitGroup,
+    // The stop interrupted a file waiting on a failed parallel implicit group.
+    InterruptedByParallelGroupFailure,
 }
 
 impl DatabaseResult {
@@ -10115,6 +10119,19 @@ impl Engine {
         {
             outcome.completion = CompletionTime::ArchiveUnknown;
         }
+        if launched
+            && command_failed
+            && !pending
+            && !mode
+            && !outcome.fatal
+            && outcome.completion == CompletionTime::Refresh
+            && self
+                .running_groups
+                .get(&target)
+                .is_some_and(|group| group.ordinary && group.implicit)
+        {
+            outcome.database_result = DatabaseResult::FailedParallelImplicitGroup;
+        }
         let optional_failure = self.optional_remake() && !outcome.fatal;
         let failed_source_recipe = launched
             && command_failed
@@ -18328,10 +18345,11 @@ impl Engine {
             let pending = self.pending(dependency);
             let child = if pending {
                 child
-            } else if child.database_result == DatabaseResult::ContinuedAfterChildFailure
+            } else if (child.database_result == DatabaseResult::FailedParallelImplicitGroup
+                || (child.database_result == DatabaseResult::ContinuedAfterChildFailure
+                    && !self.parallel_graph()))
                 && self.options.keep_going
                 && !self.remaking
-                && !self.parallel_graph()
                 && state.branch.is_none()
                 && state.group.is_none()
                 && self.assumptions.is_none()
@@ -18622,6 +18640,12 @@ impl Engine {
                     if !self.remaking && !self.parallel_graph() =>
                 {
                     Some(DatabaseResult::UnfinishedUpdate)
+                }
+                DatabaseResult::FailedParallelImplicitGroup
+                | DatabaseResult::InterruptedByParallelGroupFailure
+                    if !self.remaking =>
+                {
+                    Some(DatabaseResult::InterruptedByParallelGroupFailure)
                 }
                 DatabaseResult::UnfinishedRecipeExpansion
                     if !self.remaking

@@ -874,9 +874,9 @@ when `-W` has already entered either name with an invocation-only logical age.
 In an ordinary serial build, the database retains the completed local
 intermediate's timestamp after cleanup. This includes an implicit group whose
 directory search found the intermediate's input through `VPATH` or `vpath`.
-A failed implicit group leaves its waiting parent unupdated when traversal
-stops. With keep-going, an ordinary parent records the failure and observes the
-recipe owner's timestamp. Keep the
+In ordinary serial and parallel builds, a failed implicit group leaves its
+waiting parent unupdated when traversal stops. With keep-going, an ordinary
+parent records the failure and observes the recipe owner's timestamp. Keep the
 original goal order when reporting a discrepancy, since earlier goals can
 contribute to the lookup counters. The database cases also cover ordinary
 touch timestamps and when a later prerequisite observes a forced recipe's

@@ -481,44 +481,63 @@ fn database_records_inferred_children_of_groups_during_directory_search() {
 
 #[test]
 fn database_records_consumers_of_failed_implicit_groups() {
-    for keep_going in [false, true] {
-        let project = Project::new(
-            b".PHONY: all done\nall: sample.out .WAIT done\n\
+    for (jobs, recipe, owner_time) in [
+        ("-j1", "false", "#  File does not exist."),
+        ("-j2", "false", "#  File does not exist."),
+        (
+            "-j2",
+            "touch -d @1700000003 $@; false",
+            "#  Last modified 2023-11-14 22:13:23",
+        ),
+    ] {
+        let makefile = format!(
+            ".PHONY: all done\nall: sample.out .WAIT done\n\
                 done: ; @:\n\
-                %.out %.peer &: %.mid ; @false\n\
+                %.out %.peer &: %.mid ; @{recipe}\n\
                 %.mid: %.in ; @touch -d @1700000001 $@\n",
         );
-        project.file("sample.in", b"input\n", 1_700_000_000, 0);
+        for keep_going in [false, true] {
+            let project = Project::new(makefile.as_bytes());
+            project.file("sample.in", b"input\n", 1_700_000_000, 0);
 
-        let mut command = project.command();
-        command.args(["-p", "all"]);
-        if keep_going {
-            command.arg("-k");
-        }
-        let result = command.output().unwrap();
-        assert_eq!(result.status.code(), Some(2));
-        let stdout = String::from_utf8(result.stdout).unwrap();
-        let record = |target: &str| {
-            stdout
-                .split("\n\n")
-                .find(|record| record.starts_with(target))
-                .expect("database file record")
-        };
-        let parent = record("all: ");
-        let owner = record("sample.out: ");
-        assert!(
-            record("sample.peer:\n").contains("#  Failed to be updated."),
-            "{stdout}"
-        );
-        if keep_going {
-            assert!(parent.contains("#  Failed to be updated."), "{parent}");
-            assert!(owner.contains("#  File does not exist."), "{owner}");
-        } else {
-            assert!(parent.contains("#  File has not been updated."), "{parent}");
+            let mut command = project.command();
+            command
+                .env("TZ", "UTC0")
+                .args([jobs, "--jobserver-style=pipe", "-p", "all"]);
+            if keep_going {
+                command.arg("-k");
+            }
+            let result = command.output().unwrap();
+            assert_eq!(result.status.code(), Some(2));
+            let stdout = String::from_utf8(result.stdout).unwrap();
+            let record = |target: &str| {
+                stdout
+                    .split("\n\n")
+                    .find(|record| record.starts_with(target))
+                    .expect("database file record")
+            };
+            let parent = record("all: ");
+            let owner = record("sample.out: ");
             assert!(
-                owner.contains("#  Modification time never checked."),
-                "{owner}"
+                record("sample.peer:\n").contains("#  Failed to be updated."),
+                "{stdout}"
             );
+            if keep_going {
+                assert!(parent.contains("#  Failed to be updated."), "{parent}");
+                assert!(owner.contains(owner_time), "{owner}");
+            } else {
+                assert!(parent.contains("#  File has not been updated."), "{parent}");
+                assert_eq!(
+                    parent.contains("#  Dependencies recipe running (THIS IS A BUG)."),
+                    jobs == "-j2",
+                    "{parent}"
+                );
+                assert!(
+                    owner.contains("#  Modification time never checked."),
+                    "{owner}"
+                );
+            }
+            assert!(!project.0.join("sample.mid").exists());
         }
     }
 }
