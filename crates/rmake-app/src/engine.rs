@@ -18046,10 +18046,11 @@ impl Engine {
         state.last_epoch = Some(self.graph_epoch);
         self.apply_graph_abort(&mut state.outcome);
         state.stopped |= self.graph_abort.is_some() || self.remake_stopped();
-        let resumed_assumed_group_input =
-            self.observe_resumed_implicit_goal_peer(target, &mut state, replay_debug);
+        let resumed_assumed_group_input = state.waited_for_prerequisites
+            && self.observe_implicit_goal_peer(target, &mut state, replay_debug);
         self.visiting.insert(target.to_vec());
         let mut waiting = false;
+        let mut normal_prerequisite_was_pending = false;
         let previous_next = state.next;
         let previous_frontiers = state
             .group
@@ -18270,6 +18271,8 @@ impl Engine {
                 PrerequisiteVisit::First
             };
             let (child, pending) = self.visit_prerequisite(target, &mut state, index, visit);
+            normal_prerequisite_was_pending |=
+                pending && !state.rule.dependencies[index].order_only;
             group_waiting |= pending;
             merge_child(&mut state.outcome, child);
             question_in_scan |= child.question_outdated;
@@ -18330,6 +18333,14 @@ impl Engine {
             }
         }
         if !waiting {
+            // A later prerequisite visit can reap the intermediate before
+            // this frame suspends. The group still needs its peer comparison.
+            let recheck_group_input = resumed_assumed_group_input
+                || (!state.waited_for_prerequisites
+                    && normal_prerequisite_was_pending
+                    && !state.outcome.failed
+                    && !state.outcome.question_outdated
+                    && self.observe_implicit_goal_peer(target, &mut state, true));
             let recheck_implicit_goal_input = self.parallel_graph()
                 && state.depth == 0
                 && state.branch.is_none()
@@ -18337,7 +18348,7 @@ impl Engine {
                 && match &state.group {
                     None => state.rule.normal_prerequisites().count() == 1,
                     Some(group) => {
-                        resumed_assumed_group_input
+                        recheck_group_input
                             || (group.run.implicit
                                 && state.waited_for_prerequisites
                                 && state.rule.dependencies.len() == 1)
@@ -18473,11 +18484,11 @@ impl Engine {
         self.finish_rule(target, state)
     }
 
-    fn observe_resumed_implicit_goal_peer(
+    fn observe_implicit_goal_peer(
         &self,
         target: &[u8],
         state: &mut RuleState,
-        replay_debug: bool,
+        report_missing_peer: bool,
     ) -> bool {
         let Some(group) = state.group.as_ref() else {
             return false;
@@ -18485,7 +18496,6 @@ impl Engine {
         if state.stopped
             || state.depth != 0
             || state.branch.is_some()
-            || !state.waited_for_prerequisites
             || !state.visited_group_prerequisites()
             || state.before.is_none()
             || !group.run.implicit
@@ -18499,10 +18509,15 @@ impl Engine {
         let Some(input) = inputs.next() else {
             return false;
         };
-        if inputs.next().is_some()
-            || state.dropped.contains(input)
-            || self.assumed_new_intermediate_input_time(input) <= state.comparison
-        {
+        if inputs.next().is_some() || state.dropped.contains(input) {
+            return false;
+        }
+        let input_time = if state.waited_for_prerequisites {
+            self.assumed_new_intermediate_input_time(input)
+        } else {
+            self.settled_assumed_new_intermediate_input_time(input)
+        };
+        if input_time <= state.comparison {
             return false;
         }
         let Some((peer, _, false)) = group.run.members.iter().find(|(name, _, _)| name != target)
@@ -18512,11 +18527,11 @@ impl Engine {
         if !self.plain_implicit_basename(peer) || self.has_requested_goal_name(peer) {
             return false;
         }
-        // The implicit group is installed during the first update pass. Its
-        // peer participates in the comparison when the goal resumes.
+        // The first pass installs the implicit group. GNU checks its peer
+        // on the next comparison after observing a running prerequisite.
         let cached = self.database_times.borrow().get(peer).copied();
         let time = cached.unwrap_or_else(|| self.name_time(peer));
-        if time.is_none() && replay_debug {
+        if time.is_none() && report_missing_peer {
             crate::debug::emit(
                 &self.output,
                 crate::debug::Event::GroupedPeerMissing(peer, target, state.depth + 1),

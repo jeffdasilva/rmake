@@ -940,6 +940,84 @@ touch -d @1700000000 scan.ready
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn parallel_grouped_direct_goal_checks_peer_when_its_input_settles_in_the_same_pass() {
+    let makefile = br#".PRECIOUS: %.mid
+.SECONDEXPANSION:
+.PHONY: before-scan release
+before-scan: $$(shell /bin/sh before-scan.sh)
+release: $$(shell /bin/sh release.sh)
+%.out: %.mid ; @touch -d @1700000002 $@
+%.mid: %.in ; @touch -d @1700000001 $@; printf '%s\n' "$$$$" > middle.pid.tmp; mv middle.pid.tmp middle.pid; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; :
+%.final %.twin &: %.mid | release after-release ; @printf '%s|%s|%s\n' '$?' '$^' '$|' > $@; touch -d @1700000004 $@ $*.twin
+"#;
+    let before_scan = br#"i=0
+while test ! -s middle.pid; do
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.01
+done
+test -f sample.mid && touch -d @1700000000 scan.ready
+"#;
+    let release = br#"test -f scan.ready || exit 1
+pid=$(cat middle.pid)
+case "$pid" in ''|*[!0-9]*) exit 1;; esac
+touch -d @1700000000 middle.release || exit 1
+# Leave the worker ready to reap at the next prerequisite visit.
+i=0
+while test -r "/proc/$pid/stat"; do
+    record=$(cat "/proc/$pid/stat" 2>/dev/null) || break
+    state=${record##*) }
+    case "$state" in Z*|X*|x*) break;; esac
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.01
+done
+touch -d @1700000000 worker.exited
+"#;
+    for (peer_time, expected) in [
+        (
+            None,
+            b"sample.mid|sample.mid|release after-release\n".as_slice(),
+        ),
+        (Some(1_700_000_005), b"|sample.mid|release after-release\n"),
+    ] {
+        let project = Project::new(makefile);
+        project.file("before-scan.sh", before_scan, 1_700_000_000, 0);
+        project.file("release.sh", release, 1_700_000_000, 0);
+        project.file("sample.in", b"input\n", 1_700_000_000, 0);
+        project.file("sample.final", b"previous\n", 1_700_000_001, 0);
+        project.file("after-release", b"", 1_700_000_000, 0);
+        if let Some(time) = peer_time {
+            project.file("sample.twin", b"peer\n", time, 0);
+        }
+        let output = project
+            .command()
+            .args([
+                "-j2",
+                "--jobserver-style=pipe",
+                "-W",
+                "sample.in",
+                "sample.out",
+                "before-scan",
+                "sample.final",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        assert!(project.0.join("worker.exited").exists());
+        assert_eq!(fs::read(project.0.join("sample.final")).unwrap(), expected);
+        for name in ["sample.final", "sample.twin"] {
+            assert_eq!(
+                fs::metadata(project.0.join(name)).unwrap().mtime(),
+                1_700_000_004
+            );
+        }
+    }
+}
+
 #[test]
 fn parallel_direct_goal_opens_the_directory_for_a_completed_inferred_prerequisite() {
     let makefile = b".SECONDEXPANSION:\n.PHONY: before-scan\n\
