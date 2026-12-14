@@ -1,0 +1,11 @@
+id = "recipe-executable-prior-launch-remake-archive-source"
+requirement = "process.recipe-executable-path"
+candidate = "required"
+description = "An ignored launch failure in a literal archive-shaped makefile emits the prior diagnostic and resumes goals."
+provenance = "Original recipe and failure witnesses compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j1", "-Oline", "all"]
+
+[expected]
+exit_code = 0
+stdout = "prior out\nincluded=archive\n"
+stderr = "prior err\nmake: ./missing: No such file or directory\nmake: ./prior: No such file or directory\nmake: [Makefile:4: lib.a(item.o)] Error 127 (ignored)\n"

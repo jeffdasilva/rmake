@@ -21341,6 +21341,11 @@ impl Engine {
                                 && !server.uses_compact_pipe()
                         });
                     let forced_lookup = force
+                        && !self.remaking
+                        && remake.is_none()
+                        && branch.is_none()
+                        && !self.running_groups.contains_key(target)
+                        && rmake_core::filenames::archive_parts(target).is_none()
                         && direct
                         && (!parallel || single_owned_pipe_recipe)
                         && !one_shell
@@ -21355,12 +21360,7 @@ impl Engine {
                     if (executable_launch_failed
                         || err.kind() == io::ErrorKind::ArgumentListTooLong
                         || matches!(err.raw_os_error(), Some(ENAMETOOLONG | ELOOP)))
-                        && !self.remaking
-                        && remake.is_none()
-                        && branch.is_none()
                         && (!modes.active() || forced_lookup)
-                        && !self.running_groups.contains_key(target)
-                        && rmake_core::filenames::archive_parts(target).is_none()
                         && let Some(path) = previous_executable.as_deref()
                     {
                         if sync_mode == crate::output::Mode::Recurse

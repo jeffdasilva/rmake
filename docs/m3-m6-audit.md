@@ -608,8 +608,15 @@ covers mixed required and optional failure policies.
   recursive output synchronization. The forced direct lookup recheck also
   applies with an owned two-slot pipe jobserver and no other scheduled recipe.
   Target synchronization keeps the forced recipe's direct output order.
-  Cleanup after a real child error follows the existing policy. Archive and remake
-  paths and wider scheduler combinations still need qualification.
+  Cleanup after a real child error follows the recipe's cleanup policy.
+  Ordinary archive-member recipes also recheck the prior executable, including
+  implicit and double-colon rules. Recipes that remake included makefiles
+  preserve the same diagnostic in direct and synchronized output. This includes
+  a literal archive-shaped include and an ignored failure that resumes the goals.
+  Ordinary explicit and implicit groups, double-colon branches and grouped
+  source remakes preserve the prior diagnostic at the same output boundary.
+  A selected grouped peer retains its own target name in the recipe error.
+  Wider scheduler and forced archive combinations still need qualification.
   [Database phase models](../tests/database-output/phases.json)
 - The signed AArch64 glibc 2.39 job for PR #1210 at `690aeb030` retained 12
   observations for two fixed serial `-L` cases in debug and release. In one

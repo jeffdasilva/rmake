@@ -1,0 +1,11 @@
+id = "recipe-executable-prior-launch-grouped-double"
+requirement = "process.recipe-executable-path"
+candidate = "required"
+description = "A double-colon grouped owner rechecks the prior executable when the next command lacks an interpreter."
+provenance = "Original recipe and failure witnesses compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-Oline", "all"]
+
+[expected]
+exit_code = 2
+stdout = "prior out\n"
+stderr = "prior err\nmake: ./prior: No such file or directory\nmake: ./missing-interpreter: No such file or directory\nmake: *** [Makefile:3: all] Error 127\n"
