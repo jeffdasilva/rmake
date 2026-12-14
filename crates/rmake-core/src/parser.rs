@@ -3643,12 +3643,30 @@ impl Database {
         ordinary_file_assignment: bool,
         mut context: ExpansionContext<'_>,
     ) -> Result<usize, ExpandError> {
-        let authored_override = origin == Origin::Override
-            && named_target.is_none()
-            && (self.has_authored_makeflags_override()
-                || self.has_authored_recipe_makeflags_override(&context));
+        let authored_assignment = origin == Origin::Override && named_target.is_none();
+        let reads_recipe_scope = authored_assignment
+            && self.evaluation_lexical_binding(b"MAKEFLAGS").is_none()
+            && self.refresh_recipe_makeflags_scope(&context);
+        let file_flags = self
+            .evaluation_scope
+            .as_ref()
+            .filter(|_| reads_recipe_scope)
+            .and_then(|scope| scope.local_binding(b"MAKEFLAGS"));
+        let authored_override = if reads_recipe_scope {
+            file_flags.map_or_else(
+                || self.has_global_authored_makeflags_override(),
+                |binding| {
+                    binding
+                        .definition()
+                        .is_some_and(|location| !location.file.is_null())
+                },
+            )
+        } else {
+            authored_assignment && self.has_authored_makeflags_override()
+        };
         let flags = self
             .evaluation_lexical_binding(b"MAKEFLAGS")
+            .or(file_flags)
             .or_else(|| self.variables.get(b"MAKEFLAGS"));
         let encoded_overrides = flags.is_some_and(|variable| {
             let raw = variable.raw_value();
@@ -5234,23 +5252,21 @@ impl Database {
             && self.has_global_authored_makeflags_override()
     }
 
-    fn has_authored_recipe_makeflags_override(&mut self, context: &ExpansionContext<'_>) -> bool {
+    fn refresh_recipe_makeflags_scope(&mut self, context: &ExpansionContext<'_>) -> bool {
         if context.preparing_shell_environment
             || !context
                 .target_reads
                 .as_deref()
                 .is_some_and(|reads| reads.is_recipe_body())
-            || !self.has_global_authored_makeflags_override()
             || self.active_eval_file_scope(context).is_none()
         {
             return false;
         }
-        // Select against the same file declarations as the upcoming expansion.
+        // Classify flags against the same file declarations as the upcoming expansion.
         let mut scope = self.evaluation_scope.take().expect("active recipe scope");
         self.refresh_scoped_variables(&mut scope);
-        let reads_global = !scope.has_local_binding(b"MAKEFLAGS");
         self.evaluation_scope = Some(scope);
-        reads_global
+        true
     }
 
     fn has_global_authored_makeflags_override(&self) -> bool {
