@@ -21343,20 +21343,15 @@ impl Engine {
                     let forced_lookup = force
                         && !self.remaking
                         && remake.is_none()
-                        && branch.is_none()
-                        && !self.running_groups.contains_key(target)
-                        && rmake_core::filenames::archive_parts(target).is_none()
                         && direct
                         && (!parallel || single_owned_pipe_recipe)
                         && !one_shell
                         && !modes.touch
                         && (modes.dry_run != modes.question)
-                        && (matches!(
-                            sync_mode,
-                            crate::output::Mode::None | crate::output::Mode::Recurse
-                        ) || (single_owned_pipe_recipe
-                            && sync_mode == crate::output::Mode::Target))
-                        && err.kind() == io::ErrorKind::NotFound;
+                        && matches!(
+                            err.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                        );
                     if (executable_launch_failed
                         || err.kind() == io::ErrorKind::ArgumentListTooLong
                         || matches!(err.raw_os_error(), Some(ENAMETOOLONG | ELOOP)))

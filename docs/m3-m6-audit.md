@@ -616,7 +616,12 @@ covers mixed required and optional failure policies.
   Ordinary explicit and implicit groups, double-colon branches and grouped
   source remakes preserve the prior diagnostic at the same output boundary.
   A selected grouped peer retains its own target name in the recipe error.
-  Wider scheduler and forced archive combinations still need qualification.
+  Forced direct recipes in dry-run and query modes also report the recheck
+  after missing executable and permission failures. Archive and grouped targets
+  preserve the diagnostic's position in direct, line, target and recursive
+  output. The comparison covers serial builds and an owned two-slot pipe
+  jobserver with no other running recipe.
+  Concurrent forced recipes and other jobserver shapes still need qualification.
   [Database phase models](../tests/database-output/phases.json)
 - The signed AArch64 glibc 2.39 job for PR #1210 at `690aeb030` retained 12
   observations for two fixed serial `-L` cases in debug and release. In one
