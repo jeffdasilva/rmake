@@ -334,6 +334,51 @@ fn recipe_less_database_goal_uses_effective_symlink_time() {
 }
 
 #[test]
+fn recipe_less_database_goal_observes_hidden_prerequisite_changes() {
+    let base = 1_600_000_000;
+    let secondary = "#  File is secondary (prerequisite of .SECONDARY).";
+    for (update, after, expect_secondary) in [
+        ("touch -d @1600000002 hidden", Some(2), true),
+        ("touch -d @1600000005 hidden", Some(5), false),
+        ("rm hidden", None, false),
+    ] {
+        let project = Project::new(
+            format!(
+                "target: .EXTRA_PREREQS := hidden\ntarget: source\nhidden: trigger ; @{update}\n"
+            )
+            .as_bytes(),
+        );
+        project.file("target", b"retained", base, 0);
+        project.file("source", b"", base + 1, 0);
+        project.file("hidden", b"hidden input", base + 2, 0);
+        project.file("trigger", b"", base + 4, 0);
+
+        let output = project.command().args(["-p", "target"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, files) = stdout.split_once("\n# Files\n").unwrap();
+        let (_, record) = files.split_once("\ntarget: source hidden\n").unwrap();
+        let (metadata, _) = record.split_once("\n\n").unwrap();
+        assert_eq!(
+            metadata.lines().any(|line| line == secondary),
+            expect_secondary,
+            "{update}: {metadata}"
+        );
+        let hidden = project.0.join("hidden");
+        if let Some(seconds) = after {
+            assert_eq!(
+                fs::metadata(hidden).unwrap().mtime(),
+                (base + seconds) as i64
+            );
+        } else {
+            assert!(!hidden.exists());
+        }
+        assert_eq!(fs::read(project.0.join("target")).unwrap(), b"retained");
+    }
+}
+
+#[test]
 fn dry_run_and_inherited_dry_run_do_not_write() {
     let project = Project::new(b"all:\n\t@printf touched > forbidden\n");
     for output in [

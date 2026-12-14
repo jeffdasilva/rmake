@@ -18282,9 +18282,9 @@ impl Engine {
             };
             if observe_recipe_less {
                 // GNU checks for a change during this visit before comparing
-                // the prerequisite to its parent's timestamp.
+                // the prerequisite to its parent's timestamp. Hidden normal
+                // prerequisites participate in freshness as well.
                 state.unchanged_recipe_less_prerequisites = !pending
-                    && !occurrence.hidden
                     && !dependency.starts_with(b"-l")
                     && rmake_core::filenames::archive_parts(dependency).is_none()
                     && matches!(

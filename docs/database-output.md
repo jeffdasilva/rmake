@@ -140,6 +140,8 @@ when its normal prerequisites do not require an update to that target.
 With `-L`, the current-target decision uses the effective timestamp of each
 prerequisite after considering both the link chain and the referent. A referent
 can change while a newer link keeps the effective timestamp unchanged.
+Inputs from `.EXTRA_PREREQS` participate according to their normal or order-only
+role. Automatic variables omit them.
 
 The ordinary VPATH models also exercise symlink-clock selection and assumed
 times on unrelated command-line names. The retained database keeps the
