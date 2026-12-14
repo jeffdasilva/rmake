@@ -4967,7 +4967,9 @@ impl Database {
                 let file_scope = !context.preparing_shell_environment
                     && context.target_reads.as_deref().is_some_and(|reads| {
                         reads.is_secondary_expansion()
-                            || ((reads.is_recipe_body() || reads.is_shell_configuration())
+                            || ((reads.is_recipe_body()
+                                || reads.is_makefile_remake_recipe_body()
+                                || reads.is_shell_configuration())
                                 && (!physical_source || self.include_depth != 0))
                     });
                 let active_scope =

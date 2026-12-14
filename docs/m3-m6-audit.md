@@ -192,8 +192,12 @@ NUL boundaries, rebinding and cancellation.
   During ordinary goal recipes, conditionals select the active file scope
   through parallel execution and later double-colon branches. Includes and
   nested eval keep this selection in grouped and archive member recipes.
+  Physical includes from implicit and parallel makefile-remake recipes see
+  the selected file's own bindings and respect inherited privacy. Lexical
+  eval in a double-colon remake recipe keeps that branch's file scope.
   [Grouped recipe include](../tests/cases/recipe-conditional-grouped-include/Makefile) ·
-  [Later double-colon branch](../tests/cases/recipe-conditional-later-double-colon/Makefile)
+  [Later double-colon branch](../tests/cases/recipe-conditional-later-double-colon/Makefile) ·
+  [Implicit remake include](../tests/cases/recipe-conditional-remake-implicit-include/Makefile)
   Conditionals also keep the active file scope when the recipe expands
   shell configuration. Inherited privacy holds through eval in both
   `SHELL` and `.SHELLFLAGS`, including a physical include.

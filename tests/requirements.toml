@@ -2734,10 +2734,10 @@ id = "scope.recipe-conditional"
 title = "Conditional visibility during recipe evaluation"
 status = "fixture-ready"
 candidate_status = "implemented-slice"
-candidate_required = 4
-fixture_count = 4
+candidate_required = 7
+fixture_count = 7
 reference = "docs/m3-m6-audit.md"
-cases = ["recipe-conditional-parallel", "recipe-conditional-grouped-include", "recipe-conditional-later-double-colon", "recipe-conditional-archive-include"]
+cases = ["recipe-conditional-parallel", "recipe-conditional-grouped-include", "recipe-conditional-later-double-colon", "recipe-conditional-archive-include", "recipe-conditional-remake-implicit-include", "recipe-conditional-remake-parallel-include", "recipe-conditional-remake-double-colon"]
 
 [[requirements]]
 id = "scope.shell-configuration-conditional"
