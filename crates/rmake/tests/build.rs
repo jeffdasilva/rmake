@@ -836,6 +836,111 @@ fn parallel_direct_goal_rechecks_the_input_of_an_intermediate_it_waited_for() {
 }
 
 #[test]
+fn parallel_direct_goal_checks_assumed_input_age_after_order_only_prerequisites() {
+    let makefile = br#".PRECIOUS: %.mid
+.SECONDEXPANSION:
+.PHONY: before-scan release
+before-scan: $$(shell /bin/sh before-scan.sh)
+release: $$(shell test -f scan.ready && touch -d @1700000000 middle.release)
+%.out: %.mid ; @touch -d @1700000002 $@
+%.mid: %.in ; @touch -d @1700000001 $@; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done
+%.final: %.mid | release ; @printf '%s|%s|%s\n' '$?' '$^' '$|' > $@; touch -d @1700000004 $@
+"#;
+    let before_scan = br#"i=0
+while test ! -f sample.mid; do
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.01
+done
+touch -d @1700000000 scan.ready
+"#;
+    for assumed_new in [false, true] {
+        let project = Project::new(makefile);
+        project.file("before-scan.sh", before_scan, 1_700_000_000, 0);
+        project.file("sample.in", b"input\n", 1_700_000_000, 0);
+        project.file("sample.final", b"previous\n", 1_700_000_001, 0);
+        let mut command = project.command();
+        command.args(["-j2", "--jobserver-style=pipe"]);
+        if assumed_new {
+            command.args(["-W", "sample.in"]);
+        }
+        let output = command
+            .args(["sample.out", "before-scan", "sample.final"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        assert!(project.0.join("middle.release").exists());
+        let target = project.0.join("sample.final");
+        let (contents, mtime): (&[u8], i64) = if assumed_new {
+            (b"|sample.mid|release\n", 1_700_000_004)
+        } else {
+            (b"previous\n", 1_700_000_001)
+        };
+        assert_eq!(fs::read(&target).unwrap(), contents);
+        assert_eq!(fs::metadata(target).unwrap().mtime(), mtime);
+    }
+}
+
+#[test]
+fn parallel_grouped_direct_goal_compares_the_peer_after_waiting_for_an_assumed_input() {
+    let makefile = br#".PRECIOUS: %.mid
+.SECONDEXPANSION:
+.PHONY: before-scan release
+before-scan: $$(shell /bin/sh before-scan.sh)
+release: $$(shell test -f scan.ready && touch -d @1700000000 middle.release)
+%.out: %.mid ; @touch -d @1700000002 $@
+%.mid: %.in ; @touch -d @1700000001 $@; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done
+%.final %.twin &: %.mid | release ; @printf '%s|%s|%s\n' '$?' '$^' '$|' > $@; touch -d @1700000004 $@ $*.twin
+"#;
+    let before_scan = br#"i=0
+while test ! -f sample.mid; do
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.01
+done
+touch -d @1700000000 scan.ready
+"#;
+    for (peer_time, expected) in [
+        (None, b"sample.mid|sample.mid|release\n".as_slice()),
+        (Some(1_700_000_000), b"sample.mid|sample.mid|release\n"),
+        (Some(1_700_000_001), b"|sample.mid|release\n"),
+        (Some(1_700_000_005), b"|sample.mid|release\n"),
+    ] {
+        let project = Project::new(makefile);
+        project.file("before-scan.sh", before_scan, 1_700_000_000, 0);
+        project.file("sample.in", b"input\n", 1_700_000_000, 0);
+        project.file("sample.final", b"previous\n", 1_700_000_001, 0);
+        if let Some(time) = peer_time {
+            project.file("sample.twin", b"peer\n", time, 0);
+        }
+        let output = project
+            .command()
+            .args([
+                "-j2",
+                "--jobserver-style=pipe",
+                "-W",
+                "sample.in",
+                "sample.out",
+                "before-scan",
+                "sample.final",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        assert!(project.0.join("middle.release").exists());
+        assert_eq!(fs::read(project.0.join("sample.final")).unwrap(), expected);
+        for name in ["sample.final", "sample.twin"] {
+            assert_eq!(
+                fs::metadata(project.0.join(name)).unwrap().mtime(),
+                1_700_000_004
+            );
+        }
+    }
+}
+
+#[test]
 fn parallel_direct_goal_opens_the_directory_for_a_completed_inferred_prerequisite() {
     let makefile = b".SECONDEXPANSION:\n.PHONY: before-scan\n\
         before-scan: $$(shell touch -d @1700000000 scan.ready)\n\

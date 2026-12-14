@@ -12704,15 +12704,18 @@ impl Engine {
         {
             return None;
         }
-        if self.parallel_graph()
+        if self.plain_parallel_assumed_new_history_allowed() {
+            return self.assumed_new_intermediate_input_time(target);
+        }
+        self.reverse_assumed_new_intermediate_input_time(target)
+    }
+
+    fn plain_parallel_assumed_new_history_allowed(&self) -> bool {
+        self.parallel_graph()
             && self.plain_implicit_history_allowed()
             && !self.options.check_symlink_times
             && self.options.old_files.is_empty()
             && self.options.new_files.len() == 1
-        {
-            return self.assumed_new_intermediate_input_time(target);
-        }
-        self.reverse_assumed_new_intermediate_input_time(target)
     }
 
     fn plain_implicit_basename(&self, name: &[u8]) -> bool {
@@ -18043,6 +18046,8 @@ impl Engine {
         state.last_epoch = Some(self.graph_epoch);
         self.apply_graph_abort(&mut state.outcome);
         state.stopped |= self.graph_abort.is_some() || self.remake_stopped();
+        let resumed_assumed_group_input =
+            self.observe_resumed_implicit_goal_peer(target, &mut state, replay_debug);
         self.visiting.insert(target.to_vec());
         let mut waiting = false;
         let previous_next = state.next;
@@ -18325,23 +18330,28 @@ impl Engine {
             }
         }
         if !waiting {
-            let resumed_implicit_goal = self.parallel_graph()
+            let recheck_implicit_goal_input = self.parallel_graph()
                 && state.depth == 0
-                && state.waited_for_prerequisites
                 && state.branch.is_none()
                 && state.rule.implicit_pattern.is_some()
-                && state.rule.dependencies.len() == 1
-                && state.group.as_ref().is_none_or(|group| group.run.implicit);
-            // A second goal can find the intermediate while its first
-            // consumer is still building it. Consider the inferred input's
-            // age after the shared recipe completes.
+                && match &state.group {
+                    None => state.rule.normal_prerequisites().count() == 1,
+                    Some(group) => {
+                        resumed_assumed_group_input
+                            || (group.run.implicit
+                                && state.waited_for_prerequisites
+                                && state.rule.dependencies.len() == 1)
+                    }
+                };
+            // A shared intermediate can finish during this pass. Check its
+            // inferred input's age once the goal's prerequisites have settled.
             state.stale |= state.rule.normal_prerequisites().any(|name| {
                 !state.dropped.contains(name)
                     && (self
                         .file_traversals
                         .outcome(name)
                         .is_some_and(|child| self.prerequisite_stale(state.comparison, *child))
-                        || (resumed_implicit_goal
+                        || (recheck_implicit_goal_input
                             && self
                                 .settled_assumed_new_intermediate_input_time(name)
                                 .is_some_and(|time| Some(time) > state.comparison)))
@@ -18461,6 +18471,60 @@ impl Engine {
             return outcome;
         }
         self.finish_rule(target, state)
+    }
+
+    fn observe_resumed_implicit_goal_peer(
+        &self,
+        target: &[u8],
+        state: &mut RuleState,
+        replay_debug: bool,
+    ) -> bool {
+        let Some(group) = state.group.as_ref() else {
+            return false;
+        };
+        if state.stopped
+            || state.depth != 0
+            || state.branch.is_some()
+            || !state.waited_for_prerequisites
+            || !state.visited_group_prerequisites()
+            || state.before.is_none()
+            || !group.run.implicit
+            || group.run.members.len() != 2
+            || !self.plain_parallel_assumed_new_history_allowed()
+            || !self.plain_implicit_basename(target)
+        {
+            return false;
+        }
+        let mut inputs = state.rule.normal_prerequisites();
+        let Some(input) = inputs.next() else {
+            return false;
+        };
+        if inputs.next().is_some()
+            || state.dropped.contains(input)
+            || self.assumed_new_intermediate_input_time(input) <= state.comparison
+        {
+            return false;
+        }
+        let Some((peer, _, false)) = group.run.members.iter().find(|(name, _, _)| name != target)
+        else {
+            return false;
+        };
+        if !self.plain_implicit_basename(peer) || self.has_requested_goal_name(peer) {
+            return false;
+        }
+        // The implicit group is installed during the first update pass. Its
+        // peer participates in the comparison when the goal resumes.
+        let cached = self.database_times.borrow().get(peer).copied();
+        let time = cached.unwrap_or_else(|| self.name_time(peer));
+        if time.is_none() && replay_debug {
+            crate::debug::emit(
+                &self.output,
+                crate::debug::Event::GroupedPeerMissing(peer, target, state.depth + 1),
+            );
+        }
+        state.comparison = state.comparison.min(time);
+        state.stale |= time.is_none();
+        true
     }
 
     fn tracks_serial_prerequisite_change(
