@@ -12295,16 +12295,19 @@ impl Engine {
         }
     }
 
-    fn serial_implicit_history_allowed(&self) -> bool {
+    fn ordinary_implicit_history_allowed(&self) -> bool {
         self.options.no_rules
             && !self.remaking
             && self.active_makefile_remake.is_none()
-            && !self.parallel_graph()
             && !MakefileModes::from_options(&self.options).active()
     }
 
+    fn serial_implicit_history_allowed(&self) -> bool {
+        self.ordinary_implicit_history_allowed() && !self.parallel_graph()
+    }
+
     fn plain_implicit_history_allowed(&self) -> bool {
-        self.serial_implicit_history_allowed()
+        self.ordinary_implicit_history_allowed()
             && !self.database.has_vpaths()
             && self.vpath_dirs.is_empty()
             && self.gpath_dirs.is_empty()
@@ -12439,7 +12442,8 @@ impl Engine {
     }
 
     fn local_inferred_intermediate(&self, target: &[u8]) -> bool {
-        self.plain_implicit_history_allowed()
+        !self.parallel_graph()
+            && self.plain_implicit_history_allowed()
             && self.assumptions.is_none()
             && !self.options.check_symlink_times
             && !self.shuffle.enabled()

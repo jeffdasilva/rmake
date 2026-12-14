@@ -828,7 +828,8 @@ stem-derived prerequisite per rule retains the attached child's lookup
 history in the startup and late-print cases. A serial parent rule with one
 stem-derived child and multiple literal inputs also preserves the child's
 search and attachment history. The mixed prerequisites can include order-only
-inputs in both startup and late-print modes. Keep the original goal order when reporting a
+inputs in both startup and late-print modes. The lookup history also survives a
+parallel build with a separate running recipe and no directory search. Keep the original goal order when reporting a
 discrepancy, since earlier goals can contribute to the lookup counters. The database cases also
 cover ordinary touch timestamps and when a later prerequisite observes a
 forced recipe's physical timestamp after an earlier failure.

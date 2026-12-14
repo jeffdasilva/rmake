@@ -379,6 +379,39 @@ fn recipe_less_database_goal_observes_hidden_prerequisite_changes() {
 }
 
 #[test]
+fn database_records_implicit_child_lookups_with_a_running_peer() {
+    let project = Project::new(
+        br#".PHONY: all hold done
+all: hold sample.out .WAIT done
+done: ; @$(eval MAKEFLAGS += -p):
+hold:
+	@printf ready > gate-ready; i=0; while test ! -f gate-release; do i=$$((i+1)); test "$$i" -lt 200 || exit 1; sleep 0.01; done
+%.out: %.mid lit | order
+	@i=0; while test ! -f gate-ready; do i=$$((i+1)); test "$$i" -lt 200 || exit 1; sleep 0.01; done; printf release > gate-release
+%.mid: %.in ; @:
+"#,
+    );
+    for name in ["sample.in", "lit", "order"] {
+        project.file(name, b"fixture\n", 1_700_000_000, 0);
+    }
+
+    let result = project.run(&[OsStr::new("-j2"), OsStr::new("all")]);
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        stdout
+            .contains("# files hash-table stats:\n# Load=12/1024=1%, Rehash=0, Collisions=0/46=0%"),
+        "{stdout}"
+    );
+    assert_eq!(fs::read(project.0.join("gate-ready")).unwrap(), b"ready");
+    assert_eq!(
+        fs::read(project.0.join("gate-release")).unwrap(),
+        b"release"
+    );
+}
+
+#[test]
 fn database_records_a_stem_child_with_multiple_literal_prerequisites() {
     // Keep GNU Make's measured file-table lookup counts for each input
     // order, including the order-only prerequisite.
