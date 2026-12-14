@@ -617,6 +617,7 @@ impl Engine {
             view.status = FileStatus::Running;
         } else if self.pending_rules.contains_key(name)
             || self.pending_double_colon.contains_key(name)
+            || self.database_waiting_group_peers.contains(name)
         {
             view.status = FileStatus::DependenciesRunning;
         } else if !unchecked && published_age.is_some() && self.ignores_file_rules(name) {

@@ -1019,6 +1019,82 @@ touch -d @1700000000 worker.exited
 }
 
 #[test]
+fn parallel_direct_goals_wait_for_the_final_clock_of_a_missing_intermediate() {
+    const BASE: u64 = 1_700_000_000;
+    let before_scan = br#"i=0
+while test ! -f middle.ready; do
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.01
+done
+test ! -e sample.mid && touch -d @1700000000 scan.ready
+"#;
+    for (grouped, leaf_age, middle_age, peer_age, rebuilt) in [
+        (false, 0, 1, None, false),
+        (false, 3, 1, None, true),
+        (false, 0, 3, None, true),
+        (true, 0, 1, Some(1), false),
+        (true, 0, 1, Some(0), true),
+        (true, 0, 1, None, true),
+    ] {
+        let (rule, peer) = if grouped {
+            ("%.final %.twin &:", " $*.twin")
+        } else {
+            ("%.final:", "")
+        };
+        let middle_time = BASE + middle_age;
+        let makefile = format!(
+            r#".PRECIOUS: %.mid
+.SECONDEXPANSION:
+.PHONY: before-scan release
+before-scan: $$(shell /bin/sh before-scan.sh)
+release: $$(shell test -f scan.ready && touch -d @1700000000 middle.release)
+%.out: %.mid ; @touch -d @1700000002 $@
+%.mid: %.in ; @touch -d @1700000000 middle.ready; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; touch -d @{middle_time} $@
+{rule} %.mid | release ; @touch -d @1700000004 $@{peer}
+"#,
+        );
+        let project = Project::new(makefile.as_bytes());
+        project.file("before-scan.sh", before_scan, BASE, 0);
+        project.file("sample.in", b"input\n", BASE + leaf_age, 0);
+        project.file("sample.final", b"previous\n", BASE + 1, 0);
+        if let Some(age) = peer_age {
+            project.file("sample.twin", b"peer\n", BASE + age, 0);
+        }
+        let output = project
+            .command()
+            .args([
+                "-j2",
+                "--jobserver-style=pipe",
+                "-p",
+                "sample.out",
+                "before-scan",
+                "sample.final",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        assert!(project.0.join("middle.release").exists());
+        let expected = (BASE + if rebuilt { 4 } else { 1 }) as i64;
+        assert_eq!(
+            fs::metadata(project.0.join("sample.final"))
+                .unwrap()
+                .mtime(),
+            expected
+        );
+        if grouped && !rebuilt {
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let mut peer = stdout
+                .lines()
+                .skip_while(|line| !line.starts_with("sample.twin:"))
+                .take_while(|line| !line.is_empty());
+            assert!(peer.any(|line| line == "#  Dependencies recipe running (THIS IS A BUG)."));
+        }
+    }
+}
+
+#[test]
 fn parallel_direct_goal_opens_the_directory_for_a_completed_inferred_prerequisite() {
     let makefile = b".SECONDEXPANSION:\n.PHONY: before-scan\n\
         before-scan: $$(shell touch -d @1700000000 scan.ready)\n\
