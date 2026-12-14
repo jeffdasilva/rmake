@@ -148,10 +148,14 @@ NUL boundaries, rebinding and cancellation.
   chain before applying qualifiers. It publishes updated privacy before the
   caller's origin lookup, including when the caller inherits that named file.
   A lexical binding can stop the caller lookup.
-  During ordinary explicit secondary expansion, an unrelated lexical binding
-  leaves the target's inherited privacy in effect when `eval` reads `ifdef`.
-  A matching lexical binding and a public variable remain visible.
-  [Secondary expansion conditional](../tests/cases/secondary-retained-scope-lexical-ifdef-private-global/Makefile)
+  During secondary expansion, an unrelated lexical binding leaves the active
+  file's inherited privacy in effect when `eval` reads `ifdef`. A matching
+  lexical binding, a local file binding and a public variable remain visible.
+  This holds for conditionals in physical includes and nested evaluation,
+  and for parallel static patterns, grouped peers and double-colon and
+  implicit rules.
+  [Secondary expansion conditional](../tests/cases/secondary-retained-scope-lexical-ifdef-private-global/Makefile) ·
+  [Nested physical include](../tests/cases/secondary-conditional-physical-include/Makefile)
   A computed append inside lexical recipe-time `eval` defers the suffix when
   the inherited global is private. A visible simple binding expands its
   suffix immediately.

@@ -2720,6 +2720,16 @@ reference = "docs/target-scopes.md"
 cases = ["retained-file-status-active-owner", "retained-file-status-conditional-control", "retained-file-status-conditional-unexport", "retained-file-status-later-shell", "retained-file-status-nested-override", "retained-file-status-ordinary-rhs-shell-control", "retained-file-status-ordinary-unexport", "retained-file-status-override-append-shell", "retained-file-status-override-immediate-recursive", "retained-file-status-override-recursive", "retained-file-status-override-shell-assignment", "retained-file-status-override-simple", "retained-file-status-override-unexport", "retained-file-status-undefined-control", "retained-predeclared-status-active-file", "retained-predeclared-status-append-shell", "retained-predeclared-status-conditional-unexport", "retained-predeclared-status-explicit-reexport", "retained-predeclared-status-first-shell-in-assignment", "retained-predeclared-status-local-export", "retained-predeclared-status-ordinary-shell-control", "retained-predeclared-status-override", "retained-predeclared-status-private-secondary", "retained-predeclared-status-recursive", "retained-predeclared-status-recursive-reset", "retained-predeclared-status-repeated-shell", "secondary-retained-scope-active-eval", "secondary-retained-scope-cross-from-recipe", "secondary-retained-scope-cross-from-secondary", "secondary-retained-scope-cross-then-return", "secondary-retained-scope-descendant-local-wins", "secondary-retained-scope-descendant-status", "secondary-retained-scope-global-unchanged", "secondary-retained-scope-later-clause-reads-status", "secondary-retained-scope-lexical-ifdef-private-global", "secondary-retained-scope-no-local-status-control", "secondary-retained-scope-same-recipe-status"]
 
 [[requirements]]
+id = "scope.secondary-conditional"
+title = "Conditional visibility during secondary expansion"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+candidate_required = 5
+fixture_count = 5
+reference = "docs/m3-m6-audit.md"
+cases = ["secondary-conditional-physical-include", "secondary-conditional-parallel-static-pattern", "secondary-conditional-grouped-peers", "secondary-conditional-double-colon", "secondary-conditional-implicit"]
+
+[[requirements]]
 id = "scope.implicit-secondary-status"
 title = "File scope during and after implicit secondary expansion"
 status = "fixture-ready"

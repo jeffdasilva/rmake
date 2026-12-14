@@ -4896,21 +4896,20 @@ impl Database {
                 // Eval buffers inside an include keep the recipe's scope.
                 let recipe_scope = (!physical_source || self.include_depth != 0)
                     && Self::is_ordinary_recipe_reader(context);
-                // Explicit secondary expansion also starts in the file table.
-                let secondary_scope = !physical_source
-                    && self.include_depth == 0
-                    && !context.preparing_shell_environment
+                // Secondary expansion keeps the selected scope through eval and includes.
+                let secondary_scope = !context.preparing_shell_environment
                     && context
                         .target_reads
                         .as_deref()
-                        .is_some_and(|reads| reads.is_ordinary_explicit_secondary());
-                let active_scope = if self.target_read.is_some() && !self.rules_frozen {
-                    self.evaluation_scope.as_ref()
-                } else if self.evaluation_bindings.is_empty() || recipe_scope || secondary_scope {
-                    self.active_eval_file_scope(context)
-                } else {
-                    None
-                };
+                        .is_some_and(|reads| reads.is_secondary_expansion());
+                let active_scope =
+                    if (self.target_read.is_some() && !self.rules_frozen) || secondary_scope {
+                        self.evaluation_scope.as_ref()
+                    } else if self.evaluation_bindings.is_empty() || recipe_scope {
+                        self.active_eval_file_scope(context)
+                    } else {
+                        None
+                    };
                 // A reader without a target or lexical scope uses the global table,
                 // whether it is reading a source file or evaluating a buffer.
                 let variable = if let Some(binding) = lexical {

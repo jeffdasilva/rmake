@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "secondary-conditional-grouped-peers"
+requirement = "scope.secondary-conditional"
+candidate = "required"
+args = ["-rR", "-j2", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "Grouped peers evaluate conditionals in their own file scopes."
+provenance = "Original fixture checked against two exact, bounded GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = """
+condition=hidden
+condition=local
+condition=visible
+secondary=all token=[]/undefined local=[target-local]/file
+condition=hidden
+condition=visible
+secondary=peer token=[]/undefined local=[]/undefined
+recipe=all token=[]/undefined local=[target-local]/file
+"""
+stderr = ""

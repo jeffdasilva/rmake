@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "secondary-conditional-parallel-static-pattern"
+requirement = "scope.secondary-conditional"
+candidate = "required"
+args = ["-rR", "-j2", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "Parallel static-pattern secondary expansion keeps the active file scope in eval."
+provenance = "Original fixture checked against two exact, bounded GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = """
+condition=hidden
+condition=local
+condition=visible
+secondary=foo.out token=[]/undefined local=[target-local]/file
+recipe=foo.out token=[]/undefined local=[target-local]/file
+"""
+stderr = ""

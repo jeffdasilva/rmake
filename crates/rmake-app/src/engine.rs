@@ -1184,7 +1184,7 @@ struct TargetReads<'a> {
     branches: &'a mut HashMap<(Vec<u8>, usize), VariableStore>,
     direct_heads: bool,
     ordinary_recipe_body: bool,
-    ordinary_explicit_secondary: bool,
+    secondary_expansion: bool,
 }
 
 impl TargetReads<'_> {
@@ -1215,8 +1215,8 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
         self.ordinary_recipe_body
     }
 
-    fn is_ordinary_explicit_secondary(&self) -> bool {
-        self.ordinary_explicit_secondary
+    fn is_secondary_expansion(&self) -> bool {
+        self.secondary_expansion
     }
 
     fn named_owner<'a>(&self, mut owner: ScopeParent<&'a [u8]>) -> ScopeParent<&'a [u8]> {
@@ -1572,7 +1572,7 @@ enum ScopedExpansionSite {
     Other,
     RecipeBody,
     ShellConfiguration,
-    ExplicitSecondary,
+    Secondary,
 }
 
 enum RequiredIncludeReads {
@@ -2596,8 +2596,7 @@ impl Engine {
             branches: &mut self.database_branch_contexts,
             direct_heads,
             ordinary_recipe_body: ordinary_file_scope && site == ScopedExpansionSite::RecipeBody,
-            ordinary_explicit_secondary: ordinary_file_scope
-                && site == ScopedExpansionSite::ExplicitSecondary,
+            secondary_expansion: site == ScopedExpansionSite::Secondary,
         };
         let mut open_results = Vec::new();
         let mut output =
@@ -12943,7 +12942,13 @@ impl Engine {
                             );
                             explicit_word = !percent;
                             let variables = variables.as_mut().expect("initialized file scope");
-                            let value = self.expand(variables, &rewritten, None);
+                            let value = self.with_scoped_expansion(
+                                None,
+                                ScopedExpansionSite::Secondary,
+                                |database, context| {
+                                    database.expand_in(variables, &rewritten, context)
+                                },
+                            );
                             if intermediate {
                                 let scope = search
                                     .intermediate_scope
@@ -13619,15 +13624,6 @@ impl Engine {
             return Ok(());
         };
         let grouped_double = rule.grouped_double_id().is_some();
-        let site = if branch.is_none()
-            && rule.group.is_none()
-            && rule.implicit_pattern.is_none()
-            && rmake_core::filenames::archive_parts(target).is_none()
-        {
-            ScopedExpansionSite::ExplicitSecondary
-        } else {
-            ScopedExpansionSite::Other
-        };
         let mut variables = self.rule_variables(target, branch)?;
         // GNU attributes secondary-expansion messages to the selected recipe,
         // including for prerequisite clauses read from other files.
@@ -13675,7 +13671,7 @@ impl Engine {
             let occurrence = &rule.dependencies[index];
             let value = self.with_scoped_expansion(
                 rule.prerequisite_location.as_ref(),
-                site,
+                ScopedExpansionSite::Secondary,
                 |database, context| database.expand_in(&mut variables, &occurrence.name, context),
             )?;
             let order_only = occurrence.order_only;
@@ -20594,7 +20590,7 @@ impl Engine {
                     branches: &mut self.database_branch_contexts,
                     direct_heads,
                     ordinary_recipe_body: false,
-                    ordinary_explicit_secondary: false,
+                    secondary_expansion: false,
                 };
                 for (name, selection) in selected {
                     self.database.refresh_scoped_variables(variables);

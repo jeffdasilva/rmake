@@ -473,7 +473,7 @@ pub trait TargetReadReceiver {
         false
     }
 
-    fn is_ordinary_explicit_secondary(&self) -> bool {
+    fn is_secondary_expansion(&self) -> bool {
         false
     }
 
