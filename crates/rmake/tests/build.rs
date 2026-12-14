@@ -399,7 +399,12 @@ fn database_records_inferred_children_of_grouped_targets() {
                 project.file(name, b"fixture\n", 1_700_000_000, 0);
             }
 
-            let result = project.run(&[OsStr::new(jobs), OsStr::new("all")]);
+            let result = project
+                .command()
+                .env("TZ", "UTC0")
+                .args([jobs, "all"])
+                .output()
+                .unwrap();
             assert!(result.status.success(), "{:?}", result.stderr);
             assert!(result.stderr.is_empty(), "{:?}", result.stderr);
             let stdout = String::from_utf8(result.stdout).unwrap();
@@ -407,8 +412,17 @@ fn database_records_inferred_children_of_grouped_targets() {
                 stdout.contains(&format!("# files hash-table stats:\n{statistics}")),
                 "{inputs} {jobs}: {stdout}"
             );
+            let intermediate = stdout
+                .split("\n\n")
+                .find(|record| record.starts_with("sample.mid: sample.in\n"))
+                .expect("inferred intermediate file record");
+            assert!(
+                intermediate.contains("#  Last modified 2023-11-14 22:13:21\n"),
+                "{inputs} {jobs}: {intermediate}"
+            );
             assert!(project.0.join("sample.out").is_file());
             assert!(project.0.join("sample.peer").is_file());
+            assert!(!project.0.join("sample.mid").exists());
         }
     }
 }

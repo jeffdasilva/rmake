@@ -17992,7 +17992,6 @@ impl Engine {
                     && self.active_makefile_remake.is_none()
                     && !self.parallel_graph()
                     && state.branch.is_none()
-                    && state.group.is_none()
                     && self.ordinary_queries.first_verdict.is_none()
                     && !MakefileModes::from_options(&self.options).active();
                 for dependency in &state.deferred_intermediates {
@@ -18003,6 +18002,7 @@ impl Engine {
                     );
                     let pending = self.pending(dependency);
                     if observe_intermediate
+                        && state.group.is_none()
                         && !pending
                         && child.ran
                         && !child.failed
@@ -18026,7 +18026,8 @@ impl Engine {
                         && !self.aliases.contains_source_or_destination(dependency)
                         && !self.reopened_include_times.contains(dependency)
                         && rmake_core::filenames::archive_parts(dependency).is_none()
-                        && ((self.special(b".INTERMEDIATE", dependency, false)
+                        && ((state.group.is_none()
+                            && self.special(b".INTERMEDIATE", dependency, false)
                             && (self.database.rules.get(dependency).is_some_and(|rule| {
                                 rule.double_colon.is_none()
                                     && rule.grouped_targets().is_none()
@@ -18035,11 +18036,13 @@ impl Engine {
                             }) || self.plain_double_colon_recipe_pair(dependency)))
                             || (child.time.is_some()
                                 && state.rule.implicit_pattern.is_some()
+                                && state.group.as_ref().is_none_or(|group| group.run.implicit)
                                 && self.local_inferred_intermediate(dependency)))
                     {
                         // The parent consumes the settled timestamp before
                         // intermediate cleanup, including the shared time of a
-                        // completed double-colon chain.
+                        // completed double-colon chain or a local implicit
+                        // child produced for a group.
                         child = self.observe_updated(dependency, child);
                     }
                     merge_child(&mut state.outcome, child);

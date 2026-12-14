@@ -852,10 +852,12 @@ inputs in both startup and late-print modes. The lookup history also survives a
 parallel build with a separate running recipe and no directory search. An implicit
 group records its ordinary inferred child's history with one stem-derived
 input, including when other normal or order-only inputs accompany that child.
-Keep the original goal order when reporting a
-discrepancy, since earlier goals can contribute to the lookup counters. The database cases also
-cover ordinary touch timestamps and when a later prerequisite observes a
-forced recipe's physical timestamp after an earlier failure.
+In an ordinary serial build, the database retains the completed local
+intermediate's timestamp after cleanup. Keep the original goal order when
+reporting a discrepancy, since earlier goals can contribute to the lookup
+counters. The database cases also cover ordinary touch timestamps and when a
+later prerequisite observes a forced recipe's physical timestamp after an
+earlier failure.
 
 The native AArch64 glibc gate covers three C and C.UTF-8 locale cases and the
 startup debug-option and directory-error diagnostics in C and a pinned French
