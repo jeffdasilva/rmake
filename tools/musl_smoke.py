@@ -592,6 +592,7 @@ def project_case(case, root, reference, candidate, report, verify_reference, *, 
 
 
 def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None,
+        zlib_staged_shared_report=None,
         gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None,
         developer_flows_report=None, busybox_report=None, gnu_make_fifo_report=None,
         startup_database_short_fraction=False, native_stdio=False):
@@ -642,6 +643,7 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         ('xxhash', 'xxhash-0.8.3', xxhash_report, False),
         ('lua', 'lua-5.4.9', lua_report, False),
         ('lua_fifo', 'lua-5.4.9-parallel-fifo', lua_fifo_report, True),
+        ('zlib_staged_shared', 'zlib-1.3.2-staged-shared', zlib_staged_shared_report, True),
         ('gzip_fifo', 'gzip-1.14-parallel-fifo', gzip_fifo_report, True),
         ('zstd_pipe', 'zstd-1.5.7-pipe-fallback', zstd_pipe_report, True),
         ('bzip2', 'bzip2-1.0.8', bzip2_report, True),
@@ -703,6 +705,7 @@ def main():
         '--xxhash-report': f'also compare pinned xxHash {host_tools}',
         '--lua-report': f'also compare pinned Lua pipe {host_tools}',
         '--lua-fifo-report': f'also compare pinned parallel Lua FIFO {host_tools}',
+        '--zlib-staged-shared-report': f'also compare pinned staged shared zlib {host_tools}',
         '--gzip-fifo-report': f'also compare pinned parallel gzip FIFO {host_tools}',
         '--zstd-pipe-report': f'also compare pinned Zstandard pipe fallback {host_tools}',
         '--bzip2-report': f'also compare pinned serial bzip2 {host_tools}',

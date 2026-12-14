@@ -110,8 +110,9 @@ build outputs. A reinstall must restore the staged payload and pass the shared
 library round trip again. Retained regular files must keep their identity and
 timestamps through both steps.
 
-The native AArch64 glibc job runs the staged shared zlib profile with the
-optimized rmake build and uploads the comparison report.
+The native AArch64 glibc and x86-64 dynamic musl jobs run the staged shared
+zlib profile with their optimized Make engines and retain the raw comparison
+records. The host C compiler builds the staged library.
 
 ### bzip2
 

@@ -1199,6 +1199,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             xxhash = root / 'xxhash.json'
             lua = root / 'lua.json'
             fifo = root / 'lua-fifo.json'
+            zlib = root / 'zlib-staged-shared.json'
             gzip = root / 'gzip-fifo.json'
             zstd = root / 'zstd-pipe.json'
             bzip2 = root / 'bzip2.json'
@@ -1208,6 +1209,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             gnu_make = root / 'gnu-make-fifo.json'
             argv = ['musl_smoke.py', '--report', str(summary), '--xxhash-report', str(xxhash)]
             expected = {'xxhash_report': xxhash, 'lua_report': lua, 'lua_fifo_report': None,
+                        'zlib_staged_shared_report': None,
                         'gzip_fifo_report': None, 'zstd_pipe_report': None, 'bzip2_report': None,
                         'sed_report': None, 'developer_flows_report': None, 'busybox_report': None,
                         'gnu_make_fifo_report': None, 'startup_database_short_fraction': False, 'native_stdio': False}
@@ -1224,7 +1226,12 @@ class MuslProjectReportsTests(unittest.TestCase):
                     self.assertEqual(smoke.main(), 0)
                 expected['lua_fifo_report'] = fifo
                 self.assertEqual(run.call_args.kwargs, expected)
-                with_gzip = [*lua_and_fifo, '--gzip-fifo-report', str(gzip)]
+                with_zlib = [*lua_and_fifo, '--zlib-staged-shared-report', str(zlib)]
+                with patch.object(sys, 'argv', with_zlib):
+                    self.assertEqual(smoke.main(), 0)
+                expected['zlib_staged_shared_report'] = zlib
+                self.assertEqual(run.call_args.kwargs, expected)
+                with_gzip = [*with_zlib, '--gzip-fifo-report', str(gzip)]
                 with patch.object(sys, 'argv', with_gzip):
                     self.assertEqual(smoke.main(), 0)
                 expected['gzip_fifo_report'] = gzip
@@ -1276,6 +1283,12 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--lua-fifo-report must differ', stderr.getvalue())
+                with patch.object(sys, 'argv', [*lua_and_fifo, '--zlib-staged-shared-report', str(summary)]), \
+                     redirect_stderr(io.StringIO()) as stderr, \
+                     self.assertRaises(SystemExit) as error:
+                    smoke.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('--zlib-staged-shared-report must differ', stderr.getvalue())
                 for conflict in (summary, xxhash, lua, fifo):
                     with patch.object(sys, 'argv', [*lua_and_fifo, '--gzip-fifo-report', str(conflict)]), \
                          redirect_stderr(io.StringIO()) as stderr, \
@@ -1325,7 +1338,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--gnu-make-fifo-report must differ', stderr.getvalue())
-                self.assertEqual(run.call_count, 11)
+                self.assertEqual(run.call_count, 12)
 
 
 class NativeStdioTests(unittest.TestCase):

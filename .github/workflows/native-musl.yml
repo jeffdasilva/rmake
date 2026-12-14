@@ -38,6 +38,7 @@ jobs:
             --xxhash-report artifacts/native-musl/xxhash.json \
             --lua-report artifacts/native-musl/lua.json \
             --lua-fifo-report artifacts/native-musl/lua-fifo.json \
+            --zlib-staged-shared-report artifacts/native-musl/zlib-staged-shared.json \
             --gzip-fifo-report artifacts/native-musl/gzip-fifo.json \
             --zstd-pipe-report artifacts/native-musl/zstd-pipe-fallback.json \
             --bzip2-report artifacts/native-musl/bzip2.json \
