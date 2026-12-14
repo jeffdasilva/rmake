@@ -1351,6 +1351,15 @@ and line/target synchronization. Further combinations remain required.
   distinguished separate regular files at six descriptors and a shared
   regular file at five, where stdout and stderr writes stayed in order.
   [Native AArch64 output spool job](https://github.com/jeffdasilva/rmake/actions/runs/47597048178/job/145916372109)
+- The signed dynamic musl job for PR #1340 matched both GNU runs on four
+  spool cases and four compact pipe cases. The spool cases covered split
+  descriptors at limit 8, a shared descriptor at limit 7, and launch
+  failure one descriptor below each boundary. The pipe cases covered an
+  owned pipe at limit 7, recursion at limits 7 and 8, and return of the
+  borrowed token after self-exec at limit 8. The job retained all 24
+  status, stream, process-bound and fixture observations.
+  [Dynamic musl spool and pipe job](https://github.com/jeffdasilva/rmake/actions/runs/49282656310/job/151629195177) ·
+  [Signed checkout](https://github.com/jeffdasilva/rmake/commit/67e91d4c10be58808a7e72c646efe81b6ccefac7)
 - [Jobserver token release](../tests/jobserver-release/README.md) includes a
   held implicit recipe while the parent reports a shell configuration error.
   The word and wordlist index, built-in arity, and intcmp number cases
@@ -1361,6 +1370,27 @@ and line/target synchronization. Further combinations remain required.
   [owned/borrowed pipe flags](../tests/jobserver-read-flags/README.md).
 - [Stdin file-size limits](../tests/resource-file-size/README.md) and
   [stdout file-size limits](../tests/stdout-file-size/README.md).
+- The signed dynamic musl job for PR #1341 matched both GNU runs across
+  six capped-stdout cases. With a zero-byte cap, help and version exited
+  with status 1 and the `File too large` diagnostic detail. The child-only
+  write kept status 0, synchronized replay kept the exact stream bytes,
+  and the native witness saw the shared stdout error before close and
+  the closed descriptor at finalization. The job retained all 18 raw
+  status, stream, process-bound and fixture observations.
+  [Dynamic musl capped-stdout job](https://github.com/jeffdasilva/rmake/actions/runs/49283986139/job/151633736728) ·
+  [Signed checkout](https://github.com/jeffdasilva/rmake/commit/f96903c4e373abb5bd743c17224ee55579cba4ab)
+- The signed dynamic musl job for PR #1348 matched both GNU runs across
+  five stdin file-size cases and six FIFO descriptor-pressure cases. With a
+  128-byte cap, 1,024 input bytes were published, the goal ran, and the
+  temporary source was deleted. With 1,025 input bytes, `fwrite` failed
+  and the unpublished mode-0600 source retained exactly 128 bytes. The FIFO
+  cases checked owned launch at limits six and seven, recursive FIFO
+  identity, the borrowed token after failed and successful launches, and
+  preservation of an inherited user descriptor. All 33 new observations
+  matched the exact streams, status, process bounds and fixture files. The
+  same checkout retained 42 matching spool, pipe and capped-stdout controls.
+  [Dynamic musl stdin and FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/49293615050/job/151667144303) ·
+  [Signed checkout](https://github.com/jeffdasilva/rmake/commit/a80e16fb746321669ffed1feca613a32d108d83c)
 
 ## Native modules and Guile
 
@@ -1476,6 +1506,16 @@ exception flags through nested expansion, and rounding state at finalization.
 Both GNU runs and rmake matched exact streams, status, markers and files.
 [Dynamic musl finalizer and floating-point job](https://github.com/jeffdasilva/rmake/actions/runs/49271374111/job/151590210703) ·
 [Signed checkout](https://github.com/jeffdasilva/rmake/commit/c688015314a1561af464d78acddb3618cd72fae9)
+
+The signed dynamic musl job for PR #1334 retained 24 matching observations
+across four two-restart cases and four signal-mask cases. The restart cases
+checked named and standard-input source continuations after read-time and
+command-line module loads. The signal-mask cases checked native and child
+observations across eager expansion, live mask changes, self-exec and explicit
+child mask reset. Both GNU runs and rmake matched exact streams, status and
+complete fixture filesystems for all eight cases.
+[Dynamic musl restart and signal-mask job](https://github.com/jeffdasilva/rmake/actions/runs/49275268342/job/151603660070) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/915d036bf79fd968c3daaf8a7c80a81e49c37794)
 
 The optional Guile application needs broader asynchronous entry points, value
 conversions, error backtraces and resource acceptance. The reference-variable
