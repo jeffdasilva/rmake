@@ -1183,7 +1183,7 @@ struct TargetReads<'a> {
     recipes: &'a mut HashMap<Vec<u8>, VariableStore>,
     branches: &'a mut HashMap<(Vec<u8>, usize), VariableStore>,
     direct_heads: bool,
-    ordinary_recipe_body: bool,
+    recipe_body: bool,
     secondary_expansion: bool,
 }
 
@@ -1212,7 +1212,11 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
     }
 
     fn is_ordinary_recipe_body(&self) -> bool {
-        self.ordinary_recipe_body
+        self.direct_heads && self.recipe_body
+    }
+
+    fn is_recipe_body(&self) -> bool {
+        self.recipe_body
     }
 
     fn is_secondary_expansion(&self) -> bool {
@@ -2583,7 +2587,7 @@ impl Engine {
             };
             (self.database.makefiles.len(), required)
         });
-        let ordinary_file_scope = direct_heads
+        let ordinary_goal = !self.remaking
             && self.active_makefile_remake.is_none()
             && !MakefileModes::from_options(&self.options).active();
         let mut target_reads = TargetReads {
@@ -2595,7 +2599,7 @@ impl Engine {
             recipes: &mut self.database_contexts,
             branches: &mut self.database_branch_contexts,
             direct_heads,
-            ordinary_recipe_body: ordinary_file_scope && site == ScopedExpansionSite::RecipeBody,
+            recipe_body: ordinary_goal && site == ScopedExpansionSite::RecipeBody,
             secondary_expansion: site == ScopedExpansionSite::Secondary,
         };
         let mut open_results = Vec::new();
@@ -20589,7 +20593,7 @@ impl Engine {
                     recipes: &mut self.database_contexts,
                     branches: &mut self.database_branch_contexts,
                     direct_heads,
-                    ordinary_recipe_body: false,
+                    recipe_body: false,
                     secondary_expansion: false,
                 };
                 for (name, selection) in selected {

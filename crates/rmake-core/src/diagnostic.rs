@@ -473,6 +473,11 @@ pub trait TargetReadReceiver {
         false
     }
 
+    /// A recipe body being expanded during ordinary goal execution.
+    fn is_recipe_body(&self) -> bool {
+        self.is_ordinary_recipe_body()
+    }
+
     fn is_secondary_expansion(&self) -> bool {
         false
     }

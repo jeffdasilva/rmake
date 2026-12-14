@@ -65,6 +65,9 @@ at the end of this audit.
   assignments stay visible in the caller and in later goals. A simple
   override in the same recipe scope preserves an escaped parenthesized
   `MAKEOVERRIDES` reference in its operand until that operand is expanded.
+  With two job slots, a recipe also decodes a global override through an
+  unrelated lexical frame. The operands keep override origin in the caller
+  and in the next goal.
   Canonical flags with the automatic command-line eval reference use the same
   replay path. The encoded eval arguments remain flag data. The original
   command-line source is read again in the next process image after a restart.

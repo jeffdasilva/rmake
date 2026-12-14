@@ -5235,7 +5235,11 @@ impl Database {
     }
 
     fn has_authored_recipe_makeflags_override(&mut self, context: &ExpansionContext<'_>) -> bool {
-        if !Self::is_ordinary_recipe_reader(context)
+        if context.preparing_shell_environment
+            || !context
+                .target_reads
+                .as_deref()
+                .is_some_and(|reads| reads.is_recipe_body())
             || !self.has_global_authored_makeflags_override()
             || self.active_eval_file_scope(context).is_none()
         {
