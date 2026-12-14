@@ -64,7 +64,9 @@ at the end of this audit.
   can author the override through the same target context. Explicit secondary
   expansion likewise decodes from the active scope. An included source can
   author a global override, and a target-local `MAKEFLAGS` supplies its own
-  operands while it is visible.
+  operands while it is visible. An anonymous eval in implicit secondary
+  expansion also decodes its authored global override. A later expansion
+  failure reports the assignments that already took effect.
   Ordinary serial recipe evaluation also decodes a directly authored global
   flag source through unrelated lexical frames. This also applies when the
   recipe opens a physical include that authors the source. The override

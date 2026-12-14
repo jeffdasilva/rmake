@@ -3654,7 +3654,15 @@ impl Database {
             .and_then(|scope| scope.local_binding(b"MAKEFLAGS"));
         let authored_override = if reads_file_scope {
             file_flags.map_or_else(
-                || self.has_global_authored_makeflags_override(),
+                || {
+                    // Implicit secondary eval can author a definition without a file name.
+                    let secondary_eval = self.evaluation_depth != 0
+                        && context
+                            .target_reads
+                            .as_deref()
+                            .is_some_and(|reads| reads.is_secondary_expansion());
+                    self.has_global_authored_makeflags_override(secondary_eval)
+                },
                 |binding| {
                     binding
                         .definition()
@@ -5247,7 +5255,7 @@ impl Database {
         !self.rules_frozen
             && self.evaluation_scope.is_none()
             && self.target_read.is_none()
-            && self.has_global_authored_makeflags_override()
+            && self.has_global_authored_makeflags_override(false)
     }
 
     fn refresh_makeflags_file_scope(&mut self, context: &ExpansionContext<'_>) -> bool {
@@ -5271,7 +5279,7 @@ impl Database {
         true
     }
 
-    fn has_global_authored_makeflags_override(&self) -> bool {
+    fn has_global_authored_makeflags_override(&self, allow_anonymous_definition: bool) -> bool {
         if self.evaluation_lexical_binding(b"MAKEFLAGS").is_some() {
             return false;
         }
@@ -5279,7 +5287,7 @@ impl Database {
             binding.origin() == Origin::Override
                 && binding
                     .definition()
-                    .is_some_and(|location| !location.file.is_null())
+                    .is_some_and(|location| allow_anonymous_definition || !location.file.is_null())
                 && match binding.flavor() {
                     Flavor::Simple => Self::has_command_overrides_reference(binding.raw_value()),
                     Flavor::Recursive => true,
