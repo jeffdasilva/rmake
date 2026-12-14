@@ -2730,6 +2730,16 @@ reference = "docs/m3-m6-audit.md"
 cases = ["secondary-conditional-physical-include", "secondary-conditional-parallel-static-pattern", "secondary-conditional-grouped-peers", "secondary-conditional-double-colon", "secondary-conditional-implicit"]
 
 [[requirements]]
+id = "scope.recipe-conditional"
+title = "Conditional visibility during recipe evaluation"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+candidate_required = 4
+fixture_count = 4
+reference = "docs/m3-m6-audit.md"
+cases = ["recipe-conditional-parallel", "recipe-conditional-grouped-include", "recipe-conditional-later-double-colon", "recipe-conditional-archive-include"]
+
+[[requirements]]
 id = "scope.implicit-secondary-status"
 title = "File scope during and after implicit secondary expansion"
 status = "fixture-ready"

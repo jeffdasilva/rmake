@@ -161,6 +161,11 @@ NUL boundaries, rebinding and cancellation.
   implicit rules.
   [Secondary expansion conditional](../tests/cases/secondary-retained-scope-lexical-ifdef-private-global/Makefile) ·
   [Nested physical include](../tests/cases/secondary-conditional-physical-include/Makefile)
+  During ordinary goal recipes, conditionals select the active file scope
+  through parallel execution and later double-colon branches. Includes and
+  nested eval keep this selection in grouped and archive member recipes.
+  [Grouped recipe include](../tests/cases/recipe-conditional-grouped-include/Makefile) ·
+  [Later double-colon branch](../tests/cases/recipe-conditional-later-double-colon/Makefile)
   A computed append inside lexical recipe-time `eval` defers the suffix when
   the inherited global is private. A visible simple binding expands its
   suffix immediately.

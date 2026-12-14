@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "recipe-conditional-later-double-colon"
+requirement = "scope.recipe-conditional"
+candidate = "required"
+args = ["-rR", "-j1", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "Read the visible file scope in both double-colon recipe branches."
+provenance = "Original fixture checked against two exact, bounded GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = """
+condition=hidden
+condition=local
+condition=visible
+expanded=all token=[]/undefined local=[target-local]/file
+recipe=all token=[]/undefined local=[target-local]/file
+condition=hidden
+condition=local
+condition=visible
+expanded=all token=[]/undefined local=[target-local]/file
+recipe=all token=[]/undefined local=[target-local]/file
+"""
+stderr = ""

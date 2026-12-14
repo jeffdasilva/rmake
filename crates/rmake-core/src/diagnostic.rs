@@ -478,8 +478,13 @@ pub trait TargetReadReceiver {
         self.is_ordinary_recipe_body()
     }
 
-    fn is_secondary_expansion(&self) -> bool {
+    fn is_ordinary_explicit_secondary(&self) -> bool {
         false
+    }
+
+    /// The reader is evaluating prerequisites in a selected scope.
+    fn is_secondary_expansion(&self) -> bool {
+        self.is_ordinary_explicit_secondary()
     }
 
     fn named_owner<'a>(&self, owner: ScopeParent<&'a [u8]>) -> ScopeParent<&'a [u8]> {
