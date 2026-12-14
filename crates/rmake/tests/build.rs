@@ -379,6 +379,39 @@ fn recipe_less_database_goal_observes_hidden_prerequisite_changes() {
 }
 
 #[test]
+fn database_records_a_stem_child_with_multiple_literal_prerequisites() {
+    // Keep GNU Make's measured file-table lookup counts for each input
+    // order, including the order-only prerequisite.
+    for (prerequisites, lookups) in [("%.mid lit | order", 41), ("lit %.mid | order", 42)] {
+        for print_at_startup in [false, true] {
+            let source = format!(
+                ".PHONY: all done\nall: sample.out .WAIT done\n\
+                 done: ; @$(eval MAKEFLAGS += -p):\n\
+                 %.out: {prerequisites} ; @:\n%.mid: %.in ; @:\n"
+            );
+            let project = Project::new(source.as_bytes());
+            for name in ["sample.in", "lit", "order"] {
+                project.file(name, b"", 1_700_000_000, 0);
+            }
+
+            let mut command = project.command();
+            command.arg("-j1");
+            if print_at_startup {
+                command.arg("-p");
+            }
+            let result = command.arg("all").output().unwrap();
+            assert!(result.status.success(), "{:?}", result.stderr);
+            assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+            let stdout = String::from_utf8(result.stdout).unwrap();
+            let expected = format!(
+                "# files hash-table stats:\n# Load=11/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"
+            );
+            assert!(stdout.contains(&expected), "{prerequisites:?}: {stdout}");
+        }
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\

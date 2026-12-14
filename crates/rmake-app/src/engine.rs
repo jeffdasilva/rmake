@@ -12872,7 +12872,7 @@ impl Engine {
                 let all_stem_inputs = ordered_vpath_wait
                     || candidate.stem_dependencies.len() == candidate.rule.dependencies.len();
                 let mixed_stem_index = match candidate.stem_dependencies.as_slice() {
-                    [index] if candidate.rule.dependencies.len() == 2 => Some(*index),
+                    [index] if candidate.rule.dependencies.len() > 1 => Some(*index),
                     _ => None,
                 };
                 let sibling_history_prefix =
