@@ -2687,10 +2687,10 @@ impl Engine {
     }
 
     fn has_running_phony_recipe(&self, name: &[u8]) -> bool {
-        !self.remaking
-            && self.parallel_jobs.primary.get(name).is_some_and(|job| {
-                job.phony && job.child.is_some() && job.continuation.remake.is_none()
-            })
+        // A stopped remake can leave a child to be drained during ordinary goals.
+        self.parallel_jobs.primary.get(name).is_some_and(|job| {
+            job.phony && job.child.is_some() && self.remaking == job.continuation.remake.is_some()
+        })
     }
 
     fn sample_running_phony_include_times(&mut self) {

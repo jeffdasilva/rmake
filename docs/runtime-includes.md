@@ -62,6 +62,9 @@ later child recreating the local file. A second successful include can reset a
 missing observation and expose the recreated file.
 
 A recipe that remakes a makefile also records successful phony includes.
+During a parallel remake, a phony prerequisite can be held in its own recipe
+while a sibling reads the file. Its dependent uses the sampled clock and
+search result before the makefile update completes.
 If the remake phase settles in the same process, later goals use the
 reopened clock, including a local source or a permanent `GPATH` replacement.
 When a generated makefile triggers a restart, the new process reads its

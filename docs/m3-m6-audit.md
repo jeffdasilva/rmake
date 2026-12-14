@@ -447,6 +447,8 @@ literal delimiter bytes in the child's received flags.
   [startup metadata recursion](startup-metadata-recursion.md),
   [include operand history](include-operands.md) and
   [interrupted include metadata reads](include-stat-interruptions.md).
+  A parallel remake preserves the sampled clock and permanent search path
+  when a sibling opens a phony prerequisite whose own recipe is still running.
 - [Early absolute-path selection](early-abspath.md) and
   [Linux absolute-path bounds](abspath-bounds.md).
 - [Imported restart state](restart-state.md),
