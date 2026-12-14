@@ -1,0 +1,11 @@
+id = "recipe-executable-prior-launch-forced-touch-borrowed-pipe-group"
+requirement = "process.recipe-executable-path"
+candidate = "required"
+description = "An implicit grouped touch-mode recipe reports the prior executable with a borrowed pipe."
+provenance = "Original recipe and jobserver witness compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-t", "-Oline", "all"]
+
+[expected]
+exit_code = 0
+stdout = ""
+stderr = "prior err\nmake[1]: ./denied: Permission denied\nmake[1]: ./prior: No such file or directory\nmake[1]: [child.mk:3: sample.out] Error 127 (ignored)\n"

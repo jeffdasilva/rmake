@@ -733,7 +733,7 @@ struct AssignmentBinding {
 #[derive(Clone, Copy)]
 enum FlagResetSource {
     FileAssignment,
-    RetainedGlobalConditional,
+    RetainedCanonicalConditional,
     Other,
 }
 
@@ -1745,6 +1745,50 @@ fn static_secondary_prerequisites(bytes: &[u8]) -> Vec<u8> {
 mod include_tests {
     use super::*;
     use crate::diagnostic::IncludedFile;
+
+    #[test]
+    fn eager_named_conditional_counts_destination_and_caller_lookups() {
+        let lookups = |origin, edit| {
+            let source =
+                format!("owner: {origin}TOKEN := local\nowner: CAP := $(eval {edit})ready\n");
+            let mut database = Database::default();
+            database.enable_database_history().unwrap();
+            database.read(source.as_bytes(), b"Makefile").unwrap();
+            let owner = &database.target_scopes[b"owner".as_slice()];
+            assert_eq!(owner.get(b"TOKEN").unwrap().raw_value(), b"local");
+            owner.database_stats().unwrap().lookups
+        };
+        let edit = "owner: TOKEN ?= $$(error unexpected conditional RHS)";
+        assert_eq!(lookups("", edit) - lookups("", ""), 2);
+        assert_eq!(lookups("override ", edit) - lookups("override ", ""), 1);
+    }
+
+    #[test]
+    fn eager_named_conditional_counts_visible_global_lookups() {
+        let lookups = |origin, edit| {
+            let source = format!("{origin}TOKEN := global\nowner: CAP := $(eval {edit})ready\n");
+            let mut database = Database::default();
+            database.enable_database_history().unwrap();
+            database.read(source.as_bytes(), b"Makefile").unwrap();
+            let owner = &database.target_scopes[b"owner".as_slice()];
+            assert!(owner.get(b"TOKEN").is_none());
+            assert_eq!(
+                database.variables.get(b"TOKEN").unwrap().raw_value(),
+                b"global"
+            );
+            (
+                owner.database_stats().unwrap().lookups,
+                database.variables.database_stats().unwrap().lookups,
+            )
+        };
+        let edit = "owner: TOKEN ?= $$(error unexpected conditional RHS)";
+        for (origin, expected) in [("", 2), ("override ", 1)] {
+            let (owner_before, global_before) = lookups(origin, "");
+            let (owner_after, global_after) = lookups(origin, edit);
+            assert_eq!(owner_after - owner_before, expected);
+            assert_eq!(global_after - global_before, expected);
+        }
+    }
 
     #[test]
     fn evaluated_append_reads_selected_file_scope_then_defines_globally() {
@@ -3368,7 +3412,7 @@ impl Database {
                 self.reset_assigned_flags(
                     origin,
                     None,
-                    FlagResetSource::Other,
+                    FlagResetSource::RetainedCanonicalConditional,
                     context.reborrow(),
                 )?;
             }
@@ -3477,26 +3521,34 @@ impl Database {
                 context.reborrow(),
             )
         } else {
+            let reads_active_file = || {
+                context.preparing_recipe_environment
+                    || context.preparing_shell_environment
+                    || context.target_reads.as_deref().is_some_and(|reads| {
+                        reads.is_recipe_expansion()
+                            || reads.is_shell_configuration()
+                            || reads.is_secondary_expansion()
+                    })
+            };
             let lookup = match lookup_scope.as_ref() {
                 Some(scope)
                     if spec.kind == Assignment::Append
-                        && origin == Origin::File
+                        && matches!(origin, Origin::File | Origin::Override)
                         && !matches!(
                             spec.name,
                             b"MAKEFLAGS" | b".RECIPEPREFIX" | b".VARIABLES"
                         )
-                        && ((self.target_read.is_some() && !self.rules_frozen)
-                            || self.ordinary_eval_file_scope(&context).is_some()
-                            || (append_base.is_none()
-                                && self.evaluation_depth != 0
-                                && self.include_depth == 0
-                                && Self::is_ordinary_recipe_reader(&context)
-                                && self.active_eval_file_scope(&context).is_some()))
                         && self
                             .variables
                             .get(spec.name)
                             .is_some_and(Variable::is_private)
-                        && scope.get(spec.name).is_none() =>
+                        && scope.get(spec.name).is_none()
+                        && (self.target_read.is_some()
+                            || self.ordinary_eval_file_scope(&context).is_some()
+                            || (append_base.is_none()
+                                && self.evaluation_depth != 0
+                                && reads_active_file()
+                                && self.active_eval_file_scope(&context).is_some())) =>
                 {
                     DefinitionLookup::HiddenGlobalAppend(scope)
                 }
@@ -3578,18 +3630,28 @@ impl Database {
         if replay_flags {
             let global_reader =
                 !self.rules_frozen && self.evaluation_scope.is_none() && self.target_read.is_none();
-            let secondary_eval = self.evaluation_depth != 0
-                && context
-                    .target_reads
-                    .as_deref()
-                    .is_some_and(|reads| reads.is_secondary_expansion());
-            let retained_global = matches!(flag_binding, Some(ConditionalFlagBinding::Global))
-                && !context.preparing_shell_environment
-                && definition.is_some_and(|location| {
-                    (global_reader && !location.file.is_null()) || secondary_eval
-                });
-            let source = if retained_global {
-                FlagResetSource::RetainedGlobalConditional
+            let reads = context.target_reads.as_deref();
+            let preparation_eval = self.evaluation_depth != 0
+                && (context.preparing_recipe_environment
+                    || context.preparing_shell_environment
+                    || reads.is_some_and(|reads| reads.is_shell_configuration()));
+            let scoped_eval = self.is_eager_target_eval()
+                || (self.evaluation_depth != 0
+                    && reads.is_some_and(|reads| {
+                        reads.is_secondary_expansion() || reads.is_recipe_expansion()
+                    }));
+            let retained_canonical = definition.is_some_and(|location| match flag_binding {
+                Some(ConditionalFlagBinding::Global) => {
+                    (global_reader && !location.file.is_null()) || scoped_eval || preparation_eval
+                }
+                // An earlier replay can normalize flags in the current file or an ancestor.
+                Some(ConditionalFlagBinding::Current | ConditionalFlagBinding::Outer(_)) => {
+                    scoped_eval || preparation_eval
+                }
+                _ => false,
+            });
+            let source = if retained_canonical {
+                FlagResetSource::RetainedCanonicalConditional
             } else if origin == Origin::File
                 && global_reader
                 && !context.preparing_shell_environment
@@ -3702,9 +3764,15 @@ impl Database {
         } else {
             authored_assignment && self.has_authored_makeflags_override()
         };
+        let retained_flags = self
+            .evaluation_scope
+            .as_ref()
+            .filter(|_| matches!(source, FlagResetSource::RetainedCanonicalConditional))
+            .and_then(|scope| scope.get(b"MAKEFLAGS"));
         let flags = self
             .evaluation_lexical_binding(b"MAKEFLAGS")
             .or(file_flags)
+            .or(retained_flags)
             .or_else(|| self.variables.get(b"MAKEFLAGS"));
         let encoded_overrides = flags.is_some_and(|variable| {
             let raw = variable.raw_value();
@@ -3724,7 +3792,7 @@ impl Database {
                         variable.origin() == Origin::EnvironmentOverride
                             && raw.ends_with(PUBLIC_COMMAND_OVERRIDES_REFERENCE)
                     }
-                    FlagResetSource::RetainedGlobalConditional => true,
+                    FlagResetSource::RetainedCanonicalConditional => true,
                     FlagResetSource::Other => false,
                 };
             !authored_override
@@ -3776,20 +3844,27 @@ impl Database {
                 } else {
                     assignment.spec.value.to_vec()
                 };
-                // An include opened from a recipe keeps the caller's scope.
-                // Select it after preparing the assignment's RHS.
-                let recipe_include = physical_source
-                    && self.include_depth != 0
-                    && Self::is_ordinary_recipe_reader(context);
-                let caller = if assignment.origin == Origin::File
-                    && self.evaluation_depth != 0
-                    && (recipe_include || self.is_ordinary_recipe_eval(physical_source, context))
-                    && let Some(scope) = self.active_eval_file_scope(context)
-                {
-                    // A lexical binding masks the file and global tables.
-                    self.evaluation_lexical_binding(&name)
-                        .is_none()
-                        .then_some(scope)
+                // Runtime declarations keep the scope that expanded them.
+                // Select the caller after preparing the assignment's RHS.
+                let scoped_read = context.preparing_recipe_environment
+                    || context.preparing_shell_environment
+                    || context.target_reads.as_deref().is_some_and(|reads| {
+                        reads.is_recipe_expansion()
+                            || reads.is_shell_configuration()
+                            || reads.is_secondary_expansion()
+                    });
+                let caller_scope = if self.target_read.is_some() {
+                    self.evaluation_scope.as_ref()
+                } else if scoped_read && (!physical_source || self.include_depth != 0) {
+                    self.active_eval_file_scope(context)
+                } else {
+                    None
+                };
+                let file_eval = assignment.origin == Origin::File && self.evaluation_depth != 0;
+                let caller = if file_eval && self.evaluation_lexical_binding(&name).is_some() {
+                    None
+                } else if file_eval && let Some(scope) = caller_scope {
+                    Some(scope)
                 } else if assignment.origin == Origin::File
                     && assignment.spec.kind == Assignment::Simple
                 {
@@ -4060,24 +4135,42 @@ impl Database {
             if kind == Assignment::Conditional
                 && !self.rules_frozen
                 && declaration.head.is_none()
-                && self.evaluation_scope.is_none()
-                && self.target_read.is_none()
                 && context.target_reads.is_none()
                 && !matches!(name.as_slice(), b"MAKEFLAGS" | b".RECIPEPREFIX")
                 && scope.get(&name).is_none()
-                && self.evaluation_bindings.iter().rev().any(|frame| {
-                    frame
-                        .get(&name)
-                        .is_some_and(|binding| !binding.is_private())
-                        && frame.apply_assignment_qualifiers(
-                            &name,
-                            assignment.private,
-                            assignment.export,
-                        )
-                })
             {
-                let _ = scope.database_lookup(&name);
-                continue;
+                let qualified = if let Some(read) = &self.target_read {
+                    read.global_lexical.qualify_target_binding(
+                        &name,
+                        assignment.private,
+                        assignment.export,
+                    )
+                } else {
+                    self.evaluation_scope.is_none()
+                        && self.evaluation_bindings.iter().rev().any(|frame| {
+                            frame
+                                .get(&name)
+                                .is_some_and(|binding| !binding.is_private())
+                                && frame.apply_assignment_qualifiers(
+                                    &name,
+                                    assignment.private,
+                                    assignment.export,
+                                )
+                        })
+                };
+                if qualified {
+                    let record_nested_lookup =
+                        self.target_read.is_some() && self.database_history.is_some();
+                    if record_nested_lookup {
+                        // A literal name may not have initialized this declaration's history.
+                        scope.retain_read_bindings(&scope.context(&self.variables));
+                    }
+                    let _ = scope.database_lookup(&name);
+                    if record_nested_lookup {
+                        self.record_active_named_conditional_caller(&name, Some(Origin::Automatic));
+                    }
+                    continue;
+                }
             }
             let mut active_conditional = None;
             let mut transfer_command = None;
@@ -4229,6 +4322,26 @@ impl Database {
             } else {
                 scope
             };
+            if kind == Assignment::Conditional
+                && !self.rules_frozen
+                && declaration.head.is_none()
+                && context.target_reads.is_none()
+                && self.target_read.is_some()
+                && self.database_history.is_some()
+                && !matches!(
+                    name.as_slice(),
+                    b"MAKEFLAGS" | b".SHELLSTATUS" | b".VARIABLES" | b".RECIPEPREFIX"
+                )
+            {
+                let read = scope.context(&self.variables);
+                if let Some(selected) = read.get(&name) {
+                    // Count the destination lookup before qualifiers change the
+                    // binding that the caller's later origin check can see.
+                    active_conditional = Some(selected.origin());
+                    read.record_database_lookup(&name);
+                    scope.retain_read_bindings(&read);
+                }
+            }
             let global_caller = self.evaluation_scope.is_none()
                 && self.evaluation_bindings.is_empty()
                 && self.target_read.is_none()
@@ -5310,11 +5423,15 @@ impl Database {
             && self.has_global_authored_makeflags_override(false)
     }
 
-    fn refresh_makeflags_file_scope(&mut self, context: &ExpansionContext<'_>) -> bool {
-        let eager_target_read = !self.rules_frozen
+    fn is_eager_target_eval(&self) -> bool {
+        !self.rules_frozen
             && self.evaluation_depth != 0
             && self.target_read.is_some()
-            && self.evaluation_scope.is_some();
+            && self.evaluation_scope.is_some()
+    }
+
+    fn refresh_makeflags_file_scope(&mut self, context: &ExpansionContext<'_>) -> bool {
+        let eager_target_read = self.is_eager_target_eval();
         let runtime_file_read = context.target_reads.as_deref().is_some_and(|reads| {
             let secondary_read = reads.is_secondary_expansion() && self.evaluation_scope.is_some();
             let recipe_read = (reads.is_recipe_body() || reads.is_makefile_remake_recipe_body())

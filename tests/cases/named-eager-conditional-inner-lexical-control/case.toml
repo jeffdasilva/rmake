@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-eager-conditional-inner-lexical-control"
+requirement = "scope.target-specific"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "A frame created inside the named read remains local to that expansion and the conditional default is stored."
+provenance = "Original named conditional fixture observed twice with pinned GNU Make 4.4.1."
+
+[expected]
+exit_code = 0
+stdout = '''
+before target=[] value=[lexical]/automatic
+after target=[] value=[lexical]/automatic
+reader value=[]/undefined
+owner value=[conditional]/file cap=[ready]
+dest value=[]/undefined
+after value=[]/undefined
+'''
+stderr = ""

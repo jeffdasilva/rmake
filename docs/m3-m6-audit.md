@@ -58,8 +58,9 @@ at the end of this audit.
   reference in a simple assignment stays literal until its operand is expanded.
   A lexical frame containing other names keeps the global flag source active.
   A lexical `MAKEFLAGS` binding supplies the reader's flag value while that
-  binding is active. An eager named target assignment also decodes the
-  selected source when its right-hand side authors a global override.
+  binding is active. An eager named target assignment decodes the selected
+  source when its right-hand side authors a global override or evaluates a
+  conditional that retains canonical flags.
   A target-local source supplies its own operands, while a physical include
   can author the override through the same target context. Explicit secondary
   expansion likewise decodes from the active scope. An included source can
@@ -97,7 +98,17 @@ at the end of this audit.
   During a generated include remake, the recipe decodes its authored global
   or target-local operands. A recursive child of the remake recipe receives
   its flag operands as command assignments. The restarted parent replays the
-  original command line.
+  original command line. When a remake recipe or a restarted goal evaluates a
+  conditional that retains global `MAKEFLAGS`, its public or POSIX hidden
+  suffix replays at the attempted assignment's origin before recursive export.
+  Dry-run, question, and touch modes still replay the suffix when evaluating
+  a recursive recipe. A target-local or lexical binding keeps its flag behavior.
+  Shell configuration and recipe export preparation also replay the retained
+  suffix. A later conditional can select canonical flags published in the
+  current file table, an inherited parent table, or an active lexical frame.
+  Export preparation for `$(shell ...)` and `!=` also replays the selected
+  canonical suffix. The replayed values are visible while expanding the export
+  and in the Makefile evaluation that resumes after the shell exits.
   Canonical flags with the automatic command-line eval reference use the same
   replay path. The encoded eval arguments remain flag data. The original
   command-line source is read again in the next process image after a restart.
@@ -202,14 +213,22 @@ NUL boundaries, rebinding and cancellation.
   shell configuration. Inherited privacy holds through eval in both
   `SHELL` and `.SHELLFLAGS`, including a physical include.
   [Shell configuration fixture](../tests/cases/recipe-shell-conditional-include/Makefile)
-  A computed append inside lexical recipe-time `eval` defers the suffix when
-  the inherited global is private. A visible simple binding expands its
-  suffix immediately.
+  An append evaluated in a file scope defers its suffix when an inherited
+  private global is hidden. A visible simple binding expands its suffix
+  immediately. The same lookup applies in named target reads, secondary
+  expansion, recipe preparation and makefile remakes, including physical
+  includes and computed variable names.
   [Computed append effects](../tests/cases/recipe-lexical-computed-hidden-append/Makefile)
   A computed `?=` for an ordinary named target can see the enclosing lexical
   binding while reading. The selected binding suppresses the right-hand
   effects and leaves the file's own variable table empty for that name.
   [Named conditional](../tests/cases/target-computed-conditional-global-lexical/Makefile)
+  A nested eager read keeps the enclosing reader's lexical bindings available
+  to named conditionals reached through eval or an include. Successive
+  private assignments can expose the next captured binding. A frame created
+  inside the named read stays local to that expansion.
+  [Nested conditional](../tests/cases/named-eager-conditional-outer-lexical/Makefile) ·
+  [Stacked lexical bindings](../tests/cases/named-eager-conditional-outer-lexical-qualifiers/Makefile)
   A command-line or environment-override binding in a separate caller can
   replace the selected ordinary named file binding in place. The destination
   keeps its definition location and export policy.
@@ -254,10 +273,19 @@ NUL boundaries, rebinding and cancellation.
   User-defined calls record the initial body lookup and the lookup in the
   argument frame when a literal callee has a body. An empty callee still
   evaluates its arguments before returning an empty result.
-- Ordinary file-origin pattern declarations in recipe `eval` buffers use the
-  active caller for the origin check. A target-local override or matching
-  lexical `let` binding can mask the global command-line value through
-  direct and nested evaluation. The global controls verify precedence when that
+- A local named-scope and export matrix at `eb21cb7c8` matched both pinned
+  GNU Make 4.4.1 runs in all 172 cases in each build. The cases cover
+  conditional assignments, appends and export policy changes through lexical
+  eval and physical includes. They check recipe, shell and recursive child
+  environments, including selected POSIX, grouped, double-colon, static pattern
+  and implicit rule cases.
+- File-origin pattern declarations use the active caller for the origin check
+  during recipe expansion, shell configuration, export preparation, and
+  secondary expansion. An eager named assignment uses its destination scope.
+  A target-local override or matching lexical `let` binding can mask the
+  global command-line value. A runtime include keeps that
+  scope for declarations in the file and for `eval` calls inside it.
+  The global controls verify precedence when that
   binding is visible. The declaration keeps its assignment's expansion phase.
   The conditional comparison checks the raw declaration, origin, lookup history
   and absence of RHS effects when assignment is suppressed. Local debug and
@@ -612,6 +640,16 @@ covers mixed required and optional failure policies.
   recursive output synchronization. The forced direct lookup recheck also
   applies with an owned two-slot pipe jobserver and no other scheduled recipe.
   Target synchronization keeps the forced recipe's direct output order.
+  Forced direct launches in dry-run, query and touch modes also recheck the
+  prior executable after `ENOTDIR`, symlink, pathname or argument limit errors.
+  Combined modes retain the ordering in pipe and FIFO recursion, and the next
+  forced recipe line runs after an ignored launch failure.
+  [Combined query fixture](../tests/cases/recipe-executable-prior-launch-forced-lookup-borrowed-fifo-combined-query/case.toml) ·
+  [Touch fixture](../tests/cases/recipe-executable-prior-launch-forced-touch-borrowed-fifo-dry/case.toml)
+  Compact pipe jobservers retain the same diagnostic when the previous
+  executable ran. The checks cover owned dry-run and touch paths and a
+  recursive query at seven to nine descriptors.
+  [Descriptor-limit fixture](../tests/cases/recipe-executable-prior-launch-forced-compact-pipe/case.toml)
   Cleanup after a real child error follows the recipe's cleanup policy.
   Ordinary archive-member recipes also recheck the prior executable, including
   implicit and double-colon rules. Recipes that remake included makefiles
@@ -623,9 +661,11 @@ covers mixed required and optional failure policies.
   Forced direct recipes in dry-run and query modes also report the recheck
   after missing executable and permission failures. Archive and grouped targets
   preserve the diagnostic's position in direct, line, target and recursive
-  output. The comparison covers serial builds and an owned two-slot pipe
-  jobserver with no other running recipe.
-  Concurrent forced recipes and other jobserver shapes still need qualification.
+  output. The comparison covers serial builds and owned pipe and FIFO jobservers
+  with two or three slots. All four output modes also preserve the diagnostic
+  order while another recipe is held. Recursive children using borrowed pipe
+  and FIFO jobservers retain the prior executable diagnostic in forced
+  recipes. Compact pipe jobservers still need qualification for this interaction.
   [Database phase models](../tests/database-output/phases.json)
 - The signed AArch64 glibc 2.39 job for PR #1210 at `690aeb030` retained 12
   observations for two fixed serial `-L` cases in debug and release. In one
@@ -887,6 +927,15 @@ Ordinary global `VPATH` and selective `vpath` searches preserve that lookup
 history, including when the input is found locally or no selective search
 applies. Two-slot builds retain those counts for grouped and ungrouped rules
 while a separate recipe is waiting.
+Serial local rules with several stem-derived children also retain attachment
+and lookup history when literal prerequisites are present, including tested
+order-only inputs. With startup or late `-p`, eight additional full database
+comparisons matched both pinned GNU runs in debug and release, and ten prior
+matches were preserved. The first observation of a local ruleless input
+also preserves the visit-order distinction in its intermediate marker. A mixed
+rule with global `VPATH` still differs in child clocks and lookup counts.
+[Mixed implicit prerequisites](https://github.com/jeffdasilva/rmake/pull/1356)
+
 An unvisited inferred intermediate and its input keep their lookup history
 when `-W` has already entered either name with an invocation-only logical age.
 Serial `--shuffle=reverse` with one `-W` operand also retains this history
@@ -906,6 +955,27 @@ when its parent resumes. In the parallel cases, this sample can record a
 missing file before another prerequisite recreates it. During a parallel
 stop and drain, the ordinary parent remains pending while the failed child
 and any companion are reaped.
+The stop path also retains the separate states of completed, waiting and
+unvisited double-colon branches. A direct parallel goal waiting for a shared
+intermediate rechecks the assumed input after the intermediate completes.
+The goal still uses the intermediate's recorded timestamp for `$?`.
+
+When a shared intermediate is initially missing, the parent drops the
+provisional stale verdict once the completed intermediate and its existing
+input are current against the effective target clock. Both builds matched both
+GNU runs completely in 17 repaired held cases. Ten more matched status,
+stderr, filesystem effects and stdout outside the existing directory
+summaries. All 102 held controls preserved prior results.
+[Completed intermediate timestamps](https://github.com/jeffdasilva/rmake/pull/1354)
+
+A grouped goal yields to the command-line goal scan when a pending normal
+prerequisite finishes during the current scan on the assumed-new input path.
+The earlier goal can then dispatch first. Both builds matched the GNU wait
+advisory in 16 controlled cases and kept it in 24 cases with a live sibling
+worker. Status and filesystem effects matched. Unheld completions can vary,
+and some held cases retain a sibling database timestamp difference.
+[Grouped launch order](https://github.com/jeffdasilva/rmake/pull/1357)
+
 In an ordinary serial build, the database retains the completed local
 intermediate's timestamp after cleanup. This includes an implicit group whose
 directory search found the intermediate's input through `VPATH` or `vpath`.
@@ -1317,6 +1387,15 @@ and line/target synchronization. Further combinations remain required.
   distinguished separate regular files at six descriptors and a shared
   regular file at five, where stdout and stderr writes stayed in order.
   [Native AArch64 output spool job](https://github.com/jeffdasilva/rmake/actions/runs/47597048178/job/145916372109)
+- The signed dynamic musl job for PR #1340 matched both GNU runs on four
+  spool cases and four compact pipe cases. The spool cases covered split
+  descriptors at limit 8, a shared descriptor at limit 7, and launch
+  failure one descriptor below each boundary. The pipe cases covered an
+  owned pipe at limit 7, recursion at limits 7 and 8, and return of the
+  borrowed token after self-exec at limit 8. The job retained all 24
+  status, stream, process-bound and fixture observations.
+  [Dynamic musl spool and pipe job](https://github.com/jeffdasilva/rmake/actions/runs/49282656310/job/151629195177) ·
+  [Signed checkout](https://github.com/jeffdasilva/rmake/commit/67e91d4c10be58808a7e72c646efe81b6ccefac7)
 - [Jobserver token release](../tests/jobserver-release/README.md) includes a
   held implicit recipe while the parent reports a shell configuration error.
   The word and wordlist index, built-in arity, and intcmp number cases
@@ -1327,6 +1406,34 @@ and line/target synchronization. Further combinations remain required.
   [owned/borrowed pipe flags](../tests/jobserver-read-flags/README.md).
 - [Stdin file-size limits](../tests/resource-file-size/README.md) and
   [stdout file-size limits](../tests/stdout-file-size/README.md).
+- The signed dynamic musl job for PR #1341 matched both GNU runs across
+  six capped-stdout cases. With a zero-byte cap, help and version exited
+  with status 1 and the `File too large` diagnostic detail. The child-only
+  write kept status 0, synchronized replay kept the exact stream bytes,
+  and the native witness saw the shared stdout error before close and
+  the closed descriptor at finalization. The job retained all 18 raw
+  status, stream, process-bound and fixture observations.
+  [Dynamic musl capped-stdout job](https://github.com/jeffdasilva/rmake/actions/runs/49283986139/job/151633736728) ·
+  [Signed checkout](https://github.com/jeffdasilva/rmake/commit/f96903c4e373abb5bd743c17224ee55579cba4ab)
+- The signed dynamic musl job for PR #1348 matched both GNU runs across
+  five stdin file-size cases and six FIFO descriptor-pressure cases. With a
+  128-byte cap, 1,024 input bytes were published, the goal ran, and the
+  temporary source was deleted. With 1,025 input bytes, `fwrite` failed
+  and the unpublished mode-0600 source retained exactly 128 bytes. The FIFO
+  cases checked owned launch at limits six and seven, recursive FIFO
+  identity, the borrowed token after failed and successful launches, and
+  preservation of an inherited user descriptor. All 33 new observations
+  matched the exact streams, status, process bounds and fixture files. The
+  same checkout retained 42 matching spool, pipe and capped-stdout controls.
+  [Dynamic musl stdin and FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/49293615050/job/151667144303) ·
+  [Signed checkout](https://github.com/jeffdasilva/rmake/commit/a80e16fb746321669ffed1feca613a32d108d83c)
+- The signed x86-64 dynamic musl job for PR #1352 matched both GNU runs
+  across six overlapping-recipe models. Ten workers overlapped at the
+  eight-descriptor limit under both pipe and FIFO jobservers. All 18
+  authenticated observations retained the expected ready and done records,
+  streams, status, final files and process cleanup.
+  [Dynamic musl recipe overlap job](https://github.com/jeffdasilva/rmake/actions/runs/49297252315/job/151679831540) ·
+  [Signed checkout](https://github.com/jeffdasilva/rmake/commit/3cd168380f082d32819af908cffca8efe30c5300)
 
 ## Native modules and Guile
 
@@ -1442,6 +1549,16 @@ exception flags through nested expansion, and rounding state at finalization.
 Both GNU runs and rmake matched exact streams, status, markers and files.
 [Dynamic musl finalizer and floating-point job](https://github.com/jeffdasilva/rmake/actions/runs/49271374111/job/151590210703) ·
 [Signed checkout](https://github.com/jeffdasilva/rmake/commit/c688015314a1561af464d78acddb3618cd72fae9)
+
+The signed dynamic musl job for PR #1334 retained 24 matching observations
+across four two-restart cases and four signal-mask cases. The restart cases
+checked named and standard-input source continuations after read-time and
+command-line module loads. The signal-mask cases checked native and child
+observations across eager expansion, live mask changes, self-exec and explicit
+child mask reset. Both GNU runs and rmake matched exact streams, status and
+complete fixture filesystems for all eight cases.
+[Dynamic musl restart and signal-mask job](https://github.com/jeffdasilva/rmake/actions/runs/49275268342/job/151603660070) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/915d036bf79fd968c3daaf8a7c80a81e49c37794)
 
 The optional Guile application needs broader asynchronous entry points, value
 conversions, error backtraces and resource acceptance. The reference-variable

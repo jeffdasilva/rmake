@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-eager-conditional-outer-lexical-qualifiers"
+requirement = "scope.target-specific"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "Successive private conditionals expose the next captured lexical binding before defining the final fallback."
+provenance = "Original named conditional fixture observed twice with pinned GNU Make 4.4.1."
+
+[expected]
+exit_code = 0
+stdout = '''
+before caller=[near]/automatic
+after caller=[]/undefined
+root=[]/undefined
+owner=[]/undefined cap=[ready]
+dest=[third]/file cap=[]
+after=[]/undefined cap=[]
+'''
+stderr = ""

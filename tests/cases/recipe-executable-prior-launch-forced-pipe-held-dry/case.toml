@@ -1,0 +1,11 @@
+id = "recipe-executable-prior-launch-forced-pipe-held-dry"
+requirement = "process.recipe-executable-path"
+candidate = "required"
+description = "A forced dry-run rechecks the prior executable while another owned pipe recipe remains active."
+provenance = "Original live recipe witnesses compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-n", "-Onone", "all"]
+
+[expected]
+exit_code = 0
+stdout_hex = "2e2f686f6c640a2e2f7072696f720a2e2f6d697373696e670a2e2f72656c656173650a"
+stderr_hex = "7072696f72206572720a6d616b653a202e2f6d697373696e673a204e6f20737563682066696c65206f72206469726563746f72790a6d616b653a202e2f7072696f723a204e6f20737563682066696c65206f72206469726563746f72790a6d616b653a205b4d616b6566696c653a373a20636865636b5d204572726f7220313237202869676e6f726564290a"

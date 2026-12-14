@@ -1,0 +1,11 @@
+id = "recipe-executable-prior-launch-forced-touch-borrowed-fifo-dry"
+requirement = "process.recipe-executable-path"
+candidate = "required"
+description = "Dry-run plus touch keeps the diagnostic order through recursive output synchronization."
+provenance = "Original recipe and jobserver witness compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=fifo", "-n", "-t", "-Orecurse", "all"]
+
+[expected]
+exit_code = 0
+stdout_template = "@BIN@ --no-print-directory -f child.mk inner\n./prior\n./denied\n./done\n"
+stderr = "make[1]: ./prior: No such file or directory\nprior err\nmake[1]: ./denied: Permission denied\nmake[1]: [child.mk:3: inner] Error 127 (ignored)\n"

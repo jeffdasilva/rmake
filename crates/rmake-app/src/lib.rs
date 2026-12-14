@@ -145,35 +145,31 @@ fn print_requested_exit(options: &cli::Options, output: &output::Controller) -> 
             print_version(output);
             let _ = rmake_linux::output::write_standard(false, b"\n");
         }
-        let _ = rmake_linux::output::write_standard(
-            false,
-            concat!(
-                "Usage: rmake [OPTIONS] [TARGETS]\n",
-                "  --help     Show this help\n",
-                "  --version  Show rmake version and compatibility target\n",
-                "  -f FILE    Read the specified Makefile (may be repeated)\n",
-                "  -E STRING  Evaluate Makefile text before reading files (--eval)\n",
-                "  --trace    Print rebuild reasons and recipe commands\n",
-                "  --warn-undefined-variables  Diagnose missing variable references\n",
-                "  -C DIR     Change directory before reading Makefiles\n",
-                "  -w / --no-print-directory  Enable / suppress directory reports\n",
-                "  -I DIR     Search for included Makefiles; -I- resets the search path\n",
-                "  -L         Include symlink timestamps (--check-symlink-times)\n",
-                "  -o FILE    Ignore this file and its rules (--old-file)\n",
-                "  -W FILE    Assume this file is newest (--what-if)\n",
-                "  -n / -s    Print commands without running / suppress command echo\n",
-                "  -B / -q    Always rebuild / query whether recipes are needed\n",
-                "  -i / -k    Ignore recipe errors / continue independent targets\n",
-                "  -t / -e    Touch targets / let environment override file variables\n",
-                "  -rR / -jN  Disable built-ins / set shared local job limit\n",
-                "  -O[TYPE]   Synchronize output: line, target (default), recurse, none\n",
-                "  -l[LOAD]   Limit parallel launches by Linux runnable load\n",
-                "  --jobserver-style=fifo|pipe  Select Linux jobserver transport\n",
-                "\nDevelopment build: GNU Make compatibility is incomplete.\n",
-                "Complete runtime compatibility remains unfinished.\n",
-            )
-            .as_bytes(),
-        );
+        write_requested_output(concat!(
+            "Usage: rmake [OPTIONS] [TARGETS]\n",
+            "  --help     Show this help\n",
+            "  --version  Show rmake version and compatibility target\n",
+            "  -f FILE    Read the specified Makefile (may be repeated)\n",
+            "  -E STRING  Evaluate Makefile text before reading files (--eval)\n",
+            "  --trace    Print rebuild reasons and recipe commands\n",
+            "  --warn-undefined-variables  Diagnose missing variable references\n",
+            "  -C DIR     Change directory before reading Makefiles\n",
+            "  -w / --no-print-directory  Enable / suppress directory reports\n",
+            "  -I DIR     Search for included Makefiles; -I- resets the search path\n",
+            "  -L         Include symlink timestamps (--check-symlink-times)\n",
+            "  -o FILE    Ignore this file and its rules (--old-file)\n",
+            "  -W FILE    Assume this file is newest (--what-if)\n",
+            "  -n / -s    Print commands without running / suppress command echo\n",
+            "  -B / -q    Always rebuild / query whether recipes are needed\n",
+            "  -i / -k    Ignore recipe errors / continue independent targets\n",
+            "  -t / -e    Touch targets / let environment override file variables\n",
+            "  -rR / -jN  Disable built-ins / set shared local job limit\n",
+            "  -O[TYPE]   Synchronize output: line, target (default), recurse, none\n",
+            "  -l[LOAD]   Limit parallel launches by Linux runnable load\n",
+            "  --jobserver-style=fifo|pipe  Select Linux jobserver transport\n",
+            "\nDevelopment build: GNU Make compatibility is incomplete.\n",
+            "Complete runtime compatibility remains unfinished.\n",
+        ));
         return true;
     }
     if options.version {
@@ -202,7 +198,15 @@ pub(crate) fn print_version(output: &output::Controller) {
         env!("CARGO_PKG_VERSION"),
         rmake_core::COMPATIBILITY_VERSION
     );
-    let _ = rmake_linux::output::write_standard(false, text.as_bytes());
+    write_requested_output(&text);
+}
+
+fn write_requested_output(text: &str) {
+    // Keep sending the remaining lines after a stream error so fclose can
+    // report a failed final flush, as in GNU's help and version printers.
+    for line in text.split_inclusive('\n') {
+        let _ = rmake_linux::output::write_standard(false, line.as_bytes());
+    }
 }
 
 /// Internal leading-thread test entry; never used by the product CLI.

@@ -1,0 +1,11 @@
+id = "recipe-executable-prior-launch-forced-lookup-serial-dry-symlink-loop"
+requirement = "process.recipe-executable-path"
+candidate = "required"
+description = "A forced dry-run recipe rechecks the prior executable after a local symlink loop."
+provenance = "Original recipe and jobserver witness compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j1", "-n", "-Otarget", "inner"]
+
+[expected]
+exit_code = 0
+stdout = "./prior\n./loop\n./done\n"
+stderr = "prior err\nmake: ./loop: Too many levels of symbolic links\nmake: ./prior: No such file or directory\nmake: [Makefile:3: inner] Error 127 (ignored)\n"

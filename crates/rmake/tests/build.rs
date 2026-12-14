@@ -793,6 +793,435 @@ fn parallel_consumer_checks_the_assumed_new_input_of_a_settled_local_intermediat
 }
 
 #[test]
+fn parallel_direct_goal_rechecks_the_input_of_an_intermediate_it_waited_for() {
+    let makefile = b".PRECIOUS: %.mid\n.SECONDEXPANSION:\n.PHONY: before-scan release\n\
+        before-scan: $$(shell /bin/sh scan-control)\n\
+        release: ; @test -f scan.ready; touch -d @1700000000 middle.release\n\
+        %.out: %.mid ; @touch -d @1700000002 $@\n\
+        %.mid: %.in ; @touch -d @1700000001 $@; i=0; while test ! -f middle.release; do i=$$((i+1)); test \"$$i\" -lt 250 || exit 1; sleep 0.01; done\n\
+        %.final: %.mid ; @printf '%s|%s\\n' '$?' '$^' > $@; touch -d @1700000004 $@\n";
+    let gate = b"i=0; while test ! -f sample.mid; do i=$((i+1)); test \"$i\" -lt 250 || exit 1; sleep 0.01; done\n\
+        touch -d @1700000000 scan.ready\n";
+    for assumed_new in [false, true] {
+        let project = Project::new(makefile);
+        project.file("scan-control", gate, 1_700_000_000, 0);
+        project.file("sample.in", b"input\n", 1_700_000_000, 0);
+        project.file("sample.final", b"previous\n", 1_700_000_005, 0);
+        let mut command = project.command();
+        command.args(["-j2", "--jobserver-style=pipe", "-p"]);
+        if assumed_new {
+            command.args(["-W", "sample.in"]);
+        }
+        let output = command
+            .args(["sample.out", "before-scan", "sample.final", "release"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(project.0.join("scan.ready").exists());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.lines().any(|line| line.starts_with("# . (device ")
+                && line.ends_with(": No files, no impossibilities so far.")),
+            "{stdout}"
+        );
+        let target = project.0.join("sample.final");
+        let (contents, mtime): (&[u8], i64) = if assumed_new {
+            (b"|sample.mid\n", 1_700_000_004)
+        } else {
+            (b"previous\n", 1_700_000_005)
+        };
+        assert_eq!(fs::read(&target).unwrap(), contents);
+        assert_eq!(fs::metadata(target).unwrap().mtime(), mtime);
+    }
+}
+
+#[test]
+fn parallel_direct_goal_checks_assumed_input_age_after_order_only_prerequisites() {
+    let makefile = br#".PRECIOUS: %.mid
+.SECONDEXPANSION:
+.PHONY: before-scan release
+before-scan: $$(shell /bin/sh before-scan.sh)
+release: $$(shell test -f scan.ready && touch -d @1700000000 middle.release)
+%.out: %.mid ; @touch -d @1700000002 $@
+%.mid: %.in ; @touch -d @1700000001 $@; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done
+%.final: %.mid | release ; @printf '%s|%s|%s\n' '$?' '$^' '$|' > $@; touch -d @1700000004 $@
+"#;
+    let before_scan = br#"i=0
+while test ! -f sample.mid; do
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.01
+done
+touch -d @1700000000 scan.ready
+"#;
+    for assumed_new in [false, true] {
+        let project = Project::new(makefile);
+        project.file("before-scan.sh", before_scan, 1_700_000_000, 0);
+        project.file("sample.in", b"input\n", 1_700_000_000, 0);
+        project.file("sample.final", b"previous\n", 1_700_000_001, 0);
+        let mut command = project.command();
+        command.args(["-j2", "--jobserver-style=pipe"]);
+        if assumed_new {
+            command.args(["-W", "sample.in"]);
+        }
+        let output = command
+            .args(["sample.out", "before-scan", "sample.final"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        assert!(project.0.join("middle.release").exists());
+        let target = project.0.join("sample.final");
+        let (contents, mtime): (&[u8], i64) = if assumed_new {
+            (b"|sample.mid|release\n", 1_700_000_004)
+        } else {
+            (b"previous\n", 1_700_000_001)
+        };
+        assert_eq!(fs::read(&target).unwrap(), contents);
+        assert_eq!(fs::metadata(target).unwrap().mtime(), mtime);
+    }
+}
+
+#[test]
+fn parallel_grouped_direct_goal_compares_the_peer_after_waiting_for_an_assumed_input() {
+    let makefile = br#".PRECIOUS: %.mid
+.SECONDEXPANSION:
+.PHONY: before-scan release
+before-scan: $$(shell /bin/sh before-scan.sh)
+release: $$(shell test -f scan.ready && touch -d @1700000000 middle.release)
+%.out: %.mid ; @touch -d @1700000002 $@
+%.mid: %.in ; @touch -d @1700000001 $@; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done
+%.final %.twin &: %.mid | release ; @printf '%s|%s|%s\n' '$?' '$^' '$|' > $@; touch -d @1700000004 $@ $*.twin
+"#;
+    let before_scan = br#"i=0
+while test ! -f sample.mid; do
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.01
+done
+touch -d @1700000000 scan.ready
+"#;
+    for (peer_time, expected) in [
+        (None, b"sample.mid|sample.mid|release\n".as_slice()),
+        (Some(1_700_000_000), b"sample.mid|sample.mid|release\n"),
+        (Some(1_700_000_001), b"|sample.mid|release\n"),
+        (Some(1_700_000_005), b"|sample.mid|release\n"),
+    ] {
+        let project = Project::new(makefile);
+        project.file("before-scan.sh", before_scan, 1_700_000_000, 0);
+        project.file("sample.in", b"input\n", 1_700_000_000, 0);
+        project.file("sample.final", b"previous\n", 1_700_000_001, 0);
+        if let Some(time) = peer_time {
+            project.file("sample.twin", b"peer\n", time, 0);
+        }
+        let output = project
+            .command()
+            .args([
+                "-j2",
+                "--jobserver-style=pipe",
+                "-W",
+                "sample.in",
+                "sample.out",
+                "before-scan",
+                "sample.final",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        assert!(project.0.join("middle.release").exists());
+        assert_eq!(fs::read(project.0.join("sample.final")).unwrap(), expected);
+        for name in ["sample.final", "sample.twin"] {
+            assert_eq!(
+                fs::metadata(project.0.join(name)).unwrap().mtime(),
+                1_700_000_004
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn parallel_grouped_direct_goal_checks_peer_when_its_input_settles_in_the_same_pass() {
+    let makefile = br#".PRECIOUS: %.mid
+.SECONDEXPANSION:
+.PHONY: before-scan release
+before-scan: $$(shell /bin/sh before-scan.sh)
+release: $$(shell /bin/sh release.sh)
+%.out: %.mid ; @touch -d @1700000002 $@
+%.mid: %.in ; @touch -d @1700000001 $@; printf '%s\n' "$$$$" > middle.pid.tmp; mv middle.pid.tmp middle.pid; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; :
+%.final %.twin &: %.mid | release after-release ; @printf '%s|%s|%s\n' '$?' '$^' '$|' > $@; touch -d @1700000004 $@ $*.twin
+"#;
+    let before_scan = br#"i=0
+while test ! -s middle.pid; do
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.01
+done
+test -f sample.mid && touch -d @1700000000 scan.ready
+"#;
+    let release = br#"test -f scan.ready || exit 1
+pid=$(cat middle.pid)
+case "$pid" in ''|*[!0-9]*) exit 1;; esac
+touch -d @1700000000 middle.release || exit 1
+# Leave the worker ready to reap at the next prerequisite visit.
+i=0
+while test -r "/proc/$pid/stat"; do
+    record=$(cat "/proc/$pid/stat" 2>/dev/null) || break
+    state=${record##*) }
+    case "$state" in Z*|X*|x*) break;; esac
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.01
+done
+touch -d @1700000000 worker.exited
+"#;
+    for (peer_time, expected) in [
+        (
+            None,
+            b"sample.mid|sample.mid|release after-release\n".as_slice(),
+        ),
+        (Some(1_700_000_005), b"|sample.mid|release after-release\n"),
+    ] {
+        let project = Project::new(makefile);
+        project.file("before-scan.sh", before_scan, 1_700_000_000, 0);
+        project.file("release.sh", release, 1_700_000_000, 0);
+        project.file("sample.in", b"input\n", 1_700_000_000, 0);
+        project.file("sample.final", b"previous\n", 1_700_000_001, 0);
+        project.file("after-release", b"", 1_700_000_000, 0);
+        if let Some(time) = peer_time {
+            project.file("sample.twin", b"peer\n", time, 0);
+        }
+        let output = project
+            .command()
+            .args([
+                "-j2",
+                "--jobserver-style=pipe",
+                "--debug=j",
+                "-W",
+                "sample.in",
+                "sample.out",
+                "before-scan",
+                "sample.final",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let dispatched: Vec<_> = stdout
+            .lines()
+            .filter(|line| line.starts_with("Putting child "))
+            .filter_map(|line| {
+                let (_, target) = line.split_once(" (")?;
+                let (target, _) = target.split_once(") PID ")?;
+                matches!(target, "sample.out" | "sample.final").then_some(target)
+            })
+            .collect();
+        assert_eq!(dispatched, ["sample.out", "sample.final"]);
+        assert!(project.0.join("worker.exited").exists());
+        assert_eq!(fs::read(project.0.join("sample.final")).unwrap(), expected);
+        for name in ["sample.final", "sample.twin"] {
+            assert_eq!(
+                fs::metadata(project.0.join(name)).unwrap().mtime(),
+                1_700_000_004
+            );
+        }
+    }
+}
+
+#[test]
+fn parallel_direct_goals_wait_for_the_final_clock_of_a_missing_intermediate() {
+    const BASE: u64 = 1_700_000_000;
+    let before_scan = br#"i=0
+while test ! -f middle.ready; do
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.01
+done
+test ! -e sample.mid && touch -d @1700000000 scan.ready
+"#;
+    for (grouped, leaf_age, middle_age, peer_age, rebuilt) in [
+        (false, 0, 1, None, false),
+        (false, 3, 1, None, true),
+        (false, 0, 3, None, true),
+        (true, 0, 1, Some(1), false),
+        (true, 0, 1, Some(0), true),
+        (true, 0, 1, None, true),
+    ] {
+        let (rule, peer) = if grouped {
+            ("%.final %.twin &:", " $*.twin")
+        } else {
+            ("%.final:", "")
+        };
+        let middle_time = BASE + middle_age;
+        let makefile = format!(
+            r#".PRECIOUS: %.mid
+.SECONDEXPANSION:
+.PHONY: before-scan release
+before-scan: $$(shell /bin/sh before-scan.sh)
+release: $$(shell test -f scan.ready && touch -d @1700000000 middle.release)
+%.out: %.mid ; @touch -d @1700000002 $@
+%.mid: %.in ; @touch -d @1700000000 middle.ready; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; touch -d @{middle_time} $@
+{rule} %.mid | release ; @touch -d @1700000004 $@{peer}
+"#,
+        );
+        let project = Project::new(makefile.as_bytes());
+        project.file("before-scan.sh", before_scan, BASE, 0);
+        project.file("sample.in", b"input\n", BASE + leaf_age, 0);
+        project.file("sample.final", b"previous\n", BASE + 1, 0);
+        if let Some(age) = peer_age {
+            project.file("sample.twin", b"peer\n", BASE + age, 0);
+        }
+        let output = project
+            .command()
+            .args([
+                "-j2",
+                "--jobserver-style=pipe",
+                "-p",
+                "sample.out",
+                "before-scan",
+                "sample.final",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        assert!(project.0.join("middle.release").exists());
+        let expected = (BASE + if rebuilt { 4 } else { 1 }) as i64;
+        assert_eq!(
+            fs::metadata(project.0.join("sample.final"))
+                .unwrap()
+                .mtime(),
+            expected
+        );
+        if grouped && !rebuilt {
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let mut peer = stdout
+                .lines()
+                .skip_while(|line| !line.starts_with("sample.twin:"))
+                .take_while(|line| !line.is_empty());
+            assert!(peer.any(|line| line == "#  Dependencies recipe running (THIS IS A BUG)."));
+        }
+    }
+}
+
+#[test]
+fn parallel_direct_goal_opens_the_directory_for_a_completed_inferred_prerequisite() {
+    let makefile = b".SECONDEXPANSION:\n.PHONY: before-scan\n\
+        before-scan: $$(shell touch -d @1700000000 scan.ready)\n\
+        %.out: %.mid ; @touch unexpected\n\
+        %.final: %.mid ; @touch unexpected\n\
+        %.mid: %.in ; @touch unexpected\n";
+    let project = Project::new(makefile);
+    for (name, time) in [
+        ("sample.in", 1_700_000_000),
+        ("sample.mid", 1_700_000_001),
+        ("sample.out", 1_700_000_002),
+        ("sample.final", 1_700_000_005),
+    ] {
+        project.file(name, b"existing\n", time, 0);
+    }
+    let output = project
+        .command()
+        .args([
+            "-j2",
+            "--jobserver-style=pipe",
+            "-p",
+            "sample.out",
+            "before-scan",
+            "sample.final",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(project.0.join("scan.ready").exists());
+    assert!(!project.0.join("unexpected").exists());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.lines().any(|line| line.starts_with("# . (device ")
+            && line.ends_with(": No files, no impossibilities so far.")),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn parallel_direct_goal_opens_the_directory_for_a_declared_prerequisite() {
+    let makefile = b".SECONDEXPANSION:\n.PHONY: before-scan\n\
+        before-scan: $$(shell touch -d @1700000000 scan.ready)\n\
+        sample.mid: sample.in ; @touch unexpected\n\
+        %.final: %.mid ; @touch unexpected\n";
+    let project = Project::new(makefile);
+    project.file("sample.in", b"input\n", 1_700_000_000, 0);
+    project.file("sample.mid", b"intermediate\n", 1_700_000_001, 0);
+    project.file("sample.final", b"existing\n", 1_700_000_005, 0);
+    let output = project
+        .command()
+        .args([
+            "-j2",
+            "--jobserver-style=pipe",
+            "-p",
+            "before-scan",
+            "sample.final",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(project.0.join("scan.ready").exists());
+    assert!(!project.0.join("unexpected").exists());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.lines().any(|line| line.starts_with("# . (device ")
+            && line.ends_with(": No files, no impossibilities so far.")),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn parallel_declared_prerequisite_observes_the_directory_before_name_search() {
+    let makefile = b".SECONDEXPANSION:\n.PHONY: before-scan\n\
+        before-scan: $$(shell touch -d @1700000000 scan.ready)\n\
+        sample.mid: sample.in ; @touch unexpected\n\
+        %.final: %.mid ; @printf '%s\\n' '$<' > $@; touch -d @1700000004 $@\n";
+    for retain_search_path in [false, true] {
+        let mut source = b"VPATH := lib\n".to_vec();
+        if retain_search_path {
+            source.extend_from_slice(b"GPATH := lib\n");
+        }
+        source.extend_from_slice(makefile);
+        let project = Project::new(&source);
+        fs::create_dir(project.0.join("lib")).unwrap();
+        project.file("lib/sample.in", b"input\n", 1_700_000_000, 0);
+        project.file("lib/sample.mid", b"existing\n", 1_700_000_001, 0);
+        let output = project
+            .command()
+            .args([
+                "-j2",
+                "--jobserver-style=pipe",
+                "-p",
+                "before-scan",
+                "sample.final",
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(project.0.join("scan.ready").exists());
+        assert!(!project.0.join("sample.mid").exists());
+        assert!(!project.0.join("unexpected").exists());
+        assert_eq!(
+            fs::read(project.0.join("sample.final")).unwrap(),
+            b"lib/sample.mid\n"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.lines().any(|line| line.starts_with("# . (device ")
+                && line.ends_with(": No files, no impossibilities so far.")),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn parallel_stop_retains_the_waiting_parent_and_unread_implicit_search_directory() {
     let makefile = b".PRECIOUS: %.mid\n.PHONY: all outer done\n\
         outer: all\n\
@@ -903,6 +1332,71 @@ fn keep_going_observes_the_local_output_of_a_failed_shared_intermediate_consumer
         };
         assert_eq!(failed_clock, Some(expected_clock), "{stdout}");
     }
+}
+
+#[test]
+fn parallel_stop_keeps_only_the_active_double_colon_branch_waiting() {
+    let makefile = b".PRECIOUS: %.mid\n.PHONY: all outer wrapper tail\n\
+        outer: wrapper\n\
+        wrapper:: ; @touch -d @1700000000 wrapper\n\
+        wrapper:: all ; @touch unexpected\n\
+        wrapper:: tail\n\
+        tail: ; @touch unexpected\n\
+        all: sample.out .WAIT sample.final\n\
+        %.out %.peer &: %.mid ; @touch -d @1700000002 $*.out $*.peer; touch -d @1700000003 $<\n\
+        %.mid: %.in ; @touch -d @1700000001 $@\n\
+        %.final: %.mid ; @touch -d @1700000004 $@; false\n";
+    let project = Project::new(makefile);
+    project.file("sample.final", b"previous\n", 1_700_000_005, 0);
+    let output = project
+        .command()
+        .env("TZ", "UTC0")
+        .args([
+            "-j2",
+            "--jobserver-style=pipe",
+            "-p",
+            "-W",
+            "sample.in",
+            "outer",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{:?}", output.stderr);
+    assert_eq!(
+        fs::metadata(project.0.join("wrapper")).unwrap().mtime(),
+        1_700_000_000
+    );
+    assert!(!project.0.join("unexpected").exists());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let blocks: Vec<_> = stdout
+        .split("\n\n")
+        .filter(|block| block.starts_with("wrapper::"))
+        .collect();
+    let [completed, waiting, dormant] = blocks.as_slice() else {
+        panic!("expected three wrapper branches, got {blocks:?}");
+    };
+    let waiting_status = "#  Dependencies recipe running (THIS IS A BUG).";
+    assert!(
+        completed.contains("#  Successfully updated."),
+        "{completed}"
+    );
+    assert!(
+        waiting.contains("#  File has not been updated."),
+        "{waiting}"
+    );
+    assert!(waiting.contains(waiting_status), "{waiting}");
+    assert!(
+        dormant.contains("#  File has not been updated."),
+        "{dormant}"
+    );
+    assert!(!dormant.contains(waiting_status), "{dormant}");
+    let outer = stdout
+        .split("\n\n")
+        .find(|block| block.starts_with("outer:"));
+    assert!(
+        outer.is_some_and(|block| block.contains(waiting_status)),
+        "{outer:?}"
+    );
 }
 
 #[test]
@@ -1092,6 +1586,92 @@ fn database_records_a_stem_child_with_multiple_literal_prerequisites() {
             );
             assert!(stdout.contains(&expected), "{prerequisites:?}: {stdout}");
         }
+    }
+}
+
+#[test]
+fn database_records_multiple_stem_children_with_literal_prerequisites() {
+    // Both invocation forms retain GNU Make's file and string lookup history.
+    for (print_at_startup, string_lookups) in [(false, 44), (true, 41)] {
+        let enable_print = if print_at_startup {
+            ""
+        } else {
+            "$(eval MAKEFLAGS += -p)"
+        };
+        let source = format!(
+            "%.final: literal %.mid %.aux | gate\n\
+             \t@{enable_print}touch -d @1600000043.500 $@\n\
+             %.mid: %.in\n\
+             \t@touch -d @1600000040.125 $@\n\
+             %.aux: %.in\n\
+             \t@touch -d @1600000041.250 $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file("Makefile", source.as_bytes(), 1_600_000_000, 0);
+        for name in ["x.in", "literal", "gate"] {
+            project.file(name, b"", 1_600_000_000, 0);
+        }
+
+        let mut command = project.command();
+        command.arg("-s");
+        if print_at_startup {
+            command.arg("-p");
+        }
+        let result = command.arg("x.final").output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains(
+                "# files hash-table stats:\n# Load=9/1024=1%, Rehash=0, Collisions=0/40=0%"
+            ),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!(
+                "# strcache performance: lookups = {string_lookups} /"
+            )),
+            "{stdout}"
+        );
+        assert!(project.0.join("x.final").exists());
+        assert!(!project.0.join("x.mid").exists());
+        assert!(!project.0.join("x.aux").exists());
+    }
+}
+
+#[test]
+fn database_clears_an_inferred_leaf_marker_before_its_first_search() {
+    let makefile = b"%.final: literal %.mid %.aux | gate\n\
+                     \t@$(eval MAKEFLAGS += -p)touch -d @1600000043.500 $@\n\
+                     %.mid: %.in ; @touch -d @1600000040.125 $@\n\
+                     %.aux: %.in ; @touch -d @1600000041.250 $@\n";
+    for (existing, missing, marker) in [("x.mid", "x.aux", false), ("x.aux", "x.mid", true)] {
+        let project = Project::new(makefile);
+        for name in ["x.in", "literal", "gate"] {
+            project.file(name, b"input\n", 1_600_000_000, 0);
+        }
+        project.file(existing, b"preexisting\n", 1_600_000_001, 0);
+
+        let result = project.command().args(["-s", "x.final"]).output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let leaf = stdout
+            .split_once("\nx.in:\n")
+            .and_then(|(_, tail)| tail.split("\n\n").next())
+            .expect("shared input file record");
+        assert_eq!(
+            leaf.contains("#  File is an intermediate prerequisite."),
+            marker,
+            "{existing}: {leaf}"
+        );
+        assert_eq!(fs::read(project.0.join("x.in")).unwrap(), b"input\n");
+        assert_eq!(
+            fs::read(project.0.join(existing)).unwrap(),
+            b"preexisting\n"
+        );
+        assert!(project.0.join("x.final").is_file());
+        assert!(!project.0.join(missing).exists());
     }
 }
 

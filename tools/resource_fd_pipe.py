@@ -24,7 +24,7 @@ def file_record(value):
             'sha256': hashlib.sha256(raw).hexdigest(), 'content': base64.b64encode(raw).decode()}
 
 
-def run(row, root, runtime, binaries, compiler):
+def run(row, root, runtime, binaries, compiler, *, stop_on_unexpected_gnu=False):
     path = root / row['id']
     path.mkdir()
     for name, value in row['files'].items():
@@ -43,7 +43,8 @@ def run(row, root, runtime, binaries, compiler):
     h.validate_fixture(path)
     case = h.Case(path, row['id'], 'resource.pool', 'required', tuple(row['args']), 6, {}, {})
     observations = []
-    for binary in binaries:
+    unexpected_gnu = None
+    for ordinal, binary in enumerate(binaries, 1):
         h.reset_workspace(case, runtime, binary)
         roots = {name: runtime / name for name in ('work', 'home', 'tmp', 'bin')}
         expected = h.snapshot(roots)
@@ -68,10 +69,61 @@ def run(row, root, runtime, binaries, compiler):
         observations.append({'command': command, 'stdout_hex': out.hex(), 'stderr_hex': err.hex(),
                              'status': status, 'bound': bound, 'leftovers': left,
                              'filesystem': filesystem, 'expected_filesystem': expected, 'errors': errors})
-    gnu2 = observations[0] == observations[1] and not observations[0]['errors']
-    return {'model': row, 'gnu2_qualified': gnu2,
-            'passed': gnu2 and all(not item['errors'] for item in observations),
-            'observations': observations, 'compilation': compilation}
+        unexpected_repeat = ordinal == 2 and observations[0] != observations[1]
+        if stop_on_unexpected_gnu and ordinal <= 2 and (errors or unexpected_repeat):
+            unexpected_gnu = ordinal
+            break
+    gnu2 = len(observations) >= 2 and observations[0] == observations[1] and not observations[0]['errors']
+    record = {'model': row, 'gnu2_qualified': gnu2,
+              'passed': gnu2 and all(not item['errors'] for item in observations),
+              'observations': observations, 'compilation': compilation}
+    if unexpected_gnu is not None:
+        record['unexpected_gnu'] = unexpected_gnu
+    return record
+
+
+def select_models(case_ids=()):
+    data = json.loads(MODELS.read_bytes())
+    if data['schema_version'] != 1:
+        raise h.HarnessError('unsupported original descriptor spool model schema')
+    models = [row for row in data['models'] if not case_ids or row['id'] in case_ids]
+    if not models or set(case_ids) - {row['id'] for row in models}:
+        raise h.HarnessError('unknown or empty finite pool case selection')
+    return models
+
+
+def run_campaign(models, binaries, compiler, *, stop_on_unexpected_gnu=False):
+    previous_umask = os.umask(0o022)
+    try:
+        with tempfile.TemporaryDirectory(prefix='rmake-low-fd-pools-') as temporary:
+            root = Path(temporary)
+            runtime = root / 'runtime'
+            runtime.mkdir()
+            records = []
+            for row in models:
+                record = run(row, root, runtime, binaries, compiler,
+                             stop_on_unexpected_gnu=stop_on_unexpected_gnu)
+                records.append(record)
+                if 'unexpected_gnu' in record:
+                    break
+    finally:
+        os.umask(previous_umask)
+    for row in records:
+        print(row['model']['id'], 'GNU2', row['gnu2_qualified'], 'match', row['passed'],
+              [item['errors'] for item in row['observations']], flush=True)
+    totals = {'cases': len(records), 'gnu2': sum(row['gnu2_qualified'] for row in records),
+              'pass': sum(row['passed'] for row in records), 'fail': sum(not row['passed'] for row in records)}
+    report = {'records': records, 'totals': totals,
+              'passed': not totals['fail'], 'model_sha256': h.sha256_file(MODELS),
+              'driver_sha256': h.sha256_file(Path(__file__)),
+              'witness_sha256': h.sha256_file(FIXTURES / 'wire.c'),
+              'launcher_sha256': h.sha256_file(FIXTURES / 'launch.py'),
+              'functional_cpu_affinity': sorted(os.sched_getaffinity(0)),
+              'binaries': {str(path): h.sha256_file(path) for path in binaries}}
+    if 'unexpected_gnu' in records[-1]:
+        record = records[-1]
+        report['unexpected_gnu'] = {'case': record['model']['id'], 'run': record['unexpected_gnu']}
+    return report
 
 
 def main():
@@ -90,42 +142,18 @@ def main():
     binaries = [reference, reference]
     if options.candidate is not None:
         binaries.append(options.candidate.resolve())
-    data = json.loads(MODELS.read_bytes())
-    if data['schema_version'] != 1:
-        raise h.HarnessError('unsupported original descriptor spool model schema')
-    models = [row for row in data['models'] if not options.case or row['id'] in options.case]
-    if not models or set(options.case) - {row['id'] for row in models}:
-        raise h.HarnessError('unknown or empty finite pool case selection')
+    models = select_models(options.case)
     compiler = shutil.which(options.cc)
     if compiler is None and any(row.get('borrowed') for row in models):
         raise h.HarnessError('selected spool witnesses require a C compiler')
-    previous_umask = os.umask(0o022)
-    try:
-        with tempfile.TemporaryDirectory(prefix='rmake-low-fd-pools-') as temporary:
-            root = Path(temporary)
-            runtime = root / 'runtime'
-            runtime.mkdir()
-            records = [run(row, root, runtime, binaries, compiler) for row in models]
-    finally:
-        os.umask(previous_umask)
-    for row in records:
-        print(row['model']['id'], 'GNU2', row['gnu2_qualified'], 'match', row['passed'],
-              [item['errors'] for item in row['observations']], flush=True)
-    totals = {'cases': len(records), 'gnu2': sum(row['gnu2_qualified'] for row in records),
-              'pass': sum(row['passed'] for row in records), 'fail': sum(not row['passed'] for row in records)}
-    report = {'oracle_profile': profile['profile_id'], 'records': records, 'totals': totals,
-              'passed': not totals['fail'], 'model_sha256': h.sha256_file(MODELS),
-              'driver_sha256': h.sha256_file(Path(__file__)),
-              'witness_sha256': h.sha256_file(FIXTURES / 'wire.c'),
-              'launcher_sha256': h.sha256_file(FIXTURES / 'launch.py'),
-              'functional_cpu_affinity': sorted(os.sched_getaffinity(0)),
-              'binaries': {str(path): h.sha256_file(path) for path in binaries}}
+    report = run_campaign(models, binaries, compiler)
+    report['oracle_profile'] = profile['profile_id']
     options.report.parent.mkdir(parents=True, exist_ok=True)
     with options.report.open('w') as stream:
         json.dump(report, stream, indent=2)
         stream.write('\n')
-    print('Low descriptor pipe gate', totals, flush=True)
-    return int(bool(totals['fail']))
+    print('Low descriptor pipe gate', report['totals'], flush=True)
+    return int(not report['passed'])
 
 
 if __name__ == '__main__':

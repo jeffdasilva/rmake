@@ -19,3 +19,9 @@ Two comparisons also use the verified French locale. They check both the
 previous-write error label and the localized perror separator when the
 actual close fails. The existing checked byte formatter handles the catalog
 template without passing it to C varargs.
+
+The dynamic musl smoke job exercises early help and version output with a
+zero-byte cap. The printer keeps sending lines after a write error. This
+leaves output for close and preserves its errno diagnostic. The job also
+checks the child-only write,
+synchronized replay, and native and host writes to the shared stream.

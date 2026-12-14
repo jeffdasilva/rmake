@@ -33,10 +33,16 @@ import native_spawn_stdio
 import nls_diagnostics
 import oracle
 import process_restarts
+import resource_fd_fifo
+import resource_fd_parallel
+import resource_fd_pipe
+import resource_fd_spool
+import resource_file_size
 import restart_pipe
 import rust
 import signal_mask
 import startup_usage
+import stdout_file_size
 
 TARGET = 'x86_64-unknown-linux-musl'
 MAKE_HOST = 'x86_64-pc-linux-musl'
@@ -98,6 +104,14 @@ NATIVE_SPAWN_STDIO_CASES = (
     'recipe-private', 'recipe-public-merged', 'shell-stderr-full', 'assignment-private-full',
 )
 NATIVE_RESTART_STDIO_CASES = ('private-stdin', 'public')
+NATIVE_CAPPED_STDOUT_CASES = {
+    'child-only-stdout',
+    'synchronized-newline-write-stdout',
+    'help-stdout-close-failure',
+    'version-stdout-close-failure',
+    'native-libc-stdout-ferror',
+    'native-host-stdout-ferror',
+}
 NATIVE_FENV_CASES = {
     'native-fenv-query-default',
     'native-fenv-constructor-setup',
@@ -110,6 +124,12 @@ NATIVE_SIGNAL_MASK_CASES = {
     'native-live-block-and-child-reset',
     'self-exec-live-signal-mask',
     'clear-launch-native-mask-control',
+}
+RESOURCE_FD_PIPE_CASES = {
+    'created-pipe-7',
+    'recursive-pipe-7',
+    'recursive-pipe-8',
+    'borrowed-wire-fd8-self-exec',
 }
 GNU_MAKE_FIFO_CASE = 'gnu-make-4.4.1-parallel-fifo'
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
@@ -571,12 +591,41 @@ def cases(root, reference, candidate, compiler):
               and parser_diagnostics['passed'] and native_report['passed']
               and fenv_report['passed'] and mask_report['passed'] and restart_report['passed']
               and pipe_report['passed'])
-    return {'passed': passed, 'ordinary': ordinary, 'utf8_wildcard': utf8_wildcard,
-            'startup_usage': usage, 'default_makefile_discovery': discovery, 'directory_framing': framing,
-            'parser_diagnostics': parser_diagnostics,
-            'native': native_report, 'native_fenv': fenv_report, 'native_signal_mask': mask_report,
-            'process_restarts': restart_report,
-            'restart_pipe': pipe_report}
+    spool_report = resource_fd_spool.run_campaign(resource_fd_spool.select_models(musl=True),
+                                                 [reference, reference, candidate], str(compiler),
+                                                 stop_on_unexpected_gnu=True)
+    report = {'passed': passed and spool_report['passed'], 'ordinary': ordinary, 'utf8_wildcard': utf8_wildcard,
+              'startup_usage': usage, 'default_makefile_discovery': discovery, 'directory_framing': framing,
+              'parser_diagnostics': parser_diagnostics,
+              'native': native_report, 'native_fenv': fenv_report, 'native_signal_mask': mask_report,
+              'process_restarts': restart_report, 'restart_pipe': pipe_report, 'resource_fd_spool': spool_report}
+    if 'unexpected_gnu' in spool_report:
+        report['unexpected_gnu'] = spool_report['unexpected_gnu']
+        return report
+    pipe_pressure_report = resource_fd_pipe.run_campaign(resource_fd_pipe.select_models(RESOURCE_FD_PIPE_CASES),
+                                                        [reference, reference, candidate], str(compiler),
+                                                        stop_on_unexpected_gnu=True)
+    report['resource_fd_pipe'] = pipe_pressure_report
+    report['passed'] = report['passed'] and pipe_pressure_report['passed']
+    if 'unexpected_gnu' in pipe_pressure_report:
+        report['unexpected_gnu'] = pipe_pressure_report['unexpected_gnu']
+        return report
+    fifo_pressure_report = resource_fd_fifo.run_campaign(
+        resource_fd_fifo.select_models(musl=True), [reference, reference, candidate], str(compiler),
+        additional_sources=(resource_fd_fifo.MUSL_OVERRIDES,), stop_on_unexpected_gnu=True)
+    report['resource_fd_fifo'] = fifo_pressure_report
+    report['passed'] = report['passed'] and fifo_pressure_report['passed']
+    if 'unexpected_gnu' in fifo_pressure_report:
+        report['unexpected_gnu'] = fifo_pressure_report['unexpected_gnu']
+        return report
+    overlap_report = resource_fd_parallel.run_campaign(
+        resource_fd_parallel.select_models(), [reference, reference, candidate], str(compiler),
+        stop_on_unexpected_gnu=True)
+    report['resource_fd_parallel'] = overlap_report
+    report['passed'] = report['passed'] and overlap_report['passed']
+    if 'unexpected_gnu' in overlap_report:
+        report['unexpected_gnu'] = overlap_report['unexpected_gnu']
+    return report
 
 
 def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest, reference_runtime):
@@ -608,6 +657,12 @@ def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest
             stop_on_unexpected_gnu=True, finalize_unloaded_module=False)
         results['restart'] = restart
         campaigns.append(restart)
+    if campaigns[-1]['passed'] and bound_to_profile(campaigns[-1]):
+        capped_stdout = stdout_file_size.run_campaign(
+            stdout_file_size.select_models(NATIVE_CAPPED_STDOUT_CASES),
+            [reference, reference, candidate], str(compiler), profile, stop_on_unexpected_gnu=True)
+        results['capped_stdout'] = capped_stdout
+        campaigns.append(capped_stdout)
     for campaign in campaigns:
         if 'unexpected_gnu' in campaign:
             results['unexpected_gnu'] = campaign['unexpected_gnu']
@@ -683,6 +738,14 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         observations['passed'] = observations['passed'] and stdio['passed']
         if 'unexpected_gnu' in stdio:
             observations['unexpected_gnu'] = stdio['unexpected_gnu']
+        if stdio['passed']:
+            file_size = resource_file_size.run_campaign(
+                resource_file_size.select_models(musl=True), [reference, reference, candidate], profile,
+                additional_sources=(resource_file_size.MUSL_OVERRIDES,), stop_on_unexpected_gnu=True)
+            observations['resource_file_size'] = file_size
+            observations['passed'] = observations['passed'] and file_size['passed']
+            if 'unexpected_gnu' in file_size:
+                observations['unexpected_gnu'] = file_size['unexpected_gnu']
     for name, case, destination, guarded in (
         ('xxhash', 'xxhash-0.8.3', xxhash_report, False),
         ('lua', 'lua-5.4.9', lua_report, False),

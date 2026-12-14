@@ -1,0 +1,11 @@
+id = "recipe-executable-prior-launch-forced-borrowed-pipe-dry"
+requirement = "process.recipe-executable-path"
+candidate = "required"
+description = "A borrowed pipe jobserver preserves the prior executable diagnostic in a forced grouped dry-run."
+provenance = "Original recursive jobserver and recipe witnesses compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-n", "-Oline", "all"]
+
+[expected]
+exit_code = 0
+stdout_template = "@BIN@ --no-print-directory -f child.mk sample.out\n./prior\n./denied\n./done\n"
+stderr_hex = "7072696f72206572720a6d616b655b315d3a202e2f64656e6965643a205065726d697373696f6e2064656e6965640a6d616b655b315d3a202e2f7072696f723a204e6f20737563682066696c65206f72206469726563746f72790a6d616b655b315d3a205b6368696c642e6d6b3a333a2073616d706c652e6f75745d204572726f7220313237202869676e6f726564290a"

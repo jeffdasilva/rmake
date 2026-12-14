@@ -1,0 +1,11 @@
+id = "recipe-executable-prior-launch-forced-lookup-owned-pipe-query-nondirectory"
+requirement = "process.recipe-executable-path"
+candidate = "required"
+description = "An owned pipe jobserver rechecks the prior executable after an ENOTDIR launch error in query mode."
+provenance = "Original recipe and jobserver witness compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-q", "-Otarget", "sample.out"]
+
+[expected]
+exit_code = 0
+stdout = ""
+stderr = "prior err\nmake: ./denied/program: Not a directory\nmake: ./prior: No such file or directory\nmake: [Makefile:3: sample.out] Error 127 (ignored)\n"

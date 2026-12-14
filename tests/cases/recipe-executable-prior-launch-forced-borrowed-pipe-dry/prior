@@ -1,0 +1,8 @@
+#!/bin/sh
+case "$MAKEFLAGS" in
+    *--jobserver-auth=fifo:*) echo fifo ;;
+    *--jobserver-auth=*) echo pipe ;;
+    *) echo missing ;;
+esac > borrowed
+printf 'prior err\n' >&2
+rm -- "$0"

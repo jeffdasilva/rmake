@@ -1,0 +1,9 @@
+#!/bin/sh
+touch ready
+n=0
+while test ! -f released; do
+    n=$((n+1))
+    test "$n" -lt 400 || exit 21
+    sleep 0.005
+done
+touch finished

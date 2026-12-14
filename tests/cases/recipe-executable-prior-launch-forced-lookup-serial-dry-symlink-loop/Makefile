@@ -1,0 +1,4 @@
+inner:
+	@+./prior
+	@-+./loop
+	@+./done

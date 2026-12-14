@@ -86,6 +86,54 @@ def run(row, root, runtime, binaries, compiler, *, stop_on_unexpected_gnu=False)
     return record
 
 
+def select_models(case_ids=(), *, musl=False):
+    data = json.loads(MODELS.read_bytes())
+    if data['schema_version'] != 1:
+        raise h.HarnessError('unsupported original descriptor spool model schema')
+    models = data['models']
+    if musl:
+        base_models = {row['id']: row for row in models}
+        models = [base_models[variant['base']] | {key: value for key, value in variant.items() if key != 'base'}
+                  for variant in data['musl_overrides']]
+    selected = [row for row in models if not case_ids or row['id'] in case_ids]
+    if not selected or set(case_ids) - {row['id'] for row in selected}:
+        raise h.HarnessError('unknown or empty finite pool case selection')
+    return selected
+
+
+def run_campaign(models, binaries, compiler, *, stop_on_unexpected_gnu=False):
+    previous_umask = os.umask(0o022)
+    try:
+        with tempfile.TemporaryDirectory(prefix='rmake-low-fd-pools-') as temporary:
+            root = Path(temporary)
+            runtime = root / 'runtime'
+            runtime.mkdir()
+            records = []
+            for model in models:
+                record = run(model, root, runtime, binaries, compiler,
+                             stop_on_unexpected_gnu=stop_on_unexpected_gnu)
+                records.append(record)
+                if 'unexpected_gnu' in record:
+                    break
+    finally:
+        os.umask(previous_umask)
+    for row in records:
+        print(row['model']['id'], 'GNU2', row['gnu2_qualified'], 'match', row['passed'],
+              [item['errors'] for item in row['observations']], flush=True)
+    totals = {'cases': len(records), 'gnu2': sum(row['gnu2_qualified'] for row in records),
+              'pass': sum(row['passed'] for row in records), 'fail': sum(not row['passed'] for row in records)}
+    report = {'records': records, 'totals': totals, 'passed': not totals['fail'],
+              'model_sha256': h.sha256_file(MODELS),
+              'driver_sha256': h.sha256_file(Path(__file__)),
+              'witness_sha256': h.sha256_file(FIXTURES / 'stream_id.c'),
+              'functional_cpu_affinity': sorted(os.sched_getaffinity(0)),
+              'binaries': {str(path): h.sha256_file(path) for path in binaries}}
+    if 'unexpected_gnu' in records[-1]:
+        record = records[-1]
+        report['unexpected_gnu'] = {'case': record['model']['id'], 'run': record['unexpected_gnu']}
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle', type=Path, default=ROOT / '.tools/oracle/bin/make')
@@ -104,52 +152,23 @@ def main(argv=None):
     binaries = [reference, reference]
     if options.candidate is not None:
         binaries.append(options.candidate.resolve())
-    data = json.loads(MODELS.read_bytes())
-    if data['schema_version'] != 1:
-        raise h.HarnessError('unsupported original descriptor spool model schema')
-    models = [row for row in data['models'] if not options.case or row['id'] in options.case]
-    if not models or set(options.case) - {row['id'] for row in models}:
-        raise h.HarnessError('unknown or empty finite pool case selection')
+    models = select_models(options.case)
     compiler = shutil.which(options.cc)
     if compiler is None and any(row.get('compile') for row in models):
         raise h.HarnessError('selected spool witnesses require a C compiler')
-    previous_umask = os.umask(0o022)
-    try:
-        with tempfile.TemporaryDirectory(prefix='rmake-low-fd-pools-') as temporary:
-            root = Path(temporary)
-            runtime = root / 'runtime'
-            runtime.mkdir()
-            records = []
-            for model in models:
-                record = run(model, root, runtime, binaries, compiler,
-                             stop_on_unexpected_gnu=options.stop_on_unexpected_gnu)
-                records.append(record)
-                if 'unexpected_gnu' in record:
-                    break
-    finally:
-        os.umask(previous_umask)
-    for row in records:
-        print(row['model']['id'], 'GNU2', row['gnu2_qualified'], 'match', row['passed'],
-              [item['errors'] for item in row['observations']], flush=True)
-    totals = {'cases': len(records), 'gnu2': sum(row['gnu2_qualified'] for row in records),
-              'pass': sum(row['passed'] for row in records), 'fail': sum(not row['passed'] for row in records)}
-    report = {'oracle_profile': profile['profile_id'], 'records': records, 'totals': totals,
-              'passed': not totals['fail'], 'model_sha256': h.sha256_file(MODELS),
-              'driver_sha256': h.sha256_file(Path(__file__)),
-              'witness_sha256': h.sha256_file(FIXTURES / 'stream_id.c'),
-              'functional_cpu_affinity': sorted(os.sched_getaffinity(0)),
-              'binaries': {str(path): h.sha256_file(path) for path in binaries}}
+    report = run_campaign(models, binaries, compiler, stop_on_unexpected_gnu=options.stop_on_unexpected_gnu)
+    report['oracle_profile'] = profile['profile_id']
     options.report.parent.mkdir(parents=True, exist_ok=True)
     with options.report.open('w') as stream:
         json.dump(report, stream, indent=2)
         stream.write('\n')
-    print('Low descriptor spool gate', totals, flush=True)
-    if 'unexpected_gnu' in records[-1]:
-        record = records[-1]
-        print(f"{record['model']['id']}: unexpected GNU run {record['unexpected_gnu']}; stop without replay",
+    print('Low descriptor spool gate', report['totals'], flush=True)
+    if 'unexpected_gnu' in report:
+        record = report['unexpected_gnu']
+        print(f"{record['case']}: unexpected GNU run {record['run']}; stop without replay",
               flush=True)
         return 2
-    return int(bool(totals['fail']))
+    return int(not report['passed'])
 
 
 if __name__ == '__main__':

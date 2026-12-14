@@ -1,0 +1,11 @@
+id = "recipe-executable-prior-launch-forced-touch-serial-nondirectory"
+requirement = "process.recipe-executable-path"
+candidate = "required"
+description = "Touch mode rechecks an earlier executable after a direct path fails with ENOTDIR."
+provenance = "Original recipe and jobserver witness compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j1", "-t", "-Onone", "inner"]
+
+[expected]
+exit_code = 0
+stdout = ""
+stderr = "prior err\nmake: ./denied/program: Not a directory\nmake: ./prior: No such file or directory\nmake: [Makefile:3: inner] Error 127 (ignored)\n"

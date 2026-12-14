@@ -163,6 +163,10 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         native_report = {'passed': True}
         fenv_report = {'passed': True, 'records': [{}]}
         mask_report = {'passed': True, 'records': [{}]}
+        spool_report = {'passed': True, 'records': [{}]}
+        pipe_pressure_report = {'passed': True, 'records': [{}]}
+        fifo_pressure_report = {'passed': True, 'records': [{}]}
+        overlap_report = {'passed': True, 'results': [{}]}
         discovery_models = list(smoke.debug_traversal.default_makefile_models())
         discovery_rows = [{'id': model.id, 'pass': True, 'observations': []} for model in discovery_models]
         framing = {'passed': True, 'records': [{}]}
@@ -178,6 +182,10 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             patch.object(smoke.native_modules, 'run_campaign', return_value=native_report) as native,
             patch.object(smoke.native_fenv, 'run_campaign', return_value=fenv_report) as fenv,
             patch.object(smoke.signal_mask, 'run_campaign', return_value=mask_report) as mask,
+            patch.object(smoke.resource_fd_spool, 'run_campaign', return_value=spool_report) as spool,
+            patch.object(smoke.resource_fd_pipe, 'run_campaign', return_value=pipe_pressure_report) as pressure,
+            patch.object(smoke.resource_fd_fifo, 'run_campaign', return_value=fifo_pressure_report) as fifo,
+            patch.object(smoke.resource_fd_parallel, 'run_campaign', return_value=overlap_report) as overlap,
             patch.object(smoke.process_restarts, 'run', return_value={'passed': True}),
             patch.object(smoke.restart_pipe, 'run', return_value={'passed': True}),
             redirect_stdout(io.StringIO()),
@@ -243,6 +251,53 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         self.assertEqual(mask_binaries, [reference, reference, candidate])
         self.assertEqual(mask_compiler, str(root / 'cc'))
         self.assertIs(report['native_signal_mask'], mask_report)
+        spool.assert_called_once()
+        spool_models, spool_binaries, spool_compiler = spool.call_args.args
+        self.assertEqual([(model['id'], model['nofile'], model['status']) for model in spool_models], [
+            ('musl-spool-fd8-separate-identity', 8, 0),
+            ('musl-spool-fd7-shared-identity', 7, 0),
+            ('musl-spool-fd7-separate-launch-exhausted', 7, 2),
+            ('musl-spool-fd6-shared-launch-exhausted', 6, 2),
+        ])
+        self.assertEqual(spool_binaries, [reference, reference, candidate])
+        self.assertEqual(spool_compiler, str(root / 'cc'))
+        self.assertEqual(spool.call_args.kwargs, {'stop_on_unexpected_gnu': True})
+        self.assertIs(report['resource_fd_spool'], spool_report)
+        pressure.assert_called_once()
+        pressure_models, pressure_binaries, pressure_compiler = pressure.call_args.args
+        self.assertEqual([model['id'] for model in pressure_models], [
+            'created-pipe-7', 'recursive-pipe-7', 'recursive-pipe-8', 'borrowed-wire-fd8-self-exec',
+        ])
+        self.assertEqual(pressure_binaries, [reference, reference, candidate])
+        self.assertEqual(pressure_compiler, str(root / 'cc'))
+        self.assertEqual(pressure.call_args.kwargs, {'stop_on_unexpected_gnu': True})
+        self.assertIs(report['resource_fd_pipe'], pipe_pressure_report)
+        fifo.assert_called_once()
+        fifo_models, fifo_binaries, fifo_compiler = fifo.call_args.args
+        self.assertEqual([(model['id'], model['limit'], model['status']) for model in fifo_models], [
+            ('musl-owned-fifo-command-6-launch-exhausted', 6, 2),
+            ('owned-fifo-command-7', 7, 0),
+            ('musl-owned-fifo-recursive-wire-7', 7, 0),
+            ('musl-borrowed-fifo-6-launch-exhausted', 6, 2),
+            ('musl-borrowed-fifo-live-capacity-8', 8, 0),
+            ('musl-owned-fifo-inherited-user-descriptor-8', 8, 0),
+        ])
+        self.assertEqual(fifo_binaries, [reference, reference, candidate])
+        self.assertEqual(fifo_compiler, str(root / 'cc'))
+        self.assertEqual(fifo.call_args.kwargs, {
+            'additional_sources': (smoke.resource_fd_fifo.MUSL_OVERRIDES,), 'stop_on_unexpected_gnu': True,
+        })
+        self.assertIs(report['resource_fd_fifo'], fifo_pressure_report)
+        overlap.assert_called_once()
+        overlap_models, overlap_binaries, overlap_compiler = overlap.call_args.args
+        self.assertEqual([model['id'] for model in overlap_models], [
+            'pipe-8-workers-6', 'pipe-8-workers-8', 'pipe-8-workers-10', 'fifo-8-workers-10',
+            'pipe-64-workers-10', 'fifo-64-workers-10',
+        ])
+        self.assertEqual(overlap_binaries, [reference, reference, candidate])
+        self.assertEqual(overlap_compiler, str(root / 'cc'))
+        self.assertEqual(overlap.call_args.kwargs, {'stop_on_unexpected_gnu': True})
+        self.assertIs(report['resource_fd_parallel'], overlap_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
         archive = [call.args[0] for call in execute.call_args_list if call.args[0].id == 'archive-member-byte-width']
@@ -979,7 +1034,9 @@ class MuslProjectReportsTests(unittest.TestCase):
                     self.mock_runtime(root) as (reference, candidate, verify, _),
                     patch.object(smoke.native_spawn_stdio, 'run_campaign') as spawn,
                     patch.object(smoke.native_restart_stdio, 'run_campaign') as restart,
+                    patch.object(smoke.stdout_file_size, 'run_campaign') as capped_stdout,
                     patch.object(smoke, 'project_case', return_value=True) as project,
+                    patch.object(smoke.resource_file_size, 'run_campaign') as file_size,
                 ):
                     profile = verify.return_value
                     evidence = {'passed': True, 'oracle_profile': profile['profile_id'],
@@ -988,8 +1045,10 @@ class MuslProjectReportsTests(unittest.TestCase):
                     partial = {**evidence, 'passed': False, 'unexpected_gnu': unexpected,
                                'cases': [{'id': unexpected['case'], 'observations': [
                                    {'engine': 'gnu-first', 'returncode': -9, 'stdout_hex': 'ff'}]}]}
+                    file_size.return_value = evidence
                     spawn.return_value = evidence if healthy else partial
                     restart.return_value = evidence
+                    capped_stdout.return_value = evidence
                     self.assertEqual(smoke.run(root, summary, 'revision', native_stdio=True,
                                                xxhash_report=root/'xxhash.json'), healthy)
                     args, options = spawn.call_args
@@ -1003,17 +1062,43 @@ class MuslProjectReportsTests(unittest.TestCase):
                     results = json.loads(summary.read_text())['cases']
                     report = results['native_stdio']
                     self.assertTrue(report['identity_verified'])
+                    self.assertEqual(file_size.call_count, int(healthy))
                     if healthy:
+                        models, binaries, observed_profile = file_size.call_args.args
+                        self.assertEqual([model['id'] for model in models], [
+                            'stdin-1024-limit-0', 'musl-stdin-1024-limit-128', 'musl-stdin-1025-limit-128',
+                            'stdin-4097-limit-4097', 'file-function-append-close',
+                        ])
+                        self.assertEqual(binaries, [reference, reference, candidate])
+                        self.assertEqual(observed_profile, profile)
+                        self.assertEqual(file_size.call_args.kwargs, {
+                            'additional_sources': (smoke.resource_file_size.MUSL_OVERRIDES,),
+                            'stop_on_unexpected_gnu': True,
+                        })
+                        self.assertEqual(results['resource_file_size'], evidence)
                         restart.assert_called_once_with(
                             *args, case_ids=(
                                 'private-stdin', 'public',
                                 'two-restarts-load-read-named', 'two-restarts-load-read-stdin',
                                 'two-restarts-load-cli-named', 'two-restarts-load-cli-stdin',
                             ), stop_on_unexpected_gnu=True, finalize_unloaded_module=False)
+                        capped_stdout.assert_called_once()
+                        models, binaries, compiler, observed_profile = capped_stdout.call_args.args
+                        self.assertEqual([model['id'] for model in models], [
+                            'child-only-stdout', 'synchronized-newline-write-stdout',
+                            'help-stdout-close-failure', 'version-stdout-close-failure',
+                            'native-libc-stdout-ferror', 'native-host-stdout-ferror',
+                        ])
+                        self.assertEqual(binaries, [reference, reference, candidate])
+                        self.assertEqual(compiler, str(root/'cc'))
+                        self.assertEqual(observed_profile, profile)
+                        self.assertEqual(capped_stdout.call_args.kwargs, {'stop_on_unexpected_gnu': True})
                         project.assert_called_once()
                         self.assertEqual(report['restart'], evidence)
+                        self.assertEqual(report['capped_stdout'], evidence)
                     else:
                         restart.assert_not_called()
+                        capped_stdout.assert_not_called()
                         project.assert_not_called()
                         self.assertEqual(report['spawn'], partial)
                         self.assertEqual(results['unexpected_gnu'], unexpected)

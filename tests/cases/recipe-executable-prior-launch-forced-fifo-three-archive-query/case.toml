@@ -1,0 +1,11 @@
+id = "recipe-executable-prior-launch-forced-fifo-three-archive-query"
+requirement = "process.recipe-executable-path"
+candidate = "required"
+description = "An owned three-slot FIFO preserves the forced archive query diagnostic."
+provenance = "Original recipe and failure witnesses compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j3", "--jobserver-style=fifo", "-q", "-Otarget", "lib.a(item.o)"]
+
+[expected]
+exit_code = 2
+stdout = "prior out\n"
+stderr = "prior err\nmake: ./missing: No such file or directory\nmake: ./prior: No such file or directory\nmake: *** [Makefile:3: lib.a(item.o)] Error 127\n"

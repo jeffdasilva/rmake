@@ -1,0 +1,3 @@
+#!/bin/sh
+printf 'prior err\n' >&2
+rm -- "$0"

@@ -4108,6 +4108,24 @@ impl DeclarationLexical {
         )
     }
 
+    pub(crate) fn qualify_target_binding(
+        &self,
+        name: &[u8],
+        private: bool,
+        export: Option<bool>,
+    ) -> bool {
+        let binding = self
+            .0
+            .iter()
+            .rev()
+            .find_map(|frame| frame.get(name).filter(|binding| !binding.is_private()));
+        let Some(binding) = binding else {
+            return false;
+        };
+        binding.scope.apply_assignment_qualifiers(private, export);
+        true
+    }
+
     pub(crate) fn restore_binding_qualifiers(&self, frames: &[LocalFrame]) {
         debug_assert_eq!(self.0.len(), frames.len());
         // The reader keeps its live values and frame order. A target read
