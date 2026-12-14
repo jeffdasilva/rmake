@@ -1349,10 +1349,13 @@ matched both GNU observations on all four cases. The signed job for PR
 include and the ordered read and goal markers.
 [Dynamic musl native stdio job](https://github.com/jeffdasilva/rmake/actions/runs/47609888338/job/145956901390)
 
-The same dynamic musl gate exercises native stderr redirected to `/dev/full`
-during `$(shell ...)` and a private failing stream during `!=`. The local
-pinned musl release comparison matched all six observations, including the
-child effects, stderr restoration marker, exact streams and status.
+The signed dynamic musl job for PR #1307 passed four native launch cases and
+two restart cases. It retained six matching GNU/GNU/rmake observations for
+native stderr redirected to `/dev/full` during `$(shell ...)` and a private
+failing stream during `!=`. The observations cover the child effects, stderr
+restoration marker, exact streams, status and complete filesystems.
+[Dynamic musl capture job](https://github.com/jeffdasilva/rmake/actions/runs/49250391489/job/151518697965) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/1c883d8d3607121d84dcd0a3dac30c0824791e01)
 
 The signed x86-64 dynamic musl job for PR #1148 passed 39 ordinary cases and
 19 native cases. It retained raw observations for 20 ordinary cases. The
@@ -1403,12 +1406,20 @@ conversions, error backtraces and resource acceptance. The reference-variable
 fatal-wait behavior remains open. The independent Guile component safety gate
 continues to be required alongside application comparisons.
 
-The AArch64 application selection includes four Guile encoding cases.
-They cover Unicode result conversion in `C` and `C.UTF-8`, a non-ASCII
-round trip through `gmk-eval` and `gmk-expand`, and recovery after a result
-contains a NUL byte. Local debug and release builds matched both pinned GNU
-runs for all four cases as part of the 30-case application selection.
-[Guile encoding fixtures](../tests/guile-frontend/valid-text.json)
+The signed Guile application jobs for PR #1315 matched both GNU runs on four
+encoding cases. The x86-64 job retained 24 observations in debug and release,
+and the AArch64 job retained 12 release observations. The cases cover Unicode
+result conversion in `C` and `C.UTF-8`, a non-ASCII round trip through `gmk-eval`
+and `gmk-expand`, and recovery after a result contains a NUL byte.
+[Guile encoding fixtures](../tests/guile-frontend/valid-text.json) ·
+[x86-64 Guile application job](https://github.com/jeffdasilva/rmake/actions/runs/49255489181/job/151535941731) ·
+[AArch64 Guile application job](https://github.com/jeffdasilva/rmake/actions/runs/49255489164/job/151535941543) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/a1a116f5c699a3e0eb390b4b280da0df77a6dea3)
+
+The separate Guile component safety job for PR #1315 passed on the same
+signed checkout. Its provenance records match all 17 pinned SDK packages
+and the separate Guile-enabled GNU reference build.
+[Guile component safety job](https://github.com/jeffdasilva/rmake/actions/runs/49255489181/job/151535941304)
 
 Both signed x86-64 glibc Guile jobs for PR #1235 completed cold provisioning
 of the 17 pinned SDK packages with four workers. The component job verified
