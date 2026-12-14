@@ -52,6 +52,13 @@ it while unrelated recipe children are running. The maintained cases verify
 the dependent's freshness and the permanent `GPATH` name through files
 written by the recipe children.
 
+An include can also open the phony source while its own recipe child is
+running. The clock is sampled after the opening recipe finishes expanding and
+before its child starts. Expansion can change the local timestamp or expose a
+search-path replacement. Once observed, the local time survives a later touch
+or removal by a child. The dependent compares the retained time when the phony
+recipe completes.
+
 A recipe that remakes a makefile also records successful phony includes.
 If the remake phase settles in the same process, later goals use the
 reopened clock, including a local source or a permanent `GPATH` replacement.

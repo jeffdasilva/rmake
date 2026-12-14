@@ -2682,6 +2682,25 @@ impl Engine {
         .then_some(job)
     }
 
+    fn has_running_phony_recipe(&self, name: &[u8]) -> bool {
+        !self.remaking
+            && self.parallel_jobs.primary.get(name).is_some_and(|job| {
+                job.phony && job.child.is_some() && job.continuation.remake.is_none()
+            })
+    }
+
+    fn sample_running_phony_include_times(&self) {
+        // The new recipe has finished expanding. Its child can now change
+        // the opened file or release the child already updating it.
+        for name in &self.reopened_include_times {
+            if self.has_running_phony_recipe(name)
+                && !self.database_times.borrow().contains_key(name)
+            {
+                self.modified(name);
+            }
+        }
+    }
+
     fn retain_scoped_include_open_times(&mut self, first: usize, reads: IncludeClockReads) {
         // The reader records the directive's optional policy and the
         // selected file identity together.
@@ -2701,7 +2720,9 @@ impl Engine {
                     }
                     IncludeClockReads::All => true,
                 };
-                observe && !self.file_traversals.has_outcome(&file.name)
+                observe
+                    && (!self.file_traversals.has_outcome(&file.name)
+                        || (!file.missing && self.has_running_phony_recipe(&file.name)))
             })
             .map(|file| (file.name.clone(), !file.missing))
             .collect();
@@ -2755,13 +2776,15 @@ impl Engine {
             self.path_observations.insert(name, None);
         } else {
             let recorded_time = self.database_times.get_mut().get(&name).copied();
+            let running_phony = self.has_running_phony_recipe(&name);
             // Phony classification supplies a missing time without a stat.
             // A successful late open resets that time for the next file visit.
             let reopened_phony = recorded_time.is_none_or(|time| time.is_none())
                 && !name.starts_with(b"-l")
-                && (!self.parallel_graph() || !self.pending(&name))
                 && (self.remaking || !MakefileModes::from_options(&self.options).active())
-                && !self.file_traversals.has_outcome(&name)
+                && (running_phony
+                    || ((!self.parallel_graph() || !self.pending(&name))
+                        && !self.file_traversals.has_outcome(&name)))
                 && self.special(b".PHONY", &name, false);
             if recorded_time != Some(None) && !reopened_phony {
                 return;
@@ -10188,7 +10211,21 @@ impl Engine {
             self.release_assumed_new(&target);
         }
         outcome.time = if job.phony {
-            None
+            // A late include can restore the physical clock while this job runs.
+            let reopened_time = (!pending && self.reopened_include_times.contains(&target))
+                .then(|| {
+                    self.database_times
+                        .get_mut()
+                        .get(&target)
+                        .copied()
+                        .flatten()
+                })
+                .flatten();
+            if reopened_time.is_some() {
+                self.reopened_include_times.remove(&target);
+                self.database_unchecked_times.get_mut().remove(&target);
+            }
+            reopened_time
         } else if pending || outcome.completion.preserves() {
             outcome.time
         } else {
@@ -20908,6 +20945,7 @@ impl Engine {
             if let Some(buffer) = &output {
                 buffer.child_reaped(false);
             }
+            self.sample_running_phony_include_times();
             let process = launch_child(
                 &program,
                 &child,
