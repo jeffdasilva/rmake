@@ -75,6 +75,10 @@ at the end of this audit.
   When a generated source restarts the reader, the conditional runs during
   the new read and a recursive child receives the resulting operands as
   command assignments.
+  Undefining global `MAKEFLAGS` removes its live setter. Post-read decoding
+  consumes the recreated ordinary binding's own value, including an explicit
+  `MAKEOVERRIDES` reference. Later canonical publication can include the alias
+  again, and the recreated binding's export policy controls child expansion.
   Ordinary serial recipe evaluation also decodes a directly authored global
   flag source through unrelated lexical frames. This also applies when the
   recipe opens a physical include that authors the source. The override

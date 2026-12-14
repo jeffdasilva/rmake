@@ -5287,6 +5287,11 @@ impl Database {
         }
     }
 
+    /// Whether the current global binding activates the live MAKEFLAGS setter.
+    pub fn has_global_makeflags_setter(&self) -> bool {
+        self.variables.has_special_makeflags(0)
+    }
+
     /// A global reader override supplies its complete flag source to the decoder.
     /// Recursive overrides expand as authored. Simple overrides can carry
     /// literal reference spellings in their stored operands.
