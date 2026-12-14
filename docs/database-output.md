@@ -131,9 +131,10 @@ lookup totals, and the physical clock of the materialized intermediate.
 
 An existing ungrouped target without a recipe can stay current when a normal
 prerequisite is newer and keeps the same timestamp throughout its visit. The
-serial database records that target as secondary. A prerequisite recipe that
-rewrites the file and restores its timestamp has the same result. A changed
-prerequisite timestamp or `.NOTINTERMEDIATE` can suppress the marker.
+serial database records that target as secondary, including with `-n` or `-t`.
+A prerequisite recipe that rewrites the file and restores its timestamp has
+the same result in an ordinary run. A changed prerequisite timestamp or
+`.NOTINTERMEDIATE` can suppress the marker.
 
 The ordinary VPATH models also exercise symlink-clock selection and assumed
 times on unrelated command-line names. The retained database keeps the

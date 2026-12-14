@@ -201,6 +201,8 @@ fn recipe_less_database_goal_distinguishes_freshness_from_an_update() {
     let cases = [
         ("target: source\n", 1, Some(0), None, "-p", true),
         ("target: source\n", 1, Some(0), None, "-qp", true),
+        ("target: source\n", 1, Some(0), None, "-np", true),
+        ("target: source\n", 1, Some(0), None, "-tp", true),
         ("target: source\n", 0, Some(0), None, "-p", true),
         ("target: source\n", 1, None, None, "-p", false),
         ("target: source ;\n", 1, Some(0), None, "-p", false),
