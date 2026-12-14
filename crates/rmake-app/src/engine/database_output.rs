@@ -390,19 +390,24 @@ impl Engine {
         let named_intermediate = self.special(b".INTERMEDIATE", name, false);
         let named_secondary = self.special(b".SECONDARY", name, false);
         let selected_intermediate = self.intermediates.contains(name);
+        let existing_intermediate = self
+            .file_traversals
+            .visit(name)
+            .is_some_and(|visit| visit.existing_intermediate == Some(true));
+        let existing_inferred_leaf =
+            existing_intermediate && rule.is_none() && !named_intermediate && !named_secondary;
         let inferred_not_intermediate = no_intermediates
             && selected_intermediate
             && branch.is_none()
             && rule.is_some_and(|rule| rule.implicit_pattern.is_some());
         // Attachment can give a named intermediate the global marker as well.
         view.intermediate = (selected_intermediate
+            && !existing_inferred_leaf
             && (!inferred_not_intermediate || named_intermediate || named_secondary))
             || (!detached_head
                 && named_intermediate
                 && if branch.is_none() {
-                    self.file_traversals
-                        .visit(name)
-                        .is_none_or(|visit| visit.existing_intermediate != Some(true))
+                    !existing_intermediate
                 } else {
                     // A declared double-colon chain shares its first physical
                     // observation. Finding an existing file clears the mark.

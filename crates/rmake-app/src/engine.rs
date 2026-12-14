@@ -15184,11 +15184,17 @@ impl Engine {
             .get(target)
             .is_some_and(|rule| rule.double_colon.is_some());
         if !double_colon
-            && self.special(b".INTERMEDIATE", target, false)
+            && (self.special(b".INTERMEDIATE", target, false)
+                || (self.intermediates.contains(target)
+                    && !self.database.rules.contains_key(target)
+                    && !self.parallel_graph()
+                    && self.shuffle.preserves_order()
+                    && self.plain_implicit_basename(target)
+                    && self.plain_implicit_history_allowed()))
             && rmake_core::filenames::archive_parts(target).is_none()
         {
-            // A local file found before its first recipe or implicit search
-            // loses the declared intermediate marker in the database.
+            // A preexisting file can lose its intermediate marker at the
+            // first observation, before its implicit search starts.
             let existing = !phony
                 && matches!(resolved, Some((None, Some(_))))
                 && self.assumed_time(target).is_none()

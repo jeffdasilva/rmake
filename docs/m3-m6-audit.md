@@ -931,9 +931,9 @@ Serial local rules with several stem-derived children also retain attachment
 and lookup history when literal prerequisites are present, including tested
 order-only inputs. With startup or late `-p`, eight additional full database
 comparisons matched both pinned GNU runs in debug and release, and ten prior
-matches were preserved. A preexisting input still has a differing intermediate
-marker. A mixed rule with global `VPATH` still differs in child clocks and
-lookup counts.
+matches were preserved. The first observation of a local ruleless input
+also preserves the visit-order distinction in its intermediate marker. A mixed
+rule with global `VPATH` still differs in child clocks and lookup counts.
 [Mixed implicit prerequisites](https://github.com/jeffdasilva/rmake/pull/1356)
 
 An unvisited inferred intermediate and its input keep their lookup history

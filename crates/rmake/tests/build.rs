@@ -1640,6 +1640,42 @@ fn database_records_multiple_stem_children_with_literal_prerequisites() {
 }
 
 #[test]
+fn database_clears_an_inferred_leaf_marker_before_its_first_search() {
+    let makefile = b"%.final: literal %.mid %.aux | gate\n\
+                     \t@$(eval MAKEFLAGS += -p)touch -d @1600000043.500 $@\n\
+                     %.mid: %.in ; @touch -d @1600000040.125 $@\n\
+                     %.aux: %.in ; @touch -d @1600000041.250 $@\n";
+    for (existing, missing, marker) in [("x.mid", "x.aux", false), ("x.aux", "x.mid", true)] {
+        let project = Project::new(makefile);
+        for name in ["x.in", "literal", "gate"] {
+            project.file(name, b"input\n", 1_600_000_000, 0);
+        }
+        project.file(existing, b"preexisting\n", 1_600_000_001, 0);
+
+        let result = project.command().args(["-s", "x.final"]).output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let leaf = stdout
+            .split_once("\nx.in:\n")
+            .and_then(|(_, tail)| tail.split("\n\n").next())
+            .expect("shared input file record");
+        assert_eq!(
+            leaf.contains("#  File is an intermediate prerequisite."),
+            marker,
+            "{existing}: {leaf}"
+        );
+        assert_eq!(fs::read(project.0.join("x.in")).unwrap(), b"input\n");
+        assert_eq!(
+            fs::read(project.0.join(existing)).unwrap(),
+            b"preexisting\n"
+        );
+        assert!(project.0.join("x.final").is_file());
+        assert!(!project.0.join(missing).exists());
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\
