@@ -165,6 +165,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         mask_report = {'passed': True, 'records': [{}]}
         spool_report = {'passed': True, 'records': [{}]}
         pipe_pressure_report = {'passed': True, 'records': [{}]}
+        fifo_pressure_report = {'passed': True, 'records': [{}]}
         discovery_models = list(smoke.debug_traversal.default_makefile_models())
         discovery_rows = [{'id': model.id, 'pass': True, 'observations': []} for model in discovery_models]
         framing = {'passed': True, 'records': [{}]}
@@ -182,6 +183,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             patch.object(smoke.signal_mask, 'run_campaign', return_value=mask_report) as mask,
             patch.object(smoke.resource_fd_spool, 'run_campaign', return_value=spool_report) as spool,
             patch.object(smoke.resource_fd_pipe, 'run_campaign', return_value=pipe_pressure_report) as pressure,
+            patch.object(smoke.resource_fd_fifo, 'run_campaign', return_value=fifo_pressure_report) as fifo,
             patch.object(smoke.process_restarts, 'run', return_value={'passed': True}),
             patch.object(smoke.restart_pipe, 'run', return_value={'passed': True}),
             redirect_stdout(io.StringIO()),
@@ -268,6 +270,22 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         self.assertEqual(pressure_compiler, str(root / 'cc'))
         self.assertEqual(pressure.call_args.kwargs, {'stop_on_unexpected_gnu': True})
         self.assertIs(report['resource_fd_pipe'], pipe_pressure_report)
+        fifo.assert_called_once()
+        fifo_models, fifo_binaries, fifo_compiler = fifo.call_args.args
+        self.assertEqual([(model['id'], model['limit'], model['status']) for model in fifo_models], [
+            ('musl-owned-fifo-command-6-launch-exhausted', 6, 2),
+            ('owned-fifo-command-7', 7, 0),
+            ('musl-owned-fifo-recursive-wire-7', 7, 0),
+            ('musl-borrowed-fifo-6-launch-exhausted', 6, 2),
+            ('musl-borrowed-fifo-live-capacity-8', 8, 0),
+            ('musl-owned-fifo-inherited-user-descriptor-8', 8, 0),
+        ])
+        self.assertEqual(fifo_binaries, [reference, reference, candidate])
+        self.assertEqual(fifo_compiler, str(root / 'cc'))
+        self.assertEqual(fifo.call_args.kwargs, {
+            'additional_sources': (smoke.resource_fd_fifo.MUSL_OVERRIDES,), 'stop_on_unexpected_gnu': True,
+        })
+        self.assertIs(report['resource_fd_fifo'], fifo_pressure_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
         archive = [call.args[0] for call in execute.call_args_list if call.args[0].id == 'archive-member-byte-width']
@@ -1006,6 +1024,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                     patch.object(smoke.native_restart_stdio, 'run_campaign') as restart,
                     patch.object(smoke.stdout_file_size, 'run_campaign') as capped_stdout,
                     patch.object(smoke, 'project_case', return_value=True) as project,
+                    patch.object(smoke.resource_file_size, 'run_campaign') as file_size,
                 ):
                     profile = verify.return_value
                     evidence = {'passed': True, 'oracle_profile': profile['profile_id'],
@@ -1014,6 +1033,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                     partial = {**evidence, 'passed': False, 'unexpected_gnu': unexpected,
                                'cases': [{'id': unexpected['case'], 'observations': [
                                    {'engine': 'gnu-first', 'returncode': -9, 'stdout_hex': 'ff'}]}]}
+                    file_size.return_value = evidence
                     spawn.return_value = evidence if healthy else partial
                     restart.return_value = evidence
                     capped_stdout.return_value = evidence
@@ -1030,7 +1050,20 @@ class MuslProjectReportsTests(unittest.TestCase):
                     results = json.loads(summary.read_text())['cases']
                     report = results['native_stdio']
                     self.assertTrue(report['identity_verified'])
+                    self.assertEqual(file_size.call_count, int(healthy))
                     if healthy:
+                        models, binaries, observed_profile = file_size.call_args.args
+                        self.assertEqual([model['id'] for model in models], [
+                            'stdin-1024-limit-0', 'musl-stdin-1024-limit-128', 'musl-stdin-1025-limit-128',
+                            'stdin-4097-limit-4097', 'file-function-append-close',
+                        ])
+                        self.assertEqual(binaries, [reference, reference, candidate])
+                        self.assertEqual(observed_profile, profile)
+                        self.assertEqual(file_size.call_args.kwargs, {
+                            'additional_sources': (smoke.resource_file_size.MUSL_OVERRIDES,),
+                            'stop_on_unexpected_gnu': True,
+                        })
+                        self.assertEqual(results['resource_file_size'], evidence)
                         restart.assert_called_once_with(
                             *args, case_ids=(
                                 'private-stdin', 'public',

@@ -18,6 +18,7 @@ import oracle
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/resource-file-size'
 MODELS = FIXTURES / 'models.json'
+MUSL_OVERRIDES = FIXTURES / 'musl-overrides.json'
 LOCALIZED = FIXTURES / 'localized.json'
 
 
@@ -49,7 +50,7 @@ def localized_models(models, root):
     return selected, profile
 
 
-def execute(model, inputs, runtime, binaries):
+def execute(model, inputs, runtime, binaries, *, stop_on_unexpected_gnu=False):
     fixture = inputs / model['id']
     fixture.mkdir()
     for name, contents in model['files'].items():
@@ -58,7 +59,8 @@ def execute(model, inputs, runtime, binaries):
     h.validate_fixture(fixture)
     case = h.Case(fixture, model['id'], 'resource.file-size', 'required', tuple(model['args']), 5, {}, {})
     observations = []
-    for binary in binaries:
+    unexpected_gnu = None
+    for ordinal, binary in enumerate(binaries, 1):
         h.reset_workspace(case, runtime, binary)
         roots = {name: runtime / name for name in ('work', 'home', 'tmp', 'bin')}
         expected = h.snapshot(roots)
@@ -104,15 +106,72 @@ def execute(model, inputs, runtime, binaries):
                              'expected_filesystem': expected, 'expected_stderr_hex': expected_error.hex(),
                              'observer_hex': raw.hex(), 'errors': errors,
                              **({'raw_errno_detail_hex': raw_errno} if raw_errno is not None else {})})
+        unexpected_repeat = ordinal == 2 and not observes_stdin and observations[0] != observations[1]
+        if stop_on_unexpected_gnu and ordinal <= 2 and (errors or unexpected_repeat):
+            unexpected_gnu = 'gnu-first' if ordinal == 1 else 'gnu-second'
+            break
     if model['mode'].startswith('stdin'):
         # Each run independently matches the sole kernel CREATE identity,
         # ordered lifecycle, raw streams and complete post-run filesystem.
         repeated = all(not item['errors'] for item in observations[:2])
     else:
-        repeated = observations[0] == observations[1]
-    qualified = repeated and not observations[0]['errors']
-    return {'model': model, 'observations': observations, 'gnu2_qualified': qualified,
-            'passed': qualified and all(not item['errors'] for item in observations[2:])}
+        repeated = len(observations) >= 2 and observations[0] == observations[1]
+    qualified = len(observations) >= 2 and repeated and not observations[0]['errors']
+    result = {'model': model, 'observations': observations, 'gnu2_qualified': qualified,
+              'passed': qualified and all(not item['errors'] for item in observations[2:])}
+    if unexpected_gnu:
+        result['unexpected_gnu'] = unexpected_gnu
+    return result
+
+
+def select_models(*, musl=False):
+    data = json.loads(MODELS.read_bytes())
+    if not musl:
+        return data['models']
+    overrides = json.loads(MUSL_OVERRIDES.read_bytes())
+    if overrides['schema_version'] != 1:
+        raise h.HarnessError('unsupported musl file-size model schema')
+    base = {model['id']: model for model in data['models']}
+    return [base[variant['base']] | {key: value for key, value in variant.items() if key != 'base'}
+            for variant in overrides['overrides']]
+
+
+def run_campaign(models, binaries, profile, *, locale_profile=None, additional_sources=(),
+                 stop_on_unexpected_gnu=False):
+    previous = os.umask(0o022)
+    try:
+        with tempfile.TemporaryDirectory(prefix='rmake-file-size-') as temp:
+            root = Path(temp)
+            inputs, runtime = root / 'inputs', root / 'runtime'
+            inputs.mkdir()
+            runtime.mkdir()
+            rows = []
+            for model in models:
+                row = execute(model, inputs, runtime, binaries, stop_on_unexpected_gnu=stop_on_unexpected_gnu)
+                rows.append(row)
+                if 'unexpected_gnu' in row:
+                    break
+    finally:
+        os.umask(previous)
+    sources = (Path(__file__).resolve(), MODELS, FIXTURES / 'launch.py', *additional_sources)
+    if locale_profile is not None:
+        sources += (LOCALIZED,)
+    identities = {role: {'path': str(binary), 'sha256': h.sha256_file(binary)}
+                  for role, binary in zip(('gnu-first', 'gnu-second', 'candidate'), binaries)}
+    report = {'oracle_profile': profile['profile_id'], 'oracle_sha256': identities['gnu-first']['sha256'],
+              'candidate_sha256': identities.get('candidate', {}).get('sha256'), 'binaries': identities,
+              'functional_cpu_affinity': sorted(os.sched_getaffinity(0)),
+              'source_hashes': {str(path.relative_to(ROOT)): h.sha256_file(path) for path in sources},
+              'results': rows, 'passed': all(row['passed'] for row in rows)}
+    if locale_profile is not None:
+        report['locale_profile'] = locale_profile
+    if 'unexpected_gnu' in rows[-1]:
+        last = rows[-1]
+        report['unexpected_gnu'] = {'case': last['model']['id'], 'engine': last['unexpected_gnu']}
+    for row in rows:
+        print(row['model']['id'], row['gnu2_qualified'], row['passed'],
+              [item['errors'] for item in row['observations']], flush=True)
+    return report
 
 
 def main():
@@ -133,7 +192,7 @@ def main():
     if candidate is not None:
         binaries.append(candidate)
     profile = oracle.verify(reference)
-    models = json.loads(MODELS.read_bytes())['models']
+    models = select_models()
     locale_profile = None
     if args.localized:
         models, locale_profile = localized_models(models, args.locale_root)
@@ -141,34 +200,12 @@ def main():
         if unknown := set(args.case) - {row['id'] for row in models}:
             parser.error(f'unknown case: {", ".join(sorted(unknown))}')
         models = [row for row in models if row['id'] in args.case]
-    previous = os.umask(0o022)
-    try:
-        with tempfile.TemporaryDirectory(prefix='rmake-file-size-') as temp:
-            root = Path(temp)
-            inputs, runtime = root / 'inputs', root / 'runtime'
-            inputs.mkdir()
-            runtime.mkdir()
-            rows = [execute(row, inputs, runtime, binaries) for row in models]
-    finally:
-        os.umask(previous)
-    sources = (Path(__file__).resolve(), MODELS, FIXTURES / 'launch.py')
-    if args.localized:
-        sources += (LOCALIZED,)
-    report = {'oracle_profile': profile['profile_id'], 'oracle_sha256': h.sha256_file(reference),
-              'candidate_sha256': h.sha256_file(candidate) if candidate is not None else None,
-              'functional_cpu_affinity': sorted(os.sched_getaffinity(0)),
-              'source_hashes': {str(path.relative_to(ROOT)): h.sha256_file(path) for path in sources},
-              'results': rows}
-    if locale_profile is not None:
-        report['locale_profile'] = locale_profile
+    report = run_campaign(models, binaries, profile, locale_profile=locale_profile)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     with args.report.open('w') as stream:
         json.dump(report, stream, indent=2)
         stream.write('\n')
-    for row in rows:
-        print(row['model']['id'], row['gnu2_qualified'], row['passed'],
-              [item['errors'] for item in row['observations']])
-    return int(any(not row['passed'] for row in rows))
+    return int(not report['passed'])
 
 
 if __name__ == '__main__':

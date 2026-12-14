@@ -39,3 +39,11 @@ an owned FIFO with a live private wake pipe. When the standard recipe
 spawn runs out of descriptors, an inherited-stdio child can use the
 ordered backend and open the same jobserver by name. The fixtures check
 recursive token return and confirm the parent endpoints stay private.
+
+The dynamic x86-64 musl job uses separate launch expectations. An owned FIFO
+runs an ordinary recipe and shares its identity with a recursive child at
+limit seven. At limit six the ordinary launch fails and the owned FIFO is
+removed. A borrowed FIFO survives the failed launch at limit six with its
+original token. At limit eight the two borrowed recipes release their slots
+in order, and the inherited user descriptor case preserves descriptor 3 with
+its original file and unchanged offset.

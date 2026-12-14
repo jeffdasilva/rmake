@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "overrides": [
+    {
+      "base": "owned-fifo-command-6",
+      "id": "musl-owned-fifo-command-6-launch-exhausted",
+      "status": 2,
+      "stderr": "make: /usr/bin/touch: No file descriptors available\nmake: *** [Makefile:2: all] Error 127\n",
+      "created": {}
+    },
+    {
+      "base": "owned-fifo-command-7"
+    },
+    {
+      "base": "owned-fifo-recursive-wire-8",
+      "id": "musl-owned-fifo-recursive-wire-7",
+      "limit": 7
+    },
+    {
+      "base": "borrowed-fifo-live-capacity-6",
+      "id": "musl-borrowed-fifo-6-launch-exhausted",
+      "status": 2,
+      "stdout": "",
+      "stderr": "make: ./wire: No file descriptors available\nmake: *** [Makefile:3: a] Error 127\n",
+      "observer": "pool-path=fifo:0600\npool-identity=same\nfinal-count=1\nreturned=2b\n",
+      "created": {}
+    },
+    {
+      "base": "borrowed-fifo-live-capacity-12",
+      "id": "musl-borrowed-fifo-live-capacity-8",
+      "limit": 8
+    },
+    {
+      "base": "owned-fifo-inherited-user-descriptor-7",
+      "id": "musl-owned-fifo-inherited-user-descriptor-8",
+      "limit": 8
+    }
+  ]
+}

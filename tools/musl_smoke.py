@@ -33,8 +33,10 @@ import native_spawn_stdio
 import nls_diagnostics
 import oracle
 import process_restarts
+import resource_fd_fifo
 import resource_fd_pipe
 import resource_fd_spool
+import resource_file_size
 import restart_pipe
 import rust
 import signal_mask
@@ -606,6 +608,14 @@ def cases(root, reference, candidate, compiler):
     report['passed'] = report['passed'] and pipe_pressure_report['passed']
     if 'unexpected_gnu' in pipe_pressure_report:
         report['unexpected_gnu'] = pipe_pressure_report['unexpected_gnu']
+        return report
+    fifo_pressure_report = resource_fd_fifo.run_campaign(
+        resource_fd_fifo.select_models(musl=True), [reference, reference, candidate], str(compiler),
+        additional_sources=(resource_fd_fifo.MUSL_OVERRIDES,), stop_on_unexpected_gnu=True)
+    report['resource_fd_fifo'] = fifo_pressure_report
+    report['passed'] = report['passed'] and fifo_pressure_report['passed']
+    if 'unexpected_gnu' in fifo_pressure_report:
+        report['unexpected_gnu'] = fifo_pressure_report['unexpected_gnu']
     return report
 
 
@@ -719,6 +729,14 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         observations['passed'] = observations['passed'] and stdio['passed']
         if 'unexpected_gnu' in stdio:
             observations['unexpected_gnu'] = stdio['unexpected_gnu']
+        if stdio['passed']:
+            file_size = resource_file_size.run_campaign(
+                resource_file_size.select_models(musl=True), [reference, reference, candidate], profile,
+                additional_sources=(resource_file_size.MUSL_OVERRIDES,), stop_on_unexpected_gnu=True)
+            observations['resource_file_size'] = file_size
+            observations['passed'] = observations['passed'] and file_size['passed']
+            if 'unexpected_gnu' in file_size:
+                observations['unexpected_gnu'] = file_size['unexpected_gnu']
     for name, case, destination, guarded in (
         ('xxhash', 'xxhash-0.8.3', xxhash_report, False),
         ('lua', 'lua-5.4.9', lua_report, False),
