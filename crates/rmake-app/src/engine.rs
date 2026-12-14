@@ -3691,7 +3691,7 @@ impl Engine {
             self.initial_plan
                 .as_mut()
                 .expect("initial invocation")
-                .stdin_source = Some(source);
+                .remember_stdin_source(index, source);
         }
         if let Some(index) = self.options.temp_stdin_file {
             let name = self.options.files[index].as_os_str().as_bytes();

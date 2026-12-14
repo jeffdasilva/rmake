@@ -21,12 +21,17 @@ class StdinSourcesTests(unittest.TestCase):
         self.good=s.Execution(h.Observation(bytes.fromhex(self.row['expected_stdout_hex']),b'',self.row['expected_status'],None,self.filesystem),None,None,None)
 
     def test_inventory_keeps_original_cases_and_bounded_publication_controls(self):
-        rows=s.models();self.assertEqual(len(rows),44)
-        self.assertEqual(len({row['id']for row in rows}),44)
+        rows = s.models()
+        ids = {row['id'] for row in rows}
+        self.assertEqual(len(rows), 47)
+        self.assertEqual(len(ids), 47)
         self.assertEqual(sum('owned_temp_identity'in row for row in rows),2)
         self.assertEqual(sum(row['id'].startswith('stdin-owned-original-')for row in rows),4)
-        self.assertIn('stdin-owned-eval-flags-publication',{row['id']for row in rows})
-        self.assertIn('stdin-owned-native-live-environment-restart',{row['id']for row in rows})
+        self.assertIn('stdin-owned-eval-flags-publication', ids)
+        self.assertIn('stdin-owned-native-live-environment-restart', ids)
+        self.assertIn('stdin-owned-mixed-abbreviated-source-before-stdin-restart', ids)
+        self.assertIn('stdin-owned-mixed-abbreviated-source-after-stdin-restart', ids)
+        self.assertIn('stdin-owned-mixed-named-sources-and-stdin-restart-control', ids)
         with patch.object(s.h,'sha256_file',return_value='changed'):
             with self.assertRaisesRegex(h.HarnessError,'fixture identity changed'):s.models()
 

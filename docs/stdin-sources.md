@@ -18,6 +18,13 @@ file-option spelling after the end-of-options marker can consume a source
 and return as a literal goal. Twelve ordinary fixtures cover those forms,
 read-time HOME expansion, multiple files, and no-restart controls.
 
+The stdin temporary file participates in the same selected source order.
+A named abbreviation can shift which raw argument is rewritten as
+`--temp-stdin`. The three mixed-input profiles check both placements of the
+abbreviation and the full-spelling control. One case adopts the same stdin
+source across two restarts. The profiles verify read order, generated include
+contents and an empty temporary directory at completion.
+
 Two finite GNU quirks remain observable and receive no safety-exception credit. Restarting an abbreviated `--fi=-` invocation loses its input and leaves its first source file; the initial process's native finalizers do not run across exec. An early signal during a blocked, unpublished stdin copy also leaves its empty source. The tests bind exactly one source before exit through an independent host open/fstat/full-byte observation, then require that same device/inode/mode/full content and the complete final filesystem. They do not discard wildcard filenames or normalize output. Every other selected filesystem is static. This matches observed GNU behavior rather than treating any candidate temporary as acceptable.
 
 `tools/stdin_sources.py` exposes `--oracle`, `--candidate` or `--oracle-only`, `--report`, repeatable exact `--case` and `--cc`. Original modules compile once per case before identical GNU2/candidate resets. Forty-four profiles cover the initial four stdin/restart combinations, option forms and retained cluster policies, raw manual paths, help/version cleanup, temporary-directory priority, libc prefetch/consumption, reader failure, publication phases, and native environment transfer. Eight tooling controls reject shared wrong streams/status/effects, extra files, absent/late/replaced identities and incorrect containment; failing candidates always produce a nonzero separate report.
