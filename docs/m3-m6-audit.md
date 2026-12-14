@@ -1379,6 +1379,13 @@ conversions, error backtraces and resource acceptance. The reference-variable
 fatal-wait behavior remains open. The independent Guile component safety gate
 continues to be required alongside application comparisons.
 
+The AArch64 application selection includes four Guile encoding cases.
+They cover Unicode result conversion in `C` and `C.UTF-8`, a non-ASCII
+round trip through `gmk-eval` and `gmk-expand`, and recovery after a result
+contains a NUL byte. Local debug and release builds matched both pinned GNU
+runs for all four cases as part of the 30-case application selection.
+[Guile encoding fixtures](../tests/guile-frontend/valid-text.json)
+
 Both signed x86-64 glibc Guile jobs for PR #1235 completed cold provisioning
 of the 17 pinned SDK packages with four workers. The component job verified
 the separate Guile-enabled GNU reference and the Rust dispatcher. The

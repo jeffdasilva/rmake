@@ -612,6 +612,8 @@ jobs:
             --locale-root .tools/locale-data-arm64 \
             --case guile-frontend-integer \
             --case c-valid-utf8-source --case utf8-valid-utf8-source --case callback-eval-false \
+            --case utf8-result-conversion --case c-utf8-result-conversion \
+            --case utf8-public-bridge-roundtrip --case embedded-nul-result-recovery \
             --case module-public-interface --case module-public-gmk-var \
             --case guile-bridge-shell-target \
             --case guile-live-converter-result --case guile-live-converter-expand \

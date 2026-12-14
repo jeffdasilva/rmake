@@ -45,9 +45,9 @@
     {
       "name": "valid-text",
       "plan": "valid-text.json",
-      "plan_sha256": "536693a4d22748e168aa46e08995a345dd983fea32b1468dca7c2bf9beb86a88",
+      "plan_sha256": "3f2f13c0631b7a7c66e129bcbf7a0361e256841e655fd6cabeb5ea46188473eb",
       "schema": "files",
-      "count": 3
+      "count": 7
     },
     {
       "name": "callback-debug",

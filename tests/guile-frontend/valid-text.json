@@ -1,5 +1,5 @@
 {
-  "classification": "Valid UTF-8 Scheme source and gmk-eval boolean return, based on independent GNU2 models",
+  "classification": "UTF-8 Scheme source, locale-sensitive result conversion and public bridge behavior, based on independent GNU2 models",
   "rows": [
     {
       "id": "callback-eval-false",
@@ -65,6 +65,94 @@
         "stdout": "RESULT=[utf8]; VALUE=[changed]\n",
         "seen": "anchor\nmake-before\nscheme-before\nmake-after\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "utf8-result-conversion",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "files": {
+        "Makefile": "5345545550203a3d2024286775696c65202864656275672d64697361626c6520276261636b747261636529290a56414c5545203a3d20626173650a242866696c65203e3e7365656e2c6d616b652d6265666f7265290a646566696e6520464f524d0a28626567696e2028676d6b2d6576616c202224242866696c65203e3e7365656e2c736368656d652d6265666f726529222920286c6973742022636166c3a92220235ccebb20276e61c3af76652022f09f99822229290a656e6465660a524553554c54203a3d2024286775696c65202428464f524d29290a242866696c65203e3e7365656e2c6d616b652d6166746572290a2428696e666f20524553554c543d5b2428524553554c54295d3b2056414c55453d5b242856414c5545295d290a2e50484f4e593a20616c6c0a616c6c3a3b403a0a",
+        "seen": "616e63686f720a"
+      },
+      "environment": {
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8"
+      },
+      "expected": {
+        "status": 0,
+        "stdout": "RESULT=[caf\u00e9 \u03bb na\u00efve \ud83d\ude42]; VALUE=[base]\n",
+        "seen": "anchor\nmake-before\nscheme-before\nmake-after\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "c-utf8-result-conversion",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "files": {
+        "Makefile": "5345545550203a3d2024286775696c65202864656275672d64697361626c6520276261636b747261636529290a56414c5545203a3d20626173650a242866696c65203e3e7365656e2c6d616b652d6265666f7265290a646566696e6520464f524d0a28626567696e2028676d6b2d6576616c202224242866696c65203e3e7365656e2c736368656d652d6265666f726529222920286c6973742022636166c3a92220235ccebb20276e61c3af76652022f09f99822229290a656e6465660a524553554c54203a3d2024286775696c65202428464f524d29290a242866696c65203e3e7365656e2c6d616b652d6166746572290a2428696e666f20524553554c543d5b2428524553554c54295d3b2056414c55453d5b242856414c5545295d290a2e50484f4e593a20616c6c0a616c6c3a3b403a0a",
+        "seen": "616e63686f720a"
+      },
+      "environment": {
+        "LC_ALL": "C",
+        "LANG": "C"
+      },
+      "expected": {
+        "status": 0,
+        "stdout": "RESULT=[caf? l na?ve ?]; VALUE=[base]\n",
+        "seen": "anchor\nmake-before\nscheme-before\nmake-after\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "utf8-public-bridge-roundtrip",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "files": {
+        "Makefile": "5345545550203a3d2024286775696c65202864656275672d64697361626c6520276261636b747261636529290a56414c5545203a3d20626173650a242866696c65203e3e7365656e2c6d616b652d6265666f7265290a646566696e6520464f524d0a28626567696e2028676d6b2d6576616c202224242866696c65203e3e7365656e2c736368656d652d6265666f72652922292028626567696e2028676d6b2d6576616c202256414c5545203a3d20c3a2676522292028676d6b2d657870616e6420225b24242856414c5545295d222929290a656e6465660a524553554c54203a3d2024286775696c65202428464f524d29290a242866696c65203e3e7365656e2c6d616b652d6166746572290a2428696e666f20524553554c543d5b2428524553554c54295d3b2056414c55453d5b242856414c5545295d290a2e50484f4e593a20616c6c0a616c6c3a3b403a0a",
+        "seen": "616e63686f720a"
+      },
+      "environment": {
+        "LC_ALL": "C.UTF-8",
+        "LANG": "C.UTF-8"
+      },
+      "expected": {
+        "status": 0,
+        "stdout": "RESULT=[[\u00e2ge]]; VALUE=[\u00e2ge]\n",
+        "seen": "anchor\nmake-before\nscheme-before\nmake-after\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "embedded-nul-result-recovery",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "files": {
+        "Makefile": "5345545550203a3d2024286775696c65202864656275672d64697361626c6520276261636b747261636529290a56414c5545203a3d20626173650a242866696c65203e3e7365656e2c6d616b652d6265666f7265290a646566696e6520464f524d0a28626567696e2028676d6b2d6576616c202224242866696c65203e3e7365656e2c736368656d652d6265666f72652922292028737472696e6720235c612028696e74656765722d3e6368617220302920235c6229290a656e6465660a524553554c54203a3d2024286775696c65202428464f524d29290a242866696c65203e3e7365656e2c6d616b652d6166746572290a2428696e666f20524553554c543d5b2428524553554c54295d3b2056414c55453d5b242856414c5545295d290a2e50484f4e593a20616c6c0a616c6c3a3b403a0a",
+        "seen": "616e63686f720a"
+      },
+      "environment": {
+        "LC_ALL": "C",
+        "LANG": "C"
+      },
+      "expected": {
+        "status": 0,
+        "stdout": "RESULT=[]; VALUE=[base]\n",
+        "seen": "anchor\nmake-before\nscheme-before\nmake-after\n",
+        "stderr": "ice-9/boot-9.scm:2007:7: In procedure error:\nUnknown object: \"a\\x00b\"\n"
       }
     }
   ]
