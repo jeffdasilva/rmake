@@ -1,0 +1,11 @@
+id = "recipe-executable-prior-launch-forced-borrowed-fifo-query"
+requirement = "process.recipe-executable-path"
+candidate = "required"
+description = "A borrowed fifo jobserver preserves the prior executable diagnostic in a forced archive-member query."
+provenance = "Original recursive jobserver and recipe witnesses compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=fifo", "-q", "-Orecurse", "all"]
+
+[expected]
+exit_code = 0
+stdout_hex = ""
+stderr_hex = "6d616b655b315d3a202e2f7072696f723a204e6f20737563682066696c65206f72206469726563746f72790a7072696f72206572720a6d616b655b315d3a202e2f6d697373696e673a204e6f20737563682066696c65206f72206469726563746f72790a6d616b655b315d3a205b6368696c642e6d6b3a333a206c69622e61286974656d2e6f295d204572726f7220313237202869676e6f726564290a"

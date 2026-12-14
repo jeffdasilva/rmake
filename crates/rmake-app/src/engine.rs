@@ -21540,14 +21540,15 @@ impl Engine {
                     const ELOOP: i32 = 40;
                     let sync_mode = self.output.mode();
                     let modes = MakefileModes::from_options(&self.options);
-                    let owned_jobserver = self.jobserver.as_ref().is_some_and(|server| {
-                        server.owned_slots().is_some() && !server.uses_compact_pipe()
-                    });
+                    let noncompact_jobserver = self
+                        .jobserver
+                        .as_ref()
+                        .is_some_and(|server| !server.uses_compact_pipe());
                     let forced_lookup = force
                         && !self.remaking
                         && remake.is_none()
                         && direct
-                        && (!parallel || owned_jobserver)
+                        && (!parallel || noncompact_jobserver)
                         && !one_shell
                         && !modes.touch
                         && (modes.dry_run != modes.question)

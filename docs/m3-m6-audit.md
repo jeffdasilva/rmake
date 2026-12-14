@@ -635,8 +635,9 @@ covers mixed required and optional failure policies.
   preserve the diagnostic's position in direct, line, target and recursive
   output. The comparison covers serial builds and owned pipe and FIFO jobservers
   with two or three slots. All four output modes also preserve the diagnostic
-  order while another recipe is held. Borrowed and compact jobservers still
-  need qualification for this interaction.
+  order while another recipe is held. Recursive children using borrowed pipe
+  and FIFO jobservers retain the prior executable diagnostic in forced
+  recipes. Compact pipe jobservers still need qualification for this interaction.
   [Database phase models](../tests/database-output/phases.json)
 - The signed AArch64 glibc 2.39 job for PR #1210 at `690aeb030` retained 12
   observations for two fixed serial `-L` cases in debug and release. In one
