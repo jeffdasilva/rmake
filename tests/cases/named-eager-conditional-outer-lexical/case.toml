@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-eager-conditional-outer-lexical"
+requirement = "scope.target-specific"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "A computed conditional in a named immediate assignment selects the enclosing reader's lexical binding."
+provenance = "Original named conditional fixture observed twice with pinned GNU Make 4.4.1."
+
+[expected]
+exit_code = 0
+stdout = '''
+before target=[] value=[lexical]/automatic
+after target=[] value=[lexical]/automatic
+reader value=[]/undefined
+owner value=[]/undefined cap=[ready]
+dest value=[]/undefined
+after value=[]/undefined
+'''
+stderr = ""

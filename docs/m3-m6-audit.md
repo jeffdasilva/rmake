@@ -223,6 +223,12 @@ NUL boundaries, rebinding and cancellation.
   binding while reading. The selected binding suppresses the right-hand
   effects and leaves the file's own variable table empty for that name.
   [Named conditional](../tests/cases/target-computed-conditional-global-lexical/Makefile)
+  A nested eager read keeps the enclosing reader's lexical bindings available
+  to named conditionals reached through eval or an include. Successive
+  private assignments can expose the next captured binding. A frame created
+  inside the named read stays local to that expansion.
+  [Nested conditional](../tests/cases/named-eager-conditional-outer-lexical/Makefile) ·
+  [Stacked lexical bindings](../tests/cases/named-eager-conditional-outer-lexical-qualifiers/Makefile)
   A command-line or environment-override binding in a separate caller can
   replace the selected ordinary named file binding in place. The destination
   keeps its definition location and export policy.

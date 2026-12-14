@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-eager-conditional-outer-lexical-include"
+requirement = "scope.target-specific"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "all"]
+timeout_seconds = 4
+description = "An included assignment to another named target selects the empty lexical binding before a hidden global."
+provenance = "Original named conditional fixture observed twice with pinned GNU Make 4.4.1."
+
+[expected]
+exit_code = 0
+stdout = '''
+before target=[] value=[]/automatic
+after target=[] value=[]/undefined
+reader value=[global-private]/file
+owner value=[]/undefined cap=[ready]
+dest value=[]/undefined
+after value=[]/undefined
+'''
+stderr = ""

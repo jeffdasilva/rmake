@@ -1747,6 +1747,50 @@ mod include_tests {
     use crate::diagnostic::IncludedFile;
 
     #[test]
+    fn eager_named_conditional_counts_destination_and_caller_lookups() {
+        let lookups = |origin, edit| {
+            let source =
+                format!("owner: {origin}TOKEN := local\nowner: CAP := $(eval {edit})ready\n");
+            let mut database = Database::default();
+            database.enable_database_history().unwrap();
+            database.read(source.as_bytes(), b"Makefile").unwrap();
+            let owner = &database.target_scopes[b"owner".as_slice()];
+            assert_eq!(owner.get(b"TOKEN").unwrap().raw_value(), b"local");
+            owner.database_stats().unwrap().lookups
+        };
+        let edit = "owner: TOKEN ?= $$(error unexpected conditional RHS)";
+        assert_eq!(lookups("", edit) - lookups("", ""), 2);
+        assert_eq!(lookups("override ", edit) - lookups("override ", ""), 1);
+    }
+
+    #[test]
+    fn eager_named_conditional_counts_visible_global_lookups() {
+        let lookups = |origin, edit| {
+            let source = format!("{origin}TOKEN := global\nowner: CAP := $(eval {edit})ready\n");
+            let mut database = Database::default();
+            database.enable_database_history().unwrap();
+            database.read(source.as_bytes(), b"Makefile").unwrap();
+            let owner = &database.target_scopes[b"owner".as_slice()];
+            assert!(owner.get(b"TOKEN").is_none());
+            assert_eq!(
+                database.variables.get(b"TOKEN").unwrap().raw_value(),
+                b"global"
+            );
+            (
+                owner.database_stats().unwrap().lookups,
+                database.variables.database_stats().unwrap().lookups,
+            )
+        };
+        let edit = "owner: TOKEN ?= $$(error unexpected conditional RHS)";
+        for (origin, expected) in [("", 2), ("override ", 1)] {
+            let (owner_before, global_before) = lookups(origin, "");
+            let (owner_after, global_after) = lookups(origin, edit);
+            assert_eq!(owner_after - owner_before, expected);
+            assert_eq!(global_after - global_before, expected);
+        }
+    }
+
+    #[test]
     fn evaluated_append_reads_selected_file_scope_then_defines_globally() {
         let mut database = Database::default();
         database.enable_database_history().unwrap();
@@ -4091,24 +4135,42 @@ impl Database {
             if kind == Assignment::Conditional
                 && !self.rules_frozen
                 && declaration.head.is_none()
-                && self.evaluation_scope.is_none()
-                && self.target_read.is_none()
                 && context.target_reads.is_none()
                 && !matches!(name.as_slice(), b"MAKEFLAGS" | b".RECIPEPREFIX")
                 && scope.get(&name).is_none()
-                && self.evaluation_bindings.iter().rev().any(|frame| {
-                    frame
-                        .get(&name)
-                        .is_some_and(|binding| !binding.is_private())
-                        && frame.apply_assignment_qualifiers(
-                            &name,
-                            assignment.private,
-                            assignment.export,
-                        )
-                })
             {
-                let _ = scope.database_lookup(&name);
-                continue;
+                let qualified = if let Some(read) = &self.target_read {
+                    read.global_lexical.qualify_target_binding(
+                        &name,
+                        assignment.private,
+                        assignment.export,
+                    )
+                } else {
+                    self.evaluation_scope.is_none()
+                        && self.evaluation_bindings.iter().rev().any(|frame| {
+                            frame
+                                .get(&name)
+                                .is_some_and(|binding| !binding.is_private())
+                                && frame.apply_assignment_qualifiers(
+                                    &name,
+                                    assignment.private,
+                                    assignment.export,
+                                )
+                        })
+                };
+                if qualified {
+                    let record_nested_lookup =
+                        self.target_read.is_some() && self.database_history.is_some();
+                    if record_nested_lookup {
+                        // A literal name may not have initialized this declaration's history.
+                        scope.retain_read_bindings(&scope.context(&self.variables));
+                    }
+                    let _ = scope.database_lookup(&name);
+                    if record_nested_lookup {
+                        self.record_active_named_conditional_caller(&name, Some(Origin::Automatic));
+                    }
+                    continue;
+                }
             }
             let mut active_conditional = None;
             let mut transfer_command = None;
@@ -4260,6 +4322,26 @@ impl Database {
             } else {
                 scope
             };
+            if kind == Assignment::Conditional
+                && !self.rules_frozen
+                && declaration.head.is_none()
+                && context.target_reads.is_none()
+                && self.target_read.is_some()
+                && self.database_history.is_some()
+                && !matches!(
+                    name.as_slice(),
+                    b"MAKEFLAGS" | b".SHELLSTATUS" | b".VARIABLES" | b".RECIPEPREFIX"
+                )
+            {
+                let read = scope.context(&self.variables);
+                if let Some(selected) = read.get(&name) {
+                    // Count the destination lookup before qualifiers change the
+                    // binding that the caller's later origin check can see.
+                    active_conditional = Some(selected.origin());
+                    read.record_database_lookup(&name);
+                    scope.retain_read_bindings(&read);
+                }
+            }
             let global_caller = self.evaluation_scope.is_none()
                 && self.evaluation_bindings.is_empty()
                 && self.target_read.is_none()
