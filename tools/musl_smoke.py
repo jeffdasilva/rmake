@@ -26,6 +26,7 @@ import debug_traversal
 import developer_flows
 import directory_reporting
 import integration
+import native_fenv
 import native_modules
 import native_restart_stdio
 import native_spawn_stdio
@@ -96,6 +97,13 @@ NATIVE_SPAWN_STDIO_CASES = (
     'recipe-private', 'recipe-public-merged', 'shell-stderr-full', 'assignment-private-full',
 )
 NATIVE_RESTART_STDIO_CASES = ('private-stdin', 'public')
+NATIVE_FENV_CASES = {
+    'native-fenv-query-default',
+    'native-fenv-constructor-setup',
+    'native-fenv-saved-eval',
+    'native-fenv-nested-exceptions',
+    'native-fenv-finalizer',
+}
 GNU_MAKE_FIFO_CASE = 'gnu-make-4.4.1-parallel-fifo'
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
 NLS_DISABLED_WARNING_FIXTURE = 'musl-nls-undefined-variable'
@@ -527,6 +535,12 @@ def cases(root, reference, candidate, compiler):
         native, reference, candidate, str(compiler), native_root,
         guarded_gnu_model_ids=NATIVE_GUARDED_CASES,
     )
+    fenv_models = [model for model in native_fenv.models() if model.id in NATIVE_FENV_CASES]
+    if {model.id for model in fenv_models} != NATIVE_FENV_CASES:
+        raise oracle.OracleError('a selected musl floating-point model is unavailable')
+    fenv_root = root / 'native-fenv'
+    fenv_root.mkdir()
+    fenv_report = native_fenv.run_campaign(fenv_models, reference, candidate, str(compiler), fenv_root)
     restart_root = root / 'restart'
     restart_root.mkdir()
     restart_report = process_restarts.run(restarts, reference, candidate, None, restart_root)
@@ -546,11 +560,12 @@ def cases(root, reference, candidate, compiler):
     passed = (all(not case['mismatches'] for case in ordinary) and utf8_wildcard['passed']
               and usage['passed'] and discovery['passed'] and framing['passed']
               and parser_diagnostics['passed'] and native_report['passed']
-              and restart_report['passed'] and pipe_report['passed'])
+              and fenv_report['passed'] and restart_report['passed'] and pipe_report['passed'])
     return {'passed': passed, 'ordinary': ordinary, 'utf8_wildcard': utf8_wildcard,
             'startup_usage': usage, 'default_makefile_discovery': discovery, 'directory_framing': framing,
             'parser_diagnostics': parser_diagnostics,
-            'native': native_report, 'process_restarts': restart_report, 'restart_pipe': pipe_report}
+            'native': native_report, 'native_fenv': fenv_report, 'process_restarts': restart_report,
+            'restart_pipe': pipe_report}
 
 
 def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest, reference_runtime):

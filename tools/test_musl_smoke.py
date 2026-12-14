@@ -161,6 +161,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         )
         ordered = [sample for name in case_names for sample in observations[name]]
         native_report = {'passed': True}
+        fenv_report = {'passed': True, 'records': [{}]}
         discovery_models = list(smoke.debug_traversal.default_makefile_models())
         discovery_rows = [{'id': model.id, 'pass': True, 'observations': []} for model in discovery_models]
         framing = {'passed': True, 'records': [{}]}
@@ -174,6 +175,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             patch.object(smoke, 'utf8_wildcard_case', return_value={'passed': True}),
             patch.object(smoke, 'parser_diagnostic_cases', return_value={'passed': True}),
             patch.object(smoke.native_modules, 'run_campaign', return_value=native_report) as native,
+            patch.object(smoke.native_fenv, 'run_campaign', return_value=fenv_report) as fenv,
             patch.object(smoke.process_restarts, 'run', return_value={'passed': True}),
             patch.object(smoke.restart_pipe, 'run', return_value={'passed': True}),
             redirect_stdout(io.StringIO()),
@@ -222,6 +224,14 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                                            'native-finalizer-shell-query-restart',
                                        ))
         self.assertIs(report['native'], native_report)
+        fenv.assert_called_once()
+        fenv_models, *fenv_arguments = fenv.call_args.args
+        self.assertEqual([model.id for model in fenv_models], [
+            'native-fenv-query-default', 'native-fenv-constructor-setup', 'native-fenv-saved-eval',
+            'native-fenv-nested-exceptions', 'native-fenv-finalizer',
+        ])
+        self.assertEqual(fenv_arguments, [reference, candidate, str(root / 'cc'), root / 'native-fenv'])
+        self.assertIs(report['native_fenv'], fenv_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
         archive = [call.args[0] for call in execute.call_args_list if call.args[0].id == 'archive-member-byte-width']

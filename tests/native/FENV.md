@@ -43,3 +43,11 @@ Use `--oracle-only` instead of `--candidate` to qualify the independent models;
 `--case` accepts repeatable exact IDs. Any reference or candidate mismatch makes
 the gate fail. The selected Linux/x86-64 C-locale profiles provide no ordinary
 conformance-ledger credit.
+
+The x86-64 dynamic musl smoke job runs five of these models using the pinned
+musl compiler for the native module and the optimized rmake build linked
+with libucontext. They check default rounding, rounding changes through
+constructor and setup, restoring the rounding environment after a nested
+evaluation, sticky exception flags through nested expansion, and rounding
+state at finalization. The smoke report retains both GNU and rmake
+observations with all streams, statuses, and filesystem effects.
