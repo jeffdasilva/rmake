@@ -793,6 +793,43 @@ fn parallel_consumer_checks_the_assumed_new_input_of_a_settled_local_intermediat
 }
 
 #[test]
+fn parallel_direct_goal_rechecks_the_input_of_an_intermediate_it_waited_for() {
+    let makefile = b".PRECIOUS: %.mid\n.SECONDEXPANSION:\n.PHONY: before-scan release\n\
+        before-scan: $$(shell /bin/sh scan-control)\n\
+        release: ; @test -f scan.ready; touch -d @1700000000 middle.release\n\
+        %.out: %.mid ; @touch -d @1700000002 $@\n\
+        %.mid: %.in ; @touch -d @1700000001 $@; i=0; while test ! -f middle.release; do i=$$((i+1)); test \"$$i\" -lt 250 || exit 1; sleep 0.01; done\n\
+        %.final: %.mid ; @printf '%s|%s\\n' '$?' '$^' > $@; touch -d @1700000004 $@\n";
+    let gate = b"i=0; while test ! -f sample.mid; do i=$((i+1)); test \"$i\" -lt 250 || exit 1; sleep 0.01; done\n\
+        touch -d @1700000000 scan.ready\n";
+    for assumed_new in [false, true] {
+        let project = Project::new(makefile);
+        project.file("scan-control", gate, 1_700_000_000, 0);
+        project.file("sample.in", b"input\n", 1_700_000_000, 0);
+        project.file("sample.final", b"previous\n", 1_700_000_005, 0);
+        let mut command = project.command();
+        command.args(["-j2", "--jobserver-style=pipe"]);
+        if assumed_new {
+            command.args(["-W", "sample.in"]);
+        }
+        let output = command
+            .args(["sample.out", "before-scan", "sample.final", "release"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(project.0.join("scan.ready").exists());
+        let target = project.0.join("sample.final");
+        let (contents, mtime): (&[u8], i64) = if assumed_new {
+            (b"|sample.mid\n", 1_700_000_004)
+        } else {
+            (b"previous\n", 1_700_000_005)
+        };
+        assert_eq!(fs::read(&target).unwrap(), contents);
+        assert_eq!(fs::metadata(target).unwrap().mtime(), mtime);
+    }
+}
+
+#[test]
 fn parallel_stop_retains_the_waiting_parent_and_unread_implicit_search_directory() {
     let makefile = b".PRECIOUS: %.mid\n.PHONY: all outer done\n\
         outer: all\n\
@@ -903,6 +940,71 @@ fn keep_going_observes_the_local_output_of_a_failed_shared_intermediate_consumer
         };
         assert_eq!(failed_clock, Some(expected_clock), "{stdout}");
     }
+}
+
+#[test]
+fn parallel_stop_keeps_only_the_active_double_colon_branch_waiting() {
+    let makefile = b".PRECIOUS: %.mid\n.PHONY: all outer wrapper tail\n\
+        outer: wrapper\n\
+        wrapper:: ; @touch -d @1700000000 wrapper\n\
+        wrapper:: all ; @touch unexpected\n\
+        wrapper:: tail\n\
+        tail: ; @touch unexpected\n\
+        all: sample.out .WAIT sample.final\n\
+        %.out %.peer &: %.mid ; @touch -d @1700000002 $*.out $*.peer; touch -d @1700000003 $<\n\
+        %.mid: %.in ; @touch -d @1700000001 $@\n\
+        %.final: %.mid ; @touch -d @1700000004 $@; false\n";
+    let project = Project::new(makefile);
+    project.file("sample.final", b"previous\n", 1_700_000_005, 0);
+    let output = project
+        .command()
+        .env("TZ", "UTC0")
+        .args([
+            "-j2",
+            "--jobserver-style=pipe",
+            "-p",
+            "-W",
+            "sample.in",
+            "outer",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{:?}", output.stderr);
+    assert_eq!(
+        fs::metadata(project.0.join("wrapper")).unwrap().mtime(),
+        1_700_000_000
+    );
+    assert!(!project.0.join("unexpected").exists());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let blocks: Vec<_> = stdout
+        .split("\n\n")
+        .filter(|block| block.starts_with("wrapper::"))
+        .collect();
+    let [completed, waiting, dormant] = blocks.as_slice() else {
+        panic!("expected three wrapper branches, got {blocks:?}");
+    };
+    let waiting_status = "#  Dependencies recipe running (THIS IS A BUG).";
+    assert!(
+        completed.contains("#  Successfully updated."),
+        "{completed}"
+    );
+    assert!(
+        waiting.contains("#  File has not been updated."),
+        "{waiting}"
+    );
+    assert!(waiting.contains(waiting_status), "{waiting}");
+    assert!(
+        dormant.contains("#  File has not been updated."),
+        "{dormant}"
+    );
+    assert!(!dormant.contains(waiting_status), "{dormant}");
+    let outer = stdout
+        .split("\n\n")
+        .find(|block| block.starts_with("outer:"));
+    assert!(
+        outer.is_some_and(|block| block.contains(waiting_status)),
+        "{outer:?}"
+    );
 }
 
 #[test]

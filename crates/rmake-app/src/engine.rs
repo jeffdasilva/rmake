@@ -17208,7 +17208,11 @@ impl Engine {
                 state.combined.remake_group_peer_updated |= result.remake_group_peer_updated;
                 state.combined.completion = state.combined.completion.max(result.completion);
                 if result.database_result.has_simulated_time()
-                    || result.database_result == DatabaseResult::ObservedDoubleColon
+                    || matches!(
+                        result.database_result,
+                        DatabaseResult::ObservedDoubleColon
+                            | DatabaseResult::InterruptedByParallelRecipeFailure
+                    )
                 {
                     state.combined.database_result = result.database_result;
                 }
@@ -17258,10 +17262,13 @@ impl Engine {
             }
             let Some((ordinal, entry)) = state.branches.pop_front() else {
                 // A real recipe refreshes the shared time even if another
-                // branch simulated its recipe during the same update.
-                if state.combined.completion >= CompletionTime::Refresh
-                    || (state.combined.completion != CompletionTime::AssumeNew
-                        && state.combined.database_result.has_simulated_time())
+                // branch simulated its recipe during the same update. A
+                // stopped declaration keeps its waiting state for consumers.
+                if state.combined.database_result
+                    != DatabaseResult::InterruptedByParallelRecipeFailure
+                    && (state.combined.completion >= CompletionTime::Refresh
+                        || (state.combined.completion != CompletionTime::AssumeNew
+                            && state.combined.database_result.has_simulated_time()))
                 {
                     state.combined.database_result = DatabaseResult::Outcome;
                 }
@@ -18265,14 +18272,26 @@ impl Engine {
             }
         }
         if !waiting {
-            // Staleness only needs an immutable membership test, so repeated
-            // normal occurrences need no canonical list or cloned names here.
+            let resumed_implicit_goal = self.parallel_graph()
+                && state.depth == 0
+                && state.waited_for_prerequisites
+                && state.branch.is_none()
+                && state.rule.implicit_pattern.is_some()
+                && state.rule.dependencies.len() == 1
+                && state.group.as_ref().is_none_or(|group| group.run.implicit);
+            // A second goal can find the intermediate while its first
+            // consumer is still building it. Consider the inferred input's
+            // age after the shared recipe completes.
             state.stale |= state.rule.normal_prerequisites().any(|name| {
                 !state.dropped.contains(name)
-                    && self
+                    && (self
                         .file_traversals
                         .outcome(name)
                         .is_some_and(|child| self.prerequisite_stale(state.comparison, *child))
+                        || (resumed_implicit_goal
+                            && self
+                                .settled_assumed_new_intermediate_input_time(name)
+                                .is_some_and(|time| Some(time) > state.comparison)))
             });
             self.apply_graph_abort(&mut state.outcome);
             if state.stale
@@ -19026,7 +19045,13 @@ impl Engine {
             };
             if let Some(result) = interrupted_result
                 && !self.options.keep_going
-                && branch.is_none()
+                && (branch.is_none()
+                    || (result == DatabaseResult::InterruptedByParallelRecipeFailure
+                        && waited_for_prerequisites
+                        && self.plain_implicit_history_allowed()
+                        && self.plain_implicit_basename(target)
+                        && rule.implicit_pattern.is_none()
+                        && !rule.default_recipe))
                 && group.is_none()
                 && rmake_core::filenames::archive_parts(target).is_none()
                 && rmake_core::filenames::archive_parts(dependency).is_none()

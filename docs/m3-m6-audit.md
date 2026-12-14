@@ -917,6 +917,10 @@ when its parent resumes. In the parallel cases, this sample can record a
 missing file before another prerequisite recreates it. During a parallel
 stop and drain, the ordinary parent remains pending while the failed child
 and any companion are reaped.
+The stop path also retains the separate states of completed, waiting and
+unvisited double-colon branches. A direct parallel goal waiting for a shared
+intermediate rechecks the assumed input after the intermediate completes.
+The goal still uses the intermediate's recorded timestamp for `$?`.
 In an ordinary serial build, the database retains the completed local
 intermediate's timestamp after cleanup. This includes an implicit group whose
 directory search found the intermediate's input through `VPATH` or `vpath`.
