@@ -18020,7 +18020,6 @@ impl Engine {
                     );
                     let pending = self.pending(dependency);
                     if observe_intermediate
-                        && state.group.is_none()
                         && !pending
                         && child.ran
                         && !child.failed
@@ -18029,6 +18028,14 @@ impl Engine {
                         && child.search_after_update
                         && self.deferred_implicit_vpath.contains(dependency)
                         && !self.aliases.contains_source_or_destination(dependency)
+                        && state.group.as_ref().is_none_or(|group| {
+                            group.run.implicit
+                                && child.time.is_some()
+                                && self.plain_implicit_basename(dependency)
+                                && self.assumptions.is_none()
+                                && !self.options.check_symlink_times
+                                && self.shuffle.preserves_order()
+                        })
                         && self.deferred_implicit_vpath_key_is_vacant(dependency)
                     {
                         self.deferred_implicit_vpath.remove(dependency);

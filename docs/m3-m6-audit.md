@@ -872,7 +872,9 @@ while a separate recipe is waiting.
 An unvisited inferred input also keeps its lookup history when `-W` has
 already entered the name with an invocation-only logical age.
 In an ordinary serial build, the database retains the completed local
-intermediate's timestamp after cleanup. A failed implicit group leaves its
+intermediate's timestamp after cleanup. This includes an implicit group whose
+directory search found the intermediate's input through `VPATH` or `vpath`.
+A failed implicit group leaves its
 waiting parent unupdated when traversal stops. With keep-going, an ordinary
 parent records the failure and observes the recipe owner's timestamp. Keep the
 original goal order when reporting a discrepancy, since earlier goals can

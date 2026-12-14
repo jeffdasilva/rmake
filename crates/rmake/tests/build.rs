@@ -452,7 +452,12 @@ fn database_records_inferred_children_of_groups_during_directory_search() {
         for name in ["lib/sample.in", "lit", "order"] {
             project.file(name, b"fixture\n", 1_700_000_000, 0);
         }
-        let result = project.run(&[OsStr::new("-j1"), OsStr::new("all")]);
+        let result = project
+            .command()
+            .env("TZ", "UTC0")
+            .args(["-j1", "all"])
+            .output()
+            .unwrap();
         assert!(result.status.success(), "{search}: {:?}", result.stderr);
         assert!(result.stderr.is_empty(), "{search}: {:?}", result.stderr);
         let stdout = String::from_utf8(result.stdout).unwrap();
@@ -460,8 +465,17 @@ fn database_records_inferred_children_of_groups_during_directory_search() {
             stdout.contains(&format!("# files hash-table stats:\n{statistics}")),
             "{search}: {stdout}"
         );
+        let intermediate = stdout
+            .split("\n\n")
+            .find(|record| record.starts_with("sample.mid: lib/sample.in\n"))
+            .expect("inferred intermediate file record");
+        assert!(
+            intermediate.contains("#  Last modified 2023-11-14 22:13:21\n"),
+            "{search}: {intermediate}"
+        );
         assert!(project.0.join("sample.out").is_file());
         assert!(project.0.join("sample.peer").is_file());
+        assert!(!project.0.join("sample.mid").exists());
     }
 }
 
