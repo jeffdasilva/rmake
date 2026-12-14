@@ -12910,11 +12910,11 @@ impl Engine {
                     && candidate.rule.dependencies.len() > 1
                     && (all_stem_inputs || mixed_stem_index.is_some())
                     && candidate.rule.secondary.is_none()
-                    && candidate.rule.group.is_none()
                     && !candidate.rule.terminal
                     && self.database.database_history().is_some()
                     && ((self.plain_implicit_history_allowed() && self.shuffle.preserves_order())
-                        || self.implicit_vpath_sibling_history_allowed(candidate))
+                        || (candidate.rule.group.is_none()
+                            && self.implicit_vpath_sibling_history_allowed(candidate)))
                     && self.plain_implicit_history_name(target, sibling_history_prefix)
                     && {
                         let mut names = HashSet::new();

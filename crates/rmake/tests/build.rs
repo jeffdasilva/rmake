@@ -379,6 +379,34 @@ fn recipe_less_database_goal_observes_hidden_prerequisite_changes() {
 }
 
 #[test]
+fn database_records_inferred_children_of_grouped_targets() {
+    for jobs in ["-j1", "-j2"] {
+        let project = Project::new(
+            b".PHONY: all done\nall: sample.out .WAIT done\n\
+                done: ; @$(eval MAKEFLAGS += -p):\n\
+                %.out %.peer &: %.mid lit | order ; @touch -d @1700000002 $*.out $*.peer\n\
+                %.mid: %.in ; @touch -d @1700000001 $@\n",
+        );
+        for name in ["sample.in", "lit", "order"] {
+            project.file(name, b"fixture\n", 1_700_000_000, 0);
+        }
+
+        let result = project.run(&[OsStr::new(jobs), OsStr::new("all")]);
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains(
+                "# files hash-table stats:\n# Load=12/1024=1%, Rehash=0, Collisions=0/43=0%"
+            ),
+            "{jobs}: {stdout}"
+        );
+        assert!(project.0.join("sample.out").is_file());
+        assert!(project.0.join("sample.peer").is_file());
+    }
+}
+
+#[test]
 fn database_records_implicit_child_lookups_with_a_running_peer() {
     let project = Project::new(
         br#".PHONY: all hold done
