@@ -17532,7 +17532,6 @@ impl Engine {
             && group.is_none()
             && !self.remaking
             && !self.parallel_graph()
-            && !self.options.check_symlink_times
             && self.assumptions.is_none()
             && self.vpath_dirs.is_empty()
             && !self.database.has_vpaths()

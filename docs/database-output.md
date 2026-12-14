@@ -137,6 +137,9 @@ the same result in an ordinary run. A changed prerequisite timestamp or
 `.NOTINTERMEDIATE` can suppress the marker.
 With `-B`, the database records an existing recipe-less target as secondary
 when its normal prerequisites do not require an update to that target.
+With `-L`, the current-target decision uses the effective timestamp of each
+prerequisite after considering both the link chain and the referent. A referent
+can change while a newer link keeps the effective timestamp unchanged.
 
 The ordinary VPATH models also exercise symlink-clock selection and assumed
 times on unrelated command-line names. The retained database keeps the

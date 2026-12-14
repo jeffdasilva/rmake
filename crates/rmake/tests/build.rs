@@ -282,6 +282,58 @@ fn recipe_less_database_goal_distinguishes_freshness_from_an_update() {
 }
 
 #[test]
+fn recipe_less_database_goal_uses_effective_symlink_time() {
+    let base = 1_600_000_000;
+    let secondary = "#  File is secondary (prerequisite of .SECONDARY).";
+    for (payload_after, expect_secondary) in [(2, true), (5, false)] {
+        let project = Project::new(
+            format!(
+                "target: source\nsource: trigger ; @touch -d @{} payload\n",
+                base + payload_after
+            )
+            .as_bytes(),
+        );
+        project.file("target", b"retained", base, 0);
+        project.file("payload", b"payload", base + 1, 0);
+        project.file("trigger", b"", base + 4, 0);
+        let link = project.0.join("source");
+        std::os::unix::fs::symlink("payload", &link).unwrap();
+        let set_link_time = Command::new("touch")
+            .current_dir(&project.0)
+            .args(["-h", "-d", "@1600000003", "source"])
+            .output()
+            .unwrap();
+        assert!(set_link_time.status.success(), "{:?}", set_link_time.stderr);
+
+        let output = project.command().args(["-Lp", "target"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, files) = stdout.split_once("\n# Files\n").unwrap();
+        let (_, record) = files.split_once("\ntarget: source\n").unwrap();
+        let (metadata, _) = record.split_once("\n\n").unwrap();
+        assert_eq!(
+            metadata.lines().any(|line| line == secondary),
+            expect_secondary
+        );
+        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from("payload"));
+        assert_eq!(
+            fs::symlink_metadata(&link).unwrap().mtime(),
+            (base + 3) as i64
+        );
+        assert_eq!(
+            fs::metadata(link).unwrap().mtime(),
+            (base + payload_after) as i64
+        );
+        assert_eq!(fs::read(project.0.join("target")).unwrap(), b"retained");
+        assert_eq!(
+            fs::metadata(project.0.join("target")).unwrap().mtime(),
+            base as i64
+        );
+    }
+}
+
+#[test]
 fn dry_run_and_inherited_dry_run_do_not_write() {
     let project = Project::new(b"all:\n\t@printf touched > forbidden\n");
     for output in [
