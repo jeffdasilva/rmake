@@ -81,6 +81,44 @@ def run(row, root, runtime, binaries, common):
             'observations': observations}
 
 
+def select_models(case_ids):
+    data = json.loads(MODELS.read_bytes())
+    if data['schema_version'] != 1:
+        raise h.HarnessError('unsupported original mask model schema')
+    names = {row['id'] for row in data['models']}
+    if not names or len(names) != len(data['models']) or set(case_ids) - names:
+        raise h.HarnessError('empty, unknown, or duplicate signal-mask case')
+    return [row for row in data['models'] if not case_ids or row['id'] in case_ids]
+
+
+def run_campaign(selected, binaries, cc):
+    previous_umask = os.umask(0o022)
+    try:
+        with tempfile.TemporaryDirectory(prefix='rmake-inherited-sigmask-') as directory:
+            root = Path(directory)
+            common = root / 'common'
+            common.mkdir()
+            compilations = prepare(common, cc)
+            runtime = root / 'runtime'
+            runtime.mkdir()
+            records = [run(row, root, runtime, binaries, common) for row in selected]
+    finally:
+        os.umask(previous_umask)
+    for row in records:
+        print(row['model']['id'], 'GNU2', row['gnu2_qualified'], 'match', row['passed'],
+              [item['errors'] for item in row['observations']], flush=True)
+    totals = {'cases': len(records), 'gnu2': sum(row['gnu2_qualified'] for row in records),
+              'pass': sum(row['passed'] for row in records), 'fail': sum(not row['passed'] for row in records)}
+    return {
+        'classification': 'Original startup, native, child, and real self-exec mask profiles',
+        'passed': not totals['fail'], 'totals': totals, 'compilations': compilations, 'records': records,
+        'binaries': {str(binary): h.sha256_file(binary) for binary in binaries},
+        'source_hashes': {path.name: h.sha256_file(path) for path in
+                          [MODELS, Path(__file__), Path(h.__file__), *[ROOT / name for name in SOURCE_NAMES]]},
+        'functional_cpu_affinity': sorted(os.sched_getaffinity(0)),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle', type=Path, default=REPO / '.tools/oracle/bin/make')
@@ -100,48 +138,18 @@ def main():
         candidate = options.candidate.resolve()
         binaries.append(candidate)
         identities['candidate'] = h.executable_identity(candidate)
-    data = json.loads(MODELS.read_bytes())
-    if data['schema_version'] != 1:
-        raise h.HarnessError('unsupported original mask model schema')
-    names = {row['id'] for row in data['models']}
-    if not names or len(names) != len(data['models']) or set(options.case) - names:
-        raise h.HarnessError('empty, unknown, or duplicate signal-mask case')
-    selected = [row for row in data['models'] if not options.case or row['id'] in options.case]
+    selected = select_models(options.case)
     cc = shutil.which(options.cc)
     if cc is None:
         raise h.HarnessError('original signal-mask witnesses require cc')
-    previous_umask = os.umask(0o022)
-    try:
-        with tempfile.TemporaryDirectory(prefix='rmake-inherited-sigmask-') as directory:
-            root = Path(directory)
-            common = root / 'common'
-            common.mkdir()
-            compilations = prepare(common, cc)
-            runtime = root / 'runtime'
-            runtime.mkdir()
-            records = [run(row, root, runtime, binaries, common) for row in selected]
-    finally:
-        os.umask(previous_umask)
-    for row in records:
-        print(row['model']['id'], 'GNU2', row['gnu2_qualified'], 'match', row['passed'],
-              [item['errors'] for item in row['observations']], flush=True)
-    totals = {'cases': len(records), 'gnu2': sum(row['gnu2_qualified'] for row in records),
-              'pass': sum(row['passed'] for row in records), 'fail': sum(not row['passed'] for row in records)}
-    report = {
-        'classification': 'Original startup, native, child, and real self-exec mask profiles',
-        'passed': not totals['fail'], 'totals': totals, 'identities': identities,
-        'oracle_profile': profile['profile_id'], 'compilations': compilations, 'records': records,
-        'binaries': {str(binary): h.sha256_file(binary) for binary in binaries},
-        'source_hashes': {path.name: h.sha256_file(path) for path in
-                          [MODELS, Path(__file__), Path(h.__file__), *[ROOT / name for name in SOURCE_NAMES]]},
-        'functional_cpu_affinity': sorted(os.sched_getaffinity(0)),
-    }
+    report = run_campaign(selected, binaries, cc)
+    report.update(identities=identities, oracle_profile=profile['profile_id'])
     options.report.parent.mkdir(parents=True, exist_ok=True)
     with options.report.open('w') as stream:
         json.dump(report, stream, indent=2)
         stream.write('\n')
-    print('Signal mask gate', totals, flush=True)
-    return int(bool(totals['fail']))
+    print('Signal mask gate', report['totals'], flush=True)
+    return int(not report['passed'])
 
 
 if __name__ == '__main__':

@@ -1,0 +1,11 @@
+id = "recipe-executable-prior-launch-implicit-group"
+requirement = "process.recipe-executable-path"
+candidate = "required"
+description = "A synchronized implicit group emits the prior executable diagnostic before the buffered ignored failure."
+provenance = "Original recipe and failure witnesses compared with two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-Orecurse", "sample.out"]
+
+[expected]
+exit_code = 0
+stdout = "prior out\n"
+stderr = "make: ./prior: No such file or directory\nprior err\nmake: ./missing: No such file or directory\nmake: [Makefile:3: sample.out] Error 127 (ignored)\n"

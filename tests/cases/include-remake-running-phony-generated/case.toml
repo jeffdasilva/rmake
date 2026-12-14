@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-running-phony-generated"
+requirement = "includes.remake"
+candidate = "required"
+description = "A required include restores the clock of a held phony prerequisite before an eval-generated makefile restarts."
+provenance = "Original held phony include case checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 8
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+before rst=[] list=[Makefile]
+after rst=[] list=[Makefile] gen=[]
+inc rst=[] list=[Makefile inc.mk]
+before rst=[1] list=[Makefile]
+after rst=[1] list=[Makefile gen.mk] gen=[ready]
+'''

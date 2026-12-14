@@ -4,9 +4,9 @@
     {
       "name": "language",
       "plan": "language.json",
-      "plan_sha256": "d661a2050436970c3efd6b820bdee4535ee76afa2473de22c6514fea1d23d93c",
+      "plan_sha256": "119646da48d80cfda278342e70debbac419f21ea4b39cd78fb20c5acce18b1fe",
       "schema": "files",
-      "count": 57
+      "count": 59
     },
     {
       "name": "phase",
@@ -45,9 +45,9 @@
     {
       "name": "valid-text",
       "plan": "valid-text.json",
-      "plan_sha256": "536693a4d22748e168aa46e08995a345dd983fea32b1468dca7c2bf9beb86a88",
+      "plan_sha256": "3f2f13c0631b7a7c66e129bcbf7a0361e256841e655fd6cabeb5ea46188473eb",
       "schema": "files",
-      "count": 3
+      "count": 7
     },
     {
       "name": "callback-debug",
@@ -89,9 +89,9 @@
     {
       "name": "bridge-effects",
       "plan": "bridge-effects.json",
-      "plan_sha256": "ff8d9ad47367b338fea7776edd85e14b3c5869f85f0999b617d9c302ba2932d1",
+      "plan_sha256": "ff5407ebf0e14b318d36afc1d714ee158730ce0a1f24880bef775ed1dba1243d",
       "schema": "files",
-      "count": 5
+      "count": 8
     },
     {
       "name": "gmk-var-shape",

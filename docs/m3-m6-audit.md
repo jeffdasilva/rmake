@@ -41,9 +41,9 @@ at the end of this audit.
   An unchanged `MAKEFLAGS` replay also records its encoded command-line eval
   reference when present.
   When the reader changes canonical `MAKEFLAGS`, post-read command replay
-  consumes the already expanded default command-variable suffix. The ordinary
-  non-POSIX suffix also reuses the result of a file-defined recursive
-  `MAKEOVERRIDES` so its expansion effects run once before the first recipe.
+  consumes the already expanded public command-variable suffix. Its
+  `MAKEOVERRIDES` effects run once during this decode regardless of the alias's
+  origin, including overrides and command-line definitions.
   A changed canonical POSIX suffix that directly names the automatic
   command-line snapshot replays that expanded snapshot. When the reader
   republishes canonical `MAKEFLAGS` without its public override suffix,
@@ -75,6 +75,14 @@ at the end of this audit.
   When a generated source restarts the reader, the conditional runs during
   the new read and a recursive child receives the resulting operands as
   command assignments.
+  Undefining global `MAKEFLAGS` removes its live setter. Post-read decoding
+  consumes the recreated ordinary binding's own value, including an explicit
+  `MAKEOVERRIDES` reference. Later canonical publication can include the alias
+  again, and the recreated binding's export policy controls child expansion.
+  A lexical frame also lets a file-authored global `MAKEFLAGS` survive local
+  normalization. Live and post-read decoding consume the selected source's
+  complete operands, and only a written alias expands during those phases.
+  Canonical publication supplies the suffix for later recursive export.
   Ordinary serial recipe evaluation also decodes a directly authored global
   flag source through unrelated lexical frames. This also applies when the
   recipe opens a physical include that authors the source. The override
@@ -184,8 +192,12 @@ NUL boundaries, rebinding and cancellation.
   During ordinary goal recipes, conditionals select the active file scope
   through parallel execution and later double-colon branches. Includes and
   nested eval keep this selection in grouped and archive member recipes.
+  Physical includes from implicit and parallel makefile-remake recipes see
+  the selected file's own bindings and respect inherited privacy. Lexical
+  eval in a double-colon remake recipe keeps that branch's file scope.
   [Grouped recipe include](../tests/cases/recipe-conditional-grouped-include/Makefile) ·
-  [Later double-colon branch](../tests/cases/recipe-conditional-later-double-colon/Makefile)
+  [Later double-colon branch](../tests/cases/recipe-conditional-later-double-colon/Makefile) ·
+  [Implicit remake include](../tests/cases/recipe-conditional-remake-implicit-include/Makefile)
   Conditionals also keep the active file scope when the recipe expands
   shell configuration. Inherited privacy holds through eval in both
   `SHELL` and `.SHELLFLAGS`, including a physical include.
@@ -218,10 +230,15 @@ NUL boundaries, rebinding and cancellation.
   reads its dependencies in the live scope.
   Recipe and shell environments copy inherited export policy during assembly.
   Changes to the selected binding itself are visible at emission.
+  When an exported value runs a conditional, the lookup retains the selected
+  file's scope through lexical eval and physical includes. A matching lexical
+  binding stays visible. Recursive children receive values produced by the
+  ordered export effects after their recipe text expands.
   Shell functions reserve names under the initial export policy and recheck
   the live export-all setting before emitting each selected binding.
   [Target-local binding](../tests/cases/shell-export-later-scoped-binding/Makefile) ·
-  [Unreserved global binding](../tests/cases/shell-export-unreserved-global-binding/Makefile)
+  [Unreserved global binding](../tests/cases/shell-export-unreserved-global-binding/Makefile) ·
+  [Recursive child export](../tests/cases/export-conditional-recursive-environment/Makefile)
   Standalone export and unexport lists record the visible-scope lookup for
   each name before updating its policy or creating an empty global binding.
   A list lookup refreshes the global .VARIABLES cache when that special
@@ -430,6 +447,12 @@ literal delimiter bytes in the child's received flags.
   [startup metadata recursion](startup-metadata-recursion.md),
   [include operand history](include-operands.md) and
   [interrupted include metadata reads](include-stat-interruptions.md).
+  A parallel remake preserves the sampled clock and permanent search path
+  when a sibling opens a phony prerequisite whose own recipe is still running.
+  Exports and shell preparation also acquire these observations. Each reread
+  publishes its result in order, and real recipe completion preserves a clock
+  acquired before the phony target's first visit. Distinct unnamed makefile
+  remakes under directory search preserve the requested mode for ordinary goals.
 - [Early absolute-path selection](early-abspath.md) and
   [Linux absolute-path bounds](abspath-bounds.md).
 - [Imported restart state](restart-state.md),
@@ -589,8 +612,20 @@ covers mixed required and optional failure policies.
   recursive output synchronization. The forced direct lookup recheck also
   applies with an owned two-slot pipe jobserver and no other scheduled recipe.
   Target synchronization keeps the forced recipe's direct output order.
-  Cleanup after a real child error follows the existing policy. Archive and remake
-  paths and wider scheduler combinations still need qualification.
+  Cleanup after a real child error follows the recipe's cleanup policy.
+  Ordinary archive-member recipes also recheck the prior executable, including
+  implicit and double-colon rules. Recipes that remake included makefiles
+  preserve the same diagnostic in direct and synchronized output. This includes
+  a literal archive-shaped include and an ignored failure that resumes the goals.
+  Ordinary explicit and implicit groups, double-colon branches and grouped
+  source remakes preserve the prior diagnostic at the same output boundary.
+  A selected grouped peer retains its own target name in the recipe error.
+  Forced direct recipes in dry-run and query modes also report the recheck
+  after missing executable and permission failures. Archive and grouped targets
+  preserve the diagnostic's position in direct, line, target and recursive
+  output. The comparison covers serial builds and an owned two-slot pipe
+  jobserver with no other running recipe.
+  Concurrent forced recipes and other jobserver shapes still need qualification.
   [Database phase models](../tests/database-output/phases.json)
 - The signed AArch64 glibc 2.39 job for PR #1210 at `690aeb030` retained 12
   observations for two fixed serial `-L` cases in debug and release. In one
@@ -845,10 +880,59 @@ history in the startup and late-print cases. A serial parent rule with one
 stem-derived child and multiple literal inputs also preserves the child's
 search and attachment history. The mixed prerequisites can include order-only
 inputs in both startup and late-print modes. The lookup history also survives a
-parallel build with a separate running recipe and no directory search. Keep the original goal order when reporting a
-discrepancy, since earlier goals can contribute to the lookup counters. The database cases also
-cover ordinary touch timestamps and when a later prerequisite observes a
-forced recipe's physical timestamp after an earlier failure.
+parallel build with a separate running recipe and no directory search. An implicit
+group records its ordinary inferred child's history with one stem-derived
+input, including when other normal or order-only inputs accompany that child.
+Ordinary global `VPATH` and selective `vpath` searches preserve that lookup
+history, including when the input is found locally or no selective search
+applies. Two-slot builds retain those counts for grouped and ungrouped rules
+while a separate recipe is waiting.
+An unvisited inferred intermediate and its input keep their lookup history
+when `-W` has already entered either name with an invocation-only logical age.
+Serial `--shuffle=reverse` with one `-W` operand also retains this history
+when ordinary directory search supplies a physically present stem input.
+A two-rule chain of single stem inputs retains its history for an absent
+`-W` leaf when each rule is the sole candidate for its target.
+When an inferred parent consumes a completed local intermediate in reverse
+order, the database retains its recipe timestamp even when its leaf has a
+published `-W` age. An assumption on the intermediate keeps its logical age.
+Later consumers use the settled intermediate's first observed clock for
+`$?`. The assumed-new leaf can still make a later target stale. This also
+covers plain local parallel builds with built-in rules disabled. Reverse
+implicit search refreshes the directory name when the rule reuses a known
+target, leaving its entries unread until a later lookup needs them.
+With keep-going, a failed later recipe publishes the local output clock
+when its parent resumes. In the parallel cases, this sample can record a
+missing file before another prerequisite recreates it. During a parallel
+stop and drain, the ordinary parent remains pending while the failed child
+and any companion are reaped.
+In an ordinary serial build, the database retains the completed local
+intermediate's timestamp after cleanup. This includes an implicit group whose
+directory search found the intermediate's input through `VPATH` or `vpath`.
+In ordinary serial and parallel builds, a failed implicit group leaves its
+waiting parent unupdated when traversal stops. With keep-going, an ordinary
+parent records the failure and observes the recipe owner's timestamp. Keep the
+original goal order when reporting a discrepancy, since earlier goals can
+contribute to the lookup counters. The database cases also cover ordinary
+touch timestamps and when a later prerequisite observes a forced recipe's
+physical timestamp after an earlier failure.
+
+GNU Make 4.4.1 can remove a preexisting local input named by `-o`. Startup
+publishes a successful old-file record in `src/main.c`. The implicit
+candidate scan in `src/implicit.c` can mark a non-explicit prerequisite
+intermediate before checking whether the candidate applies. Cleanup in
+`src/file.c` uses that intermediate flag and the successful update status.
+Two GNU runs in disposable fixtures removed `sample.in` after rejecting a
+candidate that mentioned it, including when the winning rule used only
+`sample.ok` and when no rule succeeded. Named `.PRECIOUS`, `.SECONDARY` and
+`.NOTINTERMEDIATE` entries, as well as an explicit prerequisite mention,
+protect the local input. The searched
+`lib/sample.in` copy survived. For a visited intermediate, `check_dep` in
+`src/remake.c` can still search for an implicit recipe for the old file. The
+disposable controls also observed secondary expansion and updates of
+prerequisites discovered by that search. rmake preserves the preexisting
+input. Cases with different filesystem effects remain outside the exact
+compatibility coverage.
 
 The native AArch64 glibc gate covers three C and C.UTF-8 locale cases and the
 startup debug-option and directory-error diagnostics in C and a pinned French
@@ -1293,6 +1377,14 @@ matched both GNU observations on all four cases. The signed job for PR
 include and the ordered read and goal markers.
 [Dynamic musl native stdio job](https://github.com/jeffdasilva/rmake/actions/runs/47609888338/job/145956901390)
 
+The signed dynamic musl job for PR #1307 passed four native launch cases and
+two restart cases. It retained six matching GNU/GNU/rmake observations for
+native stderr redirected to `/dev/full` during `$(shell ...)` and a private
+failing stream during `!=`. The observations cover the child effects, stderr
+restoration marker, exact streams, status and complete filesystems.
+[Dynamic musl capture job](https://github.com/jeffdasilva/rmake/actions/runs/49250391489/job/151518697965) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/1c883d8d3607121d84dcd0a3dac30c0824791e01)
+
 The signed x86-64 dynamic musl job for PR #1148 passed 39 ordinary cases and
 19 native cases. It retained raw observations for 20 ordinary cases. The
 36 independently checked native observations cover 12 cases for finalizer
@@ -1311,10 +1403,79 @@ The environment control retained the same child value without a callback return
 marker.
 [Dynamic musl callback scope job](https://github.com/jeffdasilva/rmake/actions/runs/47596688403/job/145915216053)
 
+The signed AArch64 glibc job for PR #1293 retained 18 matching observations
+across three shell configuration cases in debug and release. The cases cover
+a native callback reading a physical include during `SHELL` selection and
+native expansion and lexical shadowing during `.SHELLFLAGS` selection. Both
+GNU runs and rmake matched status, streams, ordered callback markers and
+complete filesystems.
+[AArch64 shell configuration job](https://github.com/jeffdasilva/rmake/actions/runs/49242896012/job/151493503019) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/bff98b7342187bcaf27f6d12cd2e8a2c5b41b97f)
+
+The signed x86-64 dynamic musl job for PR #1301 matched both GNU runs for the
+same three models in the release build. All nine observations retained status
+0, exact streams, ordered callback markers and complete filesystems. The
+shared module was built with the pinned musl compiler.
+[Dynamic musl shell configuration job](https://github.com/jeffdasilva/rmake/actions/runs/49247477817/job/151508910667) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/6792ef22702eb8b96193642546d7703a675966a9)
+
+The signed AArch64 glibc job for PR #1303 retained 18 matching observations
+across three finalizer query cases in debug and release. Querying a current
+module returned status 0 and ran one finalizer with stdout closed. Querying a
+stale module returned status 1 after unloading it with stdout open. The
+include rebuild and restart also returned status 1, with a second read and one
+finalizer with stdout closed. Both status-1 cases preserved recipe expansion
+markers and suppressed the recipe bodies.
+[AArch64 finalizer query job](https://github.com/jeffdasilva/rmake/actions/runs/49248347011/job/151511852336) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/c86b0e963213a403ecbf69b2a6d797d346aeccd6)
+
+The signed dynamic musl job for PR #1331 retained nine matching finalizer
+query observations. Query statuses were 0, 1 and 1. The status-1 cases
+retained the remake and restart markers and suppressed the recipe bodies.
+In each case the finalizer captured the child's output and status 13 while
+the parent's stdout descriptor stayed closed.
+
+The same signed job retained 15 matching observations for five native
+floating-point cases. The musl-compiled module checked default rounding,
+constructor and setup changes, nested evaluation and restoration, sticky
+exception flags through nested expansion, and rounding state at finalization.
+Both GNU runs and rmake matched exact streams, status, markers and files.
+[Dynamic musl finalizer and floating-point job](https://github.com/jeffdasilva/rmake/actions/runs/49271374111/job/151590210703) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/c688015314a1561af464d78acddb3618cd72fae9)
+
 The optional Guile application needs broader asynchronous entry points, value
 conversions, error backtraces and resource acceptance. The reference-variable
 fatal-wait behavior remains open. The independent Guile component safety gate
 continues to be required alongside application comparisons.
+
+The signed Guile application jobs for PR #1315 matched both GNU runs on four
+encoding cases. The x86-64 job retained 24 observations in debug and release,
+and the AArch64 job retained 12 release observations. The cases cover Unicode
+result conversion in `C` and `C.UTF-8`, a non-ASCII round trip through `gmk-eval`
+and `gmk-expand`, and recovery after a result contains a NUL byte.
+[Guile encoding fixtures](../tests/guile-frontend/valid-text.json) ·
+[x86-64 Guile application job](https://github.com/jeffdasilva/rmake/actions/runs/49255489181/job/151535941731) ·
+[AArch64 Guile application job](https://github.com/jeffdasilva/rmake/actions/runs/49255489164/job/151535941543) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/a1a116f5c699a3e0eb390b4b280da0df77a6dea3)
+
+The separate Guile component safety job for PR #1315 passed on the same
+signed checkout. Its provenance records match all 17 pinned SDK packages
+and the separate Guile-enabled GNU reference build.
+[Guile component safety job](https://github.com/jeffdasilva/rmake/actions/runs/49255489181/job/151535941304)
+
+The signed Guile application jobs for PR #1324 matched both GNU runs on
+two literal backtrace models and three nested port models. The AArch64
+release job retained 15 verified observations. The x86-64 debug and release
+job retained 30. The backtrace cases check the one-frame and three-frame
+diagnostics and toggling backtrace output within one process. The port
+cases check nested output and error capture, recovery after a Scheme
+exception, and restoration of the enclosing ports. The separate component
+safety job on the same checkout verified all 17 pinned SDK packages and
+its Guile-enabled GNU reference.
+[AArch64 application job](https://github.com/jeffdasilva/rmake/actions/runs/49264246170/job/151565737551) ·
+[x86-64 application job](https://github.com/jeffdasilva/rmake/actions/runs/49264246144/job/151565738006) ·
+[Component safety job](https://github.com/jeffdasilva/rmake/actions/runs/49264246144/job/151565737691) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/a1030786c72e39b2299cf55d0833a825d329b1d6)
 
 Both signed x86-64 glibc Guile jobs for PR #1235 completed cold provisioning
 of the 17 pinned SDK packages with four workers. The component job verified
@@ -1424,6 +1585,18 @@ restored and hash-checked 640 raw records, including the Zstandard pipe
 fallback with an innermost `-j1` build.
 [Exact project comparison](https://github.com/jeffdasilva/rmake/pull/1007)
 
+The signed AArch64 glibc job for PR #1321 and the signed x86-64 dynamic musl
+job for PR #1326 each matched both GNU runs for all ten stages of the shared
+zlib profile. Verification restored 32 records per job, including the common
+configuration and input, and matched all 30 observed status, stream and
+filesystem results per job. Both jobs recorded the eight staged entries
+removed and restored, kept the unrelated staged file and its metadata, and
+passed the versioned compression checks with the host-built shared library.
+[AArch64 staged zlib job](https://github.com/jeffdasilva/rmake/actions/runs/49260890812/job/151554293629) ·
+[AArch64 signed checkout](https://github.com/jeffdasilva/rmake/commit/62852f9bd9e29036a9900c545b87ce831b3c31f5) ·
+[Dynamic musl staged zlib job](https://github.com/jeffdasilva/rmake/actions/runs/49265626462/job/151570482168) ·
+[Dynamic musl signed checkout](https://github.com/jeffdasilva/rmake/commit/b165fc04f0d8e5c69ddcae55ad03a4e206f036ef)
+
 At `6b77d3a7`, the default debug and release builds each matched two
 GNU Make 4.4.1 runs across all 19 project profiles using the pinned x86-64 glibc
 reference. Verification restored and hash-checked all 640 raw parts from the
@@ -1477,6 +1650,16 @@ The hosted report retained 17 verified records. The host compiler built a
 glibc-linked child for the fresh and rebuilt smoke checks. Both smoke checks
 matched the reported version and the output from reading rules on standard input.
 [Dynamic musl GNU Make FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/47610606156/job/145959167999)
+
+The signed dynamic musl job for PR #1328 matched both GNU runs for the GNU
+Patch 2.8 FIFO profile. The 17 restored records include the shared
+configuration and input and all 15 full build and executable observations.
+The comparison matched the recursive `lib`, `src`, and `tests`
+announcements, kept the no-op files and timestamps, rebuilt `src/version.o`
+and `src/patch` after the version edit, and applied a unified diff with both
+versions of the host-built executable.
+[Dynamic musl GNU Patch FIFO job](https://github.com/jeffdasilva/rmake/actions/runs/49268143581/job/151579146313) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/d1596e5a20a7d5e5f15a5e9e40b1276f7e0d1eba)
 
 The hosted development job for PR #1076 retained 58 reports from its signed
 merge checkout. The verified archive held both complete and selected case

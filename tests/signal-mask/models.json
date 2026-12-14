@@ -30,7 +30,7 @@
       "id": "self-exec-live-signal-mask",
       "initial": "blocked",
       "args": [],
-      "makefile": "load ./mask.so\n$(mask_probe reading)\n$(if $(MAKE_RESTARTS),,$(mask_probe block-usr2))\ninclude generated.mk\nall:;@./entry final-child\ngenerated.mk:\n\t@./entry remake-child\n\t@printf 'READY:=yes\\n' > generated.mk\n",
+      "makefile": "load ./mask.so\n$(mask_probe reading)\n$(if $(MAKE_RESTARTS),,$(mask_probe block-usr2))\ninclude generated.mk\nall:;@./entry final-child\ngenerated.mk:\n\t@./entry remake-child\n\t@$(file >generated.mk,READY:=yes)\n",
       "stdout": "remake-child|000\nfinal-child|000\n",
       "seen": "anchor\nentry|101\nload-ctor|010\nsetup|010\nreading|010\nblock-usr2|110\nentry|110\nload-ctor|010\nsetup|010\nreading|010\nexit-dtor|010\n",
       "created": {

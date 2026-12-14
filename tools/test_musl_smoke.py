@@ -161,6 +161,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         )
         ordered = [sample for name in case_names for sample in observations[name]]
         native_report = {'passed': True}
+        fenv_report = {'passed': True, 'records': [{}]}
+        mask_report = {'passed': True, 'records': [{}]}
         discovery_models = list(smoke.debug_traversal.default_makefile_models())
         discovery_rows = [{'id': model.id, 'pass': True, 'observations': []} for model in discovery_models]
         framing = {'passed': True, 'records': [{}]}
@@ -174,6 +176,8 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             patch.object(smoke, 'utf8_wildcard_case', return_value={'passed': True}),
             patch.object(smoke, 'parser_diagnostic_cases', return_value={'passed': True}),
             patch.object(smoke.native_modules, 'run_campaign', return_value=native_report) as native,
+            patch.object(smoke.native_fenv, 'run_campaign', return_value=fenv_report) as fenv,
+            patch.object(smoke.signal_mask, 'run_campaign', return_value=mask_report) as mask,
             patch.object(smoke.process_restarts, 'run', return_value={'passed': True}),
             patch.object(smoke.restart_pipe, 'run', return_value={'passed': True}),
             redirect_stdout(io.StringIO()),
@@ -214,8 +218,31 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
                                            'native-target-read-direct-retained',
                                            'native-target-read-environment-retained',
                                            'native-target-read-environment-builtin-control',
+                                           'native-recipe-shell-eval-include',
+                                           'native-recipe-shellflags-expand',
+                                           'native-recipe-shellflags-lexical-shadow',
+                                           'native-finalizer-shell-query-current',
+                                           'native-finalizer-shell-query-unload',
+                                           'native-finalizer-shell-query-restart',
                                        ))
         self.assertIs(report['native'], native_report)
+        fenv.assert_called_once()
+        fenv_models, *fenv_arguments = fenv.call_args.args
+        self.assertEqual([model.id for model in fenv_models], [
+            'native-fenv-query-default', 'native-fenv-constructor-setup', 'native-fenv-saved-eval',
+            'native-fenv-nested-exceptions', 'native-fenv-finalizer',
+        ])
+        self.assertEqual(fenv_arguments, [reference, candidate, str(root / 'cc'), root / 'native-fenv'])
+        self.assertIs(report['native_fenv'], fenv_report)
+        mask.assert_called_once()
+        mask_models, mask_binaries, mask_compiler = mask.call_args.args
+        self.assertEqual([model['id'] for model in mask_models], [
+            'eager-to-read-signal-mask', 'native-live-block-and-child-reset',
+            'self-exec-live-signal-mask', 'clear-launch-native-mask-control',
+        ])
+        self.assertEqual(mask_binaries, [reference, reference, candidate])
+        self.assertEqual(mask_compiler, str(root / 'cc'))
+        self.assertIs(report['native_signal_mask'], mask_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
         archive = [call.args[0] for call in execute.call_args_list if call.args[0].id == 'archive-member-byte-width']
@@ -423,6 +450,11 @@ class MuslNativeModelsTests(unittest.TestCase):
         )
         pruned = tuple('native-pruned-remake-reload-' + name
                        for name in ('phony', 'double-colon', 'admitted-control', 'mixed'))
+        query = {
+            'native-finalizer-shell-query-current': (0, b'read-\n'),
+            'native-finalizer-shell-query-unload': (1, b'read-\nremake\n'),
+            'native-finalizer-shell-query-restart': (1, b'read-\nread-1\ngoal\n'),
+        }
         models = smoke.native_smoke_models()
         self.assertEqual([model.id for model in models], [
             *previous, *pruned, 'native-raw-byte-result',
@@ -434,6 +466,9 @@ class MuslNativeModelsTests(unittest.TestCase):
             'native-nul-result', 'native-expand-reentrant-native',
             'native-target-read-direct-active', 'native-target-read-direct-retained',
             'native-target-read-environment-retained', 'native-target-read-environment-builtin-control',
+            'native-recipe-shell-eval-include', 'native-recipe-shellflags-expand',
+            'native-recipe-shellflags-lexical-shadow',
+            *query,
         ])
         selected = {model.id: model for model in models}
         shared = {model.id: model for model in smoke.native_modules.models()}
@@ -460,6 +495,14 @@ class MuslNativeModelsTests(unittest.TestCase):
         for model in models:
             with self.subTest(model=model.id):
                 original = shared[model.id]
+                if model.id in query:
+                    status, phases = query[model.id]
+                    self.assertIn(model.id, smoke.NATIVE_GUARDED_CASES)
+                    self.assertEqual(model.expected, {'exit_code': status, 'stdout_hex': '', 'stderr_hex': ''})
+                    self.assertEqual(model.seen, b'anchor\n' + phases + b'stdout-before=[closed]\nspawned\n'
+                                     b'result=[captured|13|override]\nstdout-after=[closed]\n')
+                    self.assertEqual(model, replace(original, expected=model.expected, seen=model.seen))
+                    continue
                 if model.id not in pruned:
                     self.assertEqual(model, original)
                     continue
@@ -951,7 +994,9 @@ class MuslProjectReportsTests(unittest.TestCase):
                                                xxhash_report=root/'xxhash.json'), healthy)
                     args, options = spawn.call_args
                     self.assertEqual(args, (reference, candidate, str(root/'cc'), profile))
-                    self.assertEqual(options['case_ids'], ('recipe-private', 'recipe-public-merged'))
+                    self.assertEqual(options['case_ids'], (
+                        'recipe-private', 'recipe-public-merged', 'shell-stderr-full', 'assignment-private-full',
+                    ))
                     self.assertTrue(options['stop_on_unexpected_gnu'])
                     self.assertEqual(options['observe_musl_child'].keywords,
                                      {'loader': root/'loader', 'libraries': ()})
@@ -960,7 +1005,11 @@ class MuslProjectReportsTests(unittest.TestCase):
                     self.assertTrue(report['identity_verified'])
                     if healthy:
                         restart.assert_called_once_with(
-                            *args, case_ids=('private-stdin', 'public'), stop_on_unexpected_gnu=True)
+                            *args, case_ids=(
+                                'private-stdin', 'public',
+                                'two-restarts-load-read-named', 'two-restarts-load-read-stdin',
+                                'two-restarts-load-cli-named', 'two-restarts-load-cli-stdin',
+                            ), stop_on_unexpected_gnu=True, finalize_unloaded_module=False)
                         project.assert_called_once()
                         self.assertEqual(report['restart'], evidence)
                     else:
@@ -1031,6 +1080,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             'bzip2': 'bzip2-1.0.8',
             'sed': 'sed-4.10',
             'gnu_make_fifo': smoke.GNU_MAKE_FIFO_CASE,
+            'gnu_patch_fifo': 'patch-2.8-parallel-fifo',
         }
         profiles = integration.project_profiles(json.loads(integration.MANIFEST.read_bytes()))
         invoke_integration = integration.main
@@ -1039,10 +1089,12 @@ class MuslProjectReportsTests(unittest.TestCase):
         for (key, profile_id), failing_run in product(guarded_profiles.items(), (1, 2)):
             with self.subTest(profile=profile_id, failing_run=failing_run), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
-                lua, fifo, gzip, zstd, bzip2, sed, gnu_make, summary = (
+                lua, fifo, gzip, zstd, bzip2, sed, gnu_make, gnu_patch, summary = (
                     root / name for name in ('lua.json', 'lua-fifo.json', 'gzip-fifo.json', 'zstd-pipe.json',
-                                             'bzip2.json', 'sed.json', 'gnu-make-fifo.json', 'profile.json'))
-                destinations = dict(zip(guarded_profiles, (fifo, gzip, zstd, bzip2, sed, gnu_make), strict=True))
+                                             'bzip2.json', 'sed.json', 'gnu-make-fifo.json', 'gnu-patch-fifo.json',
+                                             'profile.json'))
+                destinations = dict(zip(guarded_profiles, (fifo, gzip, zstd, bzip2, sed, gnu_make, gnu_patch),
+                                        strict=True))
                 reference_archive = root / 'downloads/make-4.4.1.tar.gz'
                 reference_archive.parent.mkdir()
                 reference_archive.write_bytes(b'pinned archive placeholder')
@@ -1101,7 +1153,8 @@ class MuslProjectReportsTests(unittest.TestCase):
                 ):
                     self.assertFalse(smoke.run(root, summary, 'revision', lua_report=lua,
                                                lua_fifo_report=fifo, gzip_fifo_report=gzip, zstd_pipe_report=zstd,
-                                               bzip2_report=bzip2, sed_report=sed, gnu_make_fifo_report=gnu_make))
+                                               bzip2_report=bzip2, sed_report=sed, gnu_make_fifo_report=gnu_make,
+                                               gnu_patch_fifo_report=gnu_patch))
 
                 scheduled_projects = ['lua-5.4.9', *guarded_profiles.values()]
                 scheduled_projects = scheduled_projects[:scheduled_projects.index(profile_id) + 1]
@@ -1192,6 +1245,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             xxhash = root / 'xxhash.json'
             lua = root / 'lua.json'
             fifo = root / 'lua-fifo.json'
+            zlib = root / 'zlib-staged-shared.json'
             gzip = root / 'gzip-fifo.json'
             zstd = root / 'zstd-pipe.json'
             bzip2 = root / 'bzip2.json'
@@ -1199,11 +1253,14 @@ class MuslProjectReportsTests(unittest.TestCase):
             flows = root / 'developer-flows.json'
             busybox = root / 'busybox.json'
             gnu_make = root / 'gnu-make-fifo.json'
+            gnu_patch = root / 'gnu-patch-fifo.json'
             argv = ['musl_smoke.py', '--report', str(summary), '--xxhash-report', str(xxhash)]
             expected = {'xxhash_report': xxhash, 'lua_report': lua, 'lua_fifo_report': None,
+                        'zlib_staged_shared_report': None,
                         'gzip_fifo_report': None, 'zstd_pipe_report': None, 'bzip2_report': None,
                         'sed_report': None, 'developer_flows_report': None, 'busybox_report': None,
-                        'gnu_make_fifo_report': None, 'startup_database_short_fraction': False, 'native_stdio': False}
+                        'gnu_make_fifo_report': None, 'gnu_patch_fifo_report': None,
+                        'startup_database_short_fraction': False, 'native_stdio': False}
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
                 patch.object(smoke.platform, 'machine', return_value='x86_64'),
@@ -1217,7 +1274,12 @@ class MuslProjectReportsTests(unittest.TestCase):
                     self.assertEqual(smoke.main(), 0)
                 expected['lua_fifo_report'] = fifo
                 self.assertEqual(run.call_args.kwargs, expected)
-                with_gzip = [*lua_and_fifo, '--gzip-fifo-report', str(gzip)]
+                with_zlib = [*lua_and_fifo, '--zlib-staged-shared-report', str(zlib)]
+                with patch.object(sys, 'argv', with_zlib):
+                    self.assertEqual(smoke.main(), 0)
+                expected['zlib_staged_shared_report'] = zlib
+                self.assertEqual(run.call_args.kwargs, expected)
+                with_gzip = [*with_zlib, '--gzip-fifo-report', str(gzip)]
                 with patch.object(sys, 'argv', with_gzip):
                     self.assertEqual(smoke.main(), 0)
                 expected['gzip_fifo_report'] = gzip
@@ -1251,9 +1313,14 @@ class MuslProjectReportsTests(unittest.TestCase):
                 with patch.object(sys, 'argv', [*with_flows, '--native-stdio']):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, expected | {'native_stdio': True})
-                with patch.object(sys, 'argv', [*with_flows, '--gnu-make-fifo-report', str(gnu_make)]):
+                with_gnu_make = [*with_flows, '--gnu-make-fifo-report', str(gnu_make)]
+                with patch.object(sys, 'argv', with_gnu_make):
                     self.assertEqual(smoke.main(), 0)
                 self.assertEqual(run.call_args.kwargs, expected | {'gnu_make_fifo_report': gnu_make})
+                with patch.object(sys, 'argv', [*with_gnu_make, '--gnu-patch-fifo-report', str(gnu_patch)]):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs,
+                                 expected | {'gnu_make_fifo_report': gnu_make, 'gnu_patch_fifo_report': gnu_patch})
 
                 for conflict in (summary, xxhash):
                     with patch.object(sys, 'argv', [*argv, '--lua-report', str(conflict)]), \
@@ -1269,6 +1336,12 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--lua-fifo-report must differ', stderr.getvalue())
+                with patch.object(sys, 'argv', [*lua_and_fifo, '--zlib-staged-shared-report', str(summary)]), \
+                     redirect_stderr(io.StringIO()) as stderr, \
+                     self.assertRaises(SystemExit) as error:
+                    smoke.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('--zlib-staged-shared-report must differ', stderr.getvalue())
                 for conflict in (summary, xxhash, lua, fifo):
                     with patch.object(sys, 'argv', [*lua_and_fifo, '--gzip-fifo-report', str(conflict)]), \
                          redirect_stderr(io.StringIO()) as stderr, \
@@ -1318,7 +1391,13 @@ class MuslProjectReportsTests(unittest.TestCase):
                         smoke.main()
                     self.assertEqual(error.exception.code, 2)
                     self.assertIn('--gnu-make-fifo-report must differ', stderr.getvalue())
-                self.assertEqual(run.call_count, 11)
+                with patch.object(sys, 'argv', [*with_gnu_make, '--gnu-patch-fifo-report', str(gnu_make)]), \
+                     redirect_stderr(io.StringIO()) as stderr, \
+                     self.assertRaises(SystemExit) as error:
+                    smoke.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('--gnu-patch-fifo-report must differ', stderr.getvalue())
+                self.assertEqual(run.call_count, 13)
 
 
 class NativeStdioTests(unittest.TestCase):
@@ -1385,6 +1464,18 @@ class NativeStdioTests(unittest.TestCase):
             [raw] = failed['observations']
             self.assertEqual((raw['stdout_hex'], raw['returncode'], raw['limit']), ('7061727469616cff', -9, 'timeout'))
             self.assertNotIn('two_restart_fixture_hashes', report)
+
+    def test_two_restarts_keep_the_provenance_and_only_defer_the_old_finalizer(self):
+        restart = smoke.native_restart_stdio
+        fixture = Path('/unused')
+        for ordinary, musl in zip(restart.two_restart_models(fixture),
+                                  restart.two_restart_models(fixture, finalize_unloaded_module=False),
+                                  strict=True):
+            with self.subTest(case=ordinary.case.id):
+                self.assertEqual(ordinary.updates['seen'].count(b'dtor-old\n'), 1)
+                retained = ordinary.updates['seen'].replace(b'dtor-old\n', b'')
+                self.assertTrue(retained.endswith(b'dtor-new\n'))
+                self.assertEqual(musl, replace(ordinary, updates={**ordinary.updates, 'seen': retained}))
 
 
 if __name__ == '__main__':

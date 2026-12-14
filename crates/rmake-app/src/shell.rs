@@ -102,10 +102,10 @@ pub fn run(
             });
         }
     };
-    // During ELF finalization, GNU's capture redirection uses the closed C
-    // stdout stream even when the finalizer reopened descriptor 1. The
-    // redirection fails before executable lookup.
-    if rmake_linux::native::stdout_closed() {
+    // On glibc, GNU fails capture before executable lookup after C stdout
+    // closes, even when the finalizer reopened descriptor 1. On musl, the
+    // child can still write to the capture pipe in this state.
+    if cfg!(target_env = "gnu") && rmake_linux::native::stdout_closed() {
         drop(spool);
         pipe.retain_failed();
         let error = std::io::Error::from_raw_os_error(EBADF);

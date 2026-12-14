@@ -1,0 +1,5 @@
+#!/bin/sh
+printf 'prior out\n'
+printf 'prior err\n' >&2
+printf 'prior ran\n' > prior-marker
+rm -- "$0"

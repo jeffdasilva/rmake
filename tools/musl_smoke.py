@@ -26,6 +26,7 @@ import debug_traversal
 import developer_flows
 import directory_reporting
 import integration
+import native_fenv
 import native_modules
 import native_restart_stdio
 import native_spawn_stdio
@@ -34,6 +35,7 @@ import oracle
 import process_restarts
 import restart_pipe
 import rust
+import signal_mask
 import startup_usage
 
 TARGET = 'x86_64-unknown-linux-musl'
@@ -92,8 +94,23 @@ EVALUATION_SCOPE_CASES = (
 DIRECTORY_FRAMING_CASES = {
     'directory-explicit-w', 'directory-automatic-C', 'directory-sync-target-stderr-only',
 }
-NATIVE_SPAWN_STDIO_CASES = ('recipe-private', 'recipe-public-merged')
+NATIVE_SPAWN_STDIO_CASES = (
+    'recipe-private', 'recipe-public-merged', 'shell-stderr-full', 'assignment-private-full',
+)
 NATIVE_RESTART_STDIO_CASES = ('private-stdin', 'public')
+NATIVE_FENV_CASES = {
+    'native-fenv-query-default',
+    'native-fenv-constructor-setup',
+    'native-fenv-saved-eval',
+    'native-fenv-nested-exceptions',
+    'native-fenv-finalizer',
+}
+NATIVE_SIGNAL_MASK_CASES = {
+    'eager-to-read-signal-mask',
+    'native-live-block-and-child-reset',
+    'self-exec-live-signal-mask',
+    'clear-launch-native-mask-control',
+}
 GNU_MAKE_FIFO_CASE = 'gnu-make-4.4.1-parallel-fifo'
 MUSL_ARCHIVE_UTF8_CASE = 'archive-member-byte-width'
 NLS_DISABLED_WARNING_FIXTURE = 'musl-nls-undefined-variable'
@@ -143,6 +160,12 @@ ORDINARY_CASES = (
 )
 NATIVE_CASES = {'native-setup-result-negative-one',
                 'native-setup-result-negative-one-optional-explicit-and-repeat'}
+# The pinned musl loader defers finalization after dlclose until process exit.
+MUSL_FINALIZER_QUERY_PHASES = {
+    'native-finalizer-shell-query-current': b'read-\n',
+    'native-finalizer-shell-query-unload': b'read-\nremake\n',
+    'native-finalizer-shell-query-restart': b'read-\nread-1\ngoal\n',
+}
 NATIVE_GUARDED_CASES = (
     'native-raw-byte-result',
     'native-fatal-scope-success',
@@ -161,6 +184,10 @@ NATIVE_GUARDED_CASES = (
     'native-target-read-direct-retained',
     'native-target-read-environment-retained',
     'native-target-read-environment-builtin-control',
+    'native-recipe-shell-eval-include',
+    'native-recipe-shellflags-expand',
+    'native-recipe-shellflags-lexical-shadow',
+    *MUSL_FINALIZER_QUERY_PHASES,
 )
 # The pinned musl loader keeps images mapped after dlclose. A reload can
 # repeat setup, while constructors and finalizers run once per mapped image.
@@ -443,6 +470,12 @@ def native_smoke_models():
         raise oracle.OracleError('a selected musl smoke model is unavailable')
     ordinary = [model for model in models.values() if model.id in NATIVE_CASES]
     pruned = [replace(models[name], seen=seen) for name, seen in MUSL_PRUNED_RELOAD_SEEN.items()]
+    capture = (b'stdout-before=[closed]\nspawned\nresult=[captured|13|override]\n'
+               b'stdout-after=[closed]\n')
+    for name, phases in MUSL_FINALIZER_QUERY_PHASES.items():
+        model = models[name]
+        models[name] = replace(model, expected={**model.expected, 'stderr_hex': ''},
+                               seen=b'anchor\n' + phases + capture)
     guarded = [models[name] for name in NATIVE_GUARDED_CASES]
     return [*ordinary, *pruned, *guarded]
 
@@ -509,6 +542,14 @@ def cases(root, reference, candidate, compiler):
         native, reference, candidate, str(compiler), native_root,
         guarded_gnu_model_ids=NATIVE_GUARDED_CASES,
     )
+    fenv_models = [model for model in native_fenv.models() if model.id in NATIVE_FENV_CASES]
+    if {model.id for model in fenv_models} != NATIVE_FENV_CASES:
+        raise oracle.OracleError('a selected musl floating-point model is unavailable')
+    fenv_root = root / 'native-fenv'
+    fenv_root.mkdir()
+    fenv_report = native_fenv.run_campaign(fenv_models, reference, candidate, str(compiler), fenv_root)
+    mask_models = signal_mask.select_models(NATIVE_SIGNAL_MASK_CASES)
+    mask_report = signal_mask.run_campaign(mask_models, [reference, reference, candidate], str(compiler))
     restart_root = root / 'restart'
     restart_root.mkdir()
     restart_report = process_restarts.run(restarts, reference, candidate, None, restart_root)
@@ -528,11 +569,14 @@ def cases(root, reference, candidate, compiler):
     passed = (all(not case['mismatches'] for case in ordinary) and utf8_wildcard['passed']
               and usage['passed'] and discovery['passed'] and framing['passed']
               and parser_diagnostics['passed'] and native_report['passed']
-              and restart_report['passed'] and pipe_report['passed'])
+              and fenv_report['passed'] and mask_report['passed'] and restart_report['passed']
+              and pipe_report['passed'])
     return {'passed': passed, 'ordinary': ordinary, 'utf8_wildcard': utf8_wildcard,
             'startup_usage': usage, 'default_makefile_discovery': discovery, 'directory_framing': framing,
             'parser_diagnostics': parser_diagnostics,
-            'native': native_report, 'process_restarts': restart_report, 'restart_pipe': pipe_report}
+            'native': native_report, 'native_fenv': fenv_report, 'native_signal_mask': mask_report,
+            'process_restarts': restart_report,
+            'restart_pipe': pipe_report}
 
 
 def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest, reference_runtime):
@@ -554,9 +598,14 @@ def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest
     results = {'compiler_wrapper': wrapper, 'binary_sha256': pair, 'spawn': spawn}
     campaigns = [spawn]
     if spawn['passed'] and bound_to_profile(spawn):
+        restart_cases = (
+            *NATIVE_RESTART_STDIO_CASES,
+            'two-restarts-load-read-named', 'two-restarts-load-read-stdin',
+            'two-restarts-load-cli-named', 'two-restarts-load-cli-stdin',
+        )
         restart = native_restart_stdio.run_campaign(
-            reference, candidate, str(compiler), profile, case_ids=NATIVE_RESTART_STDIO_CASES,
-            stop_on_unexpected_gnu=True)
+            reference, candidate, str(compiler), profile, case_ids=restart_cases,
+            stop_on_unexpected_gnu=True, finalize_unloaded_module=False)
         results['restart'] = restart
         campaigns.append(restart)
     for campaign in campaigns:
@@ -587,9 +636,10 @@ def project_case(case, root, reference, candidate, report, verify_reference, *, 
 
 
 def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None,
+        zlib_staged_shared_report=None,
         gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None,
         developer_flows_report=None, busybox_report=None, gnu_make_fifo_report=None,
-        startup_database_short_fraction=False, native_stdio=False):
+        gnu_patch_fifo_report=None, startup_database_short_fraction=False, native_stdio=False):
     env = oracle.clean_environment()
     loader, compiler, sources = build_sysroot(root, env)
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
@@ -637,12 +687,14 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         ('xxhash', 'xxhash-0.8.3', xxhash_report, False),
         ('lua', 'lua-5.4.9', lua_report, False),
         ('lua_fifo', 'lua-5.4.9-parallel-fifo', lua_fifo_report, True),
+        ('zlib_staged_shared', 'zlib-1.3.2-staged-shared', zlib_staged_shared_report, True),
         ('gzip_fifo', 'gzip-1.14-parallel-fifo', gzip_fifo_report, True),
         ('zstd_pipe', 'zstd-1.5.7-pipe-fallback', zstd_pipe_report, True),
         ('bzip2', 'bzip2-1.0.8', bzip2_report, True),
         ('sed', 'sed-4.10', sed_report, True),
         ('busybox', 'busybox-1.37.0-executable', busybox_report, True),
         ('gnu_make_fifo', GNU_MAKE_FIFO_CASE, gnu_make_fifo_report, True),
+        ('gnu_patch_fifo', 'patch-2.8-parallel-fifo', gnu_patch_fifo_report, True),
     ):
         if 'unexpected_gnu' in observations:
             break
@@ -698,6 +750,7 @@ def main():
         '--xxhash-report': f'also compare pinned xxHash {host_tools}',
         '--lua-report': f'also compare pinned Lua pipe {host_tools}',
         '--lua-fifo-report': f'also compare pinned parallel Lua FIFO {host_tools}',
+        '--zlib-staged-shared-report': f'also compare pinned staged shared zlib {host_tools}',
         '--gzip-fifo-report': f'also compare pinned parallel gzip FIFO {host_tools}',
         '--zstd-pipe-report': f'also compare pinned Zstandard pipe fallback {host_tools}',
         '--bzip2-report': f'also compare pinned serial bzip2 {host_tools}',
@@ -705,6 +758,7 @@ def main():
         '--developer-flows-report': 'also compare catalog install and Cargo clean recovery',
         '--busybox-report': f'also compare the pinned BusyBox executable profile {host_tools}',
         '--gnu-make-fifo-report': f'also compare the pinned GNU Make parallel FIFO profile {host_tools}',
+        '--gnu-patch-fifo-report': f'also compare the pinned GNU Patch parallel FIFO profile {host_tools}',
     }
     for option, description in report_options.items():
         parser.add_argument(option, type=Path, help=description)

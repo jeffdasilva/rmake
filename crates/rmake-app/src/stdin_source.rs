@@ -63,14 +63,15 @@ pub(crate) fn unlink(
     }
 }
 
-/// Collect restart rewrites from original argument text, which can name a
-/// source in an argument that startup decoded as a literal goal.
-pub(crate) fn restart_named_arguments<'a>(
+/// Match original argument text to the selected sources in read order.
+/// An abbreviation can leave a source to be consumed by a later option.
+pub(crate) fn restart_source_arguments<'a>(
     original: &[OsString],
-    mut names: impl Iterator<Item = &'a Path>,
+    mut sources: impl Iterator<Item = (&'a Path, bool)>,
 ) -> Option<Vec<OsString>> {
     let mut remaining = original.iter().enumerate();
     let mut operands = Vec::new();
+    let mut stdin = None;
     while let Some((argument, raw)) = remaining.next() {
         let bytes = raw.as_bytes();
         let (prefix, separate) = if let Some(long) = bytes.strip_prefix(b"--") {
@@ -91,23 +92,25 @@ pub(crate) fn restart_named_arguments<'a>(
         } else {
             continue;
         };
-        let name = names.next()?;
+        let (name, is_stdin) = sources.next()?;
         let consumed = if separate {
             remaining.next()?;
             2
         } else {
             1
         };
-        operands.push((
-            FileArgument {
-                argument,
-                consumed,
-                prefix,
-            },
-            name,
-        ));
+        let span = FileArgument {
+            argument,
+            consumed,
+            prefix,
+        };
+        if is_stdin {
+            stdin = Some((span, name));
+        } else {
+            operands.push((span, name));
+        }
     }
-    Some(restart_arguments(original, operands, None))
+    Some(restart_arguments(original, operands, stdin))
 }
 
 pub(crate) fn restart_arguments<'a>(

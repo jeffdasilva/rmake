@@ -110,8 +110,9 @@ build outputs. A reinstall must restore the staged payload and pass the shared
 library round trip again. Retained regular files must keep their identity and
 timestamps through both steps.
 
-The native AArch64 glibc job runs the staged shared zlib profile with the
-optimized rmake build and uploads the comparison report.
+The native AArch64 glibc and x86-64 dynamic musl jobs run the staged shared
+zlib profile with their optimized Make engines and retain the raw comparison
+records. The host C compiler builds the staged library.
 
 ### bzip2
 
@@ -152,7 +153,9 @@ configures once per profile and builds through `lib`, `src` and `tests`. It watc
 `src/version.o` and `src/patch`. A version definition in `config.h` changes before
 the rebuild. Both resulting executables must report the expected version and
 apply a unified diff to produce the expected file. The parallel profile retains
-exact directory announcements.
+exact directory announcements. The x86-64 dynamic musl job runs this FIFO
+profile with musl GNU Make and rmake and retains the full comparison report.
+The project executable uses the host compiler, and recipes use the host shell.
 
 The GNU Make profiles use the same release archive as the pinned reference,
 with their own dependency-tracking configuration and Guile/NLS disabled.

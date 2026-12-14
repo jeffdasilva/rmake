@@ -150,10 +150,12 @@ read calls the new implementation and retains the module name in `.LOADED`.
 Dropping the runtime does not prematurely run shared-library finalizers. At
 process exit, the interpreter stays alive while libc invokes module finalizers
 through the request bridge.
-After libc closes stdout, a finalizer's shell capture reports a bad file
-descriptor and records `.SHELLSTATUS` as 127. The capture follows the C stream
-state even when the finalizer reopens descriptor 1. Captures in an earlier
-`atexit` callback or unload use the open stream.
+On glibc, a finalizer's shell capture after C stdout closes reports a bad file
+descriptor and records `.SHELLSTATUS` as 127, even when the finalizer reopens
+descriptor 1. Captures in an earlier `atexit` callback or unload use the open
+stream. The dynamic musl smoke gate checks a current module, a stale module,
+and an include restart under `-q`. The finalizer captures the child's output
+and status, and the parent's stdout descriptor stays closed.
 For a direct `$(error ...)`, finalizers can read the active source location,
 target variables, and lexical bindings from the failing expansion. Ordinary
 child failure and successful completion use the normal exit context.

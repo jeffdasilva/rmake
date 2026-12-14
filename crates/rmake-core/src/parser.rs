@@ -3591,11 +3591,10 @@ impl Database {
             let source = if retained_global {
                 FlagResetSource::RetainedGlobalConditional
             } else if origin == Origin::File
-                && definition.is_some()
-                && self.evaluation_depth == 0
-                && self.evaluation_scope.is_none()
-                && self.target_read.is_none()
-                && self.evaluation_bindings.is_empty()
+                && global_reader
+                && !context.preparing_shell_environment
+                && definition.is_some_and(|location| !location.file.is_null())
+                && self.evaluation_lexical_binding(b"MAKEFLAGS").is_none()
             {
                 FlagResetSource::FileAssignment
             } else {
@@ -3709,6 +3708,11 @@ impl Database {
             .or_else(|| self.variables.get(b"MAKEFLAGS"));
         let encoded_overrides = flags.is_some_and(|variable| {
             let raw = variable.raw_value();
+            let authored_file = matches!(source, FlagResetSource::FileAssignment)
+                && variable.origin() == Origin::File
+                && variable
+                    .definition()
+                    .is_some_and(|location| !location.file.is_null());
             // A suppressed conditional can replay the retained canonical
             // suffix at the attempted assignment's origin.
             let replay_canonical_overrides = self.canonical_flags_published
@@ -3724,6 +3728,7 @@ impl Database {
                     FlagResetSource::Other => false,
                 };
             !authored_override
+                && !authored_file
                 && !replay_canonical_overrides
                 && Self::has_command_overrides_reference(raw)
         });
@@ -4959,10 +4964,13 @@ impl Database {
                 let name = &name[..end];
                 let lexical = self.evaluation_lexical_binding(name);
                 // Runtime eval and includes can still be reading a file's scope.
-                let file_scope = !context.preparing_shell_environment
-                    && context.target_reads.as_deref().is_some_and(|reads| {
+                let file_scope = context.preparing_recipe_environment
+                    || context.preparing_shell_environment
+                    || context.target_reads.as_deref().is_some_and(|reads| {
                         reads.is_secondary_expansion()
-                            || ((reads.is_recipe_body() || reads.is_shell_configuration())
+                            || ((reads.is_recipe_body()
+                                || reads.is_makefile_remake_recipe_body()
+                                || reads.is_shell_configuration())
                                 && (!physical_source || self.include_depth != 0))
                     });
                 let active_scope =
@@ -5285,6 +5293,11 @@ impl Database {
         } else {
             PUBLIC_COMMAND_OVERRIDES_REFERENCE
         }
+    }
+
+    /// Whether the current global binding activates the live MAKEFLAGS setter.
+    pub fn has_global_makeflags_setter(&self) -> bool {
+        self.variables.has_special_makeflags(0)
     }
 
     /// A global reader override supplies its complete flag source to the decoder.

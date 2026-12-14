@@ -1,0 +1,20 @@
+ifeq ($(MAKE_RESTARTS),)
+$(shell touch -d @1600000000 inc.mk && touch -d @1600000001 parent && touch -d @1600000003 fresh-input)
+endif
+.PHONY: inc.mk all
+all: open .WAIT inc.mk miss release .WAIT parent
+	@printf 'goal rst=[%s] files=[%s]\n' '$(MAKE_RESTARTS)' '$(MAKEFILE_LIST)' > goal.txt
+inc.mk: fresh-input
+	@printf '02 owner start\n' >> events.txt; printf 'owner start\n' > owner-started.txt; attempt=0; until test -f released.txt; do attempt=$$((attempt + 1)); test "$$attempt" -lt 200 || exit 1; sleep 0.02; done; printf '06 owner completion\n' >> events.txt; printf 'owner completed\n' > owner-finished.txt
+ready:
+	@printf 'ready\n' > ready.txt
+open: ready
+	@$(let FRAME,lexical,$(eval include inc.mk))printf '01 opener child\n' >> events.txt; printf 'opened [%s]\n' '$(VALUE)' > opened.txt
+miss: open live
+	@printf '04 later child\n' >> events.txt; printf 'missed\n' > missed.txt
+release: miss
+	@printf '05 release child\n' >> events.txt; printf 'released\n' > released.txt
+parent: inc.mk
+	@printf '07 dependent child\n' >> events.txt; printf 'parent dep=[%s]\n' '$<' > parent-ran.txt
+live:
+	@attempt=0; until test -f owner-started.txt; do attempt=$$((attempt + 1)); test "$$attempt" -lt 200 || exit 1; sleep 0.02; done; printf '03 live confirmation\n' >> events.txt; printf 'live\n' > owner-live.txt

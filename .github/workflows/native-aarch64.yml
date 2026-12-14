@@ -188,7 +188,10 @@ jobs:
             --case native-target-read-direct-active \
             --case native-recipe-shell-eval-include \
             --case native-recipe-shellflags-expand \
-            --case native-recipe-shellflags-lexical-shadow
+            --case native-recipe-shellflags-lexical-shadow \
+            --case native-finalizer-shell-query-current \
+            --case native-finalizer-shell-query-unload \
+            --case native-finalizer-shell-query-restart
           for kind in debug release; do
             python3 tools/native_modules.py "$@" --stop-on-unexpected-gnu --candidate "target/$kind/rmake" \
               --report "artifacts/native/aarch64-remake-reload-$kind.json"
@@ -609,6 +612,9 @@ jobs:
             --locale-root .tools/locale-data-arm64 \
             --case guile-frontend-integer \
             --case c-valid-utf8-source --case utf8-valid-utf8-source --case callback-eval-false \
+            --case utf8-result-conversion --case c-utf8-result-conversion \
+            --case utf8-public-bridge-roundtrip --case embedded-nul-result-recovery \
+            --case guile-frontend-backtrace-one-frame --case guile-frontend-backtrace-bridge-toggle \
             --case module-public-interface --case module-public-gmk-var \
             --case guile-bridge-shell-target \
             --case guile-live-converter-result --case guile-live-converter-expand \
@@ -627,6 +633,8 @@ jobs:
             --case guile-true-string-default \
             --case guile-authored-string-copy-control \
             --case guile-true-string-identity \
+            --case guile-bridge-nested-ports-expand --case guile-bridge-nested-ports-eval \
+            --case guile-bridge-nested-ports-eval-error \
             --report "$reports/application.json"
           python3 tools/guile_frontend.py --profile "$profile" --candidate "$candidate" \
             --suite module \

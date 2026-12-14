@@ -144,21 +144,30 @@ impl Plan {
     }
 
     fn restart_arguments(&self) -> Option<Vec<OsString>> {
-        let stdin = self
-            .stdin_argument
-            .zip(self.stdin_source.as_ref().map(|source| source.path()));
-        if self.restart_files.is_empty() && stdin.is_none() {
+        let stdin_path = self.stdin_source.as_ref().map(|source| source.path());
+        if self.restart_files.is_empty() && stdin_path.is_none() {
             return None;
         }
-        let files = self.restart_files.values();
-        let names = files.clone().map(|(_, path)| path.as_path());
-        if self.stdin_source.is_none()
-            && let Some(arguments) = crate::stdin_source::restart_named_arguments(&self.args, names)
+        let mut sources: Vec<_> = self
+            .restart_files
+            .iter()
+            .map(|(&index, (_, path))| (index, (path.as_path(), false)))
+            .chain(
+                self.stdin_index
+                    .zip(stdin_path)
+                    .map(|(index, path)| (index, (path, true))),
+            )
+            .collect();
+        sources.sort_unstable_by_key(|(index, _)| *index);
+        let sources = sources.into_iter().map(|(_, source)| source);
+        if let Some(arguments) = crate::stdin_source::restart_source_arguments(&self.args, sources)
         {
             return Some(arguments);
         }
         // Decoded spans keep every replacement in range if raw arguments
         // lack operands or selected names, and retain the stdin handoff.
+        let files = self.restart_files.values();
+        let stdin = self.stdin_argument.zip(stdin_path);
         let spans = files.clone().filter_map(|(span, _)| *span);
         let names = files
             .filter(|(span, _)| self.stdin_source.is_none() || span.is_some())
@@ -173,6 +182,15 @@ impl Plan {
         if let Some((_, path)) = self.restart_files.get_mut(&index) {
             *path = OsString::from_vec(name.to_vec()).into();
         }
+    }
+
+    pub(super) fn remember_stdin_source(
+        &mut self,
+        index: usize,
+        source: rmake_linux::stdin_source::Source,
+    ) {
+        self.stdin_index = Some(index);
+        self.stdin_source = Some(source);
     }
 
     fn argument(

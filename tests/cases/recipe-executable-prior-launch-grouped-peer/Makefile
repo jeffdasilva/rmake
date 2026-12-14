@@ -1,0 +1,3 @@
+all peer &:
+	@./prior
+	@./denied

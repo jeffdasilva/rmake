@@ -1,0 +1,17 @@
+id = "command-replay-plain-file-flags-explicit-alias"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "Apply operands from a file-authored public alias at file origin during the unscoped makefile read."
+provenance = "Original file-authored MAKEFLAGS replay case checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "MARK=from-cli", "all"]
+timeout_seconds = 8
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+alias phase=[read] mark=[]/undefined
+reader restart=[] phase=[read] flag=[rRs --no-print-directory -- $(MAKEOVERRIDES)]/file/recursive mark=[from-public]/file side=[undefined]/file
+alias phase=[run] mark=[from-public]/file
+goal restart=[] flag=[rRs --no-print-directory -- $(MAKEOVERRIDES)]/file/recursive mark=[from-public]/file side=[undefined]/file
+'''
