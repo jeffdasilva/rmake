@@ -1185,7 +1185,7 @@ struct TargetReads<'a> {
     direct_heads: bool,
     recipe_body: bool,
     remake_recipe_body: bool,
-    secondary_expansion: bool,
+    expansion_site: ScopedExpansionSite,
 }
 
 impl TargetReads<'_> {
@@ -1225,7 +1225,11 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
     }
 
     fn is_secondary_expansion(&self) -> bool {
-        self.secondary_expansion
+        self.expansion_site == ScopedExpansionSite::Secondary
+    }
+
+    fn is_shell_configuration(&self) -> bool {
+        self.expansion_site == ScopedExpansionSite::ShellConfiguration
     }
 
     fn named_owner<'a>(&self, mut owner: ScopeParent<&'a [u8]>) -> ScopeParent<&'a [u8]> {
@@ -2607,7 +2611,7 @@ impl Engine {
             direct_heads,
             recipe_body: ordinary_goal && site == ScopedExpansionSite::RecipeBody,
             remake_recipe_body: self.remaking && site == ScopedExpansionSite::RecipeBody,
-            secondary_expansion: site == ScopedExpansionSite::Secondary,
+            expansion_site: site,
         };
         let mut open_results = Vec::new();
         let mut output =
@@ -20621,7 +20625,7 @@ impl Engine {
                     direct_heads,
                     recipe_body: false,
                     remake_recipe_body: false,
-                    secondary_expansion: false,
+                    expansion_site: ScopedExpansionSite::Other,
                 };
                 for (name, selection) in selected {
                     self.database.refresh_scoped_variables(variables);

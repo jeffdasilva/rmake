@@ -2740,6 +2740,16 @@ reference = "docs/m3-m6-audit.md"
 cases = ["recipe-conditional-parallel", "recipe-conditional-grouped-include", "recipe-conditional-later-double-colon", "recipe-conditional-archive-include"]
 
 [[requirements]]
+id = "scope.shell-configuration-conditional"
+title = "Conditional visibility while selecting recipe shells"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+candidate_required = 2
+fixture_count = 2
+reference = "docs/m3-m6-audit.md"
+cases = ["recipe-shell-conditional-include", "recipe-shellflags-conditional"]
+
+[[requirements]]
 id = "scope.implicit-secondary-status"
 title = "File scope during and after implicit secondary expansion"
 status = "fixture-ready"

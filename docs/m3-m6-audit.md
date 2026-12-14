@@ -170,6 +170,10 @@ NUL boundaries, rebinding and cancellation.
   nested eval keep this selection in grouped and archive member recipes.
   [Grouped recipe include](../tests/cases/recipe-conditional-grouped-include/Makefile) ·
   [Later double-colon branch](../tests/cases/recipe-conditional-later-double-colon/Makefile)
+  Conditionals also keep the active file scope when the recipe expands
+  shell configuration. Inherited privacy holds through eval in both
+  `SHELL` and `.SHELLFLAGS`, including a physical include.
+  [Shell configuration fixture](../tests/cases/recipe-shell-conditional-include/Makefile)
   A computed append inside lexical recipe-time `eval` defers the suffix when
   the inherited global is private. A visible simple binding expands its
   suffix immediately.
