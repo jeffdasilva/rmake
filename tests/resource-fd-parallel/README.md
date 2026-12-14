@@ -14,3 +14,8 @@ Linux counts every slot passed to `poll` against the descriptor limit, including
 negative placeholders. The preceding candidate could exceed that limit while
 tracking jobs that had no pidfd. The scheduler now keeps those child owners in
 the bounded PID fallback and passes only real descriptors to the kernel.
+
+The dynamic x86-64 musl smoke job runs the same six cases with a barrier
+compiled against its pinned musl loader. The worker records preserve the
+inherited descriptor limit and verify that all ten workers overlap at limit
+eight for both pipe and FIFO jobservers.

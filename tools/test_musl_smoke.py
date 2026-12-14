@@ -166,6 +166,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
         spool_report = {'passed': True, 'records': [{}]}
         pipe_pressure_report = {'passed': True, 'records': [{}]}
         fifo_pressure_report = {'passed': True, 'records': [{}]}
+        overlap_report = {'passed': True, 'results': [{}]}
         discovery_models = list(smoke.debug_traversal.default_makefile_models())
         discovery_rows = [{'id': model.id, 'pass': True, 'observations': []} for model in discovery_models]
         framing = {'passed': True, 'records': [{}]}
@@ -184,6 +185,7 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             patch.object(smoke.resource_fd_spool, 'run_campaign', return_value=spool_report) as spool,
             patch.object(smoke.resource_fd_pipe, 'run_campaign', return_value=pipe_pressure_report) as pressure,
             patch.object(smoke.resource_fd_fifo, 'run_campaign', return_value=fifo_pressure_report) as fifo,
+            patch.object(smoke.resource_fd_parallel, 'run_campaign', return_value=overlap_report) as overlap,
             patch.object(smoke.process_restarts, 'run', return_value={'passed': True}),
             patch.object(smoke.restart_pipe, 'run', return_value={'passed': True}),
             redirect_stdout(io.StringIO()),
@@ -286,6 +288,16 @@ class MuslOrdinaryCasesTests(unittest.TestCase):
             'additional_sources': (smoke.resource_fd_fifo.MUSL_OVERRIDES,), 'stop_on_unexpected_gnu': True,
         })
         self.assertIs(report['resource_fd_fifo'], fifo_pressure_report)
+        overlap.assert_called_once()
+        overlap_models, overlap_binaries, overlap_compiler = overlap.call_args.args
+        self.assertEqual([model['id'] for model in overlap_models], [
+            'pipe-8-workers-6', 'pipe-8-workers-8', 'pipe-8-workers-10', 'fifo-8-workers-10',
+            'pipe-64-workers-10', 'fifo-64-workers-10',
+        ])
+        self.assertEqual(overlap_binaries, [reference, reference, candidate])
+        self.assertEqual(overlap_compiler, str(root / 'cc'))
+        self.assertEqual(overlap.call_args.kwargs, {'stop_on_unexpected_gnu': True})
+        self.assertIs(report['resource_fd_parallel'], overlap_report)
         self.assertEqual([(call.args[0].id, call.args[2]) for call in execute.call_args_list],
                          [(name, binary) for name in case_names for binary in (reference, reference, candidate)])
         archive = [call.args[0] for call in execute.call_args_list if call.args[0].id == 'archive-member-byte-width']

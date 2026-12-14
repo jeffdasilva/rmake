@@ -34,6 +34,7 @@ import nls_diagnostics
 import oracle
 import process_restarts
 import resource_fd_fifo
+import resource_fd_parallel
 import resource_fd_pipe
 import resource_fd_spool
 import resource_file_size
@@ -616,6 +617,14 @@ def cases(root, reference, candidate, compiler):
     report['passed'] = report['passed'] and fifo_pressure_report['passed']
     if 'unexpected_gnu' in fifo_pressure_report:
         report['unexpected_gnu'] = fifo_pressure_report['unexpected_gnu']
+        return report
+    overlap_report = resource_fd_parallel.run_campaign(
+        resource_fd_parallel.select_models(), [reference, reference, candidate], str(compiler),
+        stop_on_unexpected_gnu=True)
+    report['resource_fd_parallel'] = overlap_report
+    report['passed'] = report['passed'] and overlap_report['passed']
+    if 'unexpected_gnu' in overlap_report:
+        report['unexpected_gnu'] = overlap_report['unexpected_gnu']
     return report
 
 
