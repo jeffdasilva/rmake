@@ -584,15 +584,15 @@ impl Engine {
                 // The destination's own stem is separate from imported $*.
                 view.stem = None;
             }
-            let waiting_on_failed_group =
-                outcome.database_result == DatabaseResult::InterruptedByParallelGroupFailure;
+            let waiting_on_failed_recipe =
+                outcome.database_result == DatabaseResult::InterruptedByParallelRecipeFailure;
             view.updated = !matches!(
                 outcome.database_result,
                 DatabaseResult::UnfinishedUpdate
                     | DatabaseResult::UnfinishedRecipeExpansion
                     | DatabaseResult::UnfinishedHeldRecipeInclude
-            ) && !waiting_on_failed_group;
-            view.status = if waiting_on_failed_group {
+            ) && !waiting_on_failed_recipe;
+            view.status = if waiting_on_failed_recipe {
                 FileStatus::DependenciesRunning
             } else if !view.updated {
                 FileStatus::Unattempted

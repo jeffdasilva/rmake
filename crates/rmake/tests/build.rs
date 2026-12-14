@@ -702,6 +702,261 @@ fn database_records_assumed_new_children_during_reverse_shuffle() {
 }
 
 #[test]
+fn reverse_shuffle_keeps_the_first_consumer_timestamp_for_a_shared_intermediate() {
+    let makefile = b"VPATH := lib\n.PRECIOUS: %.mid\n.PHONY: all done\n\
+        all: sample.out .WAIT sample.final .WAIT done\n\
+        done: ; @$(eval MAKEFLAGS += -p):\n\
+        %.out %.peer &: %.mid ; @touch -d @1700000002 $*.out $*.peer; touch -d @1700000003 $<\n\
+        %.mid: %.in ; @touch -d @1700000001 $@\n\
+        %.final: %.mid ; @printf '%s|%s\\n' '$?' '$^' > $@; touch -d @1700000004 $@\n";
+    for physical_input in [false, true] {
+        for final_time in [1_700_000_001, 1_700_000_005] {
+            let project = Project::new(makefile);
+            fs::create_dir(project.0.join("lib")).unwrap();
+            if physical_input {
+                project.file("lib/sample.in", b"input\n", 1_700_000_000, 0);
+            }
+            project.file("sample.final", b"previous\n", final_time, 0);
+            let output = project
+                .command()
+                .env("TZ", "UTC0")
+                .args(["-j1", "--shuffle=reverse", "-W", "sample.in", "all"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+            assert_eq!(
+                fs::read(project.0.join("sample.final")).unwrap(),
+                b"|sample.mid\n"
+            );
+            assert_eq!(
+                fs::metadata(project.0.join("sample.mid")).unwrap().mtime(),
+                1_700_000_003
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let middle_clock = stdout
+                .lines()
+                .skip_while(|line| !line.starts_with("sample.mid:"))
+                .take_while(|line| !line.is_empty())
+                .find(|line| line.starts_with("#  Last modified "));
+            assert_eq!(middle_clock, Some("#  Last modified 2023-11-14 22:13:21"));
+            assert!(
+                stdout.lines().any(|line| line.starts_with("# . (device ")
+                    && line.ends_with(": No files, no impossibilities so far.")),
+                "{stdout}"
+            );
+        }
+    }
+}
+
+#[test]
+fn parallel_consumer_checks_the_assumed_new_input_of_a_settled_local_intermediate() {
+    let makefile = b".PRECIOUS: %.mid\n.PHONY: all\n\
+        all: sample.out .WAIT sample.final\n\
+        %.out %.peer &: %.mid ; @touch -d @1700000002 $*.out $*.peer; touch -d @1700000003 $<\n\
+        %.mid: %.in ; @touch -d @1700000001 $@\n\
+        %.final: %.mid ; @printf '%s|%s\\n' '$?' '$^' > $@; touch -d @1700000004 $@\n";
+    for shuffle in ["none", "reverse", "49"] {
+        for physical_input in [false, true] {
+            let project = Project::new(makefile);
+            if physical_input {
+                project.file("sample.in", b"input\n", 1_700_000_000, 0);
+            }
+            project.file("sample.final", b"previous\n", 1_700_000_005, 0);
+            let output = project
+                .command()
+                .env("TZ", "UTC0")
+                .args(["-j2", "--jobserver-style=pipe", "-p", "-W", "sample.in"])
+                .arg(format!("--shuffle={shuffle}"))
+                .arg("all")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+            assert_eq!(
+                fs::read(project.0.join("sample.final")).unwrap(),
+                b"|sample.mid\n"
+            );
+            assert_eq!(
+                fs::metadata(project.0.join("sample.mid")).unwrap().mtime(),
+                1_700_000_003
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let middle_clock = stdout
+                .lines()
+                .skip_while(|line| !line.starts_with("sample.mid:"))
+                .take_while(|line| !line.is_empty())
+                .find(|line| line.starts_with("#  Last modified "));
+            assert_eq!(middle_clock, Some("#  Last modified 2023-11-14 22:13:21"));
+        }
+    }
+}
+
+#[test]
+fn parallel_stop_retains_the_waiting_parent_and_unread_implicit_search_directory() {
+    let makefile = b".PRECIOUS: %.mid\n.PHONY: all outer done\n\
+        outer: all\n\
+        all: sample.out .WAIT sample.final .WAIT done\n\
+        done: ; @touch unexpected\n\
+        %.out %.peer &: %.mid ; @touch -d @1700000002 $*.out $*.peer; touch -d @1700000003 $<\n\
+        %.mid: %.in ; @touch -d @1700000001 $@\n\
+        %.final: %.mid ; @printf '%s|%s\\n' '$?' '$^' > $@; touch -d @1700000004 $@; false\n";
+    for physical_input in [false, true] {
+        let project = Project::new(makefile);
+        if physical_input {
+            project.file("sample.in", b"input\n", 1_700_000_000, 0);
+        }
+        project.file("sample.final", b"previous\n", 1_700_000_005, 0);
+        let output = project
+            .command()
+            .env("TZ", "UTC0")
+            .args([
+                "-j2",
+                "--jobserver-style=pipe",
+                "-p",
+                "-W",
+                "sample.in",
+                "outer",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "rmake: *** [Makefile:8: sample.final] Error 1\n"
+        );
+        assert_eq!(
+            fs::read(project.0.join("sample.final")).unwrap(),
+            b"|sample.mid\n"
+        );
+        assert_eq!(
+            fs::metadata(project.0.join("sample.final"))
+                .unwrap()
+                .mtime(),
+            1_700_000_004
+        );
+        assert!(!project.0.join("unexpected").exists());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        for target in ["all:", "outer:"] {
+            let block: Vec<_> = stdout
+                .lines()
+                .skip_while(|line| !line.starts_with(target))
+                .take_while(|line| !line.is_empty())
+                .collect();
+            assert!(
+                block.contains(&"#  File has not been updated."),
+                "{block:?}"
+            );
+            assert!(
+                block.contains(&"#  Dependencies recipe running (THIS IS A BUG)."),
+                "{block:?}"
+            );
+        }
+        assert!(
+            stdout.lines().any(|line| line.starts_with("# . (device ")
+                && line.ends_with(": No files, no impossibilities so far.")),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
+fn keep_going_observes_the_local_output_of_a_failed_shared_intermediate_consumer() {
+    let makefile = b"VPATH := lib\n.PRECIOUS: %.mid\n.PHONY: all\n\
+        all: sample.out .WAIT sample.final\n\
+        %.out %.peer &: %.mid ; @touch -d @1700000002 $*.out $*.peer; touch -d @1700000003 $<\n\
+        %.mid: %.in ; @touch -d @1700000001 $@\n\
+        %.final: %.mid ; @touch -d @1700000004 $@; false\n";
+    for keep_going in [false, true] {
+        let project = Project::new(makefile);
+        fs::create_dir(project.0.join("lib")).unwrap();
+        project.file("lib/sample.in", b"input\n", 1_700_000_000, 0);
+        project.file("sample.final", b"previous\n", 1_700_000_005, 0);
+        let mut command = project.command();
+        command
+            .env("TZ", "UTC0")
+            .args(["-j1", "-p", "--shuffle=reverse", "-W", "sample.in"]);
+        if keep_going {
+            command.arg("-k");
+        }
+        let output = command.arg("all").output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{:?}", output.stderr);
+        assert_eq!(
+            fs::metadata(project.0.join("sample.final"))
+                .unwrap()
+                .mtime(),
+            1_700_000_004,
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let failed_clock = stdout
+            .lines()
+            .skip_while(|line| !line.starts_with("sample.final:"))
+            .take_while(|line| !line.is_empty())
+            .find(|line| {
+                line.starts_with("#  Last modified ")
+                    || *line == "#  Modification time never checked."
+            });
+        let expected_clock = if keep_going {
+            "#  Last modified 2023-11-14 22:13:24"
+        } else {
+            "#  Modification time never checked."
+        };
+        assert_eq!(failed_clock, Some(expected_clock), "{stdout}");
+    }
+}
+
+#[test]
+fn parallel_keep_going_observes_the_failed_consumer_before_the_next_prerequisite() {
+    let makefile = b".PRECIOUS: %.mid\n.PHONY: all done\n\
+        all: sample.out .WAIT sample.final .WAIT done\n\
+        done: ; @touch -d @1700000006 sample.final\n\
+        %.out %.peer &: %.mid ; @touch -d @1700000002 $*.out $*.peer; touch -d @1700000003 $<\n\
+        %.mid: %.in ; @touch -d @1700000001 $@\n\
+        %.final: %.mid ; @touch -d @1700000004 $@; false\n";
+    for delete_on_error in [false, true] {
+        let mut source = makefile.to_vec();
+        if delete_on_error {
+            source.extend_from_slice(b".DELETE_ON_ERROR:\n");
+        }
+        let project = Project::new(&source);
+        project.file("sample.final", b"previous\n", 1_700_000_005, 0);
+        let output = project
+            .command()
+            .env("TZ", "UTC0")
+            .args([
+                "-j2",
+                "--jobserver-style=pipe",
+                "-kp",
+                "-W",
+                "sample.in",
+                "all",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{:?}", output.stderr);
+        assert_eq!(
+            fs::metadata(project.0.join("sample.final"))
+                .unwrap()
+                .mtime(),
+            1_700_000_006
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let block: Vec<_> = stdout
+            .lines()
+            .skip_while(|line| !line.starts_with("sample.final:"))
+            .take_while(|line| !line.is_empty())
+            .collect();
+        let expected = if delete_on_error {
+            "#  File does not exist."
+        } else {
+            "#  Last modified 2023-11-14 22:13:24"
+        };
+        assert!(block.contains(&expected), "{block:?}");
+        assert!(block.contains(&"#  Failed to be updated."), "{block:?}");
+    }
+}
+
+#[test]
 fn database_records_an_unvisited_assumed_new_implicit_input() {
     for (search, input, assumed_new, rule, statistics) in [
         (

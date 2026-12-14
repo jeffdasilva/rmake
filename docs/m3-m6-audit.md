@@ -896,6 +896,16 @@ A two-rule chain of single stem inputs retains its history for an absent
 When an inferred parent consumes a completed local intermediate in reverse
 order, the database retains its recipe timestamp even when its leaf has a
 published `-W` age. An assumption on the intermediate keeps its logical age.
+Later consumers use the settled intermediate's first observed clock for
+`$?`. The assumed-new leaf can still make a later target stale. This also
+covers plain local parallel builds with built-in rules disabled. Reverse
+implicit search refreshes the directory name when the rule reuses a known
+target, leaving its entries unread until a later lookup needs them.
+With keep-going, a failed later recipe publishes the local output clock
+when its parent resumes. In the parallel cases, this sample can record a
+missing file before another prerequisite recreates it. During a parallel
+stop and drain, the ordinary parent remains pending while the failed child
+and any companion are reaped.
 In an ordinary serial build, the database retains the completed local
 intermediate's timestamp after cleanup. This includes an implicit group whose
 directory search found the intermediate's input through `VPATH` or `vpath`.

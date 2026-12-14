@@ -373,8 +373,10 @@ enum DatabaseResult {
     ContinuedAfterChildFailure,
     // A reaped implicit group failed during ordinary parallel traversal.
     FailedParallelImplicitGroup,
-    // The stop interrupted a file waiting on a failed parallel implicit group.
-    InterruptedByParallelGroupFailure,
+    // A reaped ordinary implicit recipe failed during parallel traversal.
+    FailedParallelImplicitRecipe,
+    // The stop interrupted a file waiting on a failed parallel recipe.
+    InterruptedByParallelRecipeFailure,
 }
 
 impl DatabaseResult {
@@ -10194,12 +10196,26 @@ impl Engine {
             && !mode
             && !outcome.fatal
             && outcome.completion == CompletionTime::Refresh
-            && self
+        {
+            if self
                 .running_groups
                 .get(&target)
                 .is_some_and(|group| group.ordinary && group.implicit)
-        {
-            outcome.database_result = DatabaseResult::FailedParallelImplicitGroup;
+            {
+                outcome.database_result = DatabaseResult::FailedParallelImplicitGroup;
+            } else if !already_draining
+                && !job.phony
+                && recipe_branch.is_none()
+                && self.plain_implicit_history_allowed()
+                && self.plain_implicit_basename(&target)
+                && self
+                    .database
+                    .rules
+                    .get(&target)
+                    .is_some_and(|rule| rule.implicit_pattern.is_some() && rule.group.is_none())
+            {
+                outcome.database_result = DatabaseResult::FailedParallelImplicitRecipe;
+            }
         }
         let optional_failure = self.optional_remake() && !outcome.fatal;
         let failed_source_recipe = launched
@@ -12601,24 +12617,59 @@ impl Engine {
             })
     }
 
-    fn reverse_assumed_new_local_intermediate(&self, target: &[u8]) -> bool {
-        self.reverse_assumed_new_vpath_history_allowed()
-            && self.intermediates.contains(target)
-            && self.plain_implicit_basename(target)
-            && self.assumed_time(target).is_none()
-            && self.database.rules.get(target).is_some_and(|rule| {
-                rule.implicit_pattern.is_some()
-                    && rule.double_colon.is_none()
-                    && rule.group.is_none()
-                    && matches!(rule.dependencies.as_slice(), [input]
-                    if !input.hidden
-                        && !input.order_only
-                        && self.plain_implicit_basename(&input.name)
-                        && !self.database.rules.contains_key(&input.name)
-                        && self.assumptions.as_ref().is_some_and(|files| {
-                            files.is_new_time(files.published_age(&input.name))
-                        }))
-            })
+    fn reverse_assumed_new_intermediate_input_time(&self, target: &[u8]) -> Option<SystemTime> {
+        if !self.reverse_assumed_new_vpath_history_allowed() {
+            return None;
+        }
+        self.assumed_new_intermediate_input_time(target)
+    }
+
+    fn assumed_new_intermediate_input_time(&self, target: &[u8]) -> Option<SystemTime> {
+        if !self.intermediates.contains(target)
+            || !self.plain_implicit_basename(target)
+            || self.assumed_time(target).is_some()
+        {
+            return None;
+        }
+        let rule = self.database.rules.get(target)?;
+        let [input] = rule.dependencies.as_slice() else {
+            return None;
+        };
+        if rule.implicit_pattern.is_none()
+            || rule.double_colon.is_some()
+            || rule.group.is_some()
+            || input.hidden
+            || input.order_only
+            || !self.plain_implicit_basename(&input.name)
+            || self.database.rules.contains_key(&input.name)
+        {
+            return None;
+        }
+        let files = self.assumptions.as_ref()?;
+        files
+            .published_age(&input.name)
+            .filter(|&time| files.is_new_time(Some(time)))
+    }
+
+    fn settled_assumed_new_intermediate_input_time(&self, target: &[u8]) -> Option<SystemTime> {
+        let child = self.file_traversals.outcome(target)?;
+        if !child.ran_refresh()
+            || child.failed
+            || child.search_after_update
+            || child.time.is_none()
+            || self.reopened_include_times.contains(target)
+        {
+            return None;
+        }
+        if self.parallel_graph()
+            && self.plain_implicit_history_allowed()
+            && !self.options.check_symlink_times
+            && self.options.old_files.is_empty()
+            && self.options.new_files.len() == 1
+        {
+            return self.assumed_new_intermediate_input_time(target);
+        }
+        self.reverse_assumed_new_intermediate_input_time(target)
     }
 
     fn plain_implicit_basename(&self, name: &[u8]) -> bool {
@@ -13003,13 +13054,13 @@ impl Engine {
         let mut cancelled = Vec::new();
         let sole_candidate = candidates.len() == 1;
         let intermediate = !session.active.is_empty();
-        let local_search = !intermediate
+        let root_local_search = !intermediate
             && !archive_search
             && search.branch.is_none()
             && !self.remaking
             && self.active_makefile_remake.is_none()
-            && !self.parallel_graph()
             && rmake_core::filenames::archive_parts(target).is_none();
+        let local_search = root_local_search && !self.parallel_graph();
         let modes = MakefileModes::from_options(&self.options);
         let ordinary_local_search = local_search && !modes.active();
         let single_mode_local_search = local_search
@@ -13308,8 +13359,16 @@ impl Engine {
                                         && rule.implicit_pattern.is_none()
                                         && !rule.default_recipe
                                 });
+                            let refresh_settled_intermediate_directory = root_local_search
+                                && single_stem_candidate
+                                && !deferred
+                                && self
+                                    .settled_assumed_new_intermediate_input_time(name)
+                                    .is_some();
                             if !dependency.is_wait_barrier()
-                                && (candidate.rule.group.is_some() || refresh_declared_directory)
+                                && (candidate.rule.group.is_some()
+                                    || refresh_declared_directory
+                                    || refresh_settled_intermediate_directory)
                             {
                                 let directory = match name.iter().rposition(|&byte| byte == b'/') {
                                     None => b".".as_slice(),
@@ -18290,11 +18349,15 @@ impl Engine {
                         && state.rule.implicit_pattern.is_some()
                         && state.group.as_ref().is_none_or(|group| group.run.implicit)
                         && !self.reopened_include_times.contains(dependency)
-                        && self.reverse_assumed_new_local_intermediate(dependency)
+                        && self
+                            .reverse_assumed_new_intermediate_input_time(dependency)
+                            .is_some()
                     {
                         // The parent consumes the local timestamp recorded
                         // when the intermediate recipe completed.
                         self.database_unchecked_times.get_mut().remove(dependency);
+                        child.search_after_update = false;
+                        self.file_traversals.set_outcome(dependency, child);
                     }
                     merge_child(&mut state.outcome, child);
                     waiting |= pending;
@@ -18423,7 +18486,18 @@ impl Engine {
             };
             return (outcome, false);
         }
-        let missing_middle = if first && self.intermediate(dependency) {
+        let first_intermediate_visit = first && self.intermediate(dependency);
+        let settled_input = if first_intermediate_visit {
+            self.settled_assumed_new_intermediate_input_time(dependency)
+        } else {
+            None
+        };
+        let missing_middle = if let Some(time) = settled_input {
+            // A cached intermediate keeps its own timestamp for automatic
+            // variables. Its input can still make the consumer stale.
+            state.stale |= !occurrence.order_only && Some(time) > state.comparison;
+            false
+        } else if first_intermediate_visit {
             match self.intermediate_time(dependency) {
                 Ok(time) => time.is_none(),
                 Err(()) => {
@@ -18553,14 +18627,16 @@ impl Engine {
             let pending = self.pending(dependency);
             let child = if pending {
                 child
-            } else if (child.database_result == DatabaseResult::FailedParallelImplicitGroup
-                || (child.database_result == DatabaseResult::ContinuedAfterChildFailure
-                    && !self.parallel_graph()))
+            } else if (matches!(
+                child.database_result,
+                DatabaseResult::FailedParallelImplicitGroup
+                    | DatabaseResult::FailedParallelImplicitRecipe
+            ) || (child.database_result == DatabaseResult::ContinuedAfterChildFailure
+                && !self.parallel_graph()))
                 && self.options.keep_going
                 && !self.remaking
                 && state.branch.is_none()
                 && state.group.is_none()
-                && self.assumptions.is_none()
                 && !dependency.starts_with(b"-l")
             {
                 self.observe_failed_prerequisite_time(dependency, child)
@@ -18616,7 +18692,24 @@ impl Engine {
             return child;
         }
         let alias = self.aliases.contains_source_or_destination(dependency);
-        let time = if !alias && self.vpath_dirs.is_empty() && !self.database.has_vpaths() {
+        let time = if child.database_result == DatabaseResult::FailedParallelImplicitRecipe {
+            if self
+                .failed_implicit_consumer_input(dependency)
+                .and_then(|input| self.settled_assumed_new_intermediate_input_time(input))
+                .is_none()
+            {
+                return child;
+            }
+            // The parent resumes after the reaper invalidates the timestamp.
+            self.name_time(name)
+        } else if self.assumptions.is_some() {
+            let Some(time) = self.cached_failed_assumed_new_consumer_time(dependency, child) else {
+                return child;
+            };
+            // Keep-going reaches the failed prerequisite's local timestamp
+            // after its recipe returns to the parent.
+            Some(time)
+        } else if !alias && self.vpath_dirs.is_empty() && !self.database.has_vpaths() {
             self.name_time(name)
         } else if alias && self.gpath_dirs.is_empty() && !self.options.check_symlink_times {
             if self.vpath_dirs.is_empty()
@@ -18640,6 +18733,47 @@ impl Engine {
             cached.time = time;
         }
         Outcome { time, ..child }
+    }
+
+    fn cached_failed_assumed_new_consumer_time(
+        &self,
+        target: &[u8],
+        outcome: Outcome,
+    ) -> Option<SystemTime> {
+        if outcome.database_result != DatabaseResult::ContinuedAfterChildFailure
+            || !outcome.failed
+            || !outcome.ran_refresh()
+        {
+            return None;
+        }
+        let time = outcome.time?;
+        let input = self.failed_implicit_consumer_input(target)?;
+        self.reverse_assumed_new_intermediate_input_time(input)?;
+        let intermediate = self.file_traversals.outcome(input)?;
+        (intermediate.ran_refresh()
+            && !intermediate.failed
+            && !intermediate.search_after_update
+            && intermediate.time.is_some())
+        .then_some(time)
+    }
+
+    fn failed_implicit_consumer_input(&self, target: &[u8]) -> Option<&[u8]> {
+        if !self.plain_implicit_basename(target) {
+            return None;
+        }
+        let rule = self.database.rules.get(target)?;
+        let [input] = rule.dependencies.as_slice() else {
+            return None;
+        };
+        if rule.implicit_pattern.is_none()
+            || rule.double_colon.is_some()
+            || rule.group.is_some()
+            || input.hidden
+            || input.order_only
+        {
+            return None;
+        }
+        Some(&input.name)
     }
 
     fn always_make(&self) -> bool {
@@ -18732,6 +18866,7 @@ impl Engine {
             changed_edges,
             unchanged_recipe_less_prerequisites,
             deferred_intermediates,
+            waited_for_prerequisites,
             depth,
             ..
         } = state;
@@ -18850,10 +18985,15 @@ impl Engine {
                     Some(DatabaseResult::UnfinishedUpdate)
                 }
                 DatabaseResult::FailedParallelImplicitGroup
-                | DatabaseResult::InterruptedByParallelGroupFailure
+                | DatabaseResult::InterruptedByParallelRecipeFailure
                     if !self.remaking =>
                 {
-                    Some(DatabaseResult::InterruptedByParallelGroupFailure)
+                    Some(DatabaseResult::InterruptedByParallelRecipeFailure)
+                }
+                DatabaseResult::FailedParallelImplicitRecipe if waited_for_prerequisites => {
+                    // A failing worker stops make while its consumer is still
+                    // suspended on prerequisite recipes.
+                    Some(DatabaseResult::InterruptedByParallelRecipeFailure)
                 }
                 DatabaseResult::UnfinishedRecipeExpansion
                     if !self.remaking
