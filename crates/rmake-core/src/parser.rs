@@ -733,7 +733,7 @@ struct AssignmentBinding {
 #[derive(Clone, Copy)]
 enum FlagResetSource {
     FileAssignment,
-    RetainedGlobalConditional,
+    RetainedCanonicalConditional,
     Other,
 }
 
@@ -3578,18 +3578,25 @@ impl Database {
         if replay_flags {
             let global_reader =
                 !self.rules_frozen && self.evaluation_scope.is_none() && self.target_read.is_none();
-            let secondary_eval = self.evaluation_depth != 0
-                && context
-                    .target_reads
-                    .as_deref()
-                    .is_some_and(|reads| reads.is_secondary_expansion());
-            let retained_global = matches!(flag_binding, Some(ConditionalFlagBinding::Global))
-                && !context.preparing_shell_environment
-                && definition.is_some_and(|location| {
-                    (global_reader && !location.file.is_null()) || secondary_eval
+            let reads = context.target_reads.as_deref();
+            let preparation_eval = self.evaluation_depth != 0
+                && (context.preparing_recipe_environment
+                    || context.preparing_shell_environment
+                    || reads.is_some_and(|reads| reads.is_shell_configuration()));
+            let scoped_eval = self.evaluation_depth != 0
+                && reads.is_some_and(|reads| {
+                    reads.is_secondary_expansion() || reads.is_recipe_expansion()
                 });
-            let source = if retained_global {
-                FlagResetSource::RetainedGlobalConditional
+            let retained_canonical = definition.is_some_and(|location| match flag_binding {
+                Some(ConditionalFlagBinding::Global) => {
+                    (global_reader && !location.file.is_null()) || scoped_eval || preparation_eval
+                }
+                // Earlier command preparation can normalize the flags into this file table.
+                Some(ConditionalFlagBinding::Current) => preparation_eval,
+                _ => false,
+            });
+            let source = if retained_canonical {
+                FlagResetSource::RetainedCanonicalConditional
             } else if origin == Origin::File
                 && global_reader
                 && !context.preparing_shell_environment
@@ -3702,9 +3709,15 @@ impl Database {
         } else {
             authored_assignment && self.has_authored_makeflags_override()
         };
+        let retained_flags = self
+            .evaluation_scope
+            .as_ref()
+            .filter(|_| matches!(source, FlagResetSource::RetainedCanonicalConditional))
+            .and_then(|scope| scope.get(b"MAKEFLAGS"));
         let flags = self
             .evaluation_lexical_binding(b"MAKEFLAGS")
             .or(file_flags)
+            .or(retained_flags)
             .or_else(|| self.variables.get(b"MAKEFLAGS"));
         let encoded_overrides = flags.is_some_and(|variable| {
             let raw = variable.raw_value();
@@ -3724,7 +3737,7 @@ impl Database {
                         variable.origin() == Origin::EnvironmentOverride
                             && raw.ends_with(PUBLIC_COMMAND_OVERRIDES_REFERENCE)
                     }
-                    FlagResetSource::RetainedGlobalConditional => true,
+                    FlagResetSource::RetainedCanonicalConditional => true,
                     FlagResetSource::Other => false,
                 };
             !authored_override

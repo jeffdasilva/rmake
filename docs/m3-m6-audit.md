@@ -97,7 +97,17 @@ at the end of this audit.
   During a generated include remake, the recipe decodes its authored global
   or target-local operands. A recursive child of the remake recipe receives
   its flag operands as command assignments. The restarted parent replays the
-  original command line.
+  original command line. When a remake recipe or a restarted goal evaluates a
+  conditional that retains global `MAKEFLAGS`, its public or POSIX hidden
+  suffix replays at the attempted assignment's origin before recursive export.
+  Dry-run, question, and touch modes still replay the suffix when evaluating
+  a recursive recipe. A target-local or lexical binding keeps its flag behavior.
+  Shell configuration and recipe export preparation also replay the retained
+  suffix. Repeated shell configuration can use canonical flags published in
+  the file's own variable table during the preceding command preparation.
+  Export preparation for `$(shell ...)` and `!=` also replays the selected
+  canonical suffix. The replayed values are visible while expanding the export
+  and in the Makefile evaluation that resumes after the shell exits.
   Canonical flags with the automatic command-line eval reference use the same
   replay path. The encoded eval arguments remain flag data. The original
   command-line source is read again in the next process image after a restart.

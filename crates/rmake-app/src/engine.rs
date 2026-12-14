@@ -1230,6 +1230,10 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
         self.remake_recipe_body
     }
 
+    fn is_recipe_expansion(&self) -> bool {
+        self.expansion_site == ScopedExpansionSite::RecipeBody
+    }
+
     fn is_secondary_expansion(&self) -> bool {
         self.expansion_site == ScopedExpansionSite::Secondary
     }

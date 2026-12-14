@@ -1,0 +1,17 @@
+id = "command-replay-retained-shell-environment-eager-public"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "Replay the public suffix in an eager shell function’s exported value and observe the restored marker in the real shell."
+provenance = "Original shell environment observer with real shell child output checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "MARK=from-cli", "all"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+export before flags=[rR --no-print-directory -- $(MAKEOVERRIDES)] mark=[]/undefined
+export after flags=[rR --no-print-directory -- $(MAKEOVERRIDES)] mark=[from-alias]/file
+result=[from-cli/witness-from-alias]
+reader after mark=[from-alias]/file
+'''

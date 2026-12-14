@@ -483,6 +483,11 @@ pub trait TargetReadReceiver {
         false
     }
 
+    /// The evaluator is expanding recipe text, including under `-n`, `-q`, or `-t`.
+    fn is_recipe_expansion(&self) -> bool {
+        self.is_recipe_body() || self.is_makefile_remake_recipe_body()
+    }
+
     fn is_ordinary_explicit_secondary(&self) -> bool {
         false
     }
