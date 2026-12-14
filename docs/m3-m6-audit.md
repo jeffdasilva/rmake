@@ -79,6 +79,10 @@ at the end of this audit.
   consumes the recreated ordinary binding's own value, including an explicit
   `MAKEOVERRIDES` reference. Later canonical publication can include the alias
   again, and the recreated binding's export policy controls child expansion.
+  A lexical frame also lets a file-authored global `MAKEFLAGS` survive local
+  normalization. Live and post-read decoding consume the selected source's
+  complete operands, and only a written alias expands during those phases.
+  Canonical publication supplies the suffix for later recursive export.
   Ordinary serial recipe evaluation also decodes a directly authored global
   flag source through unrelated lexical frames. This also applies when the
   recipe opens a physical include that authors the source. The override

@@ -848,15 +848,21 @@ impl Engine {
             // above has already recorded its reference.
             let binding = self.database.variables.get(name);
             let has_binding = binding.is_some();
-            let removed_special_binding =
-                name == b"MAKEFLAGS" && !self.database.has_global_makeflags_setter();
-            // After undefine, post-read decoding owns only the current source.
-            // A fresh ordinary definition may refer to MAKEOVERRIDES itself.
-            if removed_special_binding {
+            let standalone_makeflags = name == b"MAKEFLAGS"
+                && (!self.database.has_global_makeflags_setter()
+                    || binding.is_some_and(|variable| {
+                        variable.origin() == Origin::File
+                            && variable
+                                .definition()
+                                .is_some_and(|location| !location.file.is_null())
+                    }));
+            // A file-authored source can survive lexical normalization. Decode
+            // only that source, including any reference it writes explicitly.
+            if standalone_makeflags {
                 command_overrides = Some(Vec::new());
             }
-            let unchanged = binding
-                .is_none_or(|value| !removed_special_binding && value.raw_value() == *initial);
+            let unchanged =
+                binding.is_none_or(|value| !standalone_makeflags && value.raw_value() == *initial);
             let authored_binding = binding.filter(|binding| {
                 !unchanged
                     && name == b"MAKEFLAGS"
@@ -927,7 +933,7 @@ impl Engine {
                     .filter(|binding| {
                         name == b"MAKEFLAGS"
                             && self.command_replay
-                            && !removed_special_binding
+                            && !standalone_makeflags
                             && binding.definition().is_none()
                             && binding.flavor() == Flavor::Recursive
                     })
@@ -991,7 +997,7 @@ impl Engine {
                         }
                         let encoded = !authored_override
                             && name == b"MAKEFLAGS"
-                            && !removed_special_binding
+                            && !standalone_makeflags
                             && self.database.variables.get(name).is_some_and(|variable| {
                                 Database::has_command_overrides_reference(variable.raw_value())
                             });

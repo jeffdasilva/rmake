@@ -3591,11 +3591,10 @@ impl Database {
             let source = if retained_global {
                 FlagResetSource::RetainedGlobalConditional
             } else if origin == Origin::File
-                && definition.is_some()
-                && self.evaluation_depth == 0
-                && self.evaluation_scope.is_none()
-                && self.target_read.is_none()
-                && self.evaluation_bindings.is_empty()
+                && global_reader
+                && !context.preparing_shell_environment
+                && definition.is_some_and(|location| !location.file.is_null())
+                && self.evaluation_lexical_binding(b"MAKEFLAGS").is_none()
             {
                 FlagResetSource::FileAssignment
             } else {
@@ -3709,6 +3708,11 @@ impl Database {
             .or_else(|| self.variables.get(b"MAKEFLAGS"));
         let encoded_overrides = flags.is_some_and(|variable| {
             let raw = variable.raw_value();
+            let authored_file = matches!(source, FlagResetSource::FileAssignment)
+                && variable.origin() == Origin::File
+                && variable
+                    .definition()
+                    .is_some_and(|location| !location.file.is_null());
             // A suppressed conditional can replay the retained canonical
             // suffix at the attempted assignment's origin.
             let replay_canonical_overrides = self.canonical_flags_published
@@ -3724,6 +3728,7 @@ impl Database {
                     FlagResetSource::Other => false,
                 };
             !authored_override
+                && !authored_file
                 && !replay_canonical_overrides
                 && Self::has_command_overrides_reference(raw)
         });
