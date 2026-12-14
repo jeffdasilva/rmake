@@ -21064,14 +21064,18 @@ impl Engine {
                 Err(_) => Some(127),
             };
             let failed_child = result.as_ref().is_ok_and(|status| !status.success());
-            let serial_ordinary_failure = !ignore
+            let serial_file_failure = !ignore
                 && (executable_launch_failed || failed_child)
                 && !parallel
                 && !self.remaking
                 && remake.is_none()
                 && branch.is_none()
-                && !self.running_groups.contains_key(target)
                 && rmake_core::filenames::archive_parts(target).is_none();
+            let group = self.running_groups.get(target);
+            let serial_ordinary_failure = serial_file_failure && group.is_none();
+            let serial_implicit_group_failure = serial_file_failure
+                && group.is_some_and(|group| group.ordinary && group.implicit)
+                && !MakefileModes::from_options(&self.options).active();
             let serial_recipe_failure =
                 serial_ordinary_failure && (executable_launch_failed || error_code.is_some());
             let simulated_completion_time = serial_recipe_failure
@@ -21197,7 +21201,10 @@ impl Engine {
                         .with_recursion(!flow.has_ordinary());
                     execution.launch_failed = !launched;
                     execution.simulated_completion_time = simulated_completion_time;
-                    execution.failed_serial_child = failed_child && serial_ordinary_failure;
+                    // A failed implicit group still interrupts its consumers,
+                    // or lets them observe its clock when keep-going is active.
+                    execution.failed_serial_child =
+                        failed_child && (serial_ordinary_failure || serial_implicit_group_failure);
                     if executable_launch_failed && serial_recipe_failure {
                         self.record_delete_on_error_lookup();
                         if !phony && !simulated_completion_time {

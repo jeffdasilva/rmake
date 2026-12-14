@@ -861,11 +861,13 @@ history, including when the input is found locally or no selective search
 applies. Two-slot builds retain those counts for grouped and ungrouped rules
 while a separate recipe is waiting.
 In an ordinary serial build, the database retains the completed local
-intermediate's timestamp after cleanup. Keep the original goal order when
-reporting a discrepancy, since earlier goals can contribute to the lookup
-counters. The database cases also cover ordinary touch timestamps and when a
-later prerequisite observes a forced recipe's physical timestamp after an
-earlier failure.
+intermediate's timestamp after cleanup. A failed implicit group leaves its
+waiting parent unupdated when traversal stops. With keep-going, an ordinary
+parent records the failure and observes the recipe owner's timestamp. Keep the
+original goal order when reporting a discrepancy, since earlier goals can
+contribute to the lookup counters. The database cases also cover ordinary
+touch timestamps and when a later prerequisite observes a forced recipe's
+physical timestamp after an earlier failure.
 
 The native AArch64 glibc gate covers three C and C.UTF-8 locale cases and the
 startup debug-option and directory-error diagnostics in C and a pinned French
