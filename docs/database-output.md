@@ -142,6 +142,9 @@ prerequisite after considering both the link chain and the referent. A referent
 can change while a newer link keeps the effective timestamp unchanged.
 Inputs from `.EXTRA_PREREQS` participate according to their normal or order-only
 role. Automatic variables omit them.
+An empty `.NOTINTERMEDIATE:` records the global policy on the file heads known
+at read time and on intermediate files attached by implicit search. Named
+`.INTERMEDIATE` and `.SECONDARY` declarations take precedence at read time.
 
 The ordinary VPATH models also exercise symlink-clock selection and assumed
 times on unrelated command-line names. The retained database keeps the

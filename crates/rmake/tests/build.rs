@@ -379,6 +379,47 @@ fn recipe_less_database_goal_observes_hidden_prerequisite_changes() {
 }
 
 #[test]
+fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
+    let project = Project::new(
+        b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\
+          LATE := deferred\nall: $$(LATE) inferred.out\n\
+          %.out: %.mid ; @printf out > $@\n\
+          %.mid: %.in ; @printf mid > $@\n",
+    );
+    project.file("all", b"all", 1_600_000_000, 0);
+    project.file("deferred", b"deferred", 1_600_000_001, 0);
+    project.file("inferred.in", b"input", 1_600_000_001, 0);
+
+    let output = project.command().args(["-p", "all"]).output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let (_, files) = stdout.split_once("\n# Files\n").unwrap();
+    let record = |rule| {
+        let needle = format!("\n{rule}\n");
+        let (_, record) = files.split_once(needle.as_str()).unwrap();
+        record.split_once("\n\n").unwrap().0
+    };
+    let not_intermediate = "#  File is a prerequisite of .NOTINTERMEDIATE.";
+    let secondary = "#  File is secondary (prerequisite of .SECONDARY).";
+    let intermediate = "#  File is an intermediate prerequisite.";
+    for rule in ["all: deferred inferred.out", "inferred.mid: inferred.in"] {
+        let metadata = record(rule);
+        assert!(metadata.contains(not_intermediate), "{metadata}");
+        assert!(!metadata.contains(intermediate), "{metadata}");
+        assert!(!metadata.contains(secondary), "{metadata}");
+    }
+    let deferred = record("deferred:");
+    assert!(!deferred.contains(not_intermediate), "{deferred}");
+    assert!(!deferred.contains(secondary), "{deferred}");
+    let keep = record("keep:");
+    assert!(keep.contains(secondary), "{keep}");
+    assert!(!keep.contains(not_intermediate), "{keep}");
+    assert_eq!(fs::read(project.0.join("inferred.mid")).unwrap(), b"mid");
+    assert_eq!(fs::read(project.0.join("inferred.out")).unwrap(), b"out");
+}
+
+#[test]
 fn dry_run_and_inherited_dry_run_do_not_write() {
     let project = Project::new(b"all:\n\t@printf touched > forbidden\n");
     for output in [

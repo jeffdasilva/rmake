@@ -4153,7 +4153,7 @@ impl Engine {
                     .is_some_and(|rule| rule.dependencies.iter().all(|dep| dep.hidden)),
             );
             let extra_records = match self.database.snap_extra_prerequisites(
-                self.intermediate_policy.all_secondary,
+                self.intermediate_policy.all_secondary || self.intermediate_policy.no_intermediates,
                 &mut runtime_context(
                     None,
                     &mut RuntimeOutput::new(
@@ -8505,7 +8505,7 @@ impl Engine {
             self.special(b".INTERMEDIATE", target, false)
                 || self.special(b".SECONDARY", target, false)
                 || (!self.intermediate_policy.no_intermediates
-                    && (self.intermediate_policy.global_intermediate(target)
+                    && (self.intermediate_policy.read_time_file(target)
                         || self.intermediates.contains(target))
                     && !self.special_for_rule(b".NOTINTERMEDIATE", target))
         };
