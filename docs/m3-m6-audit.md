@@ -1323,6 +1323,19 @@ The environment control retained the same child value without a callback return
 marker.
 [Dynamic musl callback scope job](https://github.com/jeffdasilva/rmake/actions/runs/47596688403/job/145915216053)
 
+The signed AArch64 glibc job for PR #1293 retained 18 matching observations
+across three shell configuration cases in debug and release. The cases cover
+a native callback reading a physical include during `SHELL` selection and
+native expansion and lexical shadowing during `.SHELLFLAGS` selection. Both
+GNU runs and rmake matched status, streams, ordered callback markers and
+complete filesystems.
+[AArch64 shell configuration job](https://github.com/jeffdasilva/rmake/actions/runs/49242896012/job/151493503019) ·
+[Signed checkout](https://github.com/jeffdasilva/rmake/commit/bff98b7342187bcaf27f6d12cd2e8a2c5b41b97f)
+
+The dynamic musl smoke gate selects the same three models. The local pinned
+musl release comparison matched both GNU runs for all three cases using a
+shared module built with the pinned musl compiler.
+
 The optional Guile application needs broader asynchronous entry points, value
 conversions, error backtraces and resource acceptance. The reference-variable
 fatal-wait behavior remains open. The independent Guile component safety gate

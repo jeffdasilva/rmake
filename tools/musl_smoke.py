@@ -161,6 +161,9 @@ NATIVE_GUARDED_CASES = (
     'native-target-read-direct-retained',
     'native-target-read-environment-retained',
     'native-target-read-environment-builtin-control',
+    'native-recipe-shell-eval-include',
+    'native-recipe-shellflags-expand',
+    'native-recipe-shellflags-lexical-shadow',
 )
 # The pinned musl loader keeps images mapped after dlclose. A reload can
 # repeat setup, while constructors and finalizers run once per mapped image.
