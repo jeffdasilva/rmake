@@ -151,8 +151,8 @@ class NativeModuleTests(unittest.TestCase):
 
     def test_original_inventory_covers_native_lifetime_and_fatal_boundaries(self):
         models = n.models()
-        self.assertEqual(len(models), 585)
-        self.assertEqual(len({m.id for m in models}), 585)
+        self.assertEqual(len(models), 588)
+        self.assertEqual(len({m.id for m in models}), 588)
         self.assertEqual(sum(m.id.startswith('native-reload-read-order-') for m in models), 6)
         self.assertEqual(sum(m.id.startswith('native-optional-remake-reload-') for m in models), 5)
         self.assertEqual(sum(m.id.startswith('native-pruned-remake-reload-') for m in models), 4)
@@ -170,7 +170,7 @@ class NativeModuleTests(unittest.TestCase):
         self.assertEqual(sum(m.id.startswith('native-retained-double-branch-') for m in models), 2)
         self.assertEqual(sum(m.id.startswith('native-fatal-worker-') for m in models), 4)
         self.assertEqual(sum(m.id.startswith('native-destructor-api-') for m in models), 3)
-        self.assertEqual(sum(m.id.startswith('native-finalizer-shell-') for m in models), 8)
+        self.assertEqual(sum(m.id.startswith('native-finalizer-shell-') for m in models), 11)
         self.assertEqual(sum(m.id.startswith('native-fatal-scope-') for m in models), 10)
         self.assertEqual(sum(m.id.startswith('native-reader-syntax-finalizer-') for m in models), 10)
         self.assertEqual(sum(m.id.startswith('native-live-flag-finalizer-') for m in models), 15)

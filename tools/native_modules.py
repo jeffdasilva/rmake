@@ -1010,9 +1010,14 @@ def finalizer_shell_models() -> list[Model]:
     head = b'load finalizer_shell.so\n$(file >>seen,read-$(MAKE_RESTARTS))\n'
     goal = b'.PHONY: all\nall:;@$(file >>seen,goal):\n'
     source = head + goal
-    unload = source + b'.PHONY: FORCE\nfinalizer_shell.so: FORCE\n\t@$(file >>seen,remake):\n'
-    restart = (head + b'include generated.mk\n' + goal
-               + b"generated.mk:\n\t@printf '# rebuilt\\n' >generated.mk\n")
+    remake_target = b'.PHONY: FORCE\nfinalizer_shell.so: FORCE\n'
+    unload = source + remake_target + b'\t@$(file >>seen,remake):\n'
+    include = head + b'include generated.mk\n'
+    rebuild = b"generated.mk:\n\t@printf '# rebuilt\\n' >generated.mk\n"
+    restart = include + goal + rebuild
+    recipe = b"/usr/bin/printf 'recipe-executed\\n' >>seen\n"
+    query_unload = source + remake_target + b'\t@$(file >>seen,remake)' + recipe
+    query_restart = include + b'.PHONY: all\nall:;@$(file >>seen,goal)' + recipe + rebuild
     opened = (b'stdout-before=[open]\nspawned\nresult=[captured|13|override]\n'
               b'stdout-after=[open]\n')
     closed_start = b'stdout-before=[closed]\n'
@@ -1020,11 +1025,11 @@ def finalizer_shell_models() -> list[Model]:
     closed = closed_start + closed_end
     failure = b'make: /bin/sh: Bad file descriptor\n'
 
-    def model(name, makefile, seen, stderr, *, args=(), environment=None):
+    def model(name, makefile, seen, stderr, *, args=(), environment=None, status=0):
         return Model(
             'native-finalizer-shell-' + name,
             {'Makefile': makefile, 'seen': b'anchor\n'},
-            {'exit_code': 0, 'stdout_hex': '', 'stderr_hex': stderr.hex()},
+            {'exit_code': status, 'stdout_hex': '', 'stderr_hex': stderr.hex()},
             b'anchor\n' + seen,
             (Module('finalizer_shell.c', 'finalizer_shell.so'),),
             args=('-rR', '--no-print-directory', *args),
@@ -1051,6 +1056,13 @@ def finalizer_shell_models() -> list[Model]:
         model('missing-program', source, ordinary + closed,
               b'make: rmake-native-finalizer-missing-command: Bad file descriptor\n',
               environment={'PROBE_FINALIZER_SHELL_FORM': 'missing'}),
+        model('query-current', source, b'read-\n' + closed, failure,
+              args=('-q', 'finalizer_shell.so')),
+        model('query-unload', query_unload,
+              b'read-\n' + opened + b'remake\n', b'', status=1,
+              args=('-q', '-k', '-j2', '-Otarget', 'finalizer_shell.so')),
+        model('query-restart', query_restart, b'read-\nread-1\ngoal\n' + closed,
+              failure, status=1, args=('-q', '-j2', '-Orecurse', 'all')),
     ]
 
 
