@@ -5255,11 +5255,13 @@ impl Database {
             && self.evaluation_depth != 0
             && self.target_read.is_some()
             && self.evaluation_scope.is_some();
-        let recipe_read =
-            context.target_reads.as_deref().is_some_and(|reads| {
-                reads.is_recipe_body() || reads.is_makefile_remake_recipe_body()
-            }) && self.active_eval_file_scope(context).is_some();
-        if context.preparing_shell_environment || !(eager_target_read || recipe_read) {
+        let runtime_file_read = context.target_reads.as_deref().is_some_and(|reads| {
+            let secondary_read = reads.is_secondary_expansion() && self.evaluation_scope.is_some();
+            let recipe_read = (reads.is_recipe_body() || reads.is_makefile_remake_recipe_body())
+                && self.active_eval_file_scope(context).is_some();
+            secondary_read || recipe_read
+        });
+        if context.preparing_shell_environment || !(eager_target_read || runtime_file_read) {
             return false;
         }
         // Classify flags against the same file declarations as the upcoming expansion.

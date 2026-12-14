@@ -61,7 +61,10 @@ at the end of this audit.
   binding is active. An eager named target assignment also decodes the
   selected source when its right-hand side authors a global override.
   A target-local source supplies its own operands, while a physical include
-  can author the override through the same target context.
+  can author the override through the same target context. Explicit secondary
+  expansion likewise decodes from the active scope. An included source can
+  author a global override, and a target-local `MAKEFLAGS` supplies its own
+  operands while it is visible.
   Ordinary serial recipe evaluation also decodes a directly authored global
   flag source through unrelated lexical frames. This also applies when the
   recipe opens a physical include that authors the source. The override
