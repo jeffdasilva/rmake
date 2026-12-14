@@ -185,7 +185,10 @@ jobs:
             --case native-optional-remake-reload-successful-recipe \
             --case native-arguments \
             --case native-eval-include \
-            --case native-target-read-direct-active
+            --case native-target-read-direct-active \
+            --case native-recipe-shell-eval-include \
+            --case native-recipe-shellflags-expand \
+            --case native-recipe-shellflags-lexical-shadow
           for kind in debug release; do
             python3 tools/native_modules.py "$@" --stop-on-unexpected-gnu --candidate "target/$kind/rmake" \
               --report "artifacts/native/aarch64-remake-reload-$kind.json"
