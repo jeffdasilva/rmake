@@ -730,6 +730,13 @@ struct AssignmentBinding {
     flags: Option<ConditionalFlagBinding>,
 }
 
+#[derive(Clone, Copy)]
+enum FlagResetSource {
+    FileAssignment,
+    RetainedSecondaryGlobal,
+    Other,
+}
+
 #[derive(Clone)]
 struct TargetRead {
     target: Vec<u8>,
@@ -3358,7 +3365,12 @@ impl Database {
                 && context.has_makeflags()
                 && self.evaluation_bindings[index].has_special_makeflags()
             {
-                self.reset_assigned_flags(origin, None, false, context.reborrow())?;
+                self.reset_assigned_flags(
+                    origin,
+                    None,
+                    FlagResetSource::Other,
+                    context.reborrow(),
+                )?;
             }
             return Ok(AssignmentBinding {
                 retained: Some(ScopedAssignmentBinding::Lexical(index)),
@@ -3564,13 +3576,28 @@ impl Database {
                 None => !self.canonical_flags_published || self.variables.has_special_makeflags(0),
             };
         if replay_flags {
-            let ordinary_file_assignment = origin == Origin::File
+            let source = if origin == Origin::File
                 && definition.is_some()
                 && self.evaluation_depth == 0
                 && self.evaluation_scope.is_none()
                 && self.target_read.is_none()
-                && self.evaluation_bindings.is_empty();
-            self.reset_assigned_flags(origin, None, ordinary_file_assignment, context.reborrow())?;
+                && self.evaluation_bindings.is_empty()
+            {
+                FlagResetSource::FileAssignment
+            } else if matches!(flag_binding, Some(ConditionalFlagBinding::Global))
+                && definition.is_some()
+                && self.evaluation_depth != 0
+                && !context.preparing_shell_environment
+                && context
+                    .target_reads
+                    .as_deref()
+                    .is_some_and(|reads| reads.is_secondary_expansion())
+            {
+                FlagResetSource::RetainedSecondaryGlobal
+            } else {
+                FlagResetSource::Other
+            };
+            self.reset_assigned_flags(origin, None, source, context.reborrow())?;
         }
         Ok(AssignmentBinding {
             retained,
@@ -3640,7 +3667,7 @@ impl Database {
         &mut self,
         origin: Origin,
         named_target: Option<&[u8]>,
-        ordinary_file_assignment: bool,
+        source: FlagResetSource,
         mut context: ExpansionContext<'_>,
     ) -> Result<usize, ExpandError> {
         let authored_assignment = origin == Origin::Override && named_target.is_none();
@@ -3678,18 +3705,22 @@ impl Database {
             .or_else(|| self.variables.get(b"MAKEFLAGS"));
         let encoded_overrides = flags.is_some_and(|variable| {
             let raw = variable.raw_value();
-            // Under -e the file assignment can leave the original canonical
-            // value in place. The live setter decodes that public suffix at
-            // the attempted assignment's origin, even after .POSIX enables
-            // the hidden suffix for subsequent publications.
-            let replay_public_overrides = ordinary_file_assignment
-                && self.canonical_flags_published
-                && variable.origin() == Origin::EnvironmentOverride
+            // A suppressed secondary conditional decodes the retained
+            // canonical suffix at the attempted assignment's origin.
+            let replay_canonical_overrides = self.canonical_flags_published
                 && variable.flavor() == Flavor::Recursive
                 && variable.definition().is_none()
-                && raw.ends_with(PUBLIC_COMMAND_OVERRIDES_REFERENCE);
+                && match source {
+                    FlagResetSource::FileAssignment => {
+                        // Under -e an ordinary assignment can retain the public suffix.
+                        variable.origin() == Origin::EnvironmentOverride
+                            && raw.ends_with(PUBLIC_COMMAND_OVERRIDES_REFERENCE)
+                    }
+                    FlagResetSource::RetainedSecondaryGlobal => true,
+                    FlagResetSource::Other => false,
+                };
             !authored_override
-                && !replay_public_overrides
+                && !replay_canonical_overrides
                 && Self::has_command_overrides_reference(raw)
         });
         let value = self.expand_with(b"$(MAKEFLAGS)", context.reborrow())?;
@@ -4432,8 +4463,12 @@ impl Database {
             });
             let destination = (!matches!(owner, ConditionalFlagBinding::Current)).then_some(target);
             database.evaluation_scope = Some(std::mem::take(read));
-            let result =
-                database.reset_assigned_flags(assignment.origin, destination, false, context);
+            let result = database.reset_assigned_flags(
+                assignment.origin,
+                destination,
+                FlagResetSource::Other,
+                context,
+            );
             *read = database.evaluation_scope.take().expect("named flag scope");
             let extent = result?;
             read.qualify_named_flags(owner, assignment.private, assignment.export);

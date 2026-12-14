@@ -67,6 +67,9 @@ at the end of this audit.
   operands while it is visible. An anonymous eval in implicit secondary
   expansion also decodes its authored global override. A later expansion
   failure reports the assignments that already took effect.
+  A suppressed conditional in secondary expansion can retain the canonical
+  global source. Its public or hidden suffix replays at the attempted
+  assignment's origin without evaluating the conditional's right-hand side.
   Ordinary serial recipe evaluation also decodes a directly authored global
   flag source through unrelated lexical frames. This also applies when the
   recipe opens a physical include that authors the source. The override
