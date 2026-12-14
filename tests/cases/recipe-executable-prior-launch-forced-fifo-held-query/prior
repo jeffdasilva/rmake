@@ -1,0 +1,11 @@
+#!/bin/sh
+n=0
+while test ! -f ready; do
+    n=$((n+1))
+    test "$n" -lt 400 || exit 21
+    sleep 0.005
+done
+test ! -f finished || exit 22
+touch saw-held
+printf "prior err\n" >&2
+rm -- "$0"
