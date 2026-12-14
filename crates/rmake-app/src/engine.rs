@@ -12140,7 +12140,8 @@ impl Engine {
             && parent.single_stem_input
             && let [child] = children.as_slice()
         {
-            let retain_vpath = vpath_history && !child.recorded_vpath_input;
+            let retain_vpath =
+                vpath_history && parent.rule.group.is_none() && !child.recorded_vpath_input;
             if retain_vpath || self.plain_implicit_history_allowed() {
                 let prefix = if retain_vpath
                     && self.shuffle.preserves_order()
@@ -12504,6 +12505,7 @@ impl Engine {
         // A named intermediate can have a file record before the recursive
         // search prepares and attaches its recipe.
         if !child.single_stem_input
+            || child.rule.group.is_some()
             || (self.database.file_records.contains(&child.name)
                 && !self.named_intermediate_under_global_policy(&child.name))
         {
@@ -13364,7 +13366,6 @@ impl Engine {
                         debug_depth + session.active.len() + 1,
                     );
                     let single_stem_input = candidate.rule.secondary.is_none()
-                        && candidate.rule.group.is_none()
                         && !candidate.rule.terminal
                         && candidate.rule.dependencies.len() == 1
                         && candidate.stem_dependencies.contains(&0)
