@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "trace-archive-container-absent-order-only"
+requirement = "cli.trace"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "--trace", "-B"]
+timeout_seconds = 5
+description = "An unchecked order-only archive member does not supply a missing-prerequisite reason."
+provenance = "Original rmake fixture with independently specified streams and exit status, compared with two pinned GNU Make runs."
+
+[expected]
+exit_code = 0
+stdout_hex = "4d616b6566696c653a343a207570646174652074617267657420276c69622e61286d656d6265722e6f29272064756520746f3a20756e6b6e6f776e20726561736f6e730a7072696e746620226d656d6265725c6e220a6d656d6265720a4d616b6566696c653a323a20757064617465207461726765742027616c6c272064756520746f3a20756e6b6e6f776e20726561736f6e730a7072696e74662022706172656e745c6e220a706172656e740a"
+stderr_hex = ""

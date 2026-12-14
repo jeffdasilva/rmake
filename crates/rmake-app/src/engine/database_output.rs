@@ -175,7 +175,7 @@ impl Engine {
             .values()
             .map(|owner| owner.original.as_slice())
             .collect();
-        let archive_reads = self.archive_vpath_reads.borrow();
+        let archive_reads = self.archive_reads.borrow();
         let permanent_archive_original_names: HashSet<_> = archive_reads
             .iter()
             .flat_map(|reads| reads.permanent_containers.values().map(Vec::as_slice))

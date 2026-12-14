@@ -1662,10 +1662,11 @@ enum JobCompletion {
 type JobResult = (Vec<u8>, u64, JobCompletion);
 
 #[derive(Default)]
-struct ArchiveVpathReads {
+struct ArchiveReads {
     members: HashSet<Vec<u8>>,
     archives: HashSet<Vec<u8>>,
     paths: HashMap<Vec<u8>, Vec<u8>>,
+    unchecked_member_times: HashSet<Vec<u8>>,
     permanent_containers: HashMap<FileRecordId, Vec<u8>>,
 }
 
@@ -1881,7 +1882,7 @@ pub struct Engine {
     reopened_include_times: HashSet<Vec<u8>>,
     resolved_names: HashMap<Vec<u8>, Vec<u8>>,
     ignored_vpath: HashSet<Vec<u8>>,
-    archive_vpath_reads: RefCell<Option<Box<ArchiveVpathReads>>>,
+    archive_reads: RefCell<Option<Box<ArchiveReads>>>,
     archive_completion_times: HashMap<Vec<u8>, ArchiveCompletion>,
     initial_flags: Vec<u8>,
     initial_gnu_flags: Vec<u8>,
@@ -2474,7 +2475,7 @@ impl Engine {
             reopened_include_times: HashSet::new(),
             resolved_names: HashMap::new(),
             ignored_vpath: HashSet::new(),
-            archive_vpath_reads: RefCell::new(None),
+            archive_reads: RefCell::new(None),
             archive_completion_times: HashMap::new(),
             initial_flags,
             initial_gnu_flags: Vec::new(),
@@ -10359,7 +10360,7 @@ impl Engine {
                         self.record_merged_goal_reports(owners, path);
                     }
                     self.file_traversals.set_outcome(path, outcome);
-                    self.archive_vpath_reads
+                    self.archive_reads
                         .get_mut()
                         .as_mut()
                         .expect("successful archive search records the path")
@@ -10906,7 +10907,7 @@ impl Engine {
         }
         self.intermediate_policy.renamed(from, to, merged);
         if let Some(owner) = tentative_archive {
-            if let Some(reads) = self.archive_vpath_reads.get_mut()
+            if let Some(reads) = self.archive_reads.get_mut()
                 && reads.archives.remove(from)
             {
                 reads.archives.insert(to.to_vec());
@@ -11301,7 +11302,7 @@ impl Engine {
             .to_vec();
         let local_time = self.name_time(&container);
         let rebuilt_from = if refresh && local_time.is_some() && !self.moved_archives.is_empty() {
-            self.archive_vpath_reads
+            self.archive_reads
                 .get_mut()
                 .as_ref()
                 .and_then(|reads| reads.paths.get(target))
@@ -11368,7 +11369,7 @@ impl Engine {
             self.check_clock_skew(name, container_time);
         }
         if let Some(path) = &path {
-            let mut reads = self.archive_vpath_reads.borrow_mut();
+            let mut reads = self.archive_reads.borrow_mut();
             let reads = reads.get_or_insert_with(Default::default);
             reads.members.insert(target.to_vec());
             let owner = self.database.file_records.id(path);
@@ -11416,7 +11417,22 @@ impl Engine {
             .as_ref()
             .map(|path| [path.as_slice(), b"(", member, b")"].concat());
         if location.container_time.is_none() {
+            // An absent container leaves the member's own timestamp unchecked.
+            // Keep the initial observation for trace even if a prerequisite
+            // creates the container before the member's recipe starts.
+            if !location.refresh {
+                self.archive_reads
+                    .borrow_mut()
+                    .get_or_insert_with(Default::default)
+                    .unchecked_member_times
+                    .insert(target.to_vec());
+            }
             return Ok(resolved.map(|name| (Some(name), None)));
+        }
+        if !location.refresh
+            && let Some(reads) = self.archive_reads.borrow_mut().as_mut()
+        {
+            reads.unchecked_member_times.remove(target);
         }
         // A rebuilt archive member retains its prior hash filename. The local
         // container timestamp is refreshed, but its member date can still be
@@ -11424,7 +11440,7 @@ impl Engine {
         let previous = location
             .refresh
             .then(|| {
-                self.archive_vpath_reads
+                self.archive_reads
                     .borrow()
                     .as_ref()
                     .and_then(|reads| reads.paths.get(target).cloned())
@@ -11467,17 +11483,14 @@ impl Engine {
     }
 
     fn retained_permanent_archive(&self, path: &[u8]) -> bool {
-        self.archive_vpath_reads
-            .borrow()
-            .as_ref()
-            .is_some_and(|reads| {
-                !reads.permanent_containers.is_empty()
-                    && self
-                        .database
-                        .file_records
-                        .id(path)
-                        .is_some_and(|id| reads.permanent_containers.contains_key(&id))
-            })
+        self.archive_reads.borrow().as_ref().is_some_and(|reads| {
+            !reads.permanent_containers.is_empty()
+                && self
+                    .database
+                    .file_records
+                    .id(path)
+                    .is_some_and(|id| reads.permanent_containers.contains_key(&id))
+        })
     }
 
     fn archive_observation(
@@ -11505,7 +11518,7 @@ impl Engine {
                 .map(|(observation, _)| observation);
         }
         if self
-            .archive_vpath_reads
+            .archive_reads
             .borrow()
             .as_ref()
             .is_some_and(|reads| reads.archives.contains(target))
@@ -19949,7 +19962,13 @@ impl Engine {
             let prerequisites;
             let reason = if phony {
                 TraceReason::Phony
-            } else if before.is_none() {
+            } else if before.is_none()
+                && self
+                    .archive_reads
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|reads| !reads.unchecked_member_times.contains(target))
+            {
                 TraceReason::Missing
             } else {
                 let newer = match self.expand(&mut variables, b"$?", None) {
@@ -19969,6 +19988,8 @@ impl Engine {
                                     && self.file_traversals.outcome(&dependency.name).is_some_and(
                                         |child| {
                                             child.time.is_none()
+                                                && child.completion
+                                                    != CompletionTime::ArchiveUnknown
                                                 && (child.completion != CompletionTime::AssumeNew
                                                     || self.special(
                                                         b".PHONY",
