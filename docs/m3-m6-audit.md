@@ -1050,6 +1050,17 @@ unvisited double-colon branches. A direct parallel goal waiting for a shared
 intermediate rechecks the assumed input after the intermediate completes.
 The goal still uses the intermediate's recorded timestamp for `$?`.
 
+When a parallel goal starts the first recipe of a double-colon rule,
+another command-line occurrence can reach that name during the same
+scan. The first goal resumes the remaining declarations. A later
+consumer of an explicitly named prerequisite can use the completed
+first branch. A stem-only lookup with no previous prerequisite mention
+can instead re-enter the chain. The [parallel build tests](../crates/rmake/tests/build.rs)
+hold the first recipe until a separate goal releases it, then compare
+recipe order and the summaries for repeated goals. A requested file
+can still undergo intermediate inspection and remains protected from
+cleanup.
+
 When the shared intermediate is already visible while its recipe runs,
 the waiting goal rechecks the physical input as well. An input newer than
 the goal can force a rebuild even if the recipe left the intermediate at
