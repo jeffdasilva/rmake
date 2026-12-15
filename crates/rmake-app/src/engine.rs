@@ -12763,7 +12763,12 @@ impl Engine {
             placement == ImplicitPlacement::Root && self.implicit_child_vpath_history_allowed();
         // Reversed assumed-new children retain lookup history without deferring path observation.
         let defer_vpath_history = vpath_history && !self.parallel_graph();
+        let local_chain = history.is_some()
+            && !children.is_empty()
+            && placement != ImplicitPlacement::DoubleColonRoot
+            && self.local_implicit_history_allowed();
         let single_child_input = if history.is_some()
+            && !local_chain
             && placement == ImplicitPlacement::Root
             && parent.single_immediate_input
             && let [child] = children.as_slice()
@@ -12783,7 +12788,7 @@ impl Engine {
                 } else {
                     b""
                 };
-                let input = self.plain_implicit_child_input(&parent.name, child, prefix);
+                let input = self.plain_implicit_child_inputs(&parent.name, child, prefix);
                 if retain_vpath && defer_vpath_history && input.is_some() {
                     self.deferred_implicit_vpath.insert(child.name.clone());
                 }
@@ -12796,7 +12801,8 @@ impl Engine {
         };
         let history = history
             .filter(|_| {
-                single_child_input.is_some()
+                local_chain
+                    || single_child_input.is_some()
                     || children.iter().any(|child| child.sibling_history_prepared)
             })
             .cloned();
@@ -12820,7 +12826,12 @@ impl Engine {
                             .as_deref()
                             .map(|pattern| (history, pattern));
                     }
-                    single_child_input.map(|input @ (_, _, pattern)| {
+                    let inputs = if local_chain {
+                        self.plain_implicit_child_inputs(&parent.name, child, b"")
+                    } else {
+                        single_child_input
+                    };
+                    inputs.map(|input @ (_, _, pattern)| {
                         Self::prepare_implicit_child_history(history, input);
                         (history, pattern)
                     })
@@ -12841,7 +12852,10 @@ impl Engine {
                 {
                     self.database.file_records.insert(&input.name);
                 }
-                if let Some((history, _)) = retained {
+                // A nested edge will be bound with its parent's inputs.
+                if placement != ImplicitPlacement::Descendant
+                    && let Some((history, _)) = retained
+                {
                     history.intern(&dependency.name);
                     history.record_file_lookup(&dependency.name);
                 }
@@ -12938,6 +12952,13 @@ impl Engine {
             && !self.database.has_vpaths()
             && self.vpath_dirs.is_empty()
             && self.gpath_dirs.is_empty()
+    }
+
+    fn local_implicit_history_allowed(&self) -> bool {
+        self.plain_implicit_history_allowed()
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && self.shuffle.preserves_order()
     }
 
     fn single_global_vpath_route(&self) -> bool {
@@ -13111,6 +13132,39 @@ impl Engine {
         })
     }
 
+    fn parent_observes_intermediate(
+        &self,
+        state: &RuleState,
+        dependency: &[u8],
+        child: Outcome,
+    ) -> bool {
+        if state.group.is_none()
+            && self.special(b".INTERMEDIATE", dependency, false)
+            && (self.database.rules.get(dependency).is_some_and(|rule| {
+                rule.double_colon.is_none()
+                    && rule.grouped_targets().is_none()
+                    && rule.implicit_pattern.is_none()
+                    && !rule.default_recipe
+            }) || self.plain_double_colon_recipe_pair(dependency))
+        {
+            return true;
+        }
+        if child.time.is_none()
+            || state.rule.implicit_pattern.is_none()
+            || state
+                .group
+                .as_ref()
+                .is_some_and(|group| !group.run.implicit)
+        {
+            return false;
+        }
+        self.local_inferred_intermediate(dependency)
+            || (state.group.is_none()
+                && self.local_implicit_history_allowed()
+                && (self.special(b".SECONDARY", dependency, true)
+                    || self.special(b".INTERMEDIATE", dependency, false)))
+    }
+
     fn local_inferred_intermediate(&self, target: &[u8]) -> bool {
         !self.parallel_graph()
             && self.plain_implicit_history_allowed()
@@ -13256,41 +13310,54 @@ impl Engine {
             })
     }
 
-    fn plain_implicit_child_input<'a>(
+    fn plain_implicit_child_inputs<'a>(
         &self,
         parent: &[u8],
         child: &'a ImplicitSelection,
         prefix: &[u8],
-    ) -> Option<(&'a [u8], &'a [u8], &'a [u8])> {
-        let [input] = child.rule.dependencies.as_slice() else {
-            return None;
-        };
-        // A named intermediate or an assumed-new target can have a file
-        // record before the recursive search attaches its recipe.
-        if !child.single_immediate_input
-            || child.rule.group.is_some()
+    ) -> Option<(&'a [Dependency], &'a [u8], &'a [u8])> {
+        let inputs = child.rule.dependencies.as_slice();
+        // Local selection binds the resolved inputs even if secondary
+        // expansion supplied them. The intermediate can already have a key
+        // from a variable declaration or a different prerequisite list.
+        let local = self.local_implicit_history_allowed();
+        let existing_child = local && !self.record_is_target(&child.name);
+        if child.rule.group.is_some()
+            || child.rule.terminal
+            || (!local && !child.single_immediate_input)
             || (self.database.file_records.contains(&child.name)
+                && !existing_child
                 && !self.named_intermediate_under_global_policy(&child.name)
                 && !self.unvisited_assumed_new_implicit_input(&child.name))
         {
             return None;
         }
-        if ![parent, &child.name, &input.name]
+        if ![parent, &child.name]
             .into_iter()
             .all(|name| self.plain_implicit_history_name(name, prefix))
         {
             return None;
         }
-        if self.database.file_records.contains(&input.name)
-            && !self.ordinary_explicit_recipe_leaf(&input.name)
-            && !self.ordinary_implicit_input_record(&input.name)
-            && !self.unvisited_assumed_new_implicit_input(&input.name)
-            && !self.unvisited_assumed_old_implicit_input(&input.name)
-        {
-            return None;
+        for input in inputs {
+            if input.hidden
+                || input.is_wait_barrier()
+                || !self.plain_implicit_history_name(&input.name, prefix)
+            {
+                return None;
+            }
+            let declared_input = local && self.record_is_target(&input.name);
+            if self.database.file_records.contains(&input.name)
+                && !declared_input
+                && !self.ordinary_explicit_recipe_leaf(&input.name)
+                && !self.ordinary_implicit_input_record(&input.name)
+                && !self.unvisited_assumed_new_implicit_input(&input.name)
+                && !self.unvisited_assumed_old_implicit_input(&input.name)
+            {
+                return None;
+            }
         }
         Some((
-            &input.name,
+            inputs,
             child.rule.stem.as_deref()?,
             child.rule.implicit_pattern.as_deref()?,
         ))
@@ -13366,9 +13433,13 @@ impl Engine {
 
     fn prepare_implicit_child_history(
         history: &History,
-        (input, stem, pattern): (&[u8], &[u8], &[u8]),
+        (inputs, stem, pattern): (&[Dependency], &[u8], &[u8]),
     ) {
-        history.intern(input);
+        // Selection binds prerequisites in reverse declaration order, then
+        // retains the stem and checks the chosen target pattern.
+        for input in inputs.iter().rev() {
+            history.intern(&input.name);
+        }
         history.intern(stem);
         history.record_file_lookup(pattern);
     }
@@ -14239,9 +14310,9 @@ impl Engine {
                                                     && plan.iter().all(|prior| {
                                                         prior.sibling_history_prepared
                                                     })))
-                                            && child.prepared_scope.is_none()
                                             && (self.plain_implicit_history_allowed()
-                                                || (!child.recorded_vpath_input
+                                                || (child.prepared_scope.is_none()
+                                                    && !child.recorded_vpath_input
                                                     && (vpath_sibling_history
                                                         || (reverse_assumed_new_history
                                                         && self
@@ -14249,7 +14320,7 @@ impl Engine {
                                                                 &child,
                                                             )))))
                                             && let Some(history) = self.database.database_history()
-                                            && let Some(input) = self.plain_implicit_child_input(
+                                            && let Some(input) = self.plain_implicit_child_inputs(
                                                 target,
                                                 &child,
                                                 sibling_history_prefix,
@@ -15759,6 +15830,7 @@ impl Engine {
         let inferred_search_leaf = self.inferred_search_leaf(target);
         if !double_colon
             && (self.special(b".INTERMEDIATE", target, false)
+                || self.special(b".SECONDARY", target, true)
                 || inferred_search_leaf
                 || (self.intermediates.contains(target)
                     && !self.database.rules.contains_key(target)
@@ -19098,18 +19170,7 @@ impl Engine {
                         && !self.aliases.contains_source_or_destination(dependency)
                         && !self.reopened_include_times.contains(dependency)
                         && rmake_core::filenames::archive_parts(dependency).is_none()
-                        && ((state.group.is_none()
-                            && self.special(b".INTERMEDIATE", dependency, false)
-                            && (self.database.rules.get(dependency).is_some_and(|rule| {
-                                rule.double_colon.is_none()
-                                    && rule.grouped_targets().is_none()
-                                    && rule.implicit_pattern.is_none()
-                                    && !rule.default_recipe
-                            }) || self.plain_double_colon_recipe_pair(dependency)))
-                            || (child.time.is_some()
-                                && state.rule.implicit_pattern.is_some()
-                                && state.group.as_ref().is_none_or(|group| group.run.implicit)
-                                && self.local_inferred_intermediate(dependency)))
+                        && self.parent_observes_intermediate(&state, dependency, child)
                     {
                         // The parent consumes the settled timestamp before
                         // intermediate cleanup, including the shared time of a
