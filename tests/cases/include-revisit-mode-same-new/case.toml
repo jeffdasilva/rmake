@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-revisit-mode-same-new"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-W", "config.mk", "result"]
+timeout_seconds = 5
+description = "A simulated update cannot advance an already newest what-if file."
+provenance = "Original makefile remake case checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+read=[] flags=[rR]
+source=[config.mk]
+echo update > marker
+goal=[] flags=[rR]
+'''

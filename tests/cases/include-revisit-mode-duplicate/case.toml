@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-revisit-mode-duplicate"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "result"]
+timeout_seconds = 5
+description = "An ordinary duplicate visit sees the simulated update from an earlier live dry run."
+provenance = "Original makefile remake case checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+read=[] flags=[rR]
+source=[config.mk]
+echo update > marker
+read=[1] flags=[rR]
+goal=[1] flags=[rR]
+'''

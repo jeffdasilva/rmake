@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-revisit-mode-query-peer"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-q", "config.mk", "result"]
+timeout_seconds = 5
+description = "A successful grouped peer supersedes an earlier optional owner query before the named goal is inspected."
+provenance = "Original makefile remake case checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 1
+stderr = ""
+stdout = '''
+read=[] flags=[qrR]
+source=[config.mk]
+source=[peer.mk]
+goal=[] flags=[qrR]
+'''

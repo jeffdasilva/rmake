@@ -18,6 +18,18 @@ touch modes. An expansion during a remake can enable touch through
 mtime changes. An up-to-date source or simulated touch leaves the mtime
 unchanged.
 
+A recipe can also enable dry-run mode while updating an include. When a
+later read of the same file returns to ordinary mode, it can see the
+simulated update and trigger a restart. This applies to a
+[repeated include](../tests/cases/include-revisit-mode-duplicate/Makefile)
+and to an include previously checked as a
+[prerequisite](../tests/cases/include-revisit-mode-driver/Makefile).
+An explicit grouped dry run checks the owner's physical timestamp again.
+A [read peer](../tests/cases/include-revisit-mode-peer/Makefile) can still
+trigger a restart. A query that stops before the group runs leaves the
+peer free to run its recipe on its own visit. A successful peer update
+replaces the earlier optional query verdict.
+
 Safety limits bound include nesting and restarts. There is no persistent cache.
 Search directories (`-I`) are covered by the [include search slice](include-search.md).
 Startup [MAKEFILES preloading](startup-makefiles.md) is also implemented.

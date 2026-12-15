@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-revisit-mode-driver"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-n", "driver.mk", "result"]
+timeout_seconds = 5
+description = "A named dry-run driver simulates its input before the input has its own ordinary remake visit."
+provenance = "Original makefile remake case checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+read=[] flags=[nrR]
+source=[config.mk]
+echo update > marker
+echo driver > driver.log
+read=[1] flags=[nrR]
+make: Nothing to be done for 'driver.mk'.
+goal=[1] flags=[nrR]
+echo result > result.log
+'''

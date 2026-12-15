@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-revisit-mode-double"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "result"]
+timeout_seconds = 5
+description = "A single double-colon declaration visited through an optional input retains a live simulated update."
+provenance = "Original makefile remake case checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+read=[] flags=[rR]
+source=[config.mk]
+echo update > marker
+echo driver > driver.log
+read=[1] flags=[rR]
+goal=[1] flags=[rR]
+'''

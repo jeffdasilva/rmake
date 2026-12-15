@@ -5136,6 +5136,7 @@ impl Engine {
             let mut assumed_remake_blocked = false;
             let mut grouped_changes =
                 (!parallel_remakes && !ordinary_mode).then(SerialGroupedRemakeChanges::default);
+            let mut revisited_simulation = false;
             let mut ran_remake_recipe = false;
             let mut failed = false;
             let mut stopped = false;
@@ -5189,6 +5190,12 @@ impl Engine {
                     MakefileModes::default()
                 };
                 self.set_makefile_modes(visit_modes);
+                // A later ordinary visit can see a completed update from a
+                // named or live mode, including before a duplicate is pruned.
+                revisited_simulation |= !visit_modes.dry_run
+                    && !visit_modes.question
+                    && !makefile.missing
+                    && self.cached_simulated_remake(name);
                 let visit = match visited.entry(name) {
                     std::collections::hash_map::Entry::Vacant(visit) => visit,
                     std::collections::hash_map::Entry::Occupied(first) => {
@@ -6075,13 +6082,15 @@ impl Engine {
                         .remove(&makefile.name);
                     // A completed recipe can invalidate the makefile's time.
                     // Expansion effects alone leave its cached observation intact.
-                    // Expansion can enable touch after the visit's initial
-                    // modes were set. Check the resulting physical update.
-                    let record_change = visit_modes.check_update(result)
-                        || (!visit_modes.active()
-                            && self.options.touch
-                            && !result.question_outdated
-                            && MakefileModes::from_options(&self.options).check_update(result));
+                    // Expansion can enable touch or query after the visit
+                    // starts. Use the live mode for the resulting touch.
+                    let record_change =
+                        if self.options.touch && result.completion == CompletionTime::AssumeNew {
+                            !result.question_outdated
+                                && MakefileModes::from_options(&self.options).check_update(result)
+                        } else {
+                            visit_modes.check_update(result)
+                        };
                     // A real group recipe can complete a named peer even
                     // while its own dry-run or query suppresses this restart.
                     if !parallel_remakes
@@ -6682,6 +6691,7 @@ impl Engine {
                     }
                 }
             }
+            changed |= revisited_simulation && !unsuccessful_remake;
             changed |= assumed_remake_changed && !assumed_remake_blocked && !unsuccessful_remake;
             if !changed
                 && parallel_remakes
@@ -7300,6 +7310,44 @@ impl Engine {
             indexed.contains(name)
         } else {
             self.has_requested_goal_name(name)
+        }
+    }
+
+    fn cached_simulated_remake(&self, name: &[u8]) -> bool {
+        let Some(cached) = self.file_traversals.outcome(name) else {
+            return false;
+        };
+        if cached.completion != CompletionTime::AssumeNew
+            || !cached.ran
+            || cached.fatal
+            || cached.blocked
+            || cached.terminal_verdict().is_some()
+            || self.aliases.resolve(name) != name
+            || self.pending(name)
+            || self
+                .database
+                .rules
+                .get(name)
+                .and_then(|rule| rule.double_colon.as_ref())
+                .is_some_and(|branches| branches.len() > 1)
+        {
+            return false;
+        }
+        // A group can complete a read peer before its first visit. As for a
+        // real group update, that peer counts even at the same physical time.
+        if self.file_traversals.visit(name).is_none() {
+            return true;
+        }
+        let assumed_new = self
+            .assumptions
+            .as_ref()
+            .is_some_and(|files| files.is_new_time(cached.time));
+        // An explicit dry-run group resamples the owner's physical time.
+        // Other simulations leave a logically newest timestamp.
+        if cached.database_result == DatabaseResult::ObservedGroup {
+            assumed_new
+        } else {
+            !assumed_new
         }
     }
 
@@ -20836,8 +20884,7 @@ impl Engine {
                 continue;
             }
             if unstarted_query
-                && (group.ordinary
-                    || (self.remaking && !group.implicit && self.makefile_names.contains(&peer)))
+                && (group.ordinary || (self.remaking && self.makefile_names.contains(&peer)))
             {
                 // A read peer has its own remake visit, which may run without
                 // the named owner's question mode.
@@ -20919,6 +20966,24 @@ impl Engine {
                         message: &message,
                     },
                 );
+            }
+            // An optional owner may have returned a query verdict before
+            // this peer ran the group. The completed update supersedes that
+            // verdict, including its deferred report on a later goal visit.
+            if self.remaking
+                && completed.ran
+                && !completed.fatal
+                && completed.terminal_verdict().is_none()
+                && self
+                    .optional_remake_failures
+                    .get(&peer)
+                    .is_some_and(Option::is_none)
+                && self
+                    .file_traversals
+                    .outcome(&peer)
+                    .is_some_and(|previous| previous.question_outdated)
+            {
+                self.optional_remake_failures.remove(&peer);
             }
             self.file_traversals.set_outcome(&peer, completed);
         }
