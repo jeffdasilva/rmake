@@ -25,8 +25,10 @@ before sending the change for review.
 | `make test-stateful` | Repeated builds after file changes, including timestamp and include behavior. |
 | `make test-remake-parallel` | Parallel Makefile remakes and restarts with controlled recipe completion. Use `make test-remake-parallel-release` for the optimized build. |
 | `make test-jobserver` | Mixed GNU Make and rmake trees with pipe or FIFO jobservers. |
-| `make test-integration` | Clean and incremental builds of pinned real projects. |
-| `make test-selfhost` | Selected developer tasks run through rmake. |
+| `make test-integration` | Clean and incremental builds of [pinned real projects](project-integration.md). Select one profile with `INTEGRATION_CASE`. |
+| `make test-integration-retry` | Recursive Lua link failure and recovery with pipe and FIFO jobservers. |
+| `make test-developer-flows` | Compare [top-level workflows](../tests/developer-flows/README.md) under GNU Make and rmake. Select one with `DEVELOPER_FLOW_CASE`. |
+| `make test-selfhost` | Run selected developer flows and other test targets through rmake. |
 | `make test-safety` | rmake's documented error behavior for the separate [safety cases](safety-exceptions.md). |
 
 Use `make help` to find other suites and their replay settings. GitHub CI runs
