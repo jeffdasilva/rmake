@@ -36,6 +36,19 @@ class UnchangedGroupTests(unittest.TestCase):
                 self.assertIn(b'AssertionError', bad.stderr)
 
 
+class LateIncludeChainTests(unittest.TestCase):
+    def test_consumer_effects_are_visible_before_the_early_release(self):
+        held = remake_parallel.late_include_chain_models(b'', {})
+        self.assertEqual(len(held), 8)
+        self.assertTrue(all(h.overlap and '--jobserver-style=pipe' in h.model.args for h in held))
+        early = [h for h in held if h.release_order == ('right', 'left')]
+        self.assertEqual(len(early), 2)
+        for case in early:
+            self.assertIn(b'right\nhead-', case.before_second)
+            self.assertTrue(case.model.seen.startswith(case.before_second + b'left\n'))
+        self.assertEqual(sum(b'read-1\n' in h.model.seen for h in held), 3)
+
+
 class PollWaitTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

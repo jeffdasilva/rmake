@@ -24,6 +24,13 @@ required frame's diagnostic after its completion. Separate, implicit grouped,
 explicit grouped, and grouped double-colon targets all exercise this path.
 Each parallel profile runs with the pipe and FIFO jobserver.
 
+The eight late include profiles use a pipe jobserver and two real workers.
+The right worker gates a prerequisite behind `.WAIT`. Releasing it first
+checks the declaration and configuration writes while the left worker is
+still held. Releasing it last also covers a real copy command. The cases
+distinguish a missed include, a successful reopen and a physical file
+lookup across ordinary and grouped double-colon declarations.
+
 Sixteen unchanged grouped-source profiles authenticate two overlapping remake
 children with two or three job slots. Both recipes succeed without changing
 their source files. A read grouped peer causes one restart; a group with only

@@ -299,6 +299,7 @@ def models(*, duplicate_reads: bool = False, include_load: bool = False) -> list
     results += grouped_unchanged_peer_models(worker, markers)
     results += grouped_unchanged_peer_models(worker, markers, implicit=True)
     results += grouped_double_unchanged_peer_models(worker, markers)
+    results += late_include_chain_models(worker, markers)
     results += later_primary_named_mode_models(worker, markers)
     results += forced_named_include_models(worker, markers)
     results += primary_named_implicit_models(worker, markers)
@@ -2219,6 +2220,85 @@ def grouped_double_unchanged_peer_models(worker: bytes, markers: dict[str, bytes
                             {'GNUMAKEFLAGS': ''}, expected, seen, updates=markers.copy(),
                             mtimes_ns=dict.fromkeys(files, INPUT_TIME))
                         results.append(HeldModel(model, True, second))
+    return results
+
+
+def late_include_chain_models(worker: bytes, markers: dict[str, bytes]) -> list[HeldModel]:
+    """Read a prerequisite during expansion, then visit it after a real worker wait."""
+    probe = '$(eval -include hint.mk)$(shell cp -p seed hint.mk)'
+    left = 'python3 worker.py left unchanged\n'
+    recipe = f'driver.mk: force ; @{probe}{left}'
+    secondary = f'PROBE = {probe}\n.SECONDEXPANSION:\ndriver.mk: $$(PROBE) force ; @{left}'
+    reopen = f'driver.mk: force ; @{probe}$(eval include hint.mk){left}'
+    physical = f'driver.mk: force ; @{left}'
+    goal = physical + f'discover: ; @{probe}:\n'
+    ordinary = 'hint.mk::'
+    grouped = 'hint.mk peer.mk &::'
+    head = ' input ; @$(file >>seen,head-$@-$?)'
+    command = head + 'cp -p fresh hint.mk\n'
+    write = head + '$(file >hint.mk,HINT := refreshed):\n'
+    tail = ' input ; @$(file >>seen,tail-$@-$?):\n'
+    refreshed = b'HINT := refreshed\n'
+    seed = b'HINT := seed\n'
+    changed = b'head-hint.mk-input\nconfig-hint.mk\n'
+    stable = b'goal--blue--Makefile driver.mk config.mk\n'
+    restarted = b'read-1\ngoal-1-green-refreshed-Makefile driver.mk config.mk hint.mk\n'
+    reopened = b'goal--blue-seed-Makefile driver.mk config.mk hint.mk\n'
+    peer = b'head-peer.mk-input\n'
+    results = []
+
+    def add(label: str, driver: str, rules: str, prerequisite: str, effects: bytes,
+            finish: bytes, hint: bytes, *, right_first: bool = False,
+            named: bool = False, ordinary_goal: bool = False) -> None:
+        # A right-first release lets the consumer run while left is held.
+        # Use expansion-only recipes there so no third worker can race the wait.
+        config_input = '' if ordinary_goal else ' .WAIT ' + prerequisite
+        goal_input = ' discover .WAIT ' + prerequisite if ordinary_goal else ''
+        source = (
+            '$(file >>seen,read-$(MAKE_RESTARTS))\ninclude driver.mk config.mk\n'
+            'ifeq ($(MAKE_RESTARTS),)\n.PHONY: force\n' + driver +
+            'gate: force ; @python3 worker.py right unchanged\n' + rules +
+            f'config.mk: gate{config_input} ; @$(file >>seen,config-$?)$(file >config.mk,MODE := green):\n'
+            'else\ninclude hint.mk\nendif\n'
+            f'result:{goal_input} ; @$(file >>seen,goal-$(MAKE_RESTARTS)-$(MODE)-$(HINT)-$(MAKEFILE_LIST)):\n'
+        ).encode()
+        files = {'Makefile': source, 'worker.py': worker, 'seen': ANCHOR,
+                 'driver.mk': b'DRIVER := yes\n', 'config.mk': b'MODE := blue\n', 'peer.mk': b'PEER := ready\n',
+                 'gate': b'current\n', 'input': b'older\n', 'seed': seed, 'fresh': refreshed}
+        times = dict.fromkeys(files, INPUT_TIME)
+        for path, offset in (('gate', -4), ('input', -3), ('seed', -2), ('fresh', 1)):
+            times[path] += offset * 1_000_000_000
+        updates = {**markers, 'hint.mk': hint}
+        if finish == restarted:
+            updates['config.mk'] = b'MODE := green\n'
+        order = ('right', 'left') if right_first else WORKERS
+        second = BEFORE_FIRST + b'right\n' + effects if right_first else BEFORE_SECOND
+        seen = second + (b'left\n' if right_first else b'right\n' + effects) + finish
+        goals = ('config.mk', 'result') if named else ('result',)
+        stdout = b"make: Nothing to be done for 'config.mk'.\n" if named else b''
+        expected = {'exit_code': 0, 'stdout_template_hex': stdout.hex(), 'stderr_template_hex': ''}
+        model = debug.Model(
+            f'late-include-chain-{label}-pipe', files,
+            ('-rR', '--no-print-directory', '-j2', '--jobserver-style=pipe', *goals),
+            {'GNUMAKEFLAGS': ''}, expected, seen, updates=updates, mtimes_ns=times)
+        results.append(HeldModel(model, True, second, before_second_stdout=b'', release_order=order))
+
+    add('ordinary', recipe, ordinary + command + ordinary + tail, 'hint.mk',
+        changed, restarted, refreshed)
+    add('grouped', recipe, grouped + write + grouped + tail, 'hint.mk',
+        changed, restarted, refreshed, right_first=True)
+    add('secondary-named', secondary, grouped + command + grouped + tail, 'hint.mk',
+        changed, restarted, refreshed, named=True)
+    add('peer', recipe, grouped + write + grouped + tail, 'peer.mk',
+        peer, stable, refreshed, right_first=True)
+    add('later-peer', recipe, ordinary + command + grouped + tail, 'peer.mk',
+        b'', stable, seed)
+    add('reopen', reopen, grouped + command + grouped + tail, 'hint.mk',
+        b'', reopened, seed)
+    add('physical', physical, grouped + write + grouped + tail, 'peer.mk',
+        peer + b'tail-peer.mk-input\n', stable, refreshed)
+    add('goal', goal, ordinary + command + ordinary + tail, 'hint.mk',
+        b'head-hint.mk-input\n', stable, refreshed, ordinary_goal=True)
     return results
 
 

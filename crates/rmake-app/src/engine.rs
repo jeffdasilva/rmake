@@ -2092,6 +2092,8 @@ pub struct Engine {
     missing_rule_parents: HashMap<Vec<u8>, Option<Vec<u8>>>,
     // Existing read peers can change before their own serial remake visit.
     serial_remake_peer_times: HashMap<Vec<u8>, SystemTime>,
+    // A named dry run can complete a queued source before its normal visit.
+    simulated_source_changes: HashSet<Vec<u8>>,
     vpath_dirs: Vec<Vec<u8>>,
     gpath_dirs: HashSet<Vec<u8>>,
     makefile_names: HashSet<Vec<u8>>,
@@ -2691,6 +2693,7 @@ impl Engine {
             optional_remake_failures: HashMap::new(),
             missing_rule_parents: HashMap::new(),
             serial_remake_peer_times: HashMap::new(),
+            simulated_source_changes: HashSet::new(),
             vpath_dirs: Vec::new(),
             gpath_dirs: HashSet::new(),
             makefile_names: HashSet::new(),
@@ -3020,6 +3023,27 @@ impl Engine {
                     .all(|branch| branch.grouped_targets().is_none()))
     }
 
+    // A late read can mark an ordinary prerequisite without adding it
+    // to the makefiles whose own remake visits are already scheduled.
+    fn parallel_include_prerequisite(&self, name: &[u8]) -> bool {
+        self.parallel_graph()
+            && !self.makefile_names.contains(name)
+            && !self.pending(name)
+            && !self.vpath_searchable(name)
+            && !self.resolved_names.contains_key(name)
+    }
+
+    fn serial_simulated_prerequisite(&self, name: &[u8]) -> bool {
+        self.job_slots() == 1
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
+            && !self.options.question
+            && (self.options.dry_run || self.options.touch)
+            && self.assumptions.is_none()
+            && self.plain_implicit_basename(name)
+            && !self.vpath_searchable(name)
+    }
+
     fn retain_include_open_time(&mut self, name: Vec<u8>, opened: bool) {
         if self.assumed_time(&name).is_some()
             || self.aliases.contains_source_or_destination(&name)
@@ -3041,7 +3065,16 @@ impl Engine {
             if let Some(branches) = &rule.double_colon
                 && branches.len() > 1
             {
-                if !self.serial_include_chain(branches) {
+                // A worker on another source does not change which
+                // declaration owns this file's missing observation.
+                let late_parallel_read = self.parallel_include_prerequisite(&name)
+                    && !MakefileModes::from_options(&self.options).active()
+                    && self.assumptions.is_none()
+                    && self.plain_implicit_basename(&name);
+                if !self.serial_include_chain(branches)
+                    && !late_parallel_read
+                    && !self.serial_simulated_prerequisite(&name)
+                {
                     return;
                 }
                 if opened {
@@ -5364,6 +5397,7 @@ impl Engine {
                 // named or live mode, including before a duplicate is pruned.
                 if !visit_modes.dry_run && !visit_modes.question {
                     revisited_update |= deferred_live_writes.remove(name)
+                        || (modes.only_dry_run() && self.simulated_source_changes.remove(name))
                         || (!makefile.missing && self.cached_simulated_remake(name));
                 }
                 let visit = match visited.entry(name) {
@@ -6362,10 +6396,25 @@ impl Engine {
                         let implicit_time = refreshed_implicit_time.filter(|_| !chain_failed);
                         // Completed declarations share the final physical
                         // observation, including a restored timestamp or an absent source.
+                        // A current group can have supplied the physical
+                        // head time before this missed source's own recipe
+                        // ran. Compare its output with that observation.
+                        let head_time = if !parallel_remakes
+                            && before.is_none()
+                            && result.ran_refresh()
+                            && !result.remake_group_peer_updated
+                            && self.assumptions.is_none()
+                            && self.missing_include_heads.contains(name)
+                        {
+                            self.double_colon_before.get(name).copied().flatten()
+                        } else {
+                            None
+                        };
                         let before_refresh = observed_peer_change
                             .or(loaded_time)
                             .or(implicit_time)
-                            .or(before);
+                            .or(before)
+                            .or(head_time);
                         after != before_refresh
                     } else {
                         false
@@ -6806,6 +6855,7 @@ impl Engine {
             self.remaking = false;
             self.parallel_makefile_remakes = false;
             self.serial_remake_peer_times.clear();
+            self.simulated_source_changes.clear();
             self.remake_error_cursor = None;
             if stopped || self.shutdown.get() != Shutdown::Running {
                 self.remove_intermediates();
@@ -18382,6 +18432,64 @@ impl Engine {
         })
     }
 
+    fn named_dry_run_prerequisite(&self, target: &[u8]) -> bool {
+        self.remaking
+            && self.job_slots() == 1
+            && MakefileModes::from_options(&self.options).only_dry_run()
+            && self.assumptions.is_none()
+            && self.plain_implicit_basename(target)
+            && !self.vpath_searchable(target)
+            && self
+                .file_traversals
+                .visit(target)
+                .and_then(|visit| visit.parent.as_ref())
+                .is_some_and(|parent| {
+                    self.makefile_names.contains(&parent.target)
+                        && self.has_requested_goal_name(&parent.target)
+                })
+    }
+
+    fn physical_dry_run_declaration(&self, target: &[u8], state: &DoubleColonState) -> bool {
+        if state.combined.completion != CompletionTime::AssumeNew
+            || state.combined.failed
+            || state.phony
+            || state.synthetic_tail.is_some()
+            || !self.named_dry_run_prerequisite(target)
+        {
+            return false;
+        }
+        let Some(branches) = self
+            .database
+            .rules
+            .get(target)
+            .and_then(|r| r.double_colon.as_ref())
+        else {
+            return false;
+        };
+        let mut key = (target.to_vec(), 0);
+        for (index, rule) in branches.iter().enumerate().rev() {
+            key.1 = index;
+            let Some(branch) = self.database_branch_outcomes.get(&key) else {
+                return false;
+            };
+            // A simulated ordinary command supplies a logical newest time.
+            // A grouped command checks its outputs, including the owner.
+            if branch.completion == CompletionTime::AssumeNew {
+                return rule.grouped_double_id().is_some();
+            }
+            // Only the head inherited a failed open. A later current
+            // declaration can establish the real age of the new file.
+            if index != 0
+                && state.before.is_none()
+                && branch.time.is_some()
+                && self.missing_include_heads.contains(target)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     fn resume_double_colon_state(&mut self, target: &[u8], mut state: DoubleColonState) -> Outcome {
         let fresh_parallel_remake_source = state.last_epoch.is_none()
             && state.before.is_some()
@@ -18557,7 +18665,11 @@ impl Engine {
                     }
                     state.combined.database_result = DatabaseResult::ObservedDoubleColon;
                 }
-                state.combined.time = if state.phony && !state.assumed_phony_input {
+                state.combined.time = if self.physical_dry_run_declaration(target, &state) {
+                    state.combined.completion = CompletionTime::Preserve;
+                    state.combined.database_result = DatabaseResult::ObservedDoubleColon;
+                    self.modified(target)
+                } else if state.phony && !state.assumed_phony_input {
                     None
                 } else if state.assumed_phony_input
                     || state.combined.completion.preserves()
@@ -18570,6 +18682,21 @@ impl Engine {
                 } else {
                     self.modified(target)
                 };
+                // After all declarations settle, a logical simulation counts
+                // as an update. A resampled owner needs a changed file time.
+                if !state.phony
+                    && !state.combined.failed
+                    && state.combined.ran
+                    && (state.combined.completion == CompletionTime::AssumeNew
+                        || (state.combined.completion == CompletionTime::Preserve
+                            && state.combined.database_result
+                                == DatabaseResult::ObservedDoubleColon
+                            && state.combined.time != state.before))
+                    && self.makefile_names.contains(target)
+                    && self.named_dry_run_prerequisite(target)
+                {
+                    self.simulated_source_changes.insert(target.to_vec());
+                }
                 state.combined.debug_time_changed =
                     self.output.debug_mask().has(crate::debug::Mask::BASIC)
                         && self.debug_timestamp_changed(
@@ -18959,7 +19086,7 @@ impl Engine {
         .or(before)
     }
 
-    fn grouped_declaration_time(&self, peer: &[u8], rule: &Rule) -> Option<Option<SystemTime>> {
+    fn grouped_declaration_time(&mut self, peer: &[u8], rule: &Rule) -> Option<Option<SystemTime>> {
         let id = rule.grouped_double_id()?;
         let branches = self.database.rules.get(peer)?.double_colon.as_ref()?;
         if branches.len() < 2 {
@@ -18968,7 +19095,24 @@ impl Engine {
         if self.missing_include_heads.contains(peer) {
             // A group's first appearance for its owner can be a later
             // declaration for this peer. Only the peer's head missed the open.
-            return (branches[0].grouped_double_id() != Some(id)).then(|| self.modified(peer));
+            if branches[0].grouped_double_id() == Some(id) {
+                return None;
+            }
+            let time = self.modified(peer);
+            if self.options.touch
+                && self.serial_simulated_prerequisite(peer)
+                && time.is_some()
+                && self.file_traversals.visit(peer).is_none()
+                && !self
+                    .database_branch_outcomes
+                    .contains_key(&(peer.to_vec(), 0))
+            {
+                // Touching only the owner leaves the peer's head unvisited.
+                // A later group can give it a physical time before its turn.
+                self.path_observations.remove(peer);
+                self.double_colon_before.insert(peer.to_vec(), time);
+            }
+            return Some(time);
         }
         // An initial physical lookup supplies all declarations with the
         // same time. Once the head's recipe completes, its new time belongs
@@ -18977,8 +19121,9 @@ impl Engine {
         let head = self.database_branch_outcomes.get(&(peer.to_vec(), 0))?;
         (head.ran_refresh()
             && !head.failed
-            && self.job_slots() == 1
-            && !MakefileModes::from_options(&self.options).active()
+            && (self.job_slots() == 1 || self.parallel_include_prerequisite(peer))
+            && (!MakefileModes::from_options(&self.options).active()
+                || self.serial_simulated_prerequisite(peer))
             && self.assumptions.is_none()
             && self.plain_implicit_basename(peer)
             && !self.resolved_names.contains_key(peer))
@@ -21488,7 +21633,19 @@ impl Engine {
                 }
             }
         }
+        let simulated_source = outcome.completion == CompletionTime::AssumeNew
+            && outcome.ran
+            && !outcome.failed
+            && self.named_dry_run_prerequisite(target);
         let Some(group) = group else {
+            if simulated_source
+                && self.makefile_names.contains(target)
+                && self.database.rules.get(target).is_some_and(|rule| {
+                    rule.double_colon.is_none() && rule.implicit_pattern.is_none()
+                })
+            {
+                self.simulated_source_changes.insert(target.to_vec());
+            }
             return outcome;
         };
         let cached = self.cached_recipe_outcome(outcome);
@@ -21548,6 +21705,11 @@ impl Engine {
                     let mut occurrences = occurrences.peekable();
                     if occurrences.peek().is_none() {
                         continue;
+                    }
+                    // A completed peer counts even if the grouped recipe
+                    // left its output at the original time.
+                    if simulated_source && !owner && !phony && self.makefile_names.contains(&peer) {
+                        self.simulated_source_changes.insert(peer.clone());
                     }
                     let mut completed = outcome;
                     if optional_serial_failure && !owner && branches.len() == 1 {
@@ -21624,9 +21786,9 @@ impl Engine {
             && !self.options.touch
             && !outcome.failed
             && outcome.completion.preserves();
-        let retain_explicit_dry_time = group.ordinary
-            && !group.implicit
+        let retain_explicit_dry_time = !group.implicit
             && observe_dry_group
+            && (group.ordinary || simulated_source)
             && outcome.completion == CompletionTime::AssumeNew;
         let retain_debug_time =
             retain_explicit_dry_time && self.output.debug_mask().has(crate::debug::Mask::BASIC);
@@ -21675,6 +21837,14 @@ impl Engine {
                     self.database_unchecked_times.borrow_mut().remove(&peer);
                     time
                 });
+            if simulated_source
+                && !group.implicit
+                && !phony
+                && self.makefile_names.contains(&peer)
+                && (peer != target || observation != Some(before))
+            {
+                self.simulated_source_changes.insert(peer.clone());
+            }
             let database_result = if observation.is_some() {
                 DatabaseResult::ObservedGroup
             } else {
