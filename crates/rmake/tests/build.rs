@@ -926,6 +926,258 @@ fn forced_secondary_diagnostics_distinguish_inspection_from_materialization() {
 }
 
 #[test]
+fn library_search_announces_the_goal_before_expanding_patterns() {
+    let project = Project::new(
+        b"VPATH = src\n\
+          .LIBPATTERNS = $(info searching=$(shell printf yes)) pick%.txt\n\
+          first: seed ; @printf staged > first\n\
+          app: -lone ; @printf '%s' '$<' > app\n",
+    );
+    fs::create_dir(project.0.join("src")).unwrap();
+    project.file("src/seed", b"seed", 1, 0);
+    project.file("src/pickone.txt", b"found", 2, 0);
+    let output = project
+        .command()
+        .args(["--debug=v", "--", "first", "-lone", "app"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains(
+            "Considering target file '-lone'.\n\
+         Directory src cache invalidated (count 1 != command 2)\n\
+         searching=yes\n\
+         Directory src cache invalidated (count 2 != command 3)\n"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(stdout.matches("searching=yes").count(), 1, "{stdout}");
+    assert!(
+        stdout.contains("Pruning file 'src/pickone.txt'."),
+        "{stdout}"
+    );
+    assert_eq!(fs::read(project.0.join("app")).unwrap(), b"src/pickone.txt");
+}
+
+#[test]
+fn library_goal_uses_the_age_of_the_winning_search() {
+    for (option, path, marker_time, expected) in [
+        ("-o", "src/pickone.txt", 1, "src/pickone.txt|marker"),
+        ("-W", "src/pickone.txt", 3, "initial"),
+        ("-o", "pickone.txt", 1, "initial"),
+        ("-W", "pickone.txt", 3, "pickone.txt|marker"),
+    ] {
+        let project = Project::new(
+            b"VPATH = src\n\
+              .LIBPATTERNS = pick%.txt\n\
+              -lone: marker ; @printf '%s|%s' '$@' '$?' > '$@'\n",
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file(path, b"initial", 2, 0);
+        project.file("marker", b"input", marker_time, 0);
+        let output = project
+            .command()
+            .args([option, path, "--", "-lone", "-lone"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stdout.is_empty() && output.stderr.is_empty(),
+            "{option} {path}: {output:?}"
+        );
+        assert_eq!(
+            fs::read(project.0.join(path)).unwrap(),
+            expected.as_bytes(),
+            "{option} {path}"
+        );
+        assert!(!project.0.join("-lone").exists());
+    }
+}
+
+#[test]
+fn library_goal_distinguishes_an_old_request_from_an_old_destination() {
+    for (old, expected) in [
+        ("-lone", "File '-lone' was considered already.\n"),
+        (
+            "src/pickone.txt",
+            "searching\nFinished prerequisites of target file 'src/pickone.txt'.\nNo need to remake target 'src/pickone.txt'.\n",
+        ),
+    ] {
+        let project = Project::new(b"VPATH = src\n.LIBPATTERNS = $(info searching) pick%.txt\n");
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file("src/pickone.txt", b"library", 2, 0);
+        let output = project
+            .command()
+            .args(["--debug=v", "-o", old, "--", "-lone"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("Considering target file '-lone'.\n{expected}")),
+            "{stdout}"
+        );
+        assert_eq!(
+            stdout.contains("Nothing to be done"),
+            old == "-lone",
+            "{stdout}"
+        );
+        assert_eq!(stdout.contains("searching"), old != "-lone", "{stdout}");
+    }
+}
+
+#[test]
+fn old_file_reports_a_cached_visit_before_pruning_repeated_edges() {
+    for goal_first in [false, true] {
+        let project = Project::new(
+            b"VPATH = src\n\
+              app: leaf leaf ; @printf '%s' '$+' > app\n\
+              src/leaf: seed ; @printf rebuilt > $@\n",
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file("src/leaf", b"original", 1, 0);
+        project.file("seed", b"newer", 2, 0);
+        let mut command = project.command();
+        command.args(["--debug=v", "-o", "src/leaf"]);
+        if goal_first {
+            command.arg("src/leaf");
+        }
+        let output = command.arg("app").output().unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let indent = if goal_first { "" } else { " " };
+        let cached = format!(
+            "\n{indent}Considering target file 'src/leaf'.\n{indent}File 'src/leaf' was considered already.\n"
+        );
+        let (_, after) = stdout
+            .split_once(&cached)
+            .unwrap_or_else(|| panic!("{stdout}"));
+        assert_eq!(
+            after.matches(" Pruning file 'src/leaf'.").count(),
+            if goal_first { 2 } else { 1 },
+            "{stdout}"
+        );
+        assert_eq!(fs::read(project.0.join("src/leaf")).unwrap(), b"original");
+        assert_eq!(
+            fs::read(project.0.join("app")).unwrap(),
+            b"src/leaf src/leaf"
+        );
+    }
+}
+
+#[test]
+fn old_file_reached_by_a_fresh_vpath_goal_still_visits_its_inputs() {
+    for (flags, marker_time, expected) in [
+        (&["-o", "src/leaf"][..], 1, "src/leaf|marker"),
+        (&["-W", "src/leaf"][..], 3, "original"),
+        (&[][..], 3, "src/leaf|marker"),
+    ] {
+        let project = Project::new(
+            b"VPATH = src\n\
+              src/leaf: marker ; @printf '%s|%s' '$@' '$?' > '$@'\n",
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file("src/leaf", b"original", 2, 0);
+        project.file("marker", b"input", marker_time, 0);
+        let output = project
+            .command()
+            .arg("--debug=v")
+            .args(flags)
+            .args(["leaf", "leaf"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains("Considering target file 'leaf'.\n Considering target file 'marker'."),
+            "{stdout}"
+        );
+        assert!(
+            stdout.ends_with(
+                "Considering target file 'src/leaf'.\nFile 'src/leaf' was considered already.\n"
+            ),
+            "{stdout}"
+        );
+        assert!(!stdout.contains("is up to date"), "{stdout}");
+        assert_eq!(
+            fs::read(project.0.join("src/leaf")).unwrap(),
+            expected.as_bytes()
+        );
+        assert!(!project.0.join("leaf").exists());
+    }
+}
+
+#[test]
+fn old_file_rebuilt_during_intermediate_inspection_supplies_its_real_clock() {
+    for (clock, expected) in [(3, "current"), (7, "middle")] {
+        let project = Project::new(
+            format!(
+                "VPATH = src\n\
+                 .SECONDARY: middle\n\
+                 app: middle ; @printf '%s' '$<' > $@\n\
+                 middle: leaf ; @printf '%s' '$<' > $@\n\
+                 src/leaf: seed ; @printf built > $@; touch -d @{clock} $@\n"
+            )
+            .as_bytes(),
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file("seed", b"input", 2, 0);
+        project.file("src/leaf", b"original", 3, 0);
+        project.file("app", b"current", 6, 0);
+        let output = project
+            .command()
+            .args(["-o", "src/leaf", "app"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        assert_eq!(fs::read(project.0.join("src/leaf")).unwrap(), b"built");
+        assert_eq!(
+            fs::read(project.0.join("app")).unwrap(),
+            expected.as_bytes()
+        );
+        assert_eq!(project.0.join("middle").exists(), clock > 6);
+    }
+}
+
+#[test]
+fn assumed_new_phony_goal_compares_inputs_before_skipping_its_recipe() {
+    let project = Project::new(b".PHONY: app\napp: seed ; @printf built > app\n");
+    project.file("seed", b"data", 2, 0);
+    let output = project
+        .command()
+        .args(["--debug=v", "-W", "app", "app"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains(
+            "Prerequisite 'seed' is older than target 'app'.\nNo need to remake target 'app'."
+        ),
+        "{stdout}"
+    );
+    assert!(!project.0.join("app").exists());
+}
+
+#[test]
 fn directory_invalidation_follows_goal_consideration_but_precedes_a_normal_input() {
     for search in ["VPATH = src", "vpath % src", "VPATH = src\nGPATH = src"] {
         let makefile = format!(
