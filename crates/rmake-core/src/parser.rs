@@ -610,6 +610,9 @@ pub struct Database {
     /// Names mentioned by explicit declarations, distinct from inferred graph
     /// nodes. Maintained incrementally so implicit search never scans the graph.
     pub explicit_names: HashSet<Vec<u8>>,
+    // Double-colon declarations establish a rule without making the name
+    // an explicit prerequisite. Keep only names with no such mention.
+    unmentioned_double_colon: HashSet<Vec<u8>>,
     pub exports: HashSet<Vec<u8>>,
     pub unexports: HashSet<Vec<u8>>,
     pub export_all: bool,
@@ -979,6 +982,10 @@ impl Database {
             .get(target)
             .and_then(|rule| rule.double_colon.as_ref())
             .is_some_and(|branches| branches.iter().all(|branch| branch.group.is_none()))
+    }
+
+    pub fn unmentioned_double_colon(&self, target: &[u8]) -> bool {
+        self.unmentioned_double_colon.contains(target) && self.has_plain_double_colon_rules(target)
     }
 
     /// The latest named variable declaration for this target.
@@ -7418,7 +7425,9 @@ impl Database {
                 (&mut self.implicit_rules[index].1, 0)
             } else {
                 use std::collections::hash_map::Entry;
-                self.explicit_names.insert(target.clone());
+                if self.explicit_names.insert(target.clone()) && double_colon && !grouped {
+                    self.unmentioned_double_colon.insert(target.clone());
+                }
                 let (root, occupied) = match self.rules.entry(target.clone()) {
                     Entry::Occupied(entry) => (entry.into_mut(), true),
                     Entry::Vacant(entry) => (entry.insert(Rule::default()), false),
@@ -7575,6 +7584,7 @@ impl Database {
                             // Every ordinary target uses the same prerequisite
                             // spelling. The first occurrence registers it.
                             self.explicit_names.insert(name.clone());
+                            self.unmentioned_double_colon.remove(&name);
                         }
                         if ordinal == 0
                             && stem.is_none()

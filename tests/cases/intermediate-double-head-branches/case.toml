@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-double-head-branches"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A later double-colon branch updates the same new intermediate before its consumer runs."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "item.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+parent=[item.mid]
+new
+later
+rm item.mid
+'''
+stderr = ""

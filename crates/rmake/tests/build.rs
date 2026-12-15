@@ -3382,6 +3382,173 @@ fn an_implicit_parent_observes_a_newly_created_secondary_file() {
 }
 
 #[test]
+fn a_double_colon_input_keeps_existing_directory_entries_and_requested_files() {
+    let rule = b"%.out: %.mid ; @:\nitem.mid:: seed ; @:\nseed: ; @:\n";
+    let project = Project::new(rule);
+    let input = project.0.join("item.mid");
+    std::os::unix::fs::symlink("missing", &input).unwrap();
+    let output = project.command().arg("item.out").output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stdout.is_empty());
+    assert_eq!(fs::read_link(&input).unwrap(), PathBuf::from("missing"));
+
+    for (policy, requested) in [
+        ("", true),
+        (".NOTINTERMEDIATE:", false),
+        (".SECONDARY:", false),
+    ] {
+        let source = format!(
+            "{policy}\n%.out: %.mid ; @:\nitem.mid:: seed ; @$(file >$@,data):\nseed: ; @:\n"
+        );
+        let project = Project::new(source.as_bytes());
+        let mut command = project.command();
+        command.arg("item.out");
+        if requested {
+            command.arg("item.mid");
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert_eq!(fs::read(project.0.join("item.mid")).unwrap(), b"data\n");
+    }
+}
+
+#[test]
+fn an_implicit_parent_consumes_the_new_double_colon_intermediate_clock() {
+    let project = Project::new(
+        b"%.out: %.mid ; @:\nitem.mid:: seed ; @touch -d @1600000110 $@\nseed: ; @:\n",
+    );
+    let output = project
+        .command()
+        .env("TZ", "UTC")
+        .args(["-p", "item.out"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let (_, file) = stdout.split_once("\nitem.mid:: seed\n").unwrap();
+    let (file, _) = file.split_once("\n\n").unwrap();
+    assert!(
+        file.contains("#  File is an intermediate prerequisite."),
+        "{file}"
+    );
+    assert!(
+        file.contains("#  Last modified 2020-09-13 12:28:30\n"),
+        "{file}"
+    );
+    assert!(!project.0.join("item.mid").exists());
+}
+
+#[test]
+fn a_secondary_group_peer_keeps_the_marker_until_observed_present() {
+    for policy in [".SECONDARY: peer.mid", ".SECONDARY:"] {
+        for (owner, peer) in [(false, false), (false, true), (true, false), (true, true)] {
+            let source = format!(
+                "{policy}\nitem.mid peer.mid &: seed ; @touch -d @1600000130 item.mid peer.mid\nseed: ; @:\n"
+            );
+            let project = Project::new(source.as_bytes());
+            for (name, exists) in [("item.mid", owner), ("peer.mid", peer)] {
+                if exists {
+                    project.file(name, b"prior", 1_600_000_010, 0);
+                }
+            }
+            let output = project.command().args(["-p", "item.mid"]).output().unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty());
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let (_, file) = stdout.split_once("\npeer.mid: seed\n").unwrap();
+            let (file, _) = file.split_once("\n\n").unwrap();
+            // The missing owner short-circuits the initial peer checks.
+            assert_eq!(
+                file.contains("#  File is an intermediate prerequisite."),
+                !(owner && peer),
+                "{policy} {owner} {peer}: {file}"
+            );
+            assert_eq!(
+                fs::read(project.0.join("peer.mid")).unwrap(),
+                if peer { b"prior".as_slice() } else { b"" }
+            );
+        }
+    }
+}
+
+#[test]
+fn an_explicit_parent_observes_the_deferred_secondary_owner_clock() {
+    for policy in [".SECONDARY: item.mid peer.mid", ".SECONDARY:"] {
+        for current in [true, false] {
+            let source = format!(
+                "{policy}\nitem.mid peer.mid &: seed ; @touch -d @1600000130 item.mid peer.mid\n\
+                 all: item.mid peer.mid item.mid ; @:\n"
+            );
+            let project = Project::new(source.as_bytes());
+            project.file("seed", b"source", 1_600_000_000, 0);
+            if current {
+                for name in ["item.mid", "peer.mid"] {
+                    project.file(name, b"prior", 1_600_000_010, 0);
+                }
+            }
+            let result = project
+                .command()
+                .env("TZ", "UTC")
+                .args(["-p", "-s", "all"])
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{:?}", result.stderr);
+            assert!(result.stderr.is_empty());
+            let stdout = String::from_utf8(result.stdout).unwrap();
+            let time = if current { "12:26:50" } else { "12:28:50" };
+            for name in ["item.mid", "peer.mid"] {
+                let (_, file) = stdout.split_once(&format!("\n{name}: seed\n")).unwrap();
+                let (file, _) = file.split_once("\n\n").unwrap();
+                assert!(
+                    file.contains(&format!("#  Last modified 2020-09-13 {time}\n")),
+                    "{policy} {name}: {file}"
+                );
+                assert_eq!(
+                    file.contains("#  File is an intermediate prerequisite."),
+                    !current,
+                    "{file}"
+                );
+                assert_eq!(
+                    fs::read(project.0.join(name)).unwrap(),
+                    if current { b"prior".as_slice() } else { b"" }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_explicit_parent_observes_a_new_intermediate_before_cleanup() {
+    for rule in ["item.mid::", "%.mid:"] {
+        let source = format!(
+            ".INTERMEDIATE: item.mid\nall: item.mid ; @:\n{rule} seed ; @touch -d @1600000130 $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file("seed", b"source", 1_600_000_000, 0);
+        let result = project
+            .command()
+            .env("TZ", "UTC")
+            .args(["-p", "-s", "all"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty());
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let separator = if rule.ends_with("::") { "::" } else { ":" };
+        let (_, file) = stdout
+            .split_once(&format!("\nitem.mid{separator} seed\n"))
+            .unwrap();
+        let (file, _) = file.split_once("\n\n").unwrap();
+        assert!(
+            file.contains("#  Last modified 2020-09-13 12:28:50\n"),
+            "{file}"
+        );
+        assert!(!project.0.join("item.mid").exists());
+    }
+}
+
+#[test]
 fn later_double_colon_branch_keeps_lookups_from_its_prerequisites() {
     for (head, rule) in [("item::", "item::"), ("item peer &::", "item peer &::")] {
         for (recipe, stats, has_stem) in [
