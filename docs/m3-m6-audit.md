@@ -905,6 +905,16 @@ and [grouped double-colon database models](../tools/database_grouped_double_outp
 record secondary prerequisites, stems, branch ownership, physical timestamps,
 query paths and repeated grouped owners.
 
+In a serial grouped double-colon chain, a named assignment reads the head
+of the named member. Each prerequisite inherits the branch that drives its
+recipe. A [later branch](../tests/cases/grouped-double-head-prepared-write/Makefile)
+can therefore pick up a change to the head made during its own prerequisite
+visit. The database shows the updated declaration alongside each branch's
+own automatic values. Recipe expansion and both forms of secondary expansion
+use the same definition order for automatic variables, preserving lookup
+counts when those names collide with target-specific variables.
+[Target scopes](target-scopes.md) · [Database tests](../crates/rmake/tests/build.rs)
+
 Startup jobserver tests distinguish malformed authentication from closed
 descriptors and unavailable FIFOs. Authentication added while reading remains
 in recursive metadata and preserves an adopted pipe.
