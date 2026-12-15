@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-caller-outer-let"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A lexical variable outside an eager declaration does not hide the command value on the file being assigned."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=cmd-$@", "owner"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+owner=[cmd-owner|command line|recursive|cmd-$@]
+'''
+stderr = ""

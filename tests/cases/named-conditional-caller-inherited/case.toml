@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-caller-inherited"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "Nested immediate declarations update the ancestor that supplied the selected binding."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=cmd-$@", "outer", "after"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+owner=[cmd-owner|command line|recursive|cmd-$@]
+sibling=[cmd-sibling|command line|recursive|cmd-$@]
+outer=[cmd-outer|command line|recursive|cmd-$@]
+after=[current|file|simple|current]
+'''
+stderr = ""

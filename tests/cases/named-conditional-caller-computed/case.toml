@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-caller-computed"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "An immediate declaration on a completed file can transfer its simple command value through a computed name."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X:=literal-$$", "saved", "owner"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+saved=[literal-$|command line|simple|literal-$]
+owner=[literal-$|command line|simple|literal-$]
+'''
+stderr = ""

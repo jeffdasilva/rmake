@@ -156,10 +156,20 @@ The binding can belong to a grouped target, a double-colon head or an
 ancestor. A lexical binding in the caller masks the command value, and
 an override at the destination keeps precedence.
 
+When an immediate target assignment expands a nested `eval`, the file
+named by that immediate assignment supplies the caller's binding. This
+also works before the file has been visited and after it has completed.
+A `let` inside the immediate value can mask the file's binding. A `let`
+outside the assignment leaves that binding visible. A later double-colon
+recipe can also supply its own command value to a named `?=`.
+
 An `eval` inside a deferred pattern assignment reads the same retained target
 values as `eval` inside an ordinary secondary expansion word. This includes
 an already visited ancestor's automatic variables and shell status when the
-child is still a temporary implicit intermediate.
+child is still a temporary implicit intermediate. When the search selects
+that intermediate, its temporary variable names enter the file's existing
+table in search-table order. Names already present keep their slots.
+
 An implicit parent also retains its search-time automatic variables for reads
 through `eval`. A rejected rule's search variables can remain visible when the
 selected rule has no secondary expansion. Recipe expansion computes its own

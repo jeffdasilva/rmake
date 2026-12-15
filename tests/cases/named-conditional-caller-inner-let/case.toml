@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-caller-inner-let"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A lexical variable in the nested caller masks the command binding for the conditional."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=cmd-$@", "owner"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+owner=[before|file|simple|before]
+'''
+stderr = ""

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-caller-override"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "An override declaration on the destination keeps precedence over the command binding from a nested caller."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=cmd-$@", "owner"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+owner=[fixed|override|simple|fixed]
+'''
+stderr = ""
