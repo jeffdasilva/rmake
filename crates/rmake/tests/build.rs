@@ -1056,15 +1056,17 @@ touch -d @1700000000 worker.exited
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn parallel_goal_scan_leaves_the_next_branch_with_its_first_consumer() {
-    let makefile = br#"%.out: %.mid ; @$(info parent):
+const SHARED_BRANCH: &str = r#"%.out: %.mid ; @$(info parent):
 sample.mid:: seed ; @$(info child)touch -d @1700000001 $@; printf '%s\n' "$$$$" > middle.pid.tmp; mv middle.pid.tmp middle.pid; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; :
 sample.mid:: gate ; @$(info branch2):
 seed gate: ; @:
 between: ; @$(shell /bin/sh before-scan.sh && /bin/sh release.sh)$(info between):
-leaf: sample.mid ; @$(info leaf):
 "#;
+
+#[cfg(target_os = "linux")]
+#[test]
+fn parallel_goal_scan_leaves_the_next_branch_with_its_first_consumer() {
+    let makefile = format!("{SHARED_BRANCH}leaf: sample.mid ; @$(info leaf):\n");
     // The middle job has exited by the time the initial scan reaches
     // the third goal. The first goal still owns the rest of the chain.
     for (goals, expected) in [
@@ -1081,7 +1083,7 @@ leaf: sample.mid ; @$(info leaf):
             "child\nbetween\nparent\nbranch2\nrmake: 'sample.mid' is up to date.\n",
         ),
     ] {
-        let project = Project::new(makefile);
+        let project = Project::new(makefile.as_bytes());
         install_middle_worker_barrier(&project);
         let output = project
             .command()
@@ -1099,6 +1101,51 @@ leaf: sample.mid ; @$(info leaf):
         assert!(project.0.join("worker.exited").is_file());
         assert!(project.0.join("sample.mid").is_file());
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn verbose_implicit_reentry_visits_the_branch_at_prerequisite_depth() {
+    let project = Project::new(SHARED_BRANCH.as_bytes());
+    install_middle_worker_barrier(&project);
+    let output = project
+        .command()
+        .args([
+            "-j2",
+            "--jobserver-style=pipe",
+            "--debug=v",
+            "sample.mid",
+            "between",
+            "sample.mid",
+            "sample.out",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    assert!(project.0.join("worker.exited").is_file());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let visit = concat!(
+        "Directory . cache invalidated (count 1 != command 3)\n",
+        " Considering target file 'sample.mid'.\n",
+        " File 'sample.mid' was considered already.\n",
+        " Considering target file 'sample.mid'.\n",
+        "  File 'sample.mid' does not exist.\n",
+        "  Considering target file 'gate'.\n",
+    );
+    assert!(stdout.contains(visit), "{stdout}");
+    assert!(
+        stdout.ends_with(concat!(
+            "parent\nSuccessfully remade target file 'sample.out'.\n",
+            "Considering target file 'sample.mid'.\nFile 'sample.mid' was considered already.\n",
+            "Considering target file 'sample.mid'.\nFile 'sample.mid' was considered already.\n",
+            "Pruning file 'sample.mid'.\nPruning file 'sample.mid'.\nPruning file 'sample.mid'.\n",
+            "rmake: 'sample.mid' is up to date.\n",
+        )),
+        "{stdout}"
+    );
 }
 
 #[cfg(target_os = "linux")]
