@@ -388,10 +388,11 @@ impl Engine {
         let named_intermediate = self.special(b".INTERMEDIATE", name, false);
         let named_secondary = self.special(b".SECONDARY", name, false);
         let selected_intermediate = self.intermediates.contains(name);
-        let existing_intermediate = self
+        let initial_presence = self
             .file_traversals
             .visit(name)
-            .is_some_and(|visit| visit.existing_intermediate == Some(true));
+            .and_then(|visit| visit.existing_intermediate);
+        let existing_intermediate = initial_presence == Some(true);
         let existing_inferred_leaf =
             existing_intermediate && rule.is_none() && !named_intermediate && !named_secondary;
         let inferred_not_intermediate = no_intermediates
@@ -564,8 +565,9 @@ impl Engine {
         {
             view.time = FileTime::Missing;
         }
-        let globally_intermediate =
-            self.intermediate_policy.all_secondary && read_time_head && !view.not_intermediate;
+        let globally_intermediate = self.intermediate_policy.all_secondary
+            && (read_time_head || view.command_line || (is_head && name == b".SUFFIXES"))
+            && !view.not_intermediate;
         // An unvisited record or a query that observed no file retains
         // its intermediate marker.
         // In grouped rules the reported time can stay unchecked after
@@ -573,8 +575,18 @@ impl Engine {
         let intermediate_unvisited = outcome.is_none()
             && (matches!(view.time, FileTime::Unchecked)
                 || (published_age.is_some() && !view.phony && matches!(view.time, FileTime::Old)));
+        // A secondary file absent at its first observation keeps the
+        // intermediate marker, even when its recipe creates it later.
+        let secondary_missing = if branch.is_some() {
+            self.double_colon_before
+                .get(name)
+                .is_some_and(Option::is_none)
+        } else {
+            initial_presence == Some(false)
+        };
         if (named_secondary || globally_intermediate)
             && (intermediate_unvisited
+                || secondary_missing
                 || (self.options.question
                     && timestamp.is_none()
                     && matches!(view.time, FileTime::Missing)

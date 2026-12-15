@@ -3036,9 +3036,23 @@ fn runtime_output_uses_body_config_export_order_and_distinct_locations() {
 fn implicit_intermediate_keeps_declared_slots_and_search_status() {
     for (declaration, value) in [("item.mid: X := named\n", "named"), ("", "pattern")] {
         for (before, input, stored, status, named_stats, pattern_stats) in [
-            ("$(WRITE)", "", "seen", "19", "5/34=15%", "2/37=5%"),
-            ("", "$(WRITE)", "seen", "19", "5/36=14%", "2/39=5%"),
-            ("", "", "", "5", "4/29=14%", "2/32=6%"),
+            (
+                "$(WRITE)",
+                "",
+                "seen",
+                "19",
+                ("5/34=15%", 35, 38),
+                ("2/37=5%", 34, 36),
+            ),
+            (
+                "",
+                "$(WRITE)",
+                "seen",
+                "19",
+                ("5/36=14%", 35, 38),
+                ("2/39=5%", 34, 36),
+            ),
+            ("", "", "", "5", ("4/29=14%", 34, 37), ("2/32=6%", 33, 35)),
         ] {
             let source = format!(
                 ".SECONDEXPANSION:\n\
@@ -3076,12 +3090,236 @@ fn implicit_intermediate_keeps_declared_slots_and_search_status() {
             assert_eq!(entries, expected);
             let (_, file) = stdout.split_once("\nitem.mid: item.in\n").unwrap();
             let (file, _) = file.split_once("\n\n").unwrap();
-            let collisions = if declaration.is_empty() {
+            let (collisions, files, strings) = if declaration.is_empty() {
                 pattern_stats
             } else {
                 named_stats
             };
             assert!(file.contains(&format!("Collisions={collisions}")), "{file}");
+            assert!(
+                stdout.contains(&format!(
+                    "# files hash-table stats:\n# Load=8/1024=1%, Rehash=0, Collisions=0/{files}=0%"
+                )),
+                "{stdout}"
+            );
+            assert!(
+                stdout.contains(&format!("# strcache performance: lookups = {strings} /")),
+                "{stdout}"
+            );
+        }
+    }
+}
+
+#[test]
+fn database_binds_a_resolved_child_input_to_an_existing_intermediate_key() {
+    for (declaration, input, leaf, files, strings) in [
+        ("thing.mid: VAR := named", "%.in", "thing.in:", 29, 30),
+        ("spare: thing.mid", "$$(IN)", "thing.in:", 30, 30),
+        (
+            ".INTERMEDIATE: thing.mid",
+            "%.in $$(EMPTY)",
+            "thing.in other.in &:",
+            31,
+            32,
+        ),
+        ("thing.mid:", "$$(IN)", "thing.in:", 25, 28),
+    ] {
+        let source = format!(
+            ".SECONDEXPANSION:\nIN := thing.in\n{declaration}\n{leaf} ; @:\n\
+             %.out: %.mid ; @:\n\
+             %.mid: {input} ; @:\n"
+        );
+        let project = Project::new(source.as_bytes());
+        let output = project
+            .command()
+            .args(["-p", "-j1", "thing.out"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("\nthing.mid: thing.in\n"), "{stdout}");
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert!(
+            stats
+                .lines()
+                .next()
+                .unwrap()
+                .ends_with(&format!("Collisions=0/{files}=0%")),
+            "{stats}"
+        );
+        assert!(
+            stats.contains(&format!("# strcache performance: lookups = {strings} /")),
+            "{stats}"
+        );
+    }
+}
+
+#[test]
+fn local_implicit_history_binds_each_resolved_child_input_once() {
+    for (parent, child, nested, history, strings, inputs) in [
+        ("%.mid", "", false, "1/30", 34, "|"),
+        ("%.mid", "%.aa", false, "1/33", 38, "bundle.aa|"),
+        (
+            "%.mid",
+            "%.aa %.bb",
+            false,
+            "1/36",
+            42,
+            "bundle.aa bundle.bb|",
+        ),
+        (
+            "%.mid",
+            "%.aa $$(EMPTY) | %.bb %.cc",
+            false,
+            "1/39",
+            43,
+            "bundle.aa|bundle.bb bundle.cc",
+        ),
+        (
+            "%.mid $$(EMPTY)",
+            "%.aa %.bb %.aa",
+            false,
+            "1/38",
+            44,
+            "bundle.aa bundle.bb bundle.aa|",
+        ),
+        (
+            "$$(MID)",
+            "%.aa %.bb",
+            true,
+            "3/42",
+            45,
+            "bundle.aa bundle.bb|",
+        ),
+        (
+            "gate %.mid",
+            "%.aa %.bb",
+            true,
+            "3/46",
+            51,
+            "bundle.aa bundle.bb|",
+        ),
+    ] {
+        let input = if nested { "%.aa: %.src" } else { "bundle.aa:" };
+        let source = format!(
+            ".SECONDEXPANSION:\nMID := bundle.mid\nbundle.mid: LABEL := saved\n\
+             {input} ; @:\n%.out: {parent} ; @:\n\
+             %.mid: {child} ; @$(info seen=[$(LABEL)|$+|$|]):\n\
+             gate bundle.bb bundle.cc bundle.src: ; @:\n"
+        );
+        let project = Project::new(source.as_bytes());
+        let output = project
+            .command()
+            .args(["-p", "-j1", "bundle.out"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.starts_with(&format!("seen=[saved|{inputs}]\n")),
+            "{stdout}"
+        );
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert!(
+            stats
+                .lines()
+                .next()
+                .unwrap()
+                .contains(&format!("Collisions={history}=")),
+            "{stats}"
+        );
+        assert!(
+            stats.contains(&format!("# strcache performance: lookups = {strings} /")),
+            "{stats}"
+        );
+    }
+}
+
+#[test]
+fn secondary_markers_follow_the_initial_file_observation() {
+    for policy in [".SECONDARY: item.mid", ".SECONDARY:"] {
+        for rule in ["item.mid:", "item.mid::", "%.mid:", "item.mid peer.mid &:"] {
+            for exists in [false, true] {
+                let source =
+                    format!("{policy}\n{rule} seed ; @touch -d @1600000110 $@\nseed: ; @:\n");
+                let project = Project::new(source.as_bytes());
+                if exists {
+                    project.file("item.mid", b"prior", 1_600_000_010, 0);
+                }
+                let output = project.command().args(["-p", "item.mid"]).output().unwrap();
+                assert!(output.status.success(), "{:?}", output.stderr);
+                assert!(output.stderr.is_empty());
+                let stdout = String::from_utf8(output.stdout).unwrap();
+                let separator = if rule.ends_with("::") { "::" } else { ":" };
+                let (_, file) = stdout
+                    .split_once(&format!("\nitem.mid{separator} seed\n"))
+                    .unwrap();
+                let (file, _) = file.split_once("\n\n").unwrap();
+                assert_eq!(
+                    file.contains("#  File is an intermediate prerequisite."),
+                    !exists,
+                    "{policy} {rule}: {file}"
+                );
+                if policy == ".SECONDARY: item.mid" {
+                    assert!(
+                        file.contains("#  File is secondary (prerequisite of .SECONDARY)."),
+                        "{file}"
+                    );
+                } else if !exists {
+                    let (_, suffixes) = stdout.split_once("\n.SUFFIXES:\n").unwrap();
+                    assert!(
+                        suffixes
+                            .split_once("\n\n")
+                            .unwrap()
+                            .0
+                            .contains("#  File is an intermediate prerequisite."),
+                        "{suffixes}"
+                    );
+                }
+                assert_eq!(
+                    fs::read(project.0.join("item.mid")).unwrap(),
+                    if exists { b"prior".as_slice() } else { b"" }
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_implicit_parent_observes_a_newly_created_secondary_file() {
+    for policy in [
+        ".SECONDARY: item.mid",
+        ".SECONDARY:",
+        ".INTERMEDIATE: item.mid",
+    ] {
+        for rule in ["item.mid:", "item.mid::", "%.mid:", "item.mid peer.mid &:"] {
+            let source = format!(
+                "{policy}\n%.out: %.mid ; @:\n{rule} seed ; @touch -d @1600000110 $@\nseed: ; @:\n"
+            );
+            let project = Project::new(source.as_bytes());
+            let output = project
+                .command()
+                .env("TZ", "UTC")
+                .args(["-p", "item.out"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty());
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let separator = if rule.ends_with("::") { "::" } else { ":" };
+            let (_, file) = stdout
+                .split_once(&format!("\nitem.mid{separator} seed\n"))
+                .unwrap();
+            let (file, _) = file.split_once("\n\n").unwrap();
+            assert!(
+                file.contains("#  Last modified 2020-09-13 12:28:30\n"),
+                "{policy} {rule}: {file}"
+            );
+            if policy.starts_with(".SECONDARY") {
+                assert!(project.0.join("item.mid").exists());
+            }
         }
     }
 }

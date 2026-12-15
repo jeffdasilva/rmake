@@ -970,7 +970,11 @@ applies. Two-slot builds retain those counts for grouped and ungrouped rules
 while a separate recipe is waiting.
 Serial local rules with several stem-derived children also retain attachment
 and lookup history when literal prerequisites are present, including tested
-order-only inputs. With startup or late `-p`, eight additional full database
+order-only inputs. For a local implicit child, the lookup history follows
+the resolved prerequisite list, including empty lists and words supplied by
+secondary expansion. An existing file-table entry can come from a variable
+declaration or an earlier prerequisite. The enclosing rule records each
+nested edge once. With startup or late `-p`, eight additional full database
 comparisons matched both pinned GNU runs in debug and release, and ten prior
 matches were preserved. The first observation of a local ruleless input
 also preserves the visit-order distinction in its intermediate marker.
@@ -1071,6 +1075,9 @@ can be a literal or a stem substitution. Installing the child records its
 input lookup even when a prior declaration or visit already entered the
 file. An existing ruleless file named by `.NOTINTERMEDIATE` keeps that
 designation without acquiring a secondary marker.
+A file named by `.SECONDARY` keeps its intermediate marker if it was
+absent at the first observation. A local implicit parent can then record
+the completed file's timestamp even though that marker remains set.
 In ordinary serial and parallel builds, a failed implicit group leaves its
 waiting parent unupdated when traversal stops. With keep-going, an ordinary
 parent records the failure and observes the recipe owner's timestamp. Keep the
