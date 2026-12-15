@@ -1743,12 +1743,13 @@ struct ReenteredLeaves {
     permanent: HashSet<Vec<u8>>,
 }
 
-// Both declared and inferred edges have already selected a file. An
-// active parent can still hold an earlier occurrence when a child
-// reuses its name. Build this index only at the first split.
+// A secondary expansion can bind names absent from the declaration.
+// Remember those occurrences as they appear, but defer the full scan
+// of declared and inferred edges until the first split.
 #[derive(Default)]
 struct PreboundLeaves {
     occurrences: HashMap<Vec<u8>, Vec<BoundOccurrence>>,
+    indexed: bool,
     active: HashMap<Vec<u8>, ActiveBindings>,
 }
 
@@ -1775,8 +1776,6 @@ impl PreboundLeaves {
             for (index, input) in declaration.dependencies.iter().enumerate() {
                 if !input.hidden
                     && !input.is_wait_barrier()
-                    && (database.explicit_names.contains(&input.name)
-                        || declaration.implicit_pattern.is_some())
                     && !database.rules.contains_key(&input.name)
                 {
                     self.occurrences
@@ -12663,11 +12662,12 @@ impl Engine {
             None => head,
             Some(_) => return,
         };
-        if (rule.implicit_pattern.is_none() && !prebound)
-            || !(self.file_traversals.has_outcome(&owner.target)
-                || self.visiting.contains(&owner.target))
+        // A completed or active single-colon rule can also own inputs
+        // spliced into a deferred clause after the read phase.
+        if !(self.file_traversals.has_outcome(&owner.target)
+            || self.visiting.contains(&owner.target))
             || rule.double_colon.is_some()
-            || rule.secondary.is_some()
+            || (owner.branch().is_some() && rule.secondary.is_some())
         {
             return;
         }
@@ -12688,13 +12688,13 @@ impl Engine {
     }
 
     fn retain_prebound_leaves(&mut self, input: &[u8], searched: &[u8]) {
-        let leaves = self.prebound_leaves.get_or_insert_with(|| {
-            let mut leaves = Box::<PreboundLeaves>::default();
+        let mut leaves = self.prebound_leaves.take().unwrap_or_default();
+        if !leaves.indexed {
             for (name, rule) in &self.database.rules {
                 leaves.remember(&self.database, name, rule);
             }
-            leaves
-        });
+            leaves.indexed = true;
+        }
         if self.database.explicit_names.remove(input) {
             self.database.explicit_names.insert(searched.to_vec());
         }
@@ -12714,8 +12714,21 @@ impl Engine {
                     .and_then(|branches| branches.get_mut(ordinal)),
                 None => Some(head),
             };
-            let Some(prior) = declaration
-                .and_then(|rule| rule.dependencies.get_mut(index))
+            // A grouped rule publishes the expanded list on its head.
+            // Other expanded rules preserve the original declaration
+            // and keep the concrete occurrences in a separate list.
+            let dependencies = match declaration {
+                Some(rule) if rule.secondary.is_none() => &mut rule.dependencies,
+                Some(_) => {
+                    let Some(expanded) = self.expanded_prerequisites_mut(&owner, branch) else {
+                        continue;
+                    };
+                    expanded
+                }
+                None => continue,
+            };
+            let Some(prior) = dependencies
+                .get_mut(index)
                 .filter(|prior| prior.name == input)
             else {
                 continue;
@@ -12733,6 +12746,7 @@ impl Engine {
                     .push((index, searched.to_vec()));
             }
         }
+        self.prebound_leaves = Some(leaves);
     }
 
     fn finish_implicit_leaf_rename(&mut self, input: &[u8]) {
@@ -13608,7 +13622,9 @@ impl Engine {
             Some(rule)
         } else {
             self.invalidate_phony_names(&name);
-            if let Some(leaves) = &mut self.prebound_leaves {
+            if let Some(leaves) = &mut self.prebound_leaves
+                && leaves.indexed
+            {
                 leaves.remember(&self.database, &name, &rule);
             }
             self.database.rules.insert(name, rule);
@@ -13911,13 +13927,13 @@ impl Engine {
                 let record_wait_sibling_history = record_sibling_history && ordered_vpath_wait;
                 let mut plan: Vec<ImplicitSelection> = Vec::new();
                 let mut explicit_names = Vec::new();
-                // A grouped pattern selects its inputs once for all peers.
-                // Re-enter them on behalf of the chosen recipe owner.
+                // Secondary expansion produces concrete prerequisite names
+                // before the presence check. Re-enter them like immediate
+                // names, once for the chosen recipe owner and all its peers.
                 let track_reentry = session.graph_root
                     && !intermediate
                     && (!self.resolved_names.is_empty()
                         || (!self.gpath_dirs.is_empty() && !self.aliases.is_empty()))
-                    && candidate.rule.secondary.is_none()
                     && !candidate.rule.terminal
                     && self.ordinary_implicit_leaf_reentry();
                 if !intermediate {
@@ -14748,6 +14764,20 @@ impl Engine {
         for clause in secondary.iter() {
             ready[clause.index] = false;
         }
+        let track_bindings = branch.is_none() && self.ordinary_implicit_leaf_reentry();
+        if track_bindings && !self.aliases.is_empty() {
+            // Immediate occurrences belong to the old file, even when a
+            // deferred clause later emits the same spelling again.
+            for (dependency, &ready) in rule.dependencies.iter_mut().zip(&ready) {
+                if ready
+                    && !dependency.hidden
+                    && !dependency.is_wait_barrier()
+                    && self.reentered_gpath_leaf(&dependency.name)
+                {
+                    dependency.name = self.aliases.resolve(&dependency.name).to_vec();
+                }
+            }
+        }
         let mut ready_count = rule.dependencies.len() - secondary.len();
         let mut original_next = 0;
         let mut expanded_next = 0;
@@ -14835,6 +14865,13 @@ impl Engine {
                 }
             }
             for dependency in expanded.iter().filter(|dep| !dep.is_wait_barrier()) {
+                if track_bindings
+                    && !self.aliases.is_empty()
+                    && self.reentered_gpath_leaf(&dependency.name)
+                    && let Some(searched) = self.aliases.detach_leaf(&dependency.name)
+                {
+                    self.retain_prebound_leaves(&dependency.name, &searched);
+                }
                 self.database
                     .file_records
                     .enter_prerequisite(&dependency.name);
@@ -14862,6 +14899,12 @@ impl Engine {
             rule.group.is_none().then_some(rule.dependencies.as_slice()),
             explicit_stem_prepared,
         );
+        if track_bindings {
+            let leaves = self.prebound_leaves.get_or_insert_with(Box::default);
+            if leaves.indexed || rule.group.is_none() {
+                leaves.remember(&self.database, target, rule);
+            }
+        }
         if self.shuffle.enabled() {
             let disabled = self.database.globally_serial();
             self.shuffle
