@@ -1679,11 +1679,13 @@ fn database_clears_an_inferred_leaf_marker_before_its_first_search() {
 fn database_retains_searched_stem_children_among_literal_prerequisites() {
     // Measured on GNU Make 4.4.1. A declaration at the searched spelling
     // already owns a file-table entry, but the child still looks up its input.
+    // Enumerate source first. A selective search can otherwise stop at x.in
+    // before reading either or both dot entries, depending on readdir order.
     for (route, declaration, files, strings) in [
         ("VPATH := source", "", 56, 48),
         ("VPATH := source", "source/x.in:\n", 57, 50),
-        ("vpath %.in source", "", 44, 47),
-        ("vpath %.in source", "source/x.in:\n", 45, 47),
+        ("vpath %.in source", "", 44, 48),
+        ("vpath %.in source", "source/x.in:\n", 45, 50),
     ] {
         for startup in [false, true] {
             let enable = if startup {
@@ -1692,7 +1694,7 @@ fn database_retains_searched_stem_children_among_literal_prerequisites() {
                 "$(eval MAKEFLAGS += -p)"
             };
             let source = format!(
-                "{route}\n%.final: %.mid literal | %.aux\n\
+                "files := $(wildcard source/*)\n{route}\n%.final: %.mid literal | %.aux\n\
                  \t@{enable}touch -d @1600000043.500 $@\n\
                  %.mid: %.in ; @touch -d @1600000040.125 $@\n\
                  %.aux: %.in ; @touch -d @1600000041.250 $@\n{declaration}"
@@ -1781,10 +1783,11 @@ fn first_sibling_observes_a_searched_input_before_inspecting_it_as_missing() {
 
 #[test]
 fn implicit_rules_reenter_a_searched_leaf_before_reusing_its_timestamp() {
+    // Read all directory entries before comparing exact string-cache counts.
     for (route, files, strings) in [
         ("VPATH := source", 47, 51),
-        ("vpath %.in source", 41, 47),
-        ("vpath %.in other:source", 45, 55),
+        ("vpath %.in source", 41, 48),
+        ("vpath %.in other:source", 45, 56),
     ] {
         for refresh in [false, true] {
             let update = if refresh {
@@ -1793,7 +1796,7 @@ fn implicit_rules_reenter_a_searched_leaf_before_reusing_its_timestamp() {
                 ""
             };
             let source = format!(
-                "{route}\nall: x.a x.b\n\t@$(eval MAKEFLAGS += -p):\n\
+                "files := $(wildcard source/*)\n{route}\nall: x.a x.b\n\t@$(eval MAKEFLAGS += -p):\n\
                  %.a: %.in\n\t@{update}printf \"%s\\n\" \"$<\" > $@; touch -d @1600000003 $@\n\
                  %.b: %.in\n\t@printf \"%s\\n\" \"$<\" > $@; touch -d @1600000004 $@\n"
             );
