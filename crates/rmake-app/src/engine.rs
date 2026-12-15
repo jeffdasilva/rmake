@@ -511,6 +511,7 @@ struct Outcome {
     debug_time_changed: bool,
     // A serial peer completed with its owner before its own diagnostic visit.
     debug_serial_group_peer: bool,
+    debug_reentered_double_colon: bool,
     replayed_double_colon_goal_failure: bool,
 }
 
@@ -7362,6 +7363,24 @@ impl Engine {
             } else {
                 self.observe_updated(&goal.name, outcome)
             };
+            // The earlier goal still visits each declaration after a later
+            // implicit rule completes the chain at prerequisite depth.
+            if outcome.debug_reentered_double_colon
+                && !goal.already_done
+                && !goal.awaiting_recipe
+                && !outcome.failed
+                && !outcome.fatal
+                && self.graph_abort.is_none()
+                && let Some(branches) = self
+                    .database
+                    .rules
+                    .get(&goal.name)
+                    .and_then(|r| r.double_colon.as_ref())
+                && branches.len() > 1
+            {
+                self.debug_completed_double_colon_declarations(&goal.name, 0..branches.len(), 0);
+                self.debug_double_colon_goal_prunes(&goal.name, outcome);
+            }
             if goal.awaiting_shared_rule
                 && !outcome.failed
                 && !outcome.fatal
@@ -13422,6 +13441,19 @@ impl Engine {
             })
     }
 
+    fn reentered_double_colon_input(&self, name: &[u8]) -> bool {
+        self.goal_pass == 0
+            && self.database.has_plain_double_colon_rules(name)
+            && self.has_requested_goal_name(name)
+            && self.plain_implicit_history_allowed()
+            && self.parallel_graph()
+            && !self.parallel_jobs.contains_key(name)
+            && self
+                .file_traversals
+                .outcome(name)
+                .is_some_and(|outcome| outcome.ran_refresh())
+    }
+
     fn known_plain_inferred_prerequisite(&self, target: &[u8]) -> bool {
         if !self.has_plain_inferred_rule(target) {
             return false;
@@ -14315,7 +14347,8 @@ impl Engine {
                                     && candidate.rule.secondary.is_none()
                                     && !terminal
                                     && self.plain_implicit_history_allowed()
-                                    && self.known_plain_inferred_prerequisite(name));
+                                    && (self.known_plain_inferred_prerequisite(name)
+                                        || self.reentered_double_colon_input(name)));
                             if !dependency.is_wait_barrier()
                                 && (candidate.rule.group.is_some()
                                     || refresh_declared_directory
@@ -15890,9 +15923,24 @@ impl Engine {
             self.pending_double_colon
                 .insert(target.to_vec(), tail.state);
         }
+        // A stem-only occurrence starts a fresh diagnostic visit. A
+        // previously declared prerequisite still uses the cached head.
+        let reentered = depth > 0
+            && self.database.unmentioned_double_colon(target)
+            && self.reentered_double_colon_input(target)
+            && parent.is_some_and(|owner| {
+                self.database
+                    .rules
+                    .get(owner.target)
+                    .is_some_and(|rule| rule.implicit_pattern.is_some() && rule.group.is_none())
+            });
         let shared_goal =
             visit == BuildVisit::InitialGoal && self.parallel_graph() && !self.options.question;
         if let Some(state) = self.pending_double_colon.get_mut(target) {
+            if reentered && state.depth == 0 && state.awaiting_recipe {
+                state.depth = depth;
+                state.combined.debug_reentered_double_colon = true;
+            }
             // The initial scan already visited this chain through another
             // goal. The first consumer owns any remaining declarations.
             if shared_goal && state.awaiting_recipe {
@@ -15938,9 +15986,10 @@ impl Engine {
                     input,
                 );
             }
-            let pruned = self.debug_was_considered(target);
             if !traced_optional_failure {
-                if pruned {
+                if reentered {
+                    self.debug_completed_double_colon_declarations(target, 0..1, debug_depth);
+                } else if self.debug_was_considered(target) {
                     crate::debug::emit(
                         &self.output,
                         crate::debug::Event::Pruning(target, debug_depth),
