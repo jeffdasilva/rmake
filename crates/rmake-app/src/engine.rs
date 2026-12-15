@@ -13872,10 +13872,9 @@ impl Engine {
                                     .settled_assumed_new_intermediate_input_time(name)
                                     .is_some())
                                 || (parallel_direct_search
-                                    && (single_stem_candidate
-                                        || (mixed_stem_index == Some(index)
-                                            && candidate.rule.secondary.is_none()
-                                            && !terminal))
+                                    && stem_derived
+                                    && candidate.rule.secondary.is_none()
+                                    && !terminal
                                     && self.plain_implicit_history_allowed()
                                     && self.known_plain_inferred_prerequisite(name));
                             if !dependency.is_wait_barrier()
@@ -18870,12 +18869,22 @@ impl Engine {
             let recheck_group_input = resumed_group_input
                 || (shared_input_settled_in_pass
                     && self.observe_implicit_goal_peer(target, &mut state, true));
-            let recheck_implicit_goal_input = self.parallel_graph()
+            let parallel_implicit_goal = self.parallel_graph()
                 && state.depth == 0
                 && state.branch.is_none()
-                && state.rule.implicit_pattern.is_some()
+                && state.rule.implicit_pattern.is_some();
+            let shared_input = if parallel_implicit_goal
+                && (state.waited_for_prerequisites || shared_input_settled_in_pass)
+            {
+                self.single_shared_input(&state)
+            } else {
+                None
+            };
+            let recheck_implicit_goal_input = parallel_implicit_goal
                 && match &state.group {
-                    None => state.rule.normal_prerequisites().count() == 1,
+                    None => {
+                        state.rule.normal_prerequisites().count() == 1 || shared_input.is_some()
+                    }
                     Some(group) => {
                         recheck_group_input
                             || (group.run.implicit
@@ -18895,9 +18904,7 @@ impl Engine {
                             && self
                                 .settled_assumed_new_intermediate_input_time(name)
                                 .or_else(|| {
-                                    if state.waited_for_prerequisites
-                                        || shared_input_settled_in_pass
-                                    {
+                                    if shared_input == Some(name) {
                                         self.resumed_physical_input_time(target, &state, name)
                                     } else {
                                         None
@@ -19059,6 +19066,26 @@ impl Engine {
         true
     }
 
+    // The same inferred intermediate can occur more than once among plain
+    // files. Keep every occurrence in the rule for the recipe's $+.
+    fn single_shared_input<'a>(&self, state: &'a RuleState) -> Option<&'a [u8]> {
+        let mut selected = None;
+        for name in state.rule.normal_prerequisites() {
+            if state.dropped.contains(name) || !self.plain_implicit_basename(name) {
+                return None;
+            }
+            if self.plain_inferred_intermediate_leaf(name).is_some() {
+                if selected.is_some_and(|prior| prior != name) {
+                    return None;
+                }
+                selected = Some(name);
+            } else if self.database.rules.contains_key(name) || self.intermediate(name) {
+                return None;
+            }
+        }
+        selected
+    }
+
     fn implicit_goal_rechecks_input(&self, target: &[u8], state: &RuleState) -> bool {
         if state.stopped
             || state.depth != 0
@@ -19074,13 +19101,9 @@ impl Engine {
         {
             return false;
         }
-        let mut inputs = state.rule.normal_prerequisites();
-        let Some(input) = inputs.next() else {
+        let Some(input) = self.single_shared_input(state) else {
             return false;
         };
-        if inputs.next().is_some() || state.dropped.contains(input) {
-            return false;
-        }
         // The shared intermediate may already exist while its recipe runs.
         // On resumption even a current leaf requires a fresh peer comparison.
         if self
@@ -19113,7 +19136,6 @@ impl Engine {
             || !self.plain_implicit_history_allowed()
             || state.before.is_none()
             || !self.plain_implicit_basename(target)
-            || state.rule.normal_prerequisites().count() != 1
         {
             return None;
         }
@@ -19168,7 +19190,17 @@ impl Engine {
             if self.pending(peer) || self.file_traversals.has_outcome(peer) {
                 return false;
             }
-            state.comparison.min(group.peer_time_after_wait.flatten())
+            match group.peer_time_after_wait {
+                Some(time) => state.comparison.min(time),
+                // A later prerequisite reaped the worker during this scan.
+                // The goal rescan will compare the peer for the first time.
+                None if !state.waited_for_prerequisites
+                    && self.implicit_goal_rechecks_input(target, state) =>
+                {
+                    state.comparison
+                }
+                None => return false,
+            }
         } else {
             state.comparison
         };
@@ -19334,7 +19366,7 @@ impl Engine {
                 && state.depth == 0
                 && state.branch.is_none()
                 && state.rule.implicit_pattern.is_some()
-                && state.rule.normal_prerequisites().count() == 1
+                && self.single_shared_input(state) == Some(dependency.as_slice())
                 && self.plain_implicit_basename(target)
                 && state
                     .group

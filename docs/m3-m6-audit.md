@@ -1031,6 +1031,11 @@ the same time as the goal. A grouped goal also checks its peer. If both
 outputs are current, the database retains the peer's earlier wait.
 The [parallel build tests](../crates/rmake/tests/build.rs) cover older,
 equal and newer inputs, missing peers and a following order-only prerequisite.
+The same comparison applies to one shared intermediate among plain literal
+inputs. Repeated prerequisites retain their original order for `$+`.
+If a later prerequisite reaps the worker during the first scan, the grouped
+goal compares the peer when it resumes. An unread peer has no effect on
+the provisional comparison.
 
 When a shared intermediate is initially missing, the parent drops the
 provisional stale verdict once the completed intermediate and its existing
