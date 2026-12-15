@@ -127,11 +127,7 @@ impl Database {
         }
         // User definitions (including cancellations) precede generated and
         // built-in alternatives, even when their recipes are empty.
-        if !self
-            .implicit_rules
-            .iter()
-            .any(|(old, existing)| *old == pattern && existing.dependencies == rule.dependencies)
-        {
+        if !self.has_implicit_single(&pattern, &rule) {
             self.invalidate_implicit_rule_indexes();
             self.implicit_rules.push((pattern, rule));
         }
@@ -268,6 +264,36 @@ mod record_order_tests {
             b"feature"
         );
         assert_eq!(db.variables.get(b".SHELLFLAGS").unwrap().raw_value(), b"-c");
+    }
+
+    #[test]
+    fn only_surviving_single_patterns_block_suffix_conversion() {
+        let mut db = Database::default();
+        db.read(
+            b".SUFFIXES: .src .obj\n.src.obj: ; @converted\n%.obj: | %.src ; @object\n",
+            b"m",
+        )
+        .unwrap();
+        let names = |db: &Database| {
+            db.visible_implicit_rules()
+                .filter(|(pattern, _)| pattern.literal_bytes() == b"%.obj")
+                .filter_map(|(_, rule)| rule.recipes.as_ref().map(|r| r[0].bytes.clone()))
+                .collect::<Vec<_>>()
+        };
+        let mut with_group = db.clone();
+        db.finalize_implicit_rules(false, &mut ExpansionContext::pure())
+            .unwrap();
+        assert_eq!(names(&db), [b" @object".to_vec()]);
+        with_group
+            .read(b"%.obj %.peer: %.src ; @group\n", b"edit")
+            .unwrap();
+        with_group
+            .finalize_implicit_rules(false, &mut ExpansionContext::pure())
+            .unwrap();
+        assert_eq!(
+            names(&with_group),
+            [b" @group".to_vec(), b" @converted".to_vec()]
+        );
     }
 
     #[test]

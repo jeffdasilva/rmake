@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-replacement-literal"
+requirement = "rules.implicit"
+candidate = "required"
+description = "Two wildcard positions with the same unquoted target spelling replace one another."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "a%bname", "anameb%"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+fallback-a%bname
+new-anameb%
+'''
+stderr = ""

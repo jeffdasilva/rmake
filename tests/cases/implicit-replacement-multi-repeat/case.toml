@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-replacement-multi-repeat"
+requirement = "rules.implicit"
+candidate = "required"
+description = "A second group replaces a remaining eligible single-output rule but leaves the first group in place."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "item.x"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+group-item.x
+'''
+stderr = ""

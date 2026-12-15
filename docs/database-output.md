@@ -43,6 +43,17 @@ stored prefix. Implicit rule commands use the active prefix throughout their
 section. Fifteen original cases cover assignments, includes, eval, empty
 recipes, and grouped and terminal implicit rules.
 
+The implicit-rule section prints only the rules that survive replacement,
+in their resulting order. Rules compare the unquoted target spelling and
+ordered prerequisite names. A wait marker, an order-only separator or a
+different recipe does not distinguish two otherwise identical rules.
+A multi-output declaration replaces only the earliest matching single-output
+rule. Distinct-output groups keep their original priority. The printed
+total and terminal count use the same surviving rules as implicit search.
+When adding a built-in or converting a suffix recipe, a surviving single
+output with the same target and prerequisite names blocks insertion. A group
+can coexist with that conversion. A wait marker separates inputs without
+adding filename or file-table lookups during implicit search.
 
 GNU Make 4.4.1's `-p` output exposes execution history as well as final values.
 Recording starts during invocation. The renderer uses retained variables,
