@@ -1049,6 +1049,13 @@ If a later prerequisite reaps the worker during the first scan, the grouped
 goal compares the peer when it resumes. An unread peer has no effect on
 the provisional comparison.
 
+Several `-W` operands can name the shared input, the owner, one of the
+peers or an unrelated file. Each comparison uses the assumption for that
+file. Even a logically newest owner can have an older or missing peer.
+After a successful ordinary group recipe, a later consumer observes the
+peer's physical timestamp. The [group tests](../crates/rmake/tests/build.rs)
+cover serial and parallel execution with explicit and implicit rules.
+
 When a shared intermediate is initially missing, the parent drops the
 provisional stale verdict once the completed intermediate and its existing
 input are current against the effective target clock. Both builds matched both
