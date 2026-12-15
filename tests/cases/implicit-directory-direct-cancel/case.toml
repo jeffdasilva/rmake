@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-directory-direct-cancel"
+requirement = "rules.implicit"
+candidate = "required"
+description = "A recipe-free pattern still observes a prerequisite directory before search."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "scan"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+# archive: could not be stat'd.
+%.out: archive/%.src
+'''
+stderr = ""

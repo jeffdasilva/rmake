@@ -7,6 +7,13 @@ a backslash followed by the selected stem; it does not select a literal `%.in`.
 Directory reconstruction, initial leading-dot removal and later filename parsing
 retain their own phases.
 
+An immediate implicit rule keeps the filename produced by parsing
+`./.WAIT` or a matching glob. During search each prerequisite is parsed
+again as a single word after stem substitution. If that word is exactly
+`.WAIT`, its marker has no following filename and disappears. A preceding
+marker attached to that word disappears with it. A marker attached to the
+next surviving word still separates prerequisites.
+
 The implementation borrows unchanged literal prerequisite bytes and allocates
 only when substitution or normalization changes the name. It reuses an owned
 substitution result when no subsequent prefix removal is needed. This changes

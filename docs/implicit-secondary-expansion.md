@@ -20,6 +20,18 @@ components before directory reconstruction, including ordinary immediate rules.
 Archive member-only and complete archive patterns keep their existing separate
 search order and member spelling.
 
+For a deferred percent word, match globs before restoring the target
+directory on each resulting name. Given `%.out: %.? $$(ZERO)` and goal
+`obj/app.out`, the matches for `app.?` determine which `obj/` files must be
+available. An immediate prerequisite already carries its restored directory
+when its filename is parsed again.
+
+Before target search, each surviving pattern rule checks a prerequisite
+directory when a percent follows the last slash. An immediate list already
+has separate names. A deferred list is still one string, so the directory
+in `seed ./ta% $$(ZERO)` is `seed .`. This also applies to unused rules
+and cancellations. Hidden extra prerequisites are attached afterward.
+
 The first deferred word initializes automatic variables from the target's known
 explicit prerequisites. Later words do not acquire earlier implicit dependencies.
 Candidate transitions update the stem without rebuilding the other automatic
@@ -50,6 +62,12 @@ cleanup roles. For example, `$$*.mid` can keep a generated file that `%.mid` wou
 remove. Glob results use NUL-separated names so blanks and arbitrary filename
 bytes survive selection. Unmatched patterns retain their original spelling.
 Ordinary literal names avoid the glob boundary entirely.
+
+A bare `.WAIT` separates prerequisites within a deferred word. A path such
+as `./.WAIT` or a glob that matches `.WAIT` names a real file when that
+filename parse removes the prefix or expands the glob. That file participates
+in rule selection, freshness checks and automatic variables. The same
+applies to a glob first matched after immediate stem substitution.
 
 Only retry GNU's older ought-to-exist policy after encountering a file mentioned
 elsewhere or as a command-line goal that does not qualify under normal selection. Record prerequisites
