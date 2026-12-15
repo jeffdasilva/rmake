@@ -932,9 +932,18 @@ and lookup history when literal prerequisites are present, including tested
 order-only inputs. With startup or late `-p`, eight additional full database
 comparisons matched both pinned GNU runs in debug and release, and ten prior
 matches were preserved. The first observation of a local ruleless input
-also preserves the visit-order distinction in its intermediate marker. A mixed
-rule with global `VPATH` still differs in child clocks and lookup counts.
+also preserves the visit-order distinction in its intermediate marker.
 [Mixed implicit prerequisites](https://github.com/jeffdasilva/rmake/pull/1356)
+
+With ordinary serial `VPATH` or selective `vpath`, mixed implicit rules
+retain their children's lookup history and completed recipe timestamps.
+When two siblings share a searched input, the first visit checks its physical
+timestamp before treating it as a missing intermediate. This lets a stale
+sibling rebuild. If a later implicit rule enters the original name again,
+a search that reaches the same file merges the new entry and observes the
+current timestamp. The [regression cases](../crates/rmake/tests/build.rs)
+cover a second search directory, a declared input and startup or late `-p`.
+Changing the winning search path between visits needs separate qualification.
 
 An unvisited inferred intermediate and its input keep their lookup history
 when `-W` has already entered either name with an invocation-only logical age.

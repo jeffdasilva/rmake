@@ -8765,8 +8765,28 @@ impl Engine {
         }
     }
 
+    fn ordinary_implicit_leaf_search(&self) -> bool {
+        self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && self.shuffle.preserves_order()
+            && self.ordinary_implicit_vpath_history_allowed()
+    }
+
+    fn inferred_search_leaf(&self, target: &[u8]) -> bool {
+        self.intermediates.contains(target)
+            && !self.database.rules.contains_key(target)
+            && self.plain_implicit_basename(target)
+            && self.ordinary_implicit_leaf_search()
+            && !self.special(b".INTERMEDIATE", target, false)
+            && !self.special(b".SECONDARY", target, false)
+    }
+
     fn intermediate_time(&mut self, target: &[u8]) -> Result<Option<SystemTime>, ()> {
-        if rmake_core::filenames::archive_parts(target).is_none() {
+        // A shared inferred input may already be marked intermediate when
+        // the first sibling visits it. Search before treating it as missing,
+        // and leave the observation for the normal visit to consume.
+        let archive = rmake_core::filenames::archive_parts(target).is_some();
+        if !archive && !self.inferred_search_leaf(target) {
             let time = self.modified(target);
             if self.clock_candidate(time).is_some()
                 && !self.file_traversals.has_outcome(target)
@@ -8784,7 +8804,9 @@ impl Engine {
         if let Some(outcome) = self.file_traversals.outcome(target) {
             return Ok(outcome.time);
         }
-        if !self.path_observations.contains_key(target) && self.archive_metadata_error(target, true)
+        if archive
+            && !self.path_observations.contains_key(target)
+            && self.archive_metadata_error(target, true)
         {
             return Err(());
         }
@@ -10433,11 +10455,32 @@ impl Engine {
             || self.makefile_names.contains(target)
             || self.path_observations.contains_key(target)
             || self.assumed_time(target).is_some()
-            || self.file_traversals.has_outcome(target)
             || self.pending(target)
             || self.ordinary_queries.deferred_tails.contains_key(target)
             || self.visiting.contains(target)
         {
+            return Ok(None);
+        }
+        if let Some(mut outcome) = self.file_traversals.outcome(target).copied() {
+            // A later implicit rule can bind the local spelling again after
+            // its first leaf moved to a tentative VPATH key. The new record
+            // gets its own lookup before rejoining the completed leaf.
+            if let Some(searched) = self.resolved_names.get(target)
+                && self.database.file_records.contains(target)
+                && self.database.file_records.logical_name(searched) == Some(target)
+                && !self.database.rules.contains_key(target)
+                && self.plain_implicit_basename(target)
+                && self.ordinary_implicit_leaf_search()
+                && modified(target).is_none()
+                && let Some((Some(name), time)) = self
+                    .searched_file(target)
+                    .map_err(|error| self.expansion_error(None, &error))?
+                && &name == searched
+            {
+                self.database.file_records.rename(target, &name);
+                outcome.time = time;
+                self.file_traversals.set_outcome(target, outcome);
+            }
             return Ok(None);
         }
         let phony = self.special(b".PHONY", target, false);
@@ -12832,7 +12875,12 @@ impl Engine {
     }
 
     fn ordinary_explicit_recipe_leaf(&self, name: &[u8]) -> bool {
-        self.database.rules.get(name).is_some_and(|rule| {
+        self.ordinary_explicit_leaf(name)
+            .is_some_and(|rule| rule.recipes.is_some())
+    }
+
+    fn ordinary_explicit_leaf(&self, name: &[u8]) -> Option<&Rule> {
+        self.database.rules.get(name).filter(|rule| {
             self.database.explicit_names.contains(name)
                 && !self.special(b".PHONY", name, false)
                 && !rule.record_only
@@ -12843,8 +12891,18 @@ impl Engine {
                 && rule.group.is_none()
                 && rule.double_colon.is_none()
                 && rule.dependencies.is_empty()
-                && rule.recipes.is_some()
         })
+    }
+
+    fn unvisited_declared_search_input(&self, name: &[u8]) -> bool {
+        // An empty declaration at the searched spelling establishes a key,
+        // but it has not performed the implicit child's input lookup.
+        self.ordinary_implicit_leaf_search()
+            && !self.file_traversals.has_outcome(name)
+            && !self.aliases.contains_source_or_destination(name)
+            && self
+                .ordinary_explicit_leaf(name)
+                .is_some_and(|rule| rule.recipes.is_none())
     }
 
     fn declared_vpath_leaf_history_allowed(&self, name: &[u8]) -> bool {
@@ -13215,14 +13273,15 @@ impl Engine {
                     [index] if candidate.rule.dependencies.len() > 1 => Some(*index),
                     _ => None,
                 };
-                let local_mixed_stem_inputs = !all_stem_inputs
+                let mixed_stem_inputs = !all_stem_inputs
                     && candidate.stem_dependencies.len() > 1
                     && sole_candidate
                     && candidate.rule.group.is_none()
-                    && !self.parallel_graph()
-                    && self.assumptions.is_none()
-                    && self.shuffle.preserves_order()
-                    && self.plain_implicit_history_allowed();
+                    && ((self.plain_implicit_history_allowed()
+                        && !self.parallel_graph()
+                        && self.assumptions.is_none()
+                        && self.shuffle.preserves_order())
+                        || self.ordinary_implicit_leaf_search());
                 let sibling_history_prefix =
                     if chain && all_stem_inputs && candidate.rule.dependencies.len() == 2 {
                         self.implicit_history_directory_prefix(target)
@@ -13235,7 +13294,7 @@ impl Engine {
                     && !archive_search
                     && search.branch.is_none()
                     && candidate.rule.dependencies.len() > 1
-                    && (all_stem_inputs || mixed_stem_index.is_some() || local_mixed_stem_inputs)
+                    && (all_stem_inputs || mixed_stem_index.is_some() || mixed_stem_inputs)
                     && candidate.rule.secondary.is_none()
                     && !candidate.rule.terminal
                     && self.database.database_history().is_some();
@@ -13576,7 +13635,8 @@ impl Engine {
                                         let unvisited_assumed_input = assumed_before_search
                                             && !self.file_traversals.has_outcome(&path)
                                             && !self.aliases.contains_source_or_destination(&path);
-                                        recorded_vpath_input |= !unvisited_assumed_input;
+                                        recorded_vpath_input |= !unvisited_assumed_input
+                                            && !self.unvisited_declared_search_input(&path);
                                     }
                                     if let Some(label) = &debug_label {
                                         let known = self.implicit_known_file(name);
@@ -13668,7 +13728,7 @@ impl Engine {
                                                 || (mixed_stem_index == Some(index)
                                                     && dependencies.len() == index
                                                     && plan.is_empty())
-                                                || (local_mixed_stem_inputs
+                                                || (mixed_stem_inputs
                                                     && stem_derived
                                                     && dependencies.len() == index
                                                     && plan.iter().all(|prior| {
@@ -15183,8 +15243,10 @@ impl Engine {
             .rules
             .get(target)
             .is_some_and(|rule| rule.double_colon.is_some());
+        let inferred_search_leaf = self.inferred_search_leaf(target);
         if !double_colon
             && (self.special(b".INTERMEDIATE", target, false)
+                || inferred_search_leaf
                 || (self.intermediates.contains(target)
                     && !self.database.rules.contains_key(target)
                     && !self.parallel_graph()
@@ -15196,7 +15258,8 @@ impl Engine {
             // A preexisting file can lose its intermediate marker at the
             // first observation, before its implicit search starts.
             let existing = !phony
-                && matches!(resolved, Some((None, Some(_))))
+                && (matches!(resolved, Some((None, Some(_))))
+                    || (inferred_search_leaf && before.is_some()))
                 && self.assumed_time(target).is_none()
                 && !self.database_implicit.contains(target);
             if let Some(visit) = self
