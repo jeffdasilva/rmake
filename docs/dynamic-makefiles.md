@@ -75,6 +75,16 @@ the file as a prerequisite. If a later declaration discovers the file
 without running a recipe, a [missing startup include](../tests/cases/include-double-open-passive/Makefile)
 can still cause a restart. A successful reopen clears the missing observation.
 
+For serial grouped double-colon rules, make counts each file's declarations
+separately. The [first group for one file](../tests/cases/include-group-chain-later/Makefile)
+can be a later declaration for an included peer. It then checks the peer's
+physical timestamp. When the [group is also the peer's first declaration](../tests/cases/include-group-chain-peer/Makefile),
+it retains the missing read. An [ordinary filesystem check](../tests/cases/include-group-chain-physical/Makefile)
+supplies all declarations with the same initial timestamp. After the
+head runs, later declarations keep that original time. If the head
+remains current, a [later grouped recipe](../tests/cases/include-group-chain-middle/Makefile)
+can supply the next declaration with the refreshed time.
+
 Safety limits bound include nesting and restarts. There is no persistent cache.
 Search directories (`-I`) are covered by the [include search slice](include-search.md).
 Startup [MAKEFILES preloading](startup-makefiles.md) is also implemented.

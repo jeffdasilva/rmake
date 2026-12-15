@@ -3005,9 +3005,10 @@ impl Engine {
 
     fn serial_include_chain(&self, branches: &[Rule]) -> bool {
         self.job_slots() == 1
-            && branches
-                .iter()
-                .all(|branch| branch.grouped_targets().is_none())
+            && (!MakefileModes::from_options(&self.options).active()
+                || branches
+                    .iter()
+                    .all(|branch| branch.grouped_targets().is_none()))
     }
 
     fn retain_include_open_time(&mut self, name: Vec<u8>, opened: bool) {
@@ -6267,10 +6268,16 @@ impl Engine {
                     let live_modes = MakefileModes::from_options(&self.options);
                     // A later declaration can discover a file created after
                     // the reader missed it, even when no recipe had to run.
+                    // A peer may already have supplied the head's initial
+                    // time before this source reached its own visit.
                     let discovered_source = !live_modes.active()
                         && before.is_none()
                         && result.time.is_some()
-                        && self.missing_include_heads.contains(name);
+                        && self.missing_include_heads.contains(name)
+                        && self
+                            .double_colon_before
+                            .get(name)
+                            .is_none_or(Option::is_none);
                     let record_change = !result.question_outdated
                         && (live_modes.check_update(result) || discovered_source);
                     let deferred_write = !record_change
@@ -18904,6 +18911,32 @@ impl Engine {
         .or(before)
     }
 
+    fn grouped_declaration_time(&self, peer: &[u8], rule: &Rule) -> Option<Option<SystemTime>> {
+        let id = rule.grouped_double_id()?;
+        let branches = self.database.rules.get(peer)?.double_colon.as_ref()?;
+        if branches.len() < 2 {
+            return None;
+        }
+        if self.missing_include_heads.contains(peer) {
+            // A group's first appearance for its owner can be a later
+            // declaration for this peer. Only the peer's head missed the open.
+            return (branches[0].grouped_double_id() != Some(id)).then(|| self.modified(peer));
+        }
+        // An initial physical lookup supplies all declarations with the
+        // same time. Once the head's recipe completes, its new time belongs
+        // only to updated declarations. The untouched ones keep the old time.
+        let first = self.double_colon_before.get(peer)?;
+        let head = self.database_branch_outcomes.get(&(peer.to_vec(), 0))?;
+        (head.ran_refresh()
+            && !head.failed
+            && self.job_slots() == 1
+            && !MakefileModes::from_options(&self.options).active()
+            && self.assumptions.is_none()
+            && self.plain_implicit_basename(peer)
+            && !self.resolved_names.contains_key(peer))
+        .then_some(*first)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn build_rule(
         &mut self,
@@ -18959,6 +18992,8 @@ impl Engine {
                 }
                 *time = if self.special(b".PHONY", peer, false) {
                     None
+                } else if let Some(initial) = self.grouped_declaration_time(peer, &rule) {
+                    initial
                 } else {
                     match self
                         .path_observations
