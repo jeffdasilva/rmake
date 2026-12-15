@@ -2654,7 +2654,13 @@ impl Engine {
         let mut open_results = Vec::new();
         let mut output =
             RuntimeOutput::new(&self.output, &self.program, &self.flag_state.warn_undefined);
-        if self.ordinary_include_open_times && direct_heads {
+        // Secondary expansion can open a source before its first prerequisite
+        // visit, including while remaking a makefile. Replay those opens in
+        // reader order so a later miss can supersede an earlier success.
+        if (self.ordinary_include_open_times && direct_heads)
+            || (site == ScopedExpansionSite::Secondary
+                && (self.remaking || self.ordinary_include_open_times))
+        {
             output.include_open_results = Some(&mut open_results);
         }
         let mut flags = self.flag_state.receiver();

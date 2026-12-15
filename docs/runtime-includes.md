@@ -67,6 +67,16 @@ If an include fails after opening the held source earlier, the reader marks
 the source missing and clears its sampled clock and search result. Another
 successful include can sample a fresh clock before the held recipe finishes.
 
+Secondary expansion can open a source before Make visits the resulting
+prerequisites. A successful read lets that visit check a phony file's physical
+timestamp. A failed optional read records a missing file even when a later
+expansion creates it. Another successful read clears that missing state.
+The order applies to explicit, static pattern and implicit rules during a
+makefile remake and to parallel goals.
+[Generated source](../tests/cases/include-remake-secondary-phony-current/Makefile) ·
+[Repeated reads](../tests/cases/include-remake-secondary-last-open/Makefile) ·
+[Parallel goal](../tests/cases/include-late-secondary-last-miss/Makefile)
+
 A recipe that remakes a makefile also records successful phony includes.
 During a parallel remake, a phony prerequisite can be held in its own recipe
 while a sibling reads the file. Its dependent uses the sampled clock and

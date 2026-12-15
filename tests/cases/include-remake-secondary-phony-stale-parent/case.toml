@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-secondary-phony-stale-parent"
+requirement = "includes.remake"
+candidate = "required"
+description = "A parallel implicit remake skips a reopened phony recipe and rebuilds its older dependent."
+provenance = "Original secondary expansion case checked against two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 8
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+reader restart=[] files=[Makefile]
+source target=[generated.mk] frame=[] files=[Makefile inc.mk]
+parent [inc.mk]
+reader restart=[1] files=[Makefile]
+goal [ready] files=[Makefile generated.mk]
+'''
