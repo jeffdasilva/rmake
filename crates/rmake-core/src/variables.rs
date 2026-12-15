@@ -2183,10 +2183,29 @@ impl VariableStore {
         self.target_scope_revision = revision;
     }
 
-    fn declared_binding_at(&self, name: &[u8], layer: usize) -> Option<&Variable> {
-        let layer = self.layers.get(layer.checked_sub(1)?)?;
+    fn append_declarations(&self, layer: usize) -> Option<&Bindings> {
+        if layer == 0 {
+            // Before a file is selected, an eager read uses its declaration
+            // table directly. A selected file keeps runtime locals here.
+            return (self.scoped && !self.file_locals).then_some(&self.variables);
+        }
+        let layer = self.layers.get(layer - 1)?;
         layer.target.as_ref()?;
-        layer.variables.get(name)
+        Some(&layer.variables)
+    }
+
+    // A pending append keeps its original place in the chain. An outer
+    // body may have replaced the declaration in that exact target table.
+    fn refreshed_append_binding(
+        &self,
+        name: &[u8],
+        layer: usize,
+        revision: u64,
+    ) -> Option<&Variable> {
+        if self.target_scope_revision == revision {
+            return None;
+        }
+        self.append_declarations(layer)?.get(name)
     }
 
     fn push_inherited_bindings(&self, layers: &mut Vec<VariableLayer>) {
@@ -5013,13 +5032,9 @@ impl Expansion<'_, '_> {
             if index != 0 && !value.is_empty() {
                 push(&mut value, b" ")?;
             }
-            let current = if self.store.target_scope_revision != revision {
-                owner
-                    .and_then(|layer| self.store.declared_binding_at(name, layer))
-                    .cloned()
-            } else {
-                None
-            };
+            let current = owner
+                .and_then(|layer| self.store.refreshed_append_binding(name, layer, revision))
+                .cloned();
             self.append_layer_body(&mut value, current.as_ref().unwrap_or(body), nearest)?;
         }
         Ok(value)

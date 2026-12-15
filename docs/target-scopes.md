@@ -92,6 +92,12 @@ In the target, `$(value X)` returns `tail-$(K)` and `$(flavor X)` returns
 `recursive`. If the outer value is recursive too, its references can also
 read the target's variables.
 
+An inherited append selects its chain of definitions before expanding the
+outer body. If that body uses `eval` to replace a pending target-specific
+suffix, the same expansion uses the new text and flavor. This also applies
+to `call` and to eager assignments before the target has been visited.
+A newly added definition on another layer does not join the current chain.
+
 An empty inherited append can leave a trailing space. An ordinary
 global or local append of empty text leaves the spacing unchanged.
 
