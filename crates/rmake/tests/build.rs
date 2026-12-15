@@ -2706,6 +2706,85 @@ fn active_implicit_recipe_keeps_its_inputs_when_a_child_changes_search_order() {
 }
 
 #[test]
+fn secondary_implicit_inputs_recheck_the_search_path_after_an_earlier_goal() {
+    for (gpath, change, winner) in [
+        ("", ":", None),
+        ("", "touch -d @1600000002 x.in", Some("x.in")),
+        ("source", "touch -d @1600000002 alt/x.in", Some("alt/x.in")),
+        ("source", "touch -d @1600000002 $<", None),
+    ] {
+        let source = format!(
+            "vpath %.in alt:source\nGPATH := {gpath}\n.SECONDEXPANSION:\nNEED = x.in\n\
+             %.a: $$*.in ; @{change}; printf '%s' '$<' > $@\n\
+             %.b %.pb &: $$*.in $$*.absent ; @printf unused > $@\n\
+             %.b %.pb &: $$(info pick $$@ [$$*])$$*.in $$(NEED) | x.gate\n\
+             \t@printf '%s' '$@|$<|$^|$+|$?|$|' > $@; cp $@ x.b\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for dir in ["source", "alt"] {
+            fs::create_dir(project.0.join(dir)).unwrap();
+        }
+        project.file("source/x.in", b"source", 1_600_000_000, 0);
+        project.file("x.gate", b"ready", 1_600_000_000, 0);
+        for peer in ["x.b", "x.pb"] {
+            project.file(peer, b"current", 1_600_000_001, 0);
+        }
+        let result = project
+            .command()
+            .args(["-s", "x.a", "x.pb"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert_eq!(result.stdout, b"pick x.pb [x]\n");
+        assert_eq!(fs::read(project.0.join("x.a")).unwrap(), b"source/x.in");
+        assert_eq!(fs::read(project.0.join("source/x.in")).unwrap(), b"source");
+        let expected = winner.map_or_else(
+            || "current".to_owned(),
+            |name| format!("x.pb|{name}|{name}|{name} {name}|{name}|x.gate"),
+        );
+        for peer in ["x.b", "x.pb"] {
+            assert_eq!(fs::read(project.0.join(peer)).unwrap(), expected.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn expanded_explicit_inputs_keep_their_bindings_while_a_later_rule_searches_again() {
+    for (gpath, winner) in [
+        ("", "x.in"),
+        ("", "alt/x.in"),
+        ("source", "x.in"),
+        ("source", "alt/x.in"),
+    ] {
+        let source = format!(
+            "VPATH := alt:source\nGPATH := {gpath}\n.SECONDEXPANSION:\nNEED = x.in\n\
+             all: $$(NEED) x.a x.b $$(NEED) ; @$(eval MAKEFLAGS += -p)printf '%s' '$+' > $@\n\
+             x.a: $$(NEED) ; @printf new > {winner}; printf '%s' '$<' > $@\n\
+             %.b: $$*.in ; @printf '%s' '$<' > $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for dir in ["source", "alt"] {
+            fs::create_dir(project.0.join(dir)).unwrap();
+        }
+        project.file("source/x.in", b"input", 1_600_000_000, 0);
+        let result = project.command().args(["-s", "all"]).output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert_eq!(fs::read(project.0.join("source/x.in")).unwrap(), b"input");
+        assert_eq!(fs::read(project.0.join(winner)).unwrap(), b"new");
+        assert_eq!(fs::read(project.0.join("x.a")).unwrap(), b"source/x.in");
+        assert_eq!(fs::read(project.0.join("x.b")).unwrap(), winner.as_bytes());
+        let inputs = "source/x.in x.a x.b source/x.in";
+        assert_eq!(fs::read(project.0.join("all")).unwrap(), inputs.as_bytes());
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(stdout.contains(&format!("\nall: {inputs}\n")), "{stdout}");
+        assert!(stdout.contains("\nx.a: source/x.in\n"), "{stdout}");
+        assert!(stdout.contains(&format!("\nx.b: {winner}\n")), "{stdout}");
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\

@@ -1012,7 +1012,13 @@ In a serial build, the selected owner of a grouped pattern rule searches
 once for the whole group. A child can select a new file without changing
 the parent's earlier occurrences. When the parent resumes, `$<`, `$^` and
 `$+` still refer to the files it selected, including repeated inputs.
-Secondary expansion needs separate qualification.
+An accepted implicit rule can search again for a name produced by
+secondary expansion. A rejected candidate leaves the earlier binding
+alone. An explicit rule can also contribute an input during secondary
+expansion. Keep those occurrences on the file they selected, including
+ones on an active grouped owner. If `GPATH` made that name permanent, a
+new deferred occurrence can reuse the original spelling. The timing of
+a fresh tentative lookup on an explicit rule needs separate qualification.
 
 An unvisited inferred intermediate and its input keep their lookup history
 when `-W` has already entered either name with an invocation-only logical age.
