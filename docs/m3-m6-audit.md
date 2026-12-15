@@ -611,6 +611,12 @@ covers mixed required and optional failure policies.
   [Shorter-suffix control](../tests/cases/secondary-explicit-stem-full-name-suffix-short-control/Makefile)
 - [Implicit prerequisite spelling](implicit-prerequisite-spelling.md) covers
   directory and read phases, byte/backslash cases and negative rule selection.
+- An explicit grouped recipe refreshes its owner locally along with the
+  other outputs. Creating a file in a `GPATH` directory during that recipe
+  leaves the owner spelling unchanged in the parent's automatic variables.
+  An ordinary recipe or implicit group can still find the new file there.
+  [Generated source](../tests/cases/gpath-group-owner-restart/Makefile) ·
+  [Implicit group](../tests/cases/gpath-group-owner-implicit/Makefile)
 - Late GPATH cases cover queued summaries for raw and canonical operands,
   named and unnamed visited destinations with prerequisite ancestry, and a
   separate row for a recreated raw spelling. Unvisited canonical rows preserve

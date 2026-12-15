@@ -12770,6 +12770,9 @@ impl Engine {
         !phony
             && !self.ignored_vpath.contains_key(target)
             && (self.vpath_searchable(target) || target.starts_with(b"-l"))
+            // An explicit grouped recipe refreshes its owner locally along
+            // with the peers. Only an implicit group can search the owner again.
+            && self.running_groups.get(target).is_none_or(|group| group.implicit)
             && (!(self.options.dry_run || self.options.question || self.options.touch)
                 || all_recursive)
     }

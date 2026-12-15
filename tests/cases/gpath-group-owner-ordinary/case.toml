@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "gpath-group-owner-ordinary"
+requirement = "resolution.gpath"
+candidate = "required"
+description = "An ungrouped recipe still searches for a newly created remote output."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+inputs=[inputs/actor][inputs/actor][inputs/actor][inputs/actor]
+'''
+stderr = ""
