@@ -16,7 +16,7 @@ class RuntimeIncludeTests(unittest.TestCase):
         ledger=tomllib.loads((ROOT/'tests/requirements.toml').read_text())
         includes=next(r for r in ledger['requirements'] if r['id']=='includes.runtime-metadata')
         rhs=next(r for r in ledger['requirements'] if r['id']=='variables.rhs-effects')
-        self.assertEqual((includes['fixture_count'],rhs['fixture_count']),(143,26))
+        self.assertEqual((includes['fixture_count'],rhs['fixture_count']),(143,31))
         for site in ('recipe','secondary','include','environment','visible','lexical'):
             name = 'branch-private-append-' + site
             self.assertIn(name, rhs['cases'])
@@ -50,6 +50,25 @@ class RuntimeIncludeTests(unittest.TestCase):
                     self.assertEqual(case.candidate,'required')
                     self.assertEqual(self.out(case.id),b'META=[old]\nAFTER=[new]\n')
                     self.assertEqual(any('DUMMY:=' in arg for arg in case.args),route=='prepared')
+
+    def test_searched_inputs_keep_the_selected_append_base_through_restart(self):
+        ledger = tomllib.loads((ROOT / 'tests/requirements.toml').read_text())
+        rhs = next(r for r in ledger['requirements'] if r['id'] == 'variables.rhs-effects')
+        for site in ('gpath', 'merge', 'owner', 'lexical', 'visible'):
+            name = 'searched-append-' + site
+            self.assertIn(name, rhs['cases'])
+            case = self.case(name)
+            self.assertEqual(case.candidate, 'required')
+            if site in ('lexical', 'visible'):
+                base = 'local' if site == 'lexical' else 'public'
+                saved = base + ' tail'
+                events = 'suffix=[caller]\ncaller=[caller]\n'
+            else:
+                saved = 'tail'
+                caller = 'inputs/scan' if site == 'owner' else 'caller'
+                events = f'caller=[{caller}]\nsuffix=[]\n'
+            expected = f'restart=[1] saved=[{saved}] origin=[undefined]\n{events}source=[inputs/scan]\n'
+            self.assertEqual(case.expected['stdout'], expected)
 
     def test_nested_publication_retains_outer_search_current_inner_flags_and_live_append(self):
         name='include-runtime-reader-serial-direct-nested-live-value'

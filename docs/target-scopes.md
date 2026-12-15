@@ -332,6 +332,11 @@ base. Its [suffix](../tests/cases/branch-private-append-recipe/Makefile)
 runs when the new recursive value is read. A visible simple global or
 lexical binding still causes immediate expansion.
 
+This lookup also applies after a `VPATH` search merges two file records
+or `GPATH` renames a target. When a [generated makefile](../tests/cases/searched-append-owner/Makefile)
+records the expanded suffix, the next reader sees the saved value.
+The private global defined only during the first pass is gone.
+
 Hidden private global bindings do not supply export/unexport policy to an
 independent local binding. Explicit local policy and export-all mode still apply.
 An unspecified child policy can inherit an ancestor policy even when a child
