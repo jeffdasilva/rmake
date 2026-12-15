@@ -1103,6 +1103,90 @@ leaf: sample.mid ; @$(info leaf):
 
 #[cfg(target_os = "linux")]
 #[test]
+fn synchronized_recipes_publish_a_worker_that_finished_during_shell_expansion() {
+    let wait = br#"set -eu
+i=0
+while test ! -s worker.pid; do
+    i=$((i+1))
+    test "$i" -lt 250
+    sleep 0.01
+done
+pid=$(cat worker.pid)
+touch release
+# The worker may already be a zombie while make captures this shell.
+i=0
+while test -r "/proc/$pid/stat"; do
+    record=$(cat "/proc/$pid/stat" 2>/dev/null) || break
+    state=${record##*) }
+    case "$state" in Z*|X*|x*) break;; esac
+    i=$((i+1))
+    test "$i" -lt 250
+    sleep 0.01
+done
+cat worker
+"#;
+    for (jobs, mode, next, expected) in [
+        (
+            "-j2",
+            "target",
+            "next: ; @$(info before)$(info read=$(shell sh wait))$(info after):",
+            "worker\nbefore\nread=ready\nafter\n",
+        ),
+        (
+            "-j",
+            "line",
+            "next: $$(shell sh wait) ; @$(info after):\nready: ; @:",
+            "worker\nafter\n",
+        ),
+        (
+            "-j2",
+            "recurse",
+            "next: ; @$(info before)$(info read=$(shell sh wait))$(info after):",
+            "worker\nbefore\nread=ready\nafter\n",
+        ),
+        (
+            "-j2",
+            "target",
+            "\t@:\nnext: ; @$(info before)$(info read=$(shell sh wait))$(info after):",
+            "worker\nread=ready\nafter\nbefore\n",
+        ),
+        (
+            "-j",
+            "line",
+            "next: $$(info before)$$(info read=$$(shell sh wait))$$(info after) ; @$(info recipe):",
+            "before\nworker\nread=ready\nafter\nrecipe\n",
+        ),
+    ] {
+        let makefile = format!(
+            r#".SECONDEXPANSION:
+worker:
+	@$(info worker)printf '%s\n' "$$$$" > pid.tmp; mv pid.tmp worker.pid; i=0; while test ! -f release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; printf ready > $@
+{next}
+"#
+        );
+        let project = Project::new(makefile.as_bytes());
+        project.file("wait", wait, 1_600_000_000, 0);
+        let result = project
+            .command()
+            .args([
+                jobs,
+                "--jobserver-style=pipe",
+                &format!("--output-sync={mode}"),
+                "worker",
+                "next",
+            ])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert_eq!(result.stdout, expected.as_bytes(), "{mode}");
+        assert_eq!(fs::read(project.0.join("worker")).unwrap(), b"ready");
+        assert!(project.0.join("release").is_file());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn parallel_direct_goals_keep_dispatch_order_when_an_input_settles_in_the_same_pass() {
     let makefile = br#".PRECIOUS: %.mid
 .SECONDEXPANSION:

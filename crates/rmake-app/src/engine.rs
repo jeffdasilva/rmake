@@ -1487,6 +1487,50 @@ impl ParallelJobs {
     }
 }
 
+// The expansion borrows the database. Save only the workers observed
+// when its shell returned, in the same identity order as child_events.
+// A command started while processing these completions belongs to a
+// later wait, even if that command can finish immediately.
+struct ShellReap<'a> {
+    jobs: &'a mut ParallelJobs,
+    finished: std::collections::BTreeMap<u64, (Vec<u8>, std::process::ExitStatus)>,
+    direct: Option<Rc<crate::output::Buffer>>,
+}
+
+impl ShellReap<'_> {
+    fn observe(&mut self, output: &crate::output::Controller) {
+        for (target, job) in self.jobs.entries_mut() {
+            let Some(child) = job.child.as_mut() else {
+                continue;
+            };
+            let Ok(Some(status)) = child.try_wait() else {
+                continue;
+            };
+            // Child caches the status. Leave errors to the ordinary drain.
+            if !status.success() || self.finished.contains_key(&job.identity) {
+                continue;
+            }
+            self.finished
+                .insert(job.identity, (target.to_vec(), status));
+            // A worker starting another command clears the interrupted
+            // recipe's output context. Hold later direct messages until
+            // the finished command's output has been published.
+            if self.direct.is_none()
+                && output.mode() != crate::output::Mode::None
+                && (output.current().is_none()
+                    || job
+                        .continuation
+                        .expanded
+                        .iter()
+                        .any(|(_, bytes, _)| !bytes.is_empty()))
+            {
+                self.direct = Some(output.recipe_buffer());
+                output.select(self.direct.as_ref());
+            }
+        }
+    }
+}
+
 /// Rule observations borrowed until recipe dispatch.
 struct RecipeInputs<'a> {
     phony: bool,
@@ -2800,6 +2844,21 @@ impl Engine {
         let mut filesystem = |effect: rmake_core::diagnostic::FilesystemEffect<'_>| {
             self.filesystem.borrow_mut().execute(effect)
         };
+        let shell_reap = if ordinary_goal
+            && !self.parallel_jobs.is_empty()
+            && self.failed_dispatch.is_none()
+            && matches!(
+                site,
+                ScopedExpansionSite::RecipeBody | ScopedExpansionSite::Secondary
+            ) {
+            Some(RefCell::new(ShellReap {
+                jobs: &mut self.parallel_jobs,
+                finished: Default::default(),
+                direct: None,
+            }))
+        } else {
+            None
+        };
         let shell = |request: rmake_core::diagnostic::ShellRequest<'_>| {
             crate::shell::run(
                 request,
@@ -2807,7 +2866,12 @@ impl Engine {
                 self.makelevel,
                 &self.output,
                 self.jobserver.as_ref(),
-                || self.filesystem.borrow_mut().child_completed(),
+                || {
+                    self.filesystem.borrow_mut().child_completed();
+                    if let Some(reap) = &shell_reap {
+                        reap.borrow_mut().observe(&self.output);
+                    }
+                },
             )
         };
         let mut include = |name: &[u8]| self.include_search.borrow().read(name);
@@ -2818,11 +2882,26 @@ impl Engine {
             .with_shell(&shell)
             .with_includes(&mut include);
         let result = operation(&mut self.database, context);
+        let completed = shell_reap.map(|reap| {
+            let reap = reap.into_inner();
+            (reap.finished, reap.direct)
+        });
         for (name, opened) in open_results {
             self.retain_include_open_time(name, opened);
         }
         if let Some((first, reads)) = first_recipe_include {
             self.retain_scoped_include_open_times(first, reads);
+        }
+        if let Some((finished, direct)) = completed {
+            for (identity, (target, status)) in finished {
+                self.job_debug.live(self.output.debug_mask());
+                self.observe_interrupt();
+                self.complete_job((target, identity, JobCompletion::Child(Ok(status))), false);
+            }
+            if let Some(buffer) = direct {
+                self.output.select(None);
+                buffer.replay_direct();
+            }
         }
         result
     }
