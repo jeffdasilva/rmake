@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-double-search-read-head"
+requirement = "scope.implicit-secondary-status"
+candidate = "required"
+description = "A prerequisite can read the search automatics of the double-colon head before its recipe runs."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "item.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[item.out|item|fixed|fixed|fixed fixed|stamp|7]
+recipe=[item.out|item|item.in|item.in fixed|item.in fixed fixed|stamp]
+read=[item.out|item|item.in|item.in fixed|item.in fixed fixed|stamp|7]
+'''
+stderr = ""

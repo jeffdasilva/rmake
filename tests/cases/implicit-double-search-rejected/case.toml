@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-double-search-rejected"
+requirement = "scope.implicit-secondary-status"
+candidate = "required"
+description = "A rejected implicit candidate leaves its branch inputs available to a named read in the winning prerequisite."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "item.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[item.out|em|original|original|13]
+selected=[item.out|item|item.in|item.in original|13]
+'''
+stderr = ""

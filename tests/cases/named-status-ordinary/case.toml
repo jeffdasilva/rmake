@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-status-ordinary"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A prerequisite writes its parent shell status and immediately reads it through inheritance."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "parent"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+child=[|undefined]
+child=[19|override]
+sibling=[19|override]
+parent=[19|override]
+'''
+stderr = ""

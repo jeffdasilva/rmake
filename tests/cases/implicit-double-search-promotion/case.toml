@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-double-search-promotion"
+requirement = "scope.implicit-secondary-status"
+candidate = "required"
+description = "Search computes $+ before promoting duplicate order-only occurrences for the recipe."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "item.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+search=[fixed|fixed|stamp]
+recipe=[item.in|item.in fixed fixed|stamp]
+'''
+stderr = ""
