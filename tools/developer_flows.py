@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import suppress
 import errno
 import fcntl
 import hashlib
@@ -802,11 +803,29 @@ def main(argv=None, *, profile_path=None, verify_reference=None):
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--case', choices=CASE_IDS, action='append')
     args = parser.parse_args(argv)
+    selected = tuple(dict.fromkeys(args.case)) if args.case else CASE_IDS
+    try:
+        return run_campaign(args, selected, profile_path, verify_reference)
+    except (h.HarnessError, oracle.OracleError, OSError) as error:
+        # A failed setup or identity check must not leave an earlier success
+        # at this path. Preserve the original exception if publication fails.
+        with suppress(OSError, ValueError, RecursionError):
+            if args.report.is_file() and not args.report.is_symlink():
+                prior = json.loads(args.report.read_bytes())
+                if isinstance(prior, dict) and {'passed', 'cases'} <= prior.keys():
+                    failed = {'passed': 0, 'cases': 0, 'results': [], 'requested_cases': selected,
+                              'error': str(error)}
+                    args.report.write_text(json.dumps(failed, indent=2) + '\n')
+        raise
+
+
+def run_campaign(args, selected, profile_path, verify_reference):
     binary = args.oracle.absolute()
     candidate = args.candidate.absolute()
     profile = (oracle.verify if verify_reference is None else verify_reference)(binary)
-    require(os.access(candidate, os.X_OK), 'candidate executable is unavailable')
-    selected = tuple(dict.fromkeys(args.case)) if args.case else CASE_IDS
+    require(candidate.is_file() and os.access(candidate, os.X_OK), 'candidate executable is unavailable')
+    candidate_sha256 = h.sha256_file(candidate)
+    makefile_sha256 = h.sha256_file(ROOT / 'Makefile')
     results = []
     unexpected_gnu = None
     previous_umask = os.umask(0o022)
@@ -868,11 +887,12 @@ def main(argv=None, *, profile_path=None, verify_reference=None):
                 print('PASS' if qualified else 'FAIL', case, errors, flush=True)
     finally:
         os.umask(previous_umask)
+    require(candidate_sha256 == h.sha256_file(candidate), 'candidate changed during developer flows')
+    require(makefile_sha256 == h.sha256_file(ROOT / 'Makefile'), 'Makefile changed during developer flows')
     args.report.parent.mkdir(parents=True, exist_ok=True)
     passed = sum(row['pass'] for row in results)
     report = {'passed': passed, 'cases': len(results), 'oracle_profile': profile['profile_id'],
-              'candidate_sha256': h.sha256_file(candidate),
-              'makefile_sha256': h.sha256_file(ROOT / 'Makefile'), 'results': results}
+              'candidate_sha256': candidate_sha256, 'makefile_sha256': makefile_sha256, 'results': results}
     if unexpected_gnu is not None:
         report['unexpected_gnu'] = unexpected_gnu
     args.report.write_text(json.dumps(report, indent=2) + '\n')
