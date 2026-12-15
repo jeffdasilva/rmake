@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-binding-export"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "An exported value sees a grouped status append effect before the process starts."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner", "caller"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+answer=[seen-owner-0]
+'''
+stderr = ""

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-binding-saved"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "An unselected member uses a saved command binding when a conditional selects a global status."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", ".SHELLSTATUS=snapshot", "peer", "caller", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+before=[environment]
+after=[command line]
+status=[|snapshot|command line|recursive]
+status=[peer|0|override|simple]
+'''
+stderr = ""

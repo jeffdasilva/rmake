@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-binding-append"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A losing append expands its suffix on the grouped file that completed a shell call."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner", "caller", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+effect=[owner|seed|0]
+status=[owner|0|override|simple]
+status=[||undefined|undefined]
+'''
+stderr = ""

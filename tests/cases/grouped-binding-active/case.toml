@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-binding-active"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "An active grouped recipe can update a status that the member declared before running a shell."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+owner=[0 active]
+status=[owner|0 active|override|simple]
+status=[||undefined|undefined]
+'''
+stderr = ""

@@ -153,6 +153,16 @@ unvisited destination. The caller's live locals remain available for the nested
 read, and shell writes return to the same caller. Four fixtures cover reads,
 writeback, and multi-file nesting.
 
+When a nested `eval` assigns to an automatic variable on an active or
+completed ordinary target, the destination's existing binding determines
+when to expand the right-hand side. For example, `owner: @ += $(info $@)`
+prints the owner's name even if the caller has no `$@` and the automatic
+value wins. A skipped `?=` still leaves its right-hand side untouched.
+After the assignment, the caller can supply a command-line or
+environment-override value unless a lexical binding masks it or the
+destination holds an override. A later assignment uses that same file
+binding, including its updated flavor and origin.
+
 A `call` inside an eager assignment can run while the caller's lexical
 bindings are suspended. The inner call still masks omitted arguments up to
 the outer call's highest position with empty automatic variables. Names
@@ -211,6 +221,16 @@ An eager target assignment inside a global `let` or `foreach` can run a
 shell while the enclosing frame binds `.SHELLSTATUS`. The target records
 the result in its own table. The reader keeps its automatic binding, and
 an automatic binding in the active frame still takes precedence.
+
+Members of an explicit `&:` group share a recipe but keep separate variable
+tables. A shell completion updates the member's existing `.SHELLSTATUS`
+declaration if it has one. A later `eval` can append to that result or
+replace it with an override. An append with lower priority still expands
+its suffix against the member's simple status. A peer that ran a shell
+only during secondary expansion keeps its own result. A peer with no
+result of its own still follows the usual lookup rules for `?=`.
+Assignments to automatic variables also use the named member's binding
+when one exists.
 
 A named assignment can run a shell in an ancestor's table. The caller,
 later siblings, and the ancestor's recipe see the new status through their

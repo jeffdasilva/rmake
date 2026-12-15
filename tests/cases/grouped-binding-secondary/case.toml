@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-binding-secondary"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A secondary expansion reads and appends to the shell result of a completed grouped file."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner", "caller", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+before=[owner|0]
+status=[owner|0 seen|override|simple]
+status=[||undefined|undefined]
+'''
+stderr = ""

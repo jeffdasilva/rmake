@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "automatic-named-direct"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A direct recipe append uses the destination for its effects and resumes the caller with its own name."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner", "caller", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+effect=[owner|seed]
+resumed=[caller]
+final=[owner|automatic|simple]
+'''
+stderr = ""

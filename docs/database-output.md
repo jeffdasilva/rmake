@@ -182,6 +182,12 @@ scope-table identity; pattern scopes and double-colon branches retain their own
 values and outcomes. The printer reads an already observed `.VARIABLES` cache
 without initializing or refreshing it.
 
+If a named `?=` in a recipe selects a global command-line value, the
+destination lookup and the caller's origin check both count, even when
+they reach the same binding. A lexical name in the caller can stop the
+second lookup. No new target value is needed when both scopes already
+see the command value.
+
 The engine supplies retained file aliases, selected rules, automatic bindings,
 update state and timestamps. Directory views borrow existing stat/open/stream,
 physical identity, cached generation and entry-count state. A diagnostic cannot

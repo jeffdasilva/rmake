@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "automatic-named-export"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "Preparing a recipe environment sees an immediate effect on a completed file through a named call."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner", "caller"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+value=[seen-owner-seed]
+'''
+stderr = ""
