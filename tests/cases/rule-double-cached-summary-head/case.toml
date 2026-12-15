@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "rule-double-cached-summary-head"
+requirement = "rules.explicit"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "consume", "config.mk"]
+timeout_seconds = 5
+description = "A recipe on the head still reports an up-to-date target after an order-only prerequisite visit."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+consume=[] order=[config.mk]
+make: 'config.mk' is up to date.
+'''
+stderr = ""

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "rule-double-cached-summary-earlier"
+requirement = "rules.explicit"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "consume", "config.mk"]
+timeout_seconds = 5
+description = "A prior ordinary goal can finish a third declaration without changing which one supplies the summary."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+run=[config.mk] changed=[late]
+consume=[config.mk] order=[]
+make: Nothing to be done for 'config.mk'.
+'''
+stderr = ""

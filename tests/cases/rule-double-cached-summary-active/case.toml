@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "rule-double-cached-summary-active"
+requirement = "rules.explicit"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "config.mk"]
+timeout_seconds = 5
+description = "A later recipe can run while remaking a source without owning its explicit goal summary."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] list=[Makefile config.mk] loaded=[green] version=[]
+run=[config.mk] changed=[late]
+make: Nothing to be done for 'config.mk'.
+'''
+stderr = ""

@@ -2090,6 +2090,8 @@ pub struct Engine {
     path_observations: HashMap<Vec<u8>, PathObservation>,
     ordinary_include_open_times: bool,
     reopened_include_times: HashSet<Vec<u8>>,
+    // A failed open marks the head of a double-colon chain, not its siblings.
+    missing_include_heads: HashSet<Vec<u8>>,
     running_phony_include_observations: HashMap<Vec<u8>, Result<PathObservation, ExpandError>>,
     resolved_names: HashMap<Vec<u8>, Vec<u8>>,
     prebound_leaves: Option<Box<PreboundLeaves>>,
@@ -2687,6 +2689,7 @@ impl Engine {
             path_observations: HashMap::new(),
             ordinary_include_open_times: false,
             reopened_include_times: HashSet::new(),
+            missing_include_heads: HashSet::new(),
             running_phony_include_observations: HashMap::new(),
             resolved_names: HashMap::new(),
             prebound_leaves: None,
@@ -3000,6 +3003,13 @@ impl Engine {
         })
     }
 
+    fn serial_include_chain(&self, branches: &[Rule]) -> bool {
+        self.job_slots() == 1
+            && branches
+                .iter()
+                .all(|branch| branch.grouped_targets().is_none())
+    }
+
     fn retain_include_open_time(&mut self, name: Vec<u8>, opened: bool) {
         if self.assumed_time(&name).is_some()
             || self.aliases.contains_source_or_destination(&name)
@@ -3007,21 +3017,29 @@ impl Engine {
         {
             return;
         }
-        // A fresh group member or single double-colon declaration uses the
-        // file's first observation too. Leave active groups and settled
-        // branch records with the visit that already owns their timestamps.
+        // Active groups and settled records keep their visit's timestamp.
         if let Some(rule) = self.database.rules.get(&name)
             && (rule.double_colon.is_some() || rule.grouped_targets().is_some())
-            && (rule
-                .double_colon
-                .as_ref()
-                .is_some_and(|branches| branches.len() != 1)
-                || self.special(b".PHONY", &name, false)
+        {
+            if self.special(b".PHONY", &name, false)
                 || self.file_traversals.visit(&name).is_some()
                 || self.file_traversals.has_outcome(&name)
-                || self.pending(&name))
-        {
-            return;
+                || self.pending(&name)
+            {
+                return;
+            }
+            if let Some(branches) = &rule.double_colon
+                && branches.len() > 1
+            {
+                if !self.serial_include_chain(branches) {
+                    return;
+                }
+                if opened {
+                    self.missing_include_heads.remove(&name);
+                } else {
+                    self.missing_include_heads.insert(name.clone());
+                }
+            }
         }
         if !opened {
             // The recorded open already established that this file is missing.
@@ -4673,6 +4691,16 @@ impl Engine {
             }
             for name in &failed_opens {
                 self.path_observations.insert(name.clone(), None);
+                if let Some(branches) = self
+                    .database
+                    .rules
+                    .get(name)
+                    .and_then(|rule| rule.double_colon.as_ref())
+                    && branches.len() > 1
+                    && self.serial_include_chain(branches)
+                {
+                    self.missing_include_heads.insert(name.clone());
+                }
             }
             use crate::debug::Mask;
             let remake_debug_bits = Mask::BASIC.bits() | Mask::MAKEFILES.bits();
@@ -6237,8 +6265,14 @@ impl Engine {
                     // enables dry-run or query. The live mode governs this
                     // visit, but a later ordinary read can see the write.
                     let live_modes = MakefileModes::from_options(&self.options);
-                    let record_change =
-                        !result.question_outdated && live_modes.check_update(result);
+                    // A later declaration can discover a file created after
+                    // the reader missed it, even when no recipe had to run.
+                    let discovered_source = !live_modes.active()
+                        && before.is_none()
+                        && result.time.is_some()
+                        && self.missing_include_heads.contains(name);
+                    let record_change = !result.question_outdated
+                        && (live_modes.check_update(result) || discovered_source);
                     let deferred_write = !record_change
                         && result.ran_refresh()
                         && !result.question_outdated
@@ -8868,8 +8902,7 @@ impl Engine {
             let has_recipe = rule.is_some_and(|rule| {
                 rule.recipes.is_some()
                     || rule.double_colon.as_ref().is_some_and(|branches| {
-                        if !cached
-                            && outcome.time.is_some()
+                        if outcome.time.is_some()
                             && !outcome.question_outdated
                             && !self.parallel_graph()
                             && !self.options.dry_run
@@ -8889,7 +8922,8 @@ impl Engine {
                                     && !branch.default_recipe
                             })
                         {
-                            // GNU chooses the summary from the visited file's head.
+                            // A previous prerequisite or goal visit does not
+                            // change which declaration supplies the summary.
                             return branches.first().is_some_and(|head| head.recipes.is_some());
                         }
                         branches.iter().any(|branch| branch.recipes.is_some())
@@ -18603,11 +18637,11 @@ impl Engine {
             }
             // The target visit announced the first declaration.
             let mut branch_before = state.before;
-            if serial_remake_root
-                && declared
+            if declared
                 && ordinal != 0
                 && branch_before.is_none()
                 && !state.phony
+                && (serial_remake_root || self.missing_include_heads.contains(target))
             {
                 // A failed source open cached a missing observation for the
                 // head alone. Later declarations can see the source created by

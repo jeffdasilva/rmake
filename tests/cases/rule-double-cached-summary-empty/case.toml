@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "rule-double-cached-summary-empty"
+requirement = "rules.explicit"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "config.mk"]
+timeout_seconds = 5
+description = "An explicit empty head recipe counts as a recipe when the cached goal reports its status."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] list=[Makefile config.mk] loaded=[green] version=[]
+make: 'config.mk' is up to date.
+'''
+stderr = ""

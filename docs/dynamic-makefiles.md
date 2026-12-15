@@ -67,6 +67,14 @@ can then run the recipe because its peer was missing. This also applies
 to a [single double-colon declaration](../tests/cases/include-group-open-double/Makefile)
 and to late reads during ordinary goals.
 
+For separate serial double-colon declarations, an unsuccessful include
+read records a missing file on the first declaration. Later declarations
+can see a file created since that read. This applies when a [named
+configuration](../tests/cases/include-double-open-named/Makefile) consumes
+the file as a prerequisite. If a later declaration discovers the file
+without running a recipe, a [missing startup include](../tests/cases/include-double-open-passive/Makefile)
+can still cause a restart. A successful reopen clears the missing observation.
+
 Safety limits bound include nesting and restarts. There is no persistent cache.
 Search directories (`-I`) are covered by the [include search slice](include-search.md).
 Startup [MAKEFILES preloading](startup-makefiles.md) is also implemented.
