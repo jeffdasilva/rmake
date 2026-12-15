@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-group-mode-touch-peer"
+requirement = "includes.read"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-t", "result"]
+timeout_seconds = 5
+description = "Touch updates the group owner and the following group observes the existing peer before its own visit."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+touch peer.mk
+actual=[HINT := seed] touched=[peer.mk]
+'''
+stderr = ""

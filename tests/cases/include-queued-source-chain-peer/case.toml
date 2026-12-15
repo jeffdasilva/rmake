@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-queued-source-chain-peer"
+requirement = "includes.read"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-n", "config.mk", "result"]
+timeout_seconds = 5
+description = "A completed peer in the first of two groups can restart the makefile pass."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[blue]
+head=[peer.mk] newer=[recent]
+cp -p fresh hint.mk
+read=[1] mode=[blue]
+make: Nothing to be done for 'config.mk'.
+final=[1] mode=[blue] hint=[seed] disk=[HINT := seed]
+:
+'''
+stderr = ""

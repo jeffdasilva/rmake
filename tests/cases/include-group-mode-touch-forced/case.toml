@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-group-mode-touch-forced"
+requirement = "includes.read"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-t", "result"]
+timeout_seconds = 5
+description = "A forced recipe really refreshes the file under touch mode and leaves the current group owner alone."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+head=[peer.mk] newer=[input]
+actual=[HINT := refreshed] touched=[]
+'''
+stderr = ""

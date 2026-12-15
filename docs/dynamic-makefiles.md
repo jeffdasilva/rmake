@@ -85,6 +85,29 @@ head runs, later declarations keep that original time. If the head
 remains current, a [later grouped recipe](../tests/cases/include-group-chain-middle/Makefile)
 can supply the next declaration with the refreshed time.
 
+A forced ordinary recipe can open an include during a serial dry run
+or touch pass. A [forced grouped recipe](../tests/cases/include-group-mode-dry-forced/Makefile)
+can then copy the new file even with `-n`. Under `-t`, a [second group](../tests/cases/include-group-mode-touch-peer/Makefile)
+can observe a peer before its own visit and prevent an extra touch.
+A [separate declaration](../tests/cases/include-group-mode-touch-mixed/Makefile)
+leaves the missing peer observation in place.
+
+A makefile named on a serial `-n` command line can have a prerequisite
+that the reader missed. A [later current declaration](../tests/cases/include-dry-parent-head/Makefile)
+can discover its real timestamp, and a [simulated group recipe](../tests/cases/include-dry-parent-group/Makefile)
+also checks the files on disk. This can keep the named makefile current
+and skip even a forced recipe. A [later ordinary recipe](../tests/cases/include-dry-parent-active/Makefile)
+that would run can still make the prerequisite count as newer.
+
+A source queued at startup can first run as a prerequisite of a named
+makefile. On a later normal visit, a [simulated ordinary update](../tests/cases/include-queued-source-double/Makefile)
+or a [completed group peer](../tests/cases/include-queued-source-group-peer/Makefile)
+can trigger a restart. A simulated explicit group checks the owner's
+physical time, so an [unchanged owner](../tests/cases/include-queued-source-unchanged/Makefile)
+can stay loaded. A current group can also establish the initial time
+for a [later real recipe](../tests/cases/include-queued-source-same/Makefile)
+that preserves it.
+
 Safety limits bound include nesting and restarts. There is no persistent cache.
 Search directories (`-I`) are covered by the [include search slice](include-search.md).
 Startup [MAKEFILES preloading](startup-makefiles.md) is also implemented.

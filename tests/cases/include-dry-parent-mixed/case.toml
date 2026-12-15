@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-dry-parent-mixed"
+requirement = "includes.read"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-n", "config.mk", "result"]
+timeout_seconds = 5
+description = "A grouped second declaration checks the actual file after the simulated ordinary head."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[blue]
+head=[hint.mk] newer=[input]
+cp -p fresh hint.mk
+tail=[hint.mk] newer=[recent]
+echo tail > tail.log
+make: 'config.mk' is up to date.
+final=[MODE := blue] restarts=[] loaded=[blue] hint=[] marker=[]
+:
+'''
+stderr = ""

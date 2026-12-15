@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-queued-source-changed"
+requirement = "includes.read"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "config.mk", "result"]
+timeout_seconds = 5
+description = "A physical update after the initial group observation still reloads the new source."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[blue]
+head=[hint.mk] newer=[recent]
+read=[1] mode=[blue]
+make: Nothing to be done for 'config.mk'.
+final=[1] mode=[blue] hint=[refreshed] disk=[HINT := refreshed]
+'''
+stderr = ""
