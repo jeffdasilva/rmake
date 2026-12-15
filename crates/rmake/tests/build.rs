@@ -2613,6 +2613,99 @@ fn a_later_implicit_search_can_reuse_an_input_name_moved_to_gpath() {
 }
 
 #[test]
+fn grouped_implicit_rules_recheck_inputs_without_rebinding_the_first_group() {
+    for (gpath, change, selected) in [
+        ("", ":", None),
+        ("", "touch -d @1600000002 x.in", Some("x.in")),
+        ("source", "touch -d @1600000002 alt/x.in", Some("alt/x.in")),
+        ("source", "touch -d @1600000002 $<", None),
+    ] {
+        let source = format!(
+            "vpath %.in alt:source\nGPATH := {gpath}\n\
+             all: x.pa x.a x.b x.pb ; @$(eval MAKEFLAGS += -p):\n\
+             %.a %.pa &: %.in ; @{change}; printf '%s' '$@|$<' > $@; cp $@ x.a\n\
+             %.b %.pb &: %.in %.absent ; @printf unused > $@\n\
+             %.b %.pb &: %.in ; @printf '%s' '$@|$<|$?' > $@; cp $@ x.pb\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for dir in ["source", "alt"] {
+            fs::create_dir(project.0.join(dir)).unwrap();
+        }
+        project.file("source/x.in", b"input", 1_600_000_000, 0);
+        for peer in ["x.b", "x.pb"] {
+            project.file(peer, b"current", 1_600_000_001, 0);
+        }
+        let result = project.command().args(["-s", "all"]).output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        for peer in ["x.a", "x.pa"] {
+            assert_eq!(fs::read(project.0.join(peer)).unwrap(), b"x.pa|source/x.in");
+        }
+        let expected =
+            selected.map_or_else(|| "current".to_owned(), |name| format!("x.b|{name}|{name}"));
+        for peer in ["x.b", "x.pb"] {
+            assert_eq!(fs::read(project.0.join(peer)).unwrap(), expected.as_bytes());
+        }
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let input = selected.unwrap_or("source/x.in");
+        assert!(stdout.contains("\nx.pa: source/x.in\n"), "{stdout}");
+        assert!(stdout.contains(&format!("\nx.b: {input}\n")), "{stdout}");
+        assert_eq!(fs::read(project.0.join("source/x.in")).unwrap(), b"input");
+    }
+}
+
+#[test]
+fn active_implicit_recipe_keeps_its_inputs_when_a_child_changes_search_order() {
+    for (gpath, ordered, winner) in [
+        ("", false, "x.in"),
+        ("source", false, "alt/x.in"),
+        ("alt", true, "alt/x.in"),
+        ("source", true, "x.in"),
+    ] {
+        let inputs = if ordered {
+            "%.a %.b | %.in"
+        } else {
+            "%.in %.a %.b %.in"
+        };
+        let source = format!(
+            "VPATH := alt:source\nGPATH := {gpath}\n\
+             all: x.peer ; @$(eval MAKEFLAGS += -p):\n\
+             x.a:\nx.b:\n\
+             %.bundle %.peer &: {inputs} ; @printf '%s' '$<|$^|$+|$|' > $@; cp $@ x.bundle\n\
+             %.a: %.in ; @printf new > {winner}; printf '%s' '$<' > $@\n\
+             %.b: %.in ; @printf '%s' '$<' > $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for dir in ["source", "alt"] {
+            fs::create_dir(project.0.join(dir)).unwrap();
+        }
+        project.file("source/x.in", b"input", 1_600_000_000, 0);
+        let result = project.command().args(["-s", "all"]).output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert_eq!(fs::read(project.0.join("x.a")).unwrap(), b"source/x.in");
+        assert_eq!(fs::read(project.0.join("x.b")).unwrap(), winner.as_bytes());
+        let expected = if ordered {
+            "x.a|x.a x.b|x.a x.b|source/x.in"
+        } else {
+            "source/x.in|source/x.in x.a x.b|source/x.in x.a x.b source/x.in|"
+        };
+        for peer in ["x.peer", "x.bundle"] {
+            assert_eq!(fs::read(project.0.join(peer)).unwrap(), expected.as_bytes());
+        }
+        assert_eq!(fs::read(project.0.join("source/x.in")).unwrap(), b"input");
+        assert_eq!(fs::read(project.0.join(winner)).unwrap(), b"new");
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let original = inputs.replace('%', "x").replace("x.in", "source/x.in");
+        assert!(
+            stdout.contains(&format!("\nx.peer: {original}\n")),
+            "{stdout}"
+        );
+        assert!(stdout.contains(&format!("\nx.b: {winner}\n")), "{stdout}");
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\
