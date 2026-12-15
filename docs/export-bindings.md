@@ -48,6 +48,15 @@ When a lexical binding is selected, the conditional leaves other frames and
 any global definition alone. A shell environment uses private lexical bindings
 from its innermost frame and skips them in outer frames.
 
+The name list uses the bindings visible where it runs, including secondary
+expansion, later double-colon branches, shell configuration and child
+environment preparation. When a private global is hidden, a standalone
+`export` or `unexport` attempts the same empty file definition as for an
+absent name. Stronger origins still win. A matching lexical or local
+binding receives the policy without replacing the hidden global.
+A [later pattern value](../tests/cases/hidden-export-list-secondary/Makefile)
+can observe the global definition.
+
 A successful `undefine` removes the binding and its explicit export/unexport
 membership. A later definition starts with default policy: an ordinary file
 binding is absent from the child environment unless export-all or a new explicit

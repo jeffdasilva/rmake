@@ -16,7 +16,19 @@ class RuntimeIncludeTests(unittest.TestCase):
         ledger=tomllib.loads((ROOT/'tests/requirements.toml').read_text())
         includes=next(r for r in ledger['requirements'] if r['id']=='includes.runtime-metadata')
         rhs=next(r for r in ledger['requirements'] if r['id']=='variables.rhs-effects')
-        self.assertEqual((includes['fixture_count'],rhs['fixture_count']),(143,20))
+        self.assertEqual((includes['fixture_count'],rhs['fixture_count']),(143,26))
+        for site in ('recipe','secondary','include','environment','visible','lexical'):
+            name = 'branch-private-append-' + site
+            self.assertIn(name, rhs['cases'])
+            case = self.case(name)
+            self.assertEqual(case.candidate, 'required')
+            if site in ('visible','lexical'):
+                base = 'public' if site == 'visible' else 'local'
+                expected = f'snapshot=[{base} tail]\nsuffix at [caller]\ncaller\n'
+            else:
+                trigger = 'trigger=[ready]' if site == 'environment' else 'caller'
+                expected = f'snapshot=[tail]\n{trigger}\nsuffix at []\n'
+            self.assertEqual(case.expected['stdout'], expected)
         import json
         evidence=json.loads((ROOT/'tests/research/runtime-include-phases.json').read_text())
         self.assertIn('no separate conformance or safety-exception credit',evidence['classification'])

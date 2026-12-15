@@ -1915,6 +1915,36 @@ mod include_tests {
     }
 
     #[test]
+    fn evaluated_lexical_append_skips_file_and_global_base_lookups() {
+        let lookups = |edit| {
+            let mut database = Database::default();
+            database.enable_database_history().unwrap();
+            database
+                .read(b"X := global\nall: ONLY := present\n", b"Makefile")
+                .unwrap();
+            let globals = database.variables.clone();
+            let mut scope = database
+                .variables_for_target_with(b"all", &globals, ExpansionContext::pure())
+                .unwrap();
+            let source = format!("$(let X,local,$(eval X {edit}))");
+            database
+                .expand_in(&mut scope, source.as_bytes(), ExpansionContext::pure())
+                .unwrap();
+            assert_eq!(
+                database.variables.get(b"X").unwrap().raw_value(),
+                b"local suffix"
+            );
+            (
+                scope.database_stats().unwrap().lookups,
+                database.variables.database_stats().unwrap().lookups,
+            )
+        };
+        // Both definitions write to the global table. The append finds its
+        // base in the lexical frame, so it performs no additional table reads.
+        assert_eq!(lookups("+= suffix"), lookups(":= local suffix"));
+    }
+
+    #[test]
     fn evaluated_append_reads_selected_file_scope_then_defines_globally() {
         let mut database = Database::default();
         database.enable_database_history().unwrap();
@@ -3669,6 +3699,9 @@ impl Database {
                     })
             };
             let lookup = match lookup_scope.as_ref() {
+                _ if matches!(append_owner, Some(ScopedAssignmentBinding::Lexical(_))) => {
+                    DefinitionLookup::LexicalAppend
+                }
                 Some(scope)
                     if spec.kind == Assignment::Append
                         && matches!(origin, Origin::File | Origin::Override)
@@ -3686,7 +3719,7 @@ impl Database {
                             || (append_base.is_none()
                                 && self.evaluation_depth != 0
                                 && reads_active_file()
-                                && self.active_eval_file_scope(&context).is_some())) =>
+                                && self.active_eval_branch_scope(&context).is_some())) =>
                 {
                     DefinitionLookup::HiddenGlobalAppend(scope)
                 }
@@ -5169,22 +5202,6 @@ impl Database {
                     .as_deref()
                     .is_some_and(|reads| !reads.has_file_aliases())
         })
-    }
-
-    fn is_ordinary_recipe_reader(context: &ExpansionContext<'_>) -> bool {
-        !context.preparing_shell_environment
-            && context
-                .target_reads
-                .as_deref()
-                .is_some_and(|reads| reads.is_ordinary_recipe_body())
-    }
-
-    fn is_ordinary_recipe_eval(
-        &self,
-        physical_source: bool,
-        context: &ExpansionContext<'_>,
-    ) -> bool {
-        !physical_source && self.include_depth == 0 && Self::is_ordinary_recipe_reader(context)
     }
 
     fn condition(
@@ -6858,21 +6875,10 @@ impl Database {
                         continue;
                     }
                     let global = self.variables.get(name);
-                    // The visible lookup skips a private global inherited by
-                    // an eager file reader or a recipe. A missing export
-                    // operand defines the global slot even in those scopes.
-                    let hidden_global = !visible
-                        && global.is_some_and(|binding| binding.is_private())
-                        && ((self.target_read.is_some() && !self.rules_frozen)
-                            || if self.include_depth != 0 {
-                                (self.evaluation_bindings.is_empty()
-                                    || (evaluated_at.is_none()
-                                        && Self::is_ordinary_recipe_reader(context)))
-                                    && self.active_eval_file_scope(context).is_some()
-                            } else {
-                                self.is_ordinary_recipe_eval(evaluated_at.is_none(), context)
-                                    && self.active_eval_file_scope(context).is_some()
-                            });
+                    // The lookup already accounts for inheritance, privacy and
+                    // the active lexical or file scope. An invisible private
+                    // global still occupies the slot for a missing operand.
+                    let hidden_global = !visible && global.is_some_and(Variable::is_private);
                     if global.is_none() || hidden_global {
                         self.variables
                             .define_at(name, b"", Assignment::Simple, Origin::File, &location)

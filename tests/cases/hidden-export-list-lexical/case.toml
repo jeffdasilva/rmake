@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "hidden-export-list-lexical"
+requirement = "variables.export-bindings"
+candidate = "required"
+description = "A matching lexical binding in secondary expansion receives the policy and leaves the hidden global intact."
+provenance = "Original scoped evaluation fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "caller", "future.next"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+snapshot=[hidden]
+'''
+stderr = ""

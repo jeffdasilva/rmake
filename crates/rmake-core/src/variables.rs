@@ -127,6 +127,8 @@ pub(crate) enum DefinitionLookup<'a> {
     Visible(Option<&'a VariableStore>),
     /// The append's visible lookup missed an inherited private global.
     HiddenGlobalAppend(&'a VariableStore),
+    /// The visible append base was found before reaching any file or global table.
+    LexicalAppend,
     Target,
 }
 
@@ -2788,13 +2790,16 @@ impl VariableStore {
         let (lookup_scope, use_stored_append_base) = match lookup {
             DefinitionLookup::Visible(scope) => (scope, true),
             DefinitionLookup::HiddenGlobalAppend(scope) => (Some(scope), false),
+            DefinitionLookup::LexicalAppend => (None, false),
             DefinitionLookup::Target => (None, true),
         };
         if assignment == Assignment::Append && matches!(lookup, DefinitionLookup::Target) {
             // The previous definition of a target append is selected in its
             // own table. Inheritance is resolved only when the value is read.
             self.database_definition_lookup(name);
-        } else if matches!(assignment, Assignment::Append | Assignment::Conditional) {
+        } else if matches!(assignment, Assignment::Append | Assignment::Conditional)
+            && !matches!(lookup, DefinitionLookup::LexicalAppend)
+        {
             lookup_scope.unwrap_or(self).record_database_lookup(name);
         }
         if matches!(assignment, Assignment::Append | Assignment::Conditional)
@@ -5576,9 +5581,23 @@ impl Expansion<'_, '_> {
         nearest: Option<&Arc<Location>>,
     ) -> Result<Vec<u8>, ExpandError> {
         if name == b"eval" {
+            // An implicit prerequisite has no reader location of its own.
+            // Its evaluated buffer starts at the outermost binding, even
+            // when a nested variable contains the actual eval expression.
+            let binding = if self.context.location.is_none()
+                && self
+                    .context
+                    .target_reads
+                    .as_deref()
+                    .is_some_and(|reads| reads.is_secondary_expansion())
+            {
+                self.binding_context.clone().flatten()
+            } else {
+                None
+            };
             self.evaluate_buffer_at(
                 args.first().map(Vec::as_slice).unwrap_or_default(),
-                self.context.location,
+                self.context.location.or(binding.as_deref()),
                 nearest,
             )
         } else {

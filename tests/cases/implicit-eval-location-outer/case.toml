@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-eval-location-outer"
+requirement = "functions.eval"
+candidate = "required"
+description = "An implicit secondary eval definition uses the outermost variable location in the database."
+provenance = "Original scoped evaluation fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "scan"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+# makefile (from 'Makefile', line 3)
+[X := generated]
+'''
+stderr = ""
