@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-remake-input-retained"
+requirement = "resolution.vpath-records"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-I-", "-Iinc", "result"]
+timeout_seconds = 5
+description = "A current head retains the searched output for a recursive writer while remaking an include found through the include path."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] value=[existing] files=[Makefile inc/settings.mk]
+tail=[cache/item.dat] first=[inputs/second.in] changed=[inputs/second.in]
+writer=[cache/item.dat] from=[inputs/second.in]
+write=[inc/settings.mk] input=[cache/item.dat] changed=[cache/item.dat]
+read=[1] value=[second via cache/item.dat] files=[Makefile inc/settings.mk]
+result=[second via cache/item.dat] restarts=[1]
+child=[second via cache/item.dat] restarts=[]
+'''
+stderr = ""

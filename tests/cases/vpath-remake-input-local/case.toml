@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-remake-input-local"
+requirement = "resolution.vpath-records"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "result"]
+timeout_seconds = 5
+description = "A stale VPATH head selects the local output for both declarations before the restart."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] value=[existing] files=[Makefile settings.mk]
+head=[item.dat] first=[inputs/first.in] changed=[inputs/first.in]
+tail=[item.dat] first=[inputs/second.in] changed=[inputs/second.in]
+write=[settings.mk] input=[item.dat] changed=[item.dat]
+read=[1] value=[second via item.dat] files=[Makefile settings.mk]
+result=[second via item.dat] restarts=[1]
+'''
+stderr = ""

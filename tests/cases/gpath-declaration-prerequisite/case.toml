@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "gpath-declaration-prerequisite"
+requirement = "resolution.vpath-records"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "result"]
+timeout_seconds = 5
+description = "A current head can still retime the searched file through an order-only prerequisite."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+result=[cache/item.dat] changed=[cache/item.dat] disk=[old]
+'''
+stderr = ""

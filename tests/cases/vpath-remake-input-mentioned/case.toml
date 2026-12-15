@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-remake-input-mentioned"
+requirement = "resolution.vpath-records"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "result"]
+timeout_seconds = 5
+description = "A destination entered by a prerequisite has only the merged head and leaves an include loaded by eval current."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] value=[existing] files=[Makefile settings.mk]
+result=[existing] restarts=[]
+'''
+stderr = ""
