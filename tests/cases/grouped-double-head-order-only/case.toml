@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-double-head-order-only"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "Each peer expands its own order-only prerequisites, and each child inherits the selected branch."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "right"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+result=[right.first|R|9|]
+result=[left.first|R|9|]
+result=[right|R|9|right.first]
+result=[right.later|R|13|]
+result=[left.later|R|13|]
+result=[right|R|13|right.later]
+'''
+stderr = ""

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-double-head-mixed-later"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A grouped branch reads the automatic values of a preceding ordinary head."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "parent", "after"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+now=[parent|input|input|7|owner]
+eager=[parent|input|input|7|owner]
+now=[parent|second|second child|7|owner]
+eager=[parent|input|input|7|owner]
+'''
+stderr = ""

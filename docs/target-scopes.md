@@ -199,6 +199,13 @@ locals. A read uses the later branch's live table when that branch is the
 current or suspended caller. A named declaration on the double-colon
 target itself still selects its head.
 
+In a serial build, this also applies when a double-colon chain includes
+grouped recipes. Each peer expands its own prerequisites. Those prerequisites
+inherit the branch of the member that drives the recipe, including its shell
+status. A named assignment can update the head after a later branch has
+prepared its prerequisites. The later branch sees the updated head where
+it has no local binding of its own.
+
 ### Imported variables and privacy
 
 With `-e`, GNU initially reports an untouched imported variable's origin as `environment`. A conflicting **global** assignment promotes it to `environment override`. An ordinary target assignment can win before that promotion; a preceding global collision makes the environment win. A collision after the target assignment does not retroactively replace the local value. Importing every environment variable with override origin at startup cannot reproduce these distinctions.

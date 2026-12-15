@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-double-head-inspection"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "An intermediate grouped head supplies its secondary shell status while inspecting inputs."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+input=[seed|17]
+head=[x.mid|17]
+done=all
+'''
+stderr = ""

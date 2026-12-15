@@ -1558,12 +1558,12 @@ struct RuleState {
 }
 
 impl RuleState {
-    // Ordinary branches own their prerequisite edges. A group can combine
-    // prerequisites from several file records in the same traversal.
+    // Prerequisites from every peer inherit the recipe owner's branch.
+    // A peer's own scope is used only to expand its dependency list.
     fn scope_parent<'a>(&self, target: &'a [u8]) -> ScopeParent<&'a [u8]> {
         ScopeParent {
             target,
-            branch: self.branch.filter(|_| self.group.is_none()),
+            branch: self.branch,
         }
     }
 
@@ -8944,9 +8944,7 @@ impl Engine {
         }
         let child_parent = ScopeParent {
             target,
-            branch: double_colon
-                .then_some(0)
-                .filter(|_| rule.grouped_double_id().is_none()),
+            branch: double_colon.then_some(0),
         };
         let mut result = Outcome {
             time,
@@ -20423,7 +20421,6 @@ impl Engine {
             if ordinal != 0
                 && self.direct_named_head_reads()
                 && !self.aliases.contains_source_or_destination(&key.0)
-                && self.database.has_plain_double_colon_rules(&key.0)
                 && let Some(head) = self.database_branch_contexts.get(&(key.0, 0))
             {
                 // A prerequisite can update the head after this branch's

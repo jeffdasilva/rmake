@@ -4630,9 +4630,15 @@ impl Database {
         target: &'a [u8],
         reads: &dyn crate::diagnostic::TargetReadReceiver,
     ) -> crate::diagnostic::ScopeParent<&'a [u8]> {
+        // A named declaration reads the first double-colon branch, including
+        // when one or more branches own grouped recipes.
         reads.named_owner(crate::diagnostic::ScopeParent {
             target,
-            branch: self.has_plain_double_colon_rules(target).then_some(0),
+            branch: self
+                .rules
+                .get(target)
+                .and_then(|rule| rule.double_colon.as_ref())
+                .map(|_| 0),
         })
     }
 
