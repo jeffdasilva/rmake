@@ -63,6 +63,21 @@ impl database::FileNames for Engine {
     fn resolve<'a>(&'a self, name: &'a [u8]) -> &'a [u8] {
         self.resolved_name_ref(name)
     }
+
+    fn prerequisite<'a>(&'a self, parent: &[u8], name: &'a [u8]) -> &'a [u8] {
+        // A tentative VPATH merge leaves the old record's name intact.
+        // Only a visited edge follows the merge. A permanent GPATH rename
+        // instead changes the name visible through every reference.
+        if self.aliases.merged(name)
+            && !self.gpath_match(name, self.aliases.resolve(name))
+            && self.file_traversals.visit(parent).is_none()
+            && !self.file_traversals.has_outcome(parent)
+        {
+            name
+        } else {
+            self.resolved_name_ref(name)
+        }
+    }
 }
 
 impl Engine {

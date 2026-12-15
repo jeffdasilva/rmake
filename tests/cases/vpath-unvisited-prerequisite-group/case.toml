@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-unvisited-prerequisite-group"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "Both members of a visited group follow the merged input while other parents keep its old name."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "report"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+untouched: scan | scan
+right: inputs/scan
+left: inputs/scan
+'''
+stderr = ""
