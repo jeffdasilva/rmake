@@ -31,7 +31,8 @@ CATALOG_PACKAGE_DIR = 'usr/share/rmake/locale'
 CLEAN_RETRY = 'clean-invalid-manifest-retry'
 INCLUDE_BUILD = 'build-includedir-change'
 PROFILE_BUILD = 'build-profile-isolation'
-BUILD_CASES = (INCLUDE_BUILD, PROFILE_BUILD)
+LOCK_RETRY = 'build-stale-lock-retry'
+BUILD_CASES = (INCLUDE_BUILD, PROFILE_BUILD, LOCK_RETRY)
 BUILD_PHASES = ('initial', 'changed', 'unchanged')
 BUILD_PREFIXES = {'initial': '/opt/SDK one/include', 'changed': '/opt/SDK two/include',
                   'unchanged': '/opt/SDK two/include'}
@@ -64,6 +65,10 @@ CASE_IDS = ('warm-bootstrap-oracle', BOOTSTRAP_RETRY, ORACLE_INTEGRITY_RETRY, *R
             *CATALOG_CASES, *BUILD_CASES, *CLEAN_CASES,
             'bench-invalid-repeat', 'bench-invalid-suite', 'bench-compare-missing-executable',
             *VALIDATION_CASES)
+
+
+def build_phases(case):
+    return ('initial', 'rejected', 'changed', 'unchanged') if case == LOCK_RETRY else BUILD_PHASES
 
 
 def require(value, description):
@@ -563,6 +568,36 @@ class Subject:
                 f'{phase} compiled {kind}: {smoke!r}')
         return {'executable': output, 'smoke': process_record(smoke)}
 
+    def reject_stale_lock(self, binary, args):
+        lock = self.work / 'Cargo.lock'
+        original, info = lock.read_bytes(), lock.stat()
+        version = b'version = "0.0.0"'
+        require(original.count(version) == 1, 'expected one development fixture package')
+        stale = original.replace(version, b'version = "0.0.1"')
+        recipe = b'\t+$(CARGO) build --workspace --locked'
+        line = (self.work / 'Makefile').read_bytes().splitlines().index(recipe) + 1
+        diagnostic = (b'error: the lock file ' + os.fsencode(lock)
+                      + b' needs to be updated but --locked was passed to prevent this\n'
+                        b'If you want to try to generate the lock file without accessing the network, '
+                        b'remove the --locked flag and use --offline instead.\n'
+                      + f'make: *** [Makefile:{line}: build] Error 101\n'.encode())
+        built = digest_tree(self.explicit_target)
+        try:
+            lock.write_bytes(stale)
+            stale_identity = file_identity(lock.stat())
+            protected = self.protected()
+            result = self.run(binary, *args, 'build', target=self.explicit_target, expected_status=2)
+            require(result == (DEV_BUILD_LINE, diagnostic, 2, None, False),
+                    f'stale lock rejection: {result!r}')
+            require(self.protected() == protected and file_identity(lock.stat()) == stale_identity,
+                    'rejected build changed the stale lock or other protected inputs')
+            require(digest_tree(self.explicit_target) == built, 'rejected build changed the Cargo target')
+        finally:
+            lock.write_bytes(original)
+            os.utime(lock, ns=(info.st_atime_ns, info.st_mtime_ns))
+        require(file_identity(lock.stat()) == file_identity(info), 'lockfile identity changed during retry')
+        return result, diagnostic
+
     def observe_build(self, case, binary, protected, file_witness):
         target = self.explicit_target
         require(not os.path.lexists(target) and not os.path.lexists(self.target),
@@ -570,13 +605,15 @@ class Subject:
         samples = []
         previous = {}
         try:
-            for phase in BUILD_PHASES:
-                if case == INCLUDE_BUILD:
-                    prefix = BUILD_PREFIXES[phase]
-                    args = ['-j2', '--jobserver-style=pipe', f'RMAKE_INCLUDEDIR={prefix}']
+            for phase in build_phases(case):
+                if case in (INCLUDE_BUILD, LOCK_RETRY):
+                    prefix = BUILD_PREFIXES['changed' if phase == 'rejected' else phase]
+                    style = 'fifo' if case == LOCK_RETRY else 'pipe'
+                    args = ['-j2', f'--jobserver-style={style}', f'RMAKE_INCLUDEDIR={prefix}']
                     goals = ['build']
                     option = '--print-includedir'
-                    expected = {'debug': prefix}
+                    # A rejected rebuild must leave the initial executable usable.
+                    expected = {'debug': BUILD_PREFIXES['initial'] if phase == 'rejected' else prefix}
                 else:
                     original, updated = '/opt/SDK one/lib', '/opt/SDK two/lib'
                     prefix = updated if phase == 'changed' else original
@@ -588,17 +625,20 @@ class Subject:
                     expected = {'debug': f'debug_assertions=true libdir={original}',
                                 'release': f'debug_assertions=false libdir={release}'}
 
-                process, err = self.build_command(binary, phase, args, goals)
+                if phase == 'rejected':
+                    process, err = self.reject_stale_lock(binary, args)
+                else:
+                    process, err = self.build_command(binary, phase, args, goals)
                 products = {}
                 for profile, message in expected.items():
-                    changed = phase == 'changed' and profile == ('debug' if case == INCLUDE_BUILD else 'release')
+                    changed = phase == 'changed' and profile == ('release' if case == PROFILE_BUILD else 'debug')
                     products[profile] = self.check_product(phase, profile, previous.get(profile),
                                                            changed, option, message)
                     previous[profile] = products[profile]['executable']
                 require(not os.path.lexists(self.target) and self.protected() == protected,
                         f'{phase} build changed protected inputs or the default target directory')
                 if file_witness is not None:
-                    witness = products['debug'] if case == INCLUDE_BUILD else {'products': products}
+                    witness = {'products': products} if case == PROFILE_BUILD else products['debug']
                     file_witness[phase] = {'args': args + goals, 'stderr_hex': err.hex(), **witness}
                 # Compare executable bytes across drivers, but compare inode and
                 # timestamp only between stages of the same build.
@@ -791,7 +831,7 @@ def main(argv=None, *, profile_path=None, verify_reference=None):
                             file_witness = {}
                             output = subject.observe(case, executable, file_witness=file_witness)
                             if case in BUILD_CASES:
-                                require(file_witness.keys() == set(BUILD_PHASES),
+                                require(file_witness.keys() == set(build_phases(case)),
                                         'developer build file witness is incomplete')
                             else:
                                 require(file_witness.keys() == {'before', 'rejected', 'retried'},
@@ -814,7 +854,8 @@ def main(argv=None, *, profile_path=None, verify_reference=None):
                 if case in subject.benchmark_reports:
                     row['benchmark_report_sha256'] = subject.benchmark_reports[case]
                 if case in BUILD_CASES:
-                    for index, key in enumerate(('initial_runs', 'changed_runs', 'runs')):
+                    for index, phase in enumerate(build_phases(case)):
+                        key = 'runs' if phase == 'unchanged' else phase + '_runs'
                         row[key] = run_records((name, phases[index][0]) for name, phases in runs)
                 elif (failure := FAILED_PHASE_REPORTS.get(case)) is not None:
                     row[failure] = run_records((name, blocked) for name, (blocked, _) in runs)
