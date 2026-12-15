@@ -982,12 +982,16 @@ the next matching implicit rule can select it. Completed rules still name
 the input they used. This applies to ordinary ungrouped rules with repeated
 inputs, normal and order-only prerequisites, and inputs previously consumed
 by different rules. A rejected candidate leaves the prior bindings intact.
-An explicit prerequisite of an ordinary rule stays bound to its original
-file, including when that rule is waiting on another prerequisite. Later
-implicit rules can search again for a literal filename or a stem-derived
-name. The [search tests](../crates/rmake/tests/build.rs) check recorded
-names, recipe arguments and rebuild decisions with and without database
-printing. Grouped owners and secondary expansion need separate qualification.
+An explicit prerequisite stays bound to its original file, including when
+the rule is waiting on another prerequisite. Grouped recipes and queued
+double-colon branches keep their declared inputs too. A literal input on an
+implicit rule makes a recursively inferred child explicit. For an existing
+input, a later rule can still mark the file intermediate.
+Later implicit rules can search again for a literal filename or a stem-derived
+name, including a plain relative directory restored from the target.
+The [search tests](../crates/rmake/tests/build.rs) check recorded names,
+recipe arguments and rebuild decisions with and without database printing.
+Implicit grouped owners and secondary expansion need separate qualification.
 
 An unvisited inferred intermediate and its input keep their lookup history
 when `-W` has already entered either name with an invocation-only logical age.

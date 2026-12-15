@@ -2147,6 +2147,139 @@ fn implicit_rules_search_literal_inputs_when_the_rule_is_selected() {
 }
 
 #[test]
+fn prebound_inputs_survive_copied_group_recipes_and_queued_double_colon_branches() {
+    let project = Project::new(
+        b"VPATH := source\n\
+          all:: x.in group x.c x.in\n\
+          \t@$(eval MAKEFLAGS += -p)printf '%s' '$+' > head\n\
+          all:: x.in\n\
+          a%: %.seed ; @printf '%s' '$+' > tail\n\
+          group peer &: x.in x.a x.b x.in\n\
+          \t@printf '%s' '$+' > group; touch peer\n\
+          x.a peer.a &: x.in ; @printf new > x.in; printf '%s' '$<' > x.a; touch peer.a\n\
+          %.b: %.in ; @printf '%s' '$<' > $@\n\
+          x.c:: x.in ; @printf '%s' '$<' > first\n\
+          x.c:: x.in x.in ; @printf '%s' '$+' > second\n",
+    );
+    fs::create_dir(project.0.join("source")).unwrap();
+    project.file("ll.seed", b"seed", 1_600_000_000, 0);
+    project.file("source/x.in", b"original", 1_600_000_000, 0);
+    let result = project.command().args(["-s", "all"]).output().unwrap();
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    for (file, inputs) in [
+        ("head", "source/x.in group x.c source/x.in"),
+        ("tail", "ll.seed source/x.in"),
+        ("group", "source/x.in x.a x.b source/x.in"),
+        ("x.a", "source/x.in"),
+        ("x.b", "x.in"),
+        ("first", "source/x.in"),
+        ("second", "source/x.in source/x.in"),
+    ] {
+        assert_eq!(fs::read(project.0.join(file)).unwrap(), inputs.as_bytes());
+    }
+    for declaration in [
+        "all:: ll.seed source/x.in",
+        "peer: source/x.in x.a x.b source/x.in",
+        "x.b: x.in",
+        "x.c:: source/x.in source/x.in",
+    ] {
+        assert!(stdout.contains(&format!("\n{declaration}\n")), "{stdout}");
+    }
+}
+
+#[test]
+fn a_literal_implicit_input_only_marks_an_inferred_child_explicit() {
+    for (first, later, intermediate) in [
+        ("%.a: x.in", "%.b: %.in", true),
+        ("%.a: %.in", "%.b: x.in", false),
+        ("x.a: x.in", "%.b: %.in", false),
+    ] {
+        let source = format!(
+            "all: x.a x.b ; @$(eval MAKEFLAGS += -p):\n\
+             {first} ; @printf '%s' '$<' > $@\n\
+             {later} ; @printf '%s' '$<' > $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file("x.in", b"original", 1_600_000_000, 0);
+        let result = project.command().args(["-s", "all"]).output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        for target in ["x.a", "x.b"] {
+            assert_eq!(fs::read(project.0.join(target)).unwrap(), b"x.in");
+        }
+        assert_eq!(fs::read(project.0.join("x.in")).unwrap(), b"original");
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let (_, leaf) = stdout.split_once("\nx.in:\n").unwrap();
+        let (leaf, _) = leaf.split_once("\n\n").unwrap();
+        assert_eq!(
+            leaf.contains("#  File is an intermediate prerequisite."),
+            intermediate,
+            "{leaf}"
+        );
+    }
+}
+
+#[test]
+fn later_implicit_rules_recheck_inputs_in_restored_target_directories() {
+    for (change, selected) in [
+        (":", None),
+        ("touch -d @1600000002 $<", Some("source/d/sub/x.in")),
+        (
+            "touch -d @1600000002 alt/d/sub/x.in",
+            Some("alt/d/sub/x.in"),
+        ),
+        ("touch -d @1600000002 d/sub/x.in", Some("d/sub/x.in")),
+    ] {
+        let source = format!(
+            "vpath %.in alt:source\n\
+             all: d/sub/x.a d/sub/x.b\n\
+             %.a: %.in ; @{change}; printf '%s' '$<' > $@\n\
+             d/sub/%.b: d/sub/%.in ; @printf '%s' '$<|$?' > $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for dir in ["d/sub", "alt/d/sub", "source/d/sub"] {
+            fs::create_dir_all(project.0.join(dir)).unwrap();
+        }
+        project.file("source/d/sub/x.in", b"input", 1_600_000_000, 0);
+        project.file("d/sub/x.b", b"current", 1_600_000_001, 0);
+        let result = project
+            .command()
+            .args(["-s", "-p", "all"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let expected =
+            selected.map_or_else(|| "current".to_owned(), |input| format!("{input}|{input}"));
+        assert_eq!(
+            fs::read(project.0.join("d/sub/x.a")).unwrap(),
+            b"source/d/sub/x.in"
+        );
+        assert_eq!(
+            fs::read(project.0.join("d/sub/x.b")).unwrap(),
+            expected.as_bytes()
+        );
+        let selected = selected.unwrap_or("source/d/sub/x.in");
+        assert!(
+            stdout.contains("\nd/sub/x.a: source/d/sub/x.in\n"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!("\nd/sub/x.b: {selected}\n")),
+            "{stdout}"
+        );
+        assert_eq!(
+            stdout.matches("\nsource/d/sub/x.in:\n").count(),
+            1,
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\
