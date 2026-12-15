@@ -2832,10 +2832,10 @@ fn runtime_output_uses_body_config_export_order_and_distinct_locations() {
 #[test]
 fn implicit_intermediate_keeps_declared_slots_and_search_status() {
     for (declaration, value) in [("item.mid: X := named\n", "named"), ("", "pattern")] {
-        for (before, input, stored, status) in [
-            ("$(WRITE)", "", "seen", "19"),
-            ("", "$(WRITE)", "seen", "19"),
-            ("", "", "", "5"),
+        for (before, input, stored, status, named_stats, pattern_stats) in [
+            ("$(WRITE)", "", "seen", "19", "5/34=15%", "2/37=5%"),
+            ("", "$(WRITE)", "seen", "19", "5/36=14%", "2/39=5%"),
+            ("", "", "", "5", "4/29=14%", "2/32=6%"),
         ] {
             let source = format!(
                 ".SECONDEXPANSION:\n\
@@ -2871,6 +2871,14 @@ fn implicit_intermediate_keeps_declared_slots_and_search_status() {
             }
             expected.push("item.mid: item.in");
             assert_eq!(entries, expected);
+            let (_, file) = stdout.split_once("\nitem.mid: item.in\n").unwrap();
+            let (file, _) = file.split_once("\n\n").unwrap();
+            let collisions = if declaration.is_empty() {
+                pattern_stats
+            } else {
+                named_stats
+            };
+            assert!(file.contains(&format!("Collisions={collisions}")), "{file}");
         }
     }
 }

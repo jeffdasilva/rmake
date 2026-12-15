@@ -4216,18 +4216,21 @@ impl Database {
                                 .is_some_and(|reads| !reads.has_file_aliases())
                     })
                 };
-                let record_active = self.target_read.is_none()
-                    && declaration.head.is_none()
+                let record_active = declaration.head.is_none()
                     && !matches!(
                         name.as_slice(),
                         b"MAKEFLAGS" | b".SHELLSTATUS" | b".VARIABLES"
                     )
                     && caller.is_some_and(|caller| {
-                        caller
-                            .ordinary_file_locals_identity()
-                            .is_some_and(|identity| {
+                        // A nested eval can be expanding an unvisited declaration's
+                        // own table before a runtime file scope exists.
+                        if let Some(read) = &self.target_read {
+                            read.head.is_none()
+                        } else {
+                            caller.file_locals_identity().is_some_and(|identity| {
                                 !self.detached_history_owners.contains_key(&identity)
                             })
+                        }
                     })
                     && self.rules.get(target).is_none_or(eligible_rule);
                 if let Some((owner, mut read)) = self.existing_target_read(
@@ -4315,6 +4318,7 @@ impl Database {
                 scope
             };
             if kind == Assignment::Conditional
+                && active_conditional.is_none()
                 && !self.rules_frozen
                 && declaration.head.is_none()
                 && context.target_reads.is_none()

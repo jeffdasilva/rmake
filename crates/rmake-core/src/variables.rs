@@ -2301,7 +2301,14 @@ impl VariableStore {
     }
 
     pub(crate) fn ordinary_file_locals_identity(&self) -> Option<usize> {
-        if !self.file_locals || self.double_colon_ordinal != 0 {
+        if self.double_colon_ordinal != 0 {
+            return None;
+        }
+        self.file_locals_identity()
+    }
+
+    pub(crate) fn file_locals_identity(&self) -> Option<usize> {
+        if !self.file_locals {
             return None;
         }
         self.variables
@@ -2355,6 +2362,16 @@ impl VariableStore {
             layer.target.as_ref()?;
             layer.variables.database_history.clone()
         }) {
+            if let Some(search) = read.variables.database_history.as_ref() {
+                if search.same_table(&history) {
+                    return;
+                }
+                // The selected intermediate merges its temporary search slots
+                // into the declared file table in the source table's order.
+                for name in search.ordered_items(|name| Some(name.to_vec())) {
+                    history.enter(&name);
+                }
+            }
             Arc::make_mut(&mut read.variables).database_history = Some(history);
         } else {
             Arc::make_mut(&mut self.variables).database_history =

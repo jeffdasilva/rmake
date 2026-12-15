@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-caller-secondary-pattern"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A deferred prerequisite can use an unvisited declaration to update an activated pattern binding."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=cmd-$@", "item.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+child=[cmd-child|command line|recursive|cmd-$@]
+item.out=[cmd-item.out|command line|recursive|cmd-$@]
+'''
+stderr = ""

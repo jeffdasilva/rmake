@@ -13346,7 +13346,9 @@ impl Engine {
                 &self.database.variables,
                 scope.pattern.as_ref(),
             );
-            read.retain_file_locals(scope.search_locals.clone());
+            let mut locals = scope.search_locals.clone();
+            read.share_search_history(&mut locals);
+            read.retain_file_locals(locals);
             self.database_contexts.insert(name.clone(), read);
         }
         if let Some(group) = &rule.group {

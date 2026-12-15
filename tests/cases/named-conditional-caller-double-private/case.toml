@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-caller-double-private"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A later double-colon recipe can make a command value private on two named destinations."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=cmd-$@", "saved", "first", "second"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+saved=[cmd-saved|command line|recursive|cmd-$@]
+left=[current|file|simple|current]
+first=[cmd-first|command line|recursive|cmd-$@]
+right=[current|file|simple|current]
+second=[cmd-second|command line|recursive|cmd-$@]
+'''
+stderr = ""
