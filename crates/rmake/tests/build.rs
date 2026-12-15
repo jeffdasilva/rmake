@@ -2602,6 +2602,52 @@ fn runtime_output_uses_body_config_export_order_and_distinct_locations() {
 }
 
 #[test]
+fn implicit_intermediate_keeps_declared_slots_and_search_status() {
+    for (declaration, value) in [("item.mid: X := named\n", "named"), ("", "pattern")] {
+        for (before, input, stored, status) in [
+            ("$(WRITE)", "", "seen", "19"),
+            ("", "$(WRITE)", "seen", "19"),
+            ("", "", "", "5"),
+        ] {
+            let source = format!(
+                ".SECONDEXPANSION:\n\
+                 %.mid: X := pattern\n\
+                 {declaration}%.out: before %.mid ; @:\n\
+                 %.mid: %.in $$(shell exit 5) ; @$(info recipe=[$@|$(X)|$(G)|$(.SHELLSTATUS)]):\n\
+                 WRITE = $(eval item.mid: G := $$(shell exit 19)seen)\n\
+                 before: ; @{before}:\n\
+                 item.in: ; @{input}:\n"
+            );
+            let project = Project::new(source.as_bytes());
+            let output = project
+                .command()
+                .args(["-p", "-j1", "item.out"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty());
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(stdout.starts_with(&format!("recipe=[item.mid|{value}|{stored}|{status}]\n")));
+            let entries: Vec<_> = stdout
+                .lines()
+                .filter(|line| line.starts_with("item.mid: "))
+                .collect();
+            let mut expected = Vec::new();
+            if !declaration.is_empty() {
+                expected.push(declaration.trim_end());
+            }
+            let shell = format!("item.mid: .SHELLSTATUS := {status}");
+            expected.push(&shell);
+            if !stored.is_empty() {
+                expected.push("item.mid: G := seen");
+            }
+            expected.push("item.mid: item.in");
+            assert_eq!(entries, expected);
+        }
+    }
+}
+
+#[test]
 fn later_double_colon_branch_keeps_lookups_from_its_prerequisites() {
     for (head, rule) in [("item::", "item::"), ("item peer &::", "item peer &::")] {
         for (recipe, stats, has_stem) in [

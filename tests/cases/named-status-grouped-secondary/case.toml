@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-status-grouped-secondary"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A nested secondary expansion updates a grouped ancestor for the caller and later siblings."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "parent"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+child=[19]
+sibling=[19]
+inner=[19]
+tail=[19]
+parent=[19]
+'''
+stderr = ""

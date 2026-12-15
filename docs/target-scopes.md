@@ -165,6 +165,12 @@ through `eval`. A rejected rule's search variables can remain visible when the
 selected rule has no secondary expansion. Recipe expansion computes its own
 automatic variables from the selected rule.
 
+When a double-colon branch needs an implicit recipe, its deferred search
+words see the explicit prerequisites already available on that branch.
+A named read still selects the head. During search, a normal prerequisite
+repeated as order-only appears once in `$+`. Both occurrences are normal
+by the time the selected recipe computes `$+` again.
+
 ### Environment and shell status
 
 Recursive exports expanded for a recipe child use the same retained file
@@ -172,6 +178,12 @@ contexts as recipe text and shell capture. This applies to builtin `eval`
 and to a native function that calls `gmk_eval`. The selected file keeps the
 result of a shell run inside an eager declaration. Eight native-module
 cases compare direct, environment, and shell-capture behavior.
+
+A named assignment can run a shell in an ancestor's table. The caller,
+later siblings, and the ancestor's recipe see the new status through their
+existing scope chains. An intervening local status still shadows that
+ancestor. A later shell in the ancestor supersedes the earlier write,
+even if another declaration causes a scope refresh.
 
 Explicit single-colon secondary expansion retains the file's automatic
 variables for later eager declarations. The recipe and prerequisites
@@ -184,7 +196,11 @@ deferred word expands. Recursive search, subsequent candidates, archive
 fallback, explicit secondary clauses, and recipes can read that status.
 An intermediate keeps its own status and pattern scope across retries.
 The selected plan publishes them to the intermediate's file context when
-it installs the rule.
+it installs the rule. An earlier sibling can then reopen the selected
+intermediate and read the search target and stem, even before its first
+visit. A nested prerequisite can still read those search values until the
+recipe computes its own automatic variables. A candidate with no deferred
+words can leave a rejected candidate's stem visible during that interval.
 
 ### Double-colon rules and shared prerequisites
 

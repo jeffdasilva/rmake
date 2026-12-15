@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-status-newer-local"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "Repeated named writes are visible in order and a subsequent shell in the owner supersedes both."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "parent", "after"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+child=[13]
+child=[19]
+parent=[19]
+parent=[23]
+saved=[parent|23]
+'''
+stderr = ""

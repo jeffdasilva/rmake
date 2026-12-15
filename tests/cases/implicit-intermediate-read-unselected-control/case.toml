@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-intermediate-read-unselected-control"
+requirement = "scope.implicit-secondary-status"
+candidate = "required"
+description = "A sibling reads only the declarations of an unvisited explicit input whose own search has yet to run."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "item.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[|||global]
+recipe=[item.mid|item.in|5|pattern]
+'''
+stderr = ""

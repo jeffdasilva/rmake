@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-double-search-deferred-control"
+requirement = "scope.implicit-secondary-status"
+candidate = "required"
+description = "Deferred explicit prerequisites stay unavailable to the earlier implicit search."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "item.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+search=[||]
+recipe=[item.in|item.in fixed|stamp|13]
+'''
+stderr = ""

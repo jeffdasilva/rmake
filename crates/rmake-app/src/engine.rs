@@ -1799,7 +1799,7 @@ enum ImplicitFilenames {
 
 struct ImplicitScope {
     pattern: Option<TargetScope>,
-    runtime_metadata: VariableStore,
+    search_locals: VariableStore,
     revision: usize,
 }
 
@@ -13265,6 +13265,18 @@ impl Engine {
         if !detached && let Some(scope) = prepared_scope {
             self.implicit_scopes.insert(name.clone(), *scope);
         }
+        if descendant && let Some(scope) = self.implicit_scopes.get(&name) {
+            // A sibling can reopen this selected intermediate before its
+            // first visit. Its search locals are already available, but the
+            // parent supplying its inherited declarations is still unknown.
+            let mut read = self.database.variables_for_target_prepared(
+                &name,
+                &self.database.variables,
+                scope.pattern.as_ref(),
+            );
+            read.retain_file_locals(scope.search_locals.clone());
+            self.database_contexts.insert(name.clone(), read);
+        }
         if let Some(group) = &rule.group {
             for (peer, pattern) in &group.implicit_peer_patterns {
                 let precious = self.special(b".PRECIOUS", pattern, false);
@@ -13681,17 +13693,13 @@ impl Engine {
                                     .intermediate_scope
                                     .as_mut()
                                     .expect("initialized intermediate scope");
-                                scope
-                                    .runtime_metadata
-                                    .retain_runtime_metadata(variables, true);
+                                scope.search_locals.retain_file_locals(variables.clone());
                                 session.scope_revision += 1;
                                 scope.revision = session.scope_revision;
                             } else if let Some(ordinal) = search.branch {
-                                // Each declared branch owns its runtime metadata,
-                                // including effects of a rejected implicit candidate.
-                                let mut context = self.rule_variables(target, Some(ordinal))?;
-                                context.retain_runtime_metadata(variables, true);
-                                self.retain_database_context(target, Some(ordinal), &context);
+                                // Named reads can reopen the head before its recipe
+                                // runs, including after a rejected implicit candidate.
+                                self.retain_database_context(target, Some(ordinal), variables);
                             } else {
                                 let target = self.aliases.resolve(target);
                                 if let Some(context) = self.target_contexts.get_mut(target) {
@@ -14190,7 +14198,7 @@ impl Engine {
             )?;
             *intermediate_scope = Some(Box::new(ImplicitScope {
                 pattern,
-                runtime_metadata: VariableStore::default(),
+                search_locals: VariableStore::default(),
                 revision: 0,
             }));
         }
@@ -14199,7 +14207,7 @@ impl Engine {
                 Some(scope) => self.database.variables.with_target_scopes(&[scope]),
                 None => self.database.variables.with_target_scopes(&[]),
             };
-            context.retain_runtime_metadata(&prepared.runtime_metadata, true);
+            context.retain_runtime_metadata(&prepared.search_locals, true);
             context
         } else {
             self.rule_variables(target, branch)?
@@ -14208,6 +14216,13 @@ impl Engine {
         let mut empty = Rule::default();
         let explicit = if intermediate {
             &mut empty
+        } else if let Some(ordinal) = branch {
+            self.database
+                .rules
+                .get_mut(target)
+                .and_then(|root| root.double_colon.as_mut())
+                .and_then(|branches| branches.get_mut(ordinal))
+                .unwrap_or(&mut empty)
         } else {
             self.database.rules.get_mut(target).unwrap_or(&mut empty)
         };
@@ -17974,7 +17989,7 @@ impl Engine {
                 let Ok(plan) = self.plan_implicit_update(
                     target,
                     state.depth,
-                    ImplicitSearchEntry::DoubleColon(implicit_branch),
+                    ImplicitSearchEntry::DoubleColon(Some(ordinal)),
                 ) else {
                     state.combined.failed = true;
                     state.combined.fatal = true;
@@ -17991,15 +18006,17 @@ impl Engine {
                     {
                         history.intern(stem);
                     }
-                    selected.append_prerequisites(&branch);
-                    selected.prerequisite_location = branch.prerequisite_location;
-                    if let Some(stored) = self
+                    let stored = self
                         .database
                         .rules
                         .get_mut(target)
                         .and_then(|root| root.double_colon.as_mut())
-                        .and_then(|branches| branches.get_mut(ordinal))
-                    {
+                        .and_then(|branches| branches.get_mut(ordinal));
+                    // Computing search automatics can promote a repeated
+                    // order-only prerequisite in the stored declaration.
+                    selected.append_prerequisites(stored.as_deref().unwrap_or(&branch));
+                    selected.prerequisite_location = branch.prerequisite_location;
+                    if let Some(stored) = stored {
                         *stored = selected.clone();
                     }
                     branch = selected;
@@ -20683,7 +20700,17 @@ impl Engine {
                 &inherited,
                 scope.pattern.as_ref(),
             );
-            variables.retain_runtime_metadata(&scope.runtime_metadata, true);
+            if let Some(read) = self.database_contexts.get_mut(target) {
+                // Preserve the search automatics for named reads only. The
+                // recipe and its prerequisites inherit the runtime metadata.
+                variables.share_search_history(read);
+                variables.retain_runtime_metadata(read, true);
+                let mut selected = variables.clone();
+                selected.retain_file_locals(read.clone());
+                *read = selected;
+            } else {
+                variables.retain_runtime_metadata(&scope.search_locals, true);
+            }
             variables
         } else {
             self.with_target_read_expansion(

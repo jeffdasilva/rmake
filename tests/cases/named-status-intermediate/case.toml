@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-status-intermediate"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "An input writes the active implicit intermediate while it retains its search automatics."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "item.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[item.mid|item||19]
+input=[item.in|19]
+middle=[item.mid|item.in|19]
+top=[item.out|]
+'''
+stderr = ""

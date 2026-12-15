@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-intermediate-read-before-visit"
+requirement = "scope.implicit-secondary-status"
+candidate = "required"
+description = "An earlier sibling can capture the search target, stem and pattern scope of a selected intermediate."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "item.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+input=[item.in|item.mid-item-5-pattern]
+recipe=[item.mid|item|item.in|item.mid-item-5-pattern]
+'''
+stderr = ""

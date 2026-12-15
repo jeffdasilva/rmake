@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-intermediate-read-rejected"
+requirement = "scope.implicit-secondary-status"
+candidate = "required"
+description = "A winner without deferred words retains the rejected intermediate candidate stem until the recipe runs."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "item.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[item.mid|em||7]
+recipe=[item.mid|item|item.in|7]
+'''
+stderr = ""

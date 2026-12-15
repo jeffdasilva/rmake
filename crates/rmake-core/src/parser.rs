@@ -599,6 +599,7 @@ pub struct Database {
     pub target_scopes: HashMap<Vec<u8>, TargetScope>,
     target_scope_revision: u64,
     updated_pattern_scopes: HashMap<usize, TargetScope>,
+    named_shell_statuses: HashMap<usize, crate::variables::NamedShellStatus>,
     named_head_records:
         HashMap<crate::file_records::FileRecordId, crate::file_records::FileRecordId>,
     detached_heads: HashMap<crate::file_records::FileRecordId, DetachedTargetHead>,
@@ -994,6 +995,7 @@ impl Database {
             self.target_scope_revision,
             |name, history| self.declaration_scope_for_layer(name, history),
             |identity| self.updated_pattern_scopes.get(&identity),
+            &self.named_shell_statuses,
         );
     }
 
@@ -3434,6 +3436,7 @@ impl Database {
                             .or_else(|| self.target_scopes.get(name))
                     },
                     |identity| self.updated_pattern_scopes.get(&identity),
+                    &self.named_shell_statuses,
                 );
                 scope.clone()
             })
@@ -4956,7 +4959,17 @@ impl Database {
                         .retain_file_locals(read);
                 }
                 TargetReadOwner::Retained(branch) => {
-                    if retained_before.is_some_and(|before| !read.same_file_locals(&before)) {
+                    if let Some(before) = retained_before
+                        && !read.same_file_locals(&before)
+                    {
+                        let revision = self.target_scope_revision.wrapping_add(1);
+                        if read.local_shell_status() != before.local_shell_status()
+                            && let Some(status) =
+                                crate::variables::NamedShellStatus::capture(&read, revision)
+                        {
+                            self.target_scope_revision = revision;
+                            self.named_shell_statuses.insert(status.identity(), status);
+                        }
                         if branch == Some(0) {
                             for suspended in &mut self.suspended_target_reads {
                                 suspended.refresh_double_colon_head_locals(&read);

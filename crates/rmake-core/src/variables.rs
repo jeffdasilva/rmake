@@ -687,6 +687,37 @@ struct ShellStatusOrder {
     declaration_position: usize,
 }
 
+/// A named shell assignment can reach a retained ancestor through any of
+/// its descendants. Keep the owning table alive while its identity is a key.
+#[derive(Clone)]
+pub(crate) struct NamedShellStatus {
+    revision: u64,
+    owner: TableHistory,
+    value: Variable,
+    order: Option<Arc<ShellStatusOrder>>,
+}
+
+impl NamedShellStatus {
+    pub(crate) fn capture(read: &VariableStore, revision: u64) -> Option<Self> {
+        Some(Self {
+            revision,
+            owner: read.variables.database_history.clone()?,
+            value: read.local_shell_status()?.clone(),
+            order: read.variables.shell_status_order.clone(),
+        })
+    }
+
+    pub(crate) fn identity(&self) -> usize {
+        self.owner.identity()
+    }
+
+    fn apply(&self, bindings: &mut Arc<Bindings>) {
+        let bindings = Arc::make_mut(bindings);
+        bindings.insert(b".SHELLSTATUS", self.value.clone());
+        bindings.shell_status_order.clone_from(&self.order);
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Bindings {
     database_history: Option<crate::database::TableHistory>,
@@ -2097,12 +2128,36 @@ impl VariableStore {
         revision: u64,
         scope: impl Fn(&[u8], Option<usize>) -> Option<&'a TargetScope>,
         pattern_scope: impl Fn(usize) -> Option<&'a TargetScope>,
+        statuses: &std::collections::HashMap<usize, NamedShellStatus>,
     ) {
         if self.target_scope_revision == revision {
             return;
         }
+        // Refresh only older copies of the same file table. A subsequent
+        // local shell or an unrelated declaration must not replay this write.
+        let changed_status = |bindings: &Bindings| {
+            if statuses.is_empty() {
+                return None;
+            }
+            let owner = bindings.database_history.as_ref()?;
+            let status = statuses.get(&owner.identity())?;
+            (status.revision > self.target_scope_revision
+                && bindings.get(b".SHELLSTATUS".as_slice()) != Some(&status.value))
+            .then_some(status)
+        };
+        if self.file_locals
+            && let Some(status) = changed_status(&self.variables)
+        {
+            status.apply(&mut self.variables);
+        }
         for index in 0..self.layers.len() {
             let layer = &self.layers[index];
+            if layer.file_locals {
+                if let Some(status) = changed_status(&layer.variables) {
+                    status.apply(&mut self.layers.make_mut()[index].variables);
+                }
+                continue;
+            }
             let identity = || {
                 layer
                     .variables
@@ -2293,7 +2348,22 @@ impl VariableStore {
         Arc::ptr_eq(&self.variables, &other.variables)
     }
 
-    pub(crate) fn retain_file_locals(&mut self, read: Self) {
+    /// The search and execution views share one table. An explicit declaration
+    /// already owns its named slots. Otherwise the temporary search table wins.
+    pub fn share_search_history(&mut self, read: &mut Self) {
+        if let Some(history) = self.layers.first().and_then(|layer| {
+            layer.target.as_ref()?;
+            layer.variables.database_history.clone()
+        }) {
+            Arc::make_mut(&mut read.variables).database_history = Some(history);
+        } else {
+            Arc::make_mut(&mut self.variables).database_history =
+                read.variables.database_history.clone();
+        }
+    }
+
+    /// Preserve only this file's local table when its ancestor scopes change.
+    pub fn retain_file_locals(&mut self, read: Self) {
         self.variables = read.variables;
     }
 
