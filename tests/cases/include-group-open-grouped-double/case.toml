@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-group-open-grouped-double"
+requirement = "includes.read"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-n", "result"]
+timeout_seconds = 5
+description = "A grouped double-colon prerequisite observes the missing read during the earlier recipe export."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[blue]
+refresh=[hint.mk] newer=[input]
+update=[config.mk] newer=[hint.mk]
+read=[1] mode=[green]
+result=[1] mode=[green] hint=[] list=[Makefile driver.mk config.mk]
+echo green > result
+'''
+stderr = ""

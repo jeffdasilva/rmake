@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-open-current"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-q", "result"]
+timeout_seconds = 5
+description = "A query of an existing goal returns zero after reloading the updated settings."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[blue]
+refresh=[hint.mk] newer=[input]
+update=[config.mk] newer=[hint.mk]
+read=[1] mode=[green]
+'''
+stderr = ""

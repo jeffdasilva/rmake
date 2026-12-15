@@ -2781,25 +2781,22 @@ impl Engine {
         operation: impl FnOnce(&mut Database, ExpansionContext<'_>) -> T,
     ) -> T {
         let serial_goals = self.serial_goal_execution();
-        let remake_recipe_body = self.remaking && site == ScopedExpansionSite::RecipeBody;
+        let preparing_command = matches!(
+            site,
+            ScopedExpansionSite::RecipeBody | ScopedExpansionSite::ShellConfiguration
+        );
         let observe_recipe_includes = self.ordinary_include_open_times
             && !serial_goals
-            && matches!(
-                site,
-                ScopedExpansionSite::RecipeBody | ScopedExpansionSite::ShellConfiguration
-            )
+            && preparing_command
             && !self.remaking
             && self.active_makefile_remake.is_none()
             && (site == ScopedExpansionSite::RecipeBody
                 || self.parallel_jobs.is_empty()
                 || self.one_running_ordinary_recipe());
-        let first_recipe_include = if remake_recipe_body
-            || (self.remaking && site == ScopedExpansionSite::ShellConfiguration)
-        {
-            Some((
-                self.database.makefiles.len(),
-                IncludeClockReads::ReopenedPhony,
-            ))
+        let first_recipe_include = if self.remaking && preparing_command {
+            // A late include does not join this remake pass, but its open
+            // still determines what a later prerequisite visit observes.
+            Some((self.database.makefiles.len(), IncludeClockReads::All))
         } else {
             observe_recipe_includes.then(|| {
                 let reads = match site {
@@ -3007,11 +3004,22 @@ impl Engine {
         if self.assumed_time(&name).is_some()
             || self.aliases.contains_source_or_destination(&name)
             || rmake_core::filenames::archive_parts(&name).is_some()
-            || self
-                .database
-                .rules
-                .get(&name)
-                .is_some_and(|rule| rule.double_colon.is_some() || rule.grouped_targets().is_some())
+        {
+            return;
+        }
+        // A fresh group member or single double-colon declaration uses the
+        // file's first observation too. Leave active groups and settled
+        // branch records with the visit that already owns their timestamps.
+        if let Some(rule) = self.database.rules.get(&name)
+            && (rule.double_colon.is_some() || rule.grouped_targets().is_some())
+            && (rule
+                .double_colon
+                .as_ref()
+                .is_some_and(|branches| branches.len() != 1)
+                || self.special(b".PHONY", &name, false)
+                || self.file_traversals.visit(&name).is_some()
+                || self.file_traversals.has_outcome(&name)
+                || self.pending(&name))
         {
             return;
         }
@@ -22605,10 +22613,7 @@ impl Engine {
                 let first_required_export_include =
                     observe_preparation_failure.then_some(self.database.makefiles.len());
                 let first_export_include = if self.remaking {
-                    Some((
-                        self.database.makefiles.len(),
-                        IncludeClockReads::ReopenedPhony,
-                    ))
+                    Some((self.database.makefiles.len(), IncludeClockReads::All))
                 } else {
                     (self.ordinary_include_open_times
                         && self.active_makefile_remake.is_none()

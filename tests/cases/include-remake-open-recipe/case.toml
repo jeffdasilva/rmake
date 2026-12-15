@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-open-recipe"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "result"]
+timeout_seconds = 5
+description = "An optional read before a file write keeps the new prerequisite stale and the remake restarts once."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[blue]
+refresh=[hint.mk] newer=[input]
+update=[config.mk] newer=[hint.mk]
+read=[1] mode=[green]
+result=[1] mode=[green] hint=[] list=[Makefile driver.mk config.mk]
+'''
+stderr = ""

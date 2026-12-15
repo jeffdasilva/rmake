@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-open-reopen"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "result"]
+timeout_seconds = 5
+description = "A successful required reopen clears the missing observation before the prerequisite visit."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[blue]
+result=[] mode=[blue] hint=[seed] list=[Makefile driver.mk config.mk hint.mk]
+'''
+stderr = ""
