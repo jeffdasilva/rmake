@@ -1205,9 +1205,9 @@ struct TargetReads<'a> {
     base: &'a HashMap<Vec<u8>, VariableStore>,
     recipes: &'a mut HashMap<Vec<u8>, VariableStore>,
     branches: &'a mut HashMap<(Vec<u8>, usize), VariableStore>,
-    direct_heads: bool,
+    serial_goals: bool,
     recipe_body: bool,
-    remake_recipe_body: bool,
+    remaking: bool,
     expansion_site: ScopedExpansionSite,
 }
 
@@ -1236,7 +1236,7 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
     }
 
     fn is_ordinary_recipe_body(&self) -> bool {
-        self.direct_heads && self.recipe_body
+        self.serial_goals && self.recipe_body
     }
 
     fn is_recipe_body(&self) -> bool {
@@ -1244,7 +1244,7 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
     }
 
     fn is_makefile_remake_recipe_body(&self) -> bool {
-        self.remake_recipe_body
+        self.remaking && self.expansion_site == ScopedExpansionSite::RecipeBody
     }
 
     fn is_recipe_expansion(&self) -> bool {
@@ -1260,8 +1260,10 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
     }
 
     fn named_owner<'a>(&self, mut owner: ScopeParent<&'a [u8]>) -> ScopeParent<&'a [u8]> {
+        // The job count does not change which branch a named assignment
+        // reopens. Remade makefiles and renamed records keep their own path.
         if owner.branch.is_some()
-            && (!self.direct_heads || self.aliases.contains_source_or_destination(owner.target))
+            && (self.remaking || self.aliases.contains_source_or_destination(owner.target))
         {
             owner.branch = None;
         }
@@ -2624,10 +2626,10 @@ impl Engine {
         site: ScopedExpansionSite,
         operation: impl FnOnce(&mut Database, ExpansionContext<'_>) -> T,
     ) -> T {
-        let direct_heads = self.direct_named_head_reads();
+        let serial_goals = self.serial_goal_execution();
         let remake_recipe_body = self.remaking && site == ScopedExpansionSite::RecipeBody;
         let observe_recipe_includes = self.ordinary_include_open_times
-            && !direct_heads
+            && !serial_goals
             && matches!(
                 site,
                 ScopedExpansionSite::RecipeBody | ScopedExpansionSite::ShellConfiguration
@@ -2668,9 +2670,9 @@ impl Engine {
             base: &self.target_contexts,
             recipes: &mut self.database_contexts,
             branches: &mut self.database_branch_contexts,
-            direct_heads,
+            serial_goals,
             recipe_body: ordinary_goal && site == ScopedExpansionSite::RecipeBody,
-            remake_recipe_body,
+            remaking: self.remaking,
             expansion_site: site,
         };
         let mut open_results = Vec::new();
@@ -2679,7 +2681,7 @@ impl Engine {
         // Secondary expansion can open a source before its first prerequisite
         // visit, including while remaking a makefile. Replay those opens in
         // reader order so a later miss can supersede an earlier success.
-        if (self.ordinary_include_open_times && direct_heads)
+        if (self.ordinary_include_open_times && serial_goals)
             || (site == ScopedExpansionSite::Secondary
                 && (self.remaking || self.ordinary_include_open_times))
         {
@@ -10728,7 +10730,7 @@ impl Engine {
                 .contains_key(&(from.to_vec(), 0));
         let disjoint_file_head = retained_head
             && tentative_archive.is_none()
-            && self.direct_named_head_reads()
+            && self.serial_goal_execution()
             && self.gpath_match(from, to)
             && destination_has_scope
             && self.database.has_plain_double_colon_rules(from)
@@ -20535,7 +20537,7 @@ impl Engine {
         Ok(variables)
     }
 
-    fn direct_named_head_reads(&self) -> bool {
+    fn serial_goal_execution(&self) -> bool {
         !self.remaking && !self.parallel_graph()
     }
 
@@ -20553,7 +20555,7 @@ impl Engine {
         if let Some(scope) = self.database_branch_contexts.get(&key) {
             let mut scope = scope.clone();
             if ordinal != 0
-                && self.direct_named_head_reads()
+                && !self.remaking
                 && !self.aliases.contains_source_or_destination(&key.0)
                 && let Some(head) = self.database_branch_contexts.get(&(key.0, 0))
             {
@@ -21576,7 +21578,7 @@ impl Engine {
                         (self.database.makefiles.len(), reads)
                     })
                 };
-                let direct_heads = self.direct_named_head_reads();
+                let serial_goals = self.serial_goal_execution();
                 let mut target_reads = TargetReads {
                     visits: &self.file_traversals,
                     retained_parents: &self.retained_scope_parents,
@@ -21585,9 +21587,9 @@ impl Engine {
                     base: &self.target_contexts,
                     recipes: &mut self.database_contexts,
                     branches: &mut self.database_branch_contexts,
-                    direct_heads,
+                    serial_goals,
                     recipe_body: false,
-                    remake_recipe_body: false,
+                    remaking: self.remaking,
                     expansion_site: ScopedExpansionSite::Other,
                 };
                 for (name, selection) in selected {

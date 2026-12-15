@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "parallel-double-head-prerequisite"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A later prerequisite reopens a plain double-colon head with two job slots."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "parent"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[parent|first|first|stamp]
+'''
+stderr = ""
