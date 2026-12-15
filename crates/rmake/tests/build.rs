@@ -1026,17 +1026,7 @@ fn a_completed_group_replaces_the_assumed_age_of_its_peer() {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn parallel_direct_goals_keep_dispatch_order_when_an_input_settles_in_the_same_pass() {
-    let makefile = br#".PRECIOUS: %.mid
-.SECONDEXPANSION:
-.PHONY: before-scan release
-before-scan: $$(shell /bin/sh before-scan.sh)
-release: $$(shell /bin/sh release.sh)
-%.out: %.mid ; @touch -d @1700000002 $@
-%.mid: %.in ; @touch -d @1700000001 $@; printf '%s\n' "$$$$" > middle.pid.tmp; mv middle.pid.tmp middle.pid; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; :
-%.final %.twin &: %.mid | release after-release ; @printf '%s|%s|%s\n' '$?' '$^' '$|' > $@; touch -d @1700000004 $@ $*.twin
-"#;
+fn install_middle_worker_barrier(project: &Project) {
     let before_scan = br#"i=0
 while test ! -s middle.pid; do
     i=$((i+1))
@@ -1060,6 +1050,68 @@ while test -r "/proc/$pid/stat"; do
     sleep 0.01
 done
 touch -d @1700000000 worker.exited
+"#;
+    project.file("before-scan.sh", before_scan, 1_700_000_000, 0);
+    project.file("release.sh", release, 1_700_000_000, 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn parallel_goal_scan_leaves_the_next_branch_with_its_first_consumer() {
+    let makefile = br#"%.out: %.mid ; @$(info parent):
+sample.mid:: seed ; @$(info child)touch -d @1700000001 $@; printf '%s\n' "$$$$" > middle.pid.tmp; mv middle.pid.tmp middle.pid; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; :
+sample.mid:: gate ; @$(info branch2):
+seed gate: ; @:
+between: ; @$(shell /bin/sh before-scan.sh && /bin/sh release.sh)$(info between):
+leaf: sample.mid ; @$(info leaf):
+"#;
+    // The middle job has exited by the time the initial scan reaches
+    // the third goal. The first goal still owns the rest of the chain.
+    for (goals, expected) in [
+        (
+            ["sample.out", "between", "sample.mid", "sample.out"],
+            "child\nbetween\nbranch2\nparent\nrmake: 'sample.mid' is up to date.\nrmake: 'sample.out' is up to date.\n",
+        ),
+        (
+            ["sample.out", "between", "leaf", "sample.mid"],
+            "child\nbetween\nleaf\nbranch2\nparent\nrmake: 'sample.mid' is up to date.\n",
+        ),
+        (
+            ["sample.mid", "between", "sample.mid", "sample.out"],
+            "child\nbetween\nparent\nbranch2\nrmake: 'sample.mid' is up to date.\n",
+        ),
+    ] {
+        let project = Project::new(makefile);
+        install_middle_worker_barrier(&project);
+        let output = project
+            .command()
+            .args(["-j2", "--jobserver-style=pipe"])
+            .args(goals)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{goals:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{goals:?}: {output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            expected,
+            "{goals:?}"
+        );
+        assert!(project.0.join("worker.exited").is_file());
+        assert!(project.0.join("sample.mid").is_file());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn parallel_direct_goals_keep_dispatch_order_when_an_input_settles_in_the_same_pass() {
+    let makefile = br#".PRECIOUS: %.mid
+.SECONDEXPANSION:
+.PHONY: before-scan release
+before-scan: $$(shell /bin/sh before-scan.sh)
+release: $$(shell /bin/sh release.sh)
+%.out: %.mid ; @touch -d @1700000002 $@
+%.mid: %.in ; @touch -d @1700000001 $@; printf '%s\n' "$$$$" > middle.pid.tmp; mv middle.pid.tmp middle.pid; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; :
+%.final %.twin &: %.mid | release after-release ; @printf '%s|%s|%s\n' '$?' '$^' '$|' > $@; touch -d @1700000004 $@ $*.twin
 "#;
     let ordinary = String::from_utf8_lossy(makefile)
         .replace("%.final %.twin &:", "%.final:")
@@ -1086,8 +1138,7 @@ touch -d @1700000000 worker.exited
         } else {
             ordinary.as_bytes()
         });
-        project.file("before-scan.sh", before_scan, 1_700_000_000, 0);
-        project.file("release.sh", release, 1_700_000_000, 0);
+        install_middle_worker_barrier(&project);
         project.file("sample.in", b"input\n", 1_700_000_000, 0);
         project.file("sample.final", b"previous\n", 1_700_000_001, 0);
         project.file("after-release", b"", 1_700_000_000, 0);
