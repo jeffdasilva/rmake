@@ -568,6 +568,92 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     return row
 
 
+LUA_RETRY_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
+LUA_LINK_ERROR = (b'make[2]: *** [Makefile:64: lua] Error 1\n'
+                  b'make[1]: *** [Makefile:126: linux-noreadline] Error 2\n'
+                  b'make: *** [Makefile:55: linux] Error 2\n')
+
+
+def link_retry_campaign(project, fixture, runtime, binaries, plan, parts):
+    """Exercise a failed recursive link separately from successful project builds."""
+    name = project['id']
+    command = [str(runtime / 'bin/make'), *project['args'], project['target']]
+    assignments = [i for i, arg in enumerate(command) if arg.startswith('CC=')]
+    if name not in LUA_RETRY_PROFILES or len(assignments) != 1:
+        raise h.HarnessError('link retry requires a reviewed Lua compiler assignment')
+    rejected = command.copy()
+    rejected[assignments[0]] = 'CC=/usr/bin/false'
+    case = h.Case(fixture, name, 'integration.link-retry', 'required', (), 120, plan['environment'], {})
+    row = {'id': name, 'runs': [], 'passed': False, 'command': command, 'failed_link_command': rejected,
+           'input': persist_part(parts, name + '-input', h.snapshot({'work': fixture}))}
+    reference = {}
+    for index, binary in enumerate(binaries):
+        h.reset_workspace(case, runtime, binary)
+        environment = h.clean_environment(runtime, plan['environment'])
+        work = runtime / 'work'
+        run = {'binary': str(binary), 'parts': [], 'errors': []}
+        row['runs'].append(run)
+        phase = 'fresh'
+
+        def step(label, args, *, status=0, out=b'', err=b''):
+            nonlocal phase
+            phase = label
+            result = observe(args, runtime, environment)
+            run['parts'].append(persist_part(parts, f'{name}-{index}-{label}', raw_observation(result)))
+            if (result.returncode, result.limit, result.leftover_processes) != (status, None, False):
+                raise h.HarnessError(label + ': status/process bounds')
+            if (result.stdout, result.stderr) != (out, err):
+                raise h.HarnessError(label + ': unexpected diagnostic or output')
+            if index == 0:
+                reference[label] = result
+            elif differences := h.differences(reference[label], result):
+                raise h.HarnessError(label + ': differs from GNU in ' + ', '.join(differences))
+            return result.filesystem
+
+        try:
+            files = step('fresh', command)
+            lua = work / 'src/lua'
+            if (files.get('work/src/lua', {}).get('type') != 'file'
+                    or not lua.resolve(strict=True).is_relative_to(work.resolve(strict=True))
+                    or not os.access(lua, os.X_OK) or not lua.read_bytes().startswith(b'\x7fELF')):
+                raise h.HarnessError('fresh Lua build did not produce the expected executable')
+            retained = {str(p.relative_to(work)) for p in lua.parent.glob('*.o')}
+            retained.update(('src/liblua.a', 'src/luac'))
+            if not {'src/lapi.o', 'src/lua.o', 'src/luac.o'} <= retained:
+                raise h.HarnessError('fresh Lua build is missing compiler objects')
+            before = retained_file_metadata(work, retained)
+            run['retained_before'] = before
+            lua.unlink()
+            expected = files.copy()
+            del expected['work/src/lua']
+            failure = step('failed-link', rejected, status=2, err=LUA_LINK_ERROR)
+            run['retained_after_failure'] = retained_file_metadata(work, retained)
+            if failure != expected or run['retained_after_failure'] != before:
+                raise h.HarnessError('failed link modified the remaining build')
+            retried = step('retry', command)
+            after = retained_file_metadata(work, retained)
+            run['retained_after_retry'] = after
+            if retried != files or before != after:
+                raise h.HarnessError('retry changed the original build or retained files')
+            recovered = retained_file_metadata(work, retained | {'src/lua'})
+            noop = step('noop', command)
+            run['recovered'] = recovered
+            run['noop'] = retained_file_metadata(work, retained | {'src/lua'})
+            if noop != files or run['noop'] != recovered:
+                raise h.HarnessError('no-op changed the recovered build')
+            smoke = step('smoke', project['smoke'],
+                         out=bytes.fromhex(project['header_rebuild']['fresh_smoke_stdout_hex']))
+            if smoke != files:
+                raise h.HarnessError('executable check changed the recovered build')
+        except (h.HarnessError, OSError, ValueError) as error:
+            run['errors'].append(str(error))
+            if index < 2:
+                row['unexpected_gnu'] = {'run': index + 1, 'phase': phase}
+            return row
+    row['passed'] = True
+    return row
+
+
 def configuration_campaign(project, fixture, runtime, binaries, parts, *, stop_on_unexpected_gnu=False):
     profile = project['configuration']
     case = h.Case(fixture, project['id'], 'integration.real-projects', 'required', (), 90, profile['environment'], {})
@@ -621,17 +707,25 @@ def main(argv=None, *, verify_reference=None):
     parser.add_argument('--oracle-profile', type=Path, default=oracle.PROFILE)
     parser.add_argument('--candidate', type=Path)
     parser.add_argument('--cache', type=Path, default=ROOT / '.tools/integration')
-    parser.add_argument('--report', type=Path, default=ROOT / 'artifacts/integration/report.json')
+    parser.add_argument('--report', type=Path)
     parser.add_argument('--bootstrap-only', action='store_true')
     parser.add_argument('--case', action='append')
+    parser.add_argument('--link-retry', action='store_true',
+                        help='test recursive Lua link failure and retry in a separate campaign')
     parser.add_argument('--cc', type=Path, help='C compiler executable for the selected xxhash-0.8.3 profile')
     parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
                         help='retain the first unexpected GNU phase and stop before any further project execution')
     args = parser.parse_args(argv)
+    if args.report is None:
+        args.report = ROOT / 'artifacts/integration' / ('retry.json' if args.link_retry else 'report.json')
     plan = json.loads(MANIFEST.read_text())
     if plan.get('schema_version') != 1:
         raise h.HarnessError('unknown integration manifest schema')
     cases = project_profiles(plan)
+    if args.link_retry:
+        if args.bootstrap_only or args.cc is not None:
+            parser.error('--link-retry requires the pinned Lua build tools and inputs')
+        cases = {name: cases[name] for name in LUA_RETRY_PROFILES}
     if args.case and set(args.case) - cases.keys():
         parser.error('unknown exact project or profile')
     if args.cc is not None and (args.bootstrap_only or set(args.case or ()) != {'xxhash-0.8.3'}):
@@ -691,6 +785,10 @@ def main(argv=None, *, verify_reference=None):
               'compiler': h.executable_identity(compiler), 'projects': []}
     report['host'] = {'python': sys.version, 'kernel': platform.uname()._asdict(),
                       'libc': platform.libc_ver(), 'locale': 'C'}
+    if args.link_retry:
+        report['classification'] = 'recursive Lua link failure and retry'
+        report['expected_link_failure'] = {'returncode': 2, 'stdout_hex': '', 'stderr_hex': LUA_LINK_ERROR.hex()}
+        report['failure_command'] = {'path': '/usr/bin/false', 'sha256': h.sha256_file(Path('/usr/bin/false'))}
     report['build_tools'] = {name: h.executable_identity(Path('/usr/bin') / name)
                              for name in ('cc', 'as', 'ar', 'ld')}
     shell = Path('/bin/sh').resolve()
@@ -724,7 +822,9 @@ def main(argv=None, *, verify_reference=None):
                     for path in fixture.rglob('*'):
                         if path.is_file() and not path.is_symlink(): os.utime(path, ns=(SOURCE_TIME, SOURCE_TIME))
                     h.validate_fixture(fixture)
-                if configuration is not None and 'build' not in configuration:
+                if args.link_retry:
+                    row = link_retry_campaign(project, fixture, runtime, binaries, plan, parts)
+                elif configuration is not None and 'build' not in configuration:
                     row = configuration_campaign(project, fixture, runtime, binaries, parts,
                                                  stop_on_unexpected_gnu=args.stop_on_unexpected_gnu)
                 else:

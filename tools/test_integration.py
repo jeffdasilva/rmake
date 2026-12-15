@@ -301,6 +301,89 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(raw['returncode'], failure[2])
                 self.assertEqual(raw.get('filesystem_complete', True), not guarded)
 
+    def test_link_retry_checks_each_phase_and_preserves_failure_evidence(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        project, _ = i.project_profiles(plan)['lua-5.4.9']
+        phases = ('fresh', 'failed-link', 'retry', 'noop', 'smoke')
+        smoke = bytes.fromhex(project['header_rebuild']['fresh_smoke_stdout_hex'])
+        for fault, expected_phase in (
+            ('none', None), ('succeeded', 'failed-link'), ('wrong-error', 'failed-link'),
+            ('leftover', 'failed-link'), ('timeout', 'failed-link'), ('stale', 'failed-link'),
+            ('object', 'failed-link'), ('bad-retry', 'retry'), ('freshened', 'noop'),
+            ('bad-smoke', 'smoke'), ('different-input', 'fresh'), ('candidate-only', 'failed-link'),
+        ):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                fixture, runtime = root / 'fixture', root / 'runtime'
+                fixture.mkdir()
+                runtime.mkdir()
+                runs = []
+
+                def capture(command, work, _environment, _timeout):
+                    engine, slot = divmod(len(runs), len(phases))
+                    phase = phases[slot]
+                    runs.append(phase)
+                    problem = fault if engine == 1 else 'none'
+                    if fault == 'candidate-only' and engine == 2:
+                        problem = 'wrong-error'
+                    src = work / 'src'
+                    lua = src / 'lua'
+                    self.assertEqual('CC=/usr/bin/false' in command, phase == 'failed-link')
+                    if phase == 'fresh':
+                        src.mkdir()
+                        for name in ('lua.o', 'luac.o', 'lapi.o', 'extra.o', 'luac', 'liblua.a'):
+                            (src / name).write_bytes(b'input')
+                        if problem == 'different-input':
+                            (src / 'extra.o').write_bytes(b'other')
+                    if phase in ('fresh', 'retry'):
+                        self.assertFalse(lua.exists())
+                        lua.write_bytes(b'\x7fELF' + (b'wrong' if phase == 'retry' and problem == 'bad-retry' else b'lua'))
+                        lua.chmod(0o755)
+                    if phase == 'failed-link':
+                        self.assertFalse(lua.exists())
+                        if problem == 'stale':
+                            lua.write_bytes(b'partial')
+                        if problem == 'object':
+                            os.utime(src / 'extra.o', (100, 100))
+                        return (b'', b'other' if problem == 'wrong-error' else i.LUA_LINK_ERROR,
+                                0 if problem == 'succeeded' else 2,
+                                'wall' if problem == 'timeout' else None, problem == 'leftover')
+                    if phase == 'noop' and problem == 'freshened':
+                        os.utime(lua, (200, 200))
+                    if phase == 'smoke':
+                        self.assertEqual(command, project['smoke'])
+                        return b'wrong' if problem == 'bad-smoke' else smoke, b'', 0, None, False
+                    return b'', b'', 0, None, False
+
+                with patch.object(h, 'capture', side_effect=capture):
+                    result = i.link_retry_campaign(project, fixture, runtime,
+                                                   [root / 'gnu', root / 'gnu', root / 'candidate'], plan, root)
+                self.assertEqual(result['passed'], expected_phase is None)
+                if fault == 'candidate-only':
+                    self.assertNotIn('unexpected_gnu', result)
+                    self.assertEqual(runs, list(phases) * 2 + ['fresh', 'failed-link'])
+                    self.assertTrue(result['runs'][-1]['errors'])
+                elif expected_phase:
+                    self.assertEqual(result['unexpected_gnu'], {'run': 2, 'phase': expected_phase})
+                    self.assertEqual(runs, list(phases) + list(phases[:phases.index(expected_phase) + 1]))
+                else:
+                    self.assertEqual(runs, list(phases) * 3)
+                    for run in result['runs']:
+                        self.assertEqual(run['retained_before'], run['retained_after_failure'])
+                        self.assertEqual(run['retained_before'], run['retained_after_retry'])
+                        self.assertEqual(run['recovered'], run['noop'])
+                self.assertEqual(sum(len(r['parts']) for r in result['runs']), len(runs))
+                for run in result['runs']:
+                    for part in run['parts']:
+                        self.assertIn('filesystem', json.loads(records.restore(part)))
+
+    def test_link_retry_excludes_unreviewed_projects_and_compilers(self):
+        for extra in (['--case', 'xxhash-0.8.3'], ['--bootstrap-only'], ['--cc', '/usr/bin/cc']):
+            with self.subTest(extra=extra), patch.object(i, 'archive_for') as archive, \
+                    patch('sys.stderr', new_callable=io.StringIO), self.assertRaises(SystemExit):
+                i.main(['--link-retry', *extra])
+            archive.assert_not_called()
+
     def test_missing_output_recovery_selects_only_the_reviewed_profiles(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))
         enabled = {name: profile['missing_output_recovery']

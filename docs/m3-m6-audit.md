@@ -1855,6 +1855,12 @@ adds a missing-archive check. Both programs must relink against the restored
 library while every object file keeps its identity and timestamps. The next
 build checks that all those products stay current.
 
+The [recursive Lua retry check](project-integration.md#recursive-link-failure-and-retry)
+compares a failed link over the pipe and FIFO jobservers. It requires the
+three recursive diagnostic lines, the missing executable and unchanged
+build inputs. The retry must reproduce the original executable and then
+pass a no-op and a version and sorting check.
+
 The signed AArch64 glibc job for PR #1321 and the signed x86-64 dynamic musl
 job for PR #1326 each matched both GNU runs for all ten stages of the shared
 zlib profile. Verification restored 32 records per job, including the common

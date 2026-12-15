@@ -12,7 +12,7 @@ DEVELOPER_FLOW_REPORT ?= artifacts/developer-flows/development.json
 CONFORMANCE_REPORT_VARIANT ?= development
 OUTPUT_LOCK_REPORT ?= artifacts/output-lock-completion/development.json
 
-.PHONY: bootstrap-integration test-integration
+.PHONY: bootstrap-integration test-integration test-integration-retry
 .PHONY: test-database-output test-database-search test-database-numeric test-database-order-roles test-database-dry-run-time test-database-branch-metadata test-database-double-dry-run test-database-grouped test-database-implicit-grouped test-database-grouped-double
 .PHONY: test-database-lifecycle test-database-nls test-database-nls-release
 .PHONY: test-locales bootstrap-locale-data test-locale-collation
@@ -44,6 +44,7 @@ DESTDIR ?=
 CATALOG_INSTALL_DIR ?= $(PREFIX)/share/rmake/locale
 INTEGRATION_CASE ?=
 INTEGRATION_REPORT ?= artifacts/integration/development.json
+INTEGRATION_RETRY_REPORT ?= artifacts/integration/retry-development.json
 STDIN_CASE ?=
 RESOURCE_FILE_SIZE_CASE ?=
 STDOUT_FILE_SIZE_CASE ?=
@@ -163,6 +164,7 @@ help:
 		'  test-m4-release Run optimized corpus, stateful, archive-fault and self-host gates' \
 		'  test-m5-release Run the optimized Linux runtime and rule checks' \
 		'  test-integration Compare real-project builds, rebuilds and executable smokes' \
+		'  test-integration-retry Check recursive Lua link failures and retries' \
 		'' \
 		'Check Makefile language and rule behavior' \
 		'  test-oracle     Validate fixtures against two oracle executions' \
@@ -562,6 +564,7 @@ test-m4-release: release oracle-verify test-nls-release test-nls-directory-relea
 	$(PYTHON) tools/resource_fd_parallel.py --oracle "$(ORACLE)" --candidate "$(M4_RELEASE)" --report artifacts/resource-fd-parallel/optimized.json
 	$(PYTHON) tools/jobserver_release.py --oracle "$(ORACLE)" --candidate "$(M4_RELEASE)" --report-dir artifacts/jobserver-release/optimized
 	$(PYTHON) tools/integration.py --oracle "$(ORACLE)" --candidate "$(M4_RELEASE)" --report artifacts/integration/optimized.json
+	$(PYTHON) tools/integration.py --link-retry --oracle "$(ORACLE)" --candidate "$(M4_RELEASE)" --report artifacts/integration/retry-optimized.json
 	$(PYTHON) tools/database_output.py --suite all --oracle "$(ORACLE)" --candidate "$(M4_RELEASE)" --report artifacts/database-output/optimized.json
 	$(PYTHON) tools/database_lifecycle.py --group "$(DATABASE_LIFECYCLE_GROUP)" --oracle "$(ORACLE)" --candidate "$(M4_RELEASE)" --report artifacts/database-lifecycle/optimized.json
 	$(PYTHON) tools/database_numeric.py --oracle "$(ORACLE)" --candidate "$(M4_RELEASE)" --report artifacts/database-output/numeric-optimized.json
@@ -603,6 +606,9 @@ test-m4-release: release oracle-verify test-nls-release test-nls-directory-relea
 
 test-integration: build oracle-verify
 	$(PYTHON) tools/integration.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_REPORT)" $(if $(INTEGRATION_CASE),--case "$(INTEGRATION_CASE)")
+
+test-integration-retry: build oracle-verify
+	$(PYTHON) tools/integration.py --link-retry --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_RETRY_REPORT)"
 
 test-database-numeric: build oracle-verify
 	$(PYTHON) tools/database_numeric.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "artifacts/database-output/numeric-$(CONFORMANCE_REPORT_VARIANT).json" $(if $(DATABASE_NUMERIC_CASE),--case "$(DATABASE_NUMERIC_CASE)")
@@ -916,6 +922,7 @@ test: test-integration test-database-output test-database-lifecycle test-databas
 
 check: test-integration test-database-output test-database-lifecycle test-database-numeric test-database-order-roles test-database-dry-run-time test-native-fenv test-locales test-locale-collation test-stdin-sources test-resource-file-size test-stdout-file-size test-process-restarts test-restart-environment test-restart-pipe test-resource-fd test-resource-fd-recipes test-signal-mask test-resource-fd-spool test-resource-fd-pipe test-resource-fd-fifo test-resource-fd-parallel test-jobserver-release test-nls test-nls-directory test-database-nls
 
+test check: test-integration-retry
 test check: test-output-lock-completion
 test-m4-release: test-output-lock-completion-release
 
