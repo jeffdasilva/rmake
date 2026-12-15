@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, FileTimes};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
@@ -59,6 +59,19 @@ impl Drop for Project {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).unwrap();
     }
+}
+
+fn executable_fixture(path: &Path, contents: &str, mode: u32) {
+    // A concurrent fork can inherit a writer until exec, even with
+    // close-on-exec set. Keep the writable descriptor out of the test
+    // process so another test's child cannot cause ETXTBSY here.
+    let status = Command::new("/bin/sh")
+        .args(["-c", r#"printf %s "$1" > "$2""#, "write-fixture", contents])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "{status}");
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
 #[test]
@@ -2852,8 +2865,7 @@ fn empty_shell_and_flags_execute_a_literal_recipe_filename() {
     let project =
         Project::new(b"SHELL :=\n.SHELLFLAGS :=\nall:\n\t@./tool words;touch forbidden\n");
     let helper = project.0.join("tool words;touch forbidden");
-    fs::write(&helper, b"#!/bin/sh\nprintf 'literal:%s' \"$#\"\n").unwrap();
-    fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+    executable_fixture(&helper, "#!/bin/sh\nprintf 'literal:%s' \"$#\"\n", 0o755);
     let output = project.run(&[]);
     assert!(output.status.success(), "{:?}", output.stderr);
     assert!(output.stderr.is_empty());
@@ -2910,8 +2922,7 @@ fn empty_shell_assignment_words_do_not_evaluate_values_as_commands() {
             let project = Project::new(&source);
             let name = body.strip_prefix(b"./").unwrap_or(body);
             let helper = project.0.join(OsString::from_vec(name.to_vec()));
-            fs::write(&helper, b"#!/bin/sh\nprintf literal\n").unwrap();
-            fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+            executable_fixture(&helper, "#!/bin/sh\nprintf literal\n", 0o755);
             let output = project.run(&[]);
             assert_eq!(output.status.code(), Some(if export { 2 } else { 0 }));
             assert_eq!(
@@ -3029,13 +3040,12 @@ fn makelevel_runtime_prefix_uses_snapshot_but_cli_immediate_errors_are_unprefixe
 fn enoexec_fallback_preserves_the_path_entry_that_was_actually_executable() {
     let project = Project::new(b"export PATH := first:second:/usr/bin:/bin\nall:\n\t@plain\n");
     for (directory, contents, mode) in [
-        ("first", b"printf first".as_slice(), 0o601),
-        ("second", b"printf second".as_slice(), 0o755),
+        ("first", "printf first", 0o601),
+        ("second", "printf second", 0o755),
     ] {
         fs::create_dir(project.0.join(directory)).unwrap();
         let path = project.0.join(directory).join("plain");
-        fs::write(&path, contents).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+        executable_fixture(&path, contents, mode);
     }
     let result = project.run(&[]);
     assert!(result.status.success(), "{:?}", result.stderr);
