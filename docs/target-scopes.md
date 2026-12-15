@@ -189,6 +189,11 @@ and to a native function that calls `gmk_eval`. The selected file keeps the
 result of a shell run inside an eager declaration. Eight native-module
 cases compare direct, environment, and shell-capture behavior.
 
+An eager target assignment inside a global `let` or `foreach` can run a
+shell while the enclosing frame binds `.SHELLSTATUS`. The target records
+the result in its own table. The reader keeps its automatic binding, and
+an automatic binding in the active frame still takes precedence.
+
 A named assignment can run a shell in an ancestor's table. The caller,
 later siblings, and the ancestor's recipe see the new status through their
 existing scope chains. An intervening local status still shadows that

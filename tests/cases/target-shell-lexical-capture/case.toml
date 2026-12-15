@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "target-shell-lexical-capture"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A shell assignment writes status into the named target while the loop keeps its iterator."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner", "other"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+reader=[pass|automatic|simple]
+global=[|undefined|undefined]
+child=[0|override|simple] value=[captured]
+owner=[0|override|simple] value=[captured]
+other=[|undefined|undefined] value=[]
+'''
+stderr = ""

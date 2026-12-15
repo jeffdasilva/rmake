@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "target-shell-lexical-simple"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "An eager shell result shadows the suspended let binding and stays with its target."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner", "other"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+reader=[loop|automatic|simple]
+global=[initial|file|simple]
+child=[0|override|simple] value=[result-0]
+owner=[0|override|simple] value=[result-0]
+other=[initial|file|simple] value=[]
+'''
+stderr = ""
