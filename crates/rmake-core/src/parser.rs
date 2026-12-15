@@ -563,6 +563,14 @@ pub struct PatternAssignment {
     declaration_order: usize,
 }
 
+impl PatternAssignment {
+    // Activation and database output both visit broader patterns first.
+    // Registration precedes any nested eval in the name or immediate value.
+    fn order_key(&self) -> (usize, usize) {
+        (self.pattern.fixed_len(), self.declaration_order)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Makefile {
     pub name: Vec<u8>,
@@ -872,13 +880,9 @@ impl Database {
             .enumerate()
             .filter_map(|(index, assignment)| matches_target(assignment).then_some(index))
             .collect::<Vec<_>>();
-        // More fixed bytes mean a shorter stem, hence higher precedence.
         // Pop in increasing specificity, with declaration order at each rank.
-        let order = |assignments: &[PatternAssignment], index: usize| {
-            let assignment = &assignments[index];
-            (assignment.pattern.fixed_len(), assignment.declaration_order)
-        };
-        matching.sort_unstable_by_key(|&index| Reverse(order(&self.pattern_assignments, index)));
+        matching
+            .sort_unstable_by_key(|&index| Reverse(self.pattern_assignments[index].order_key()));
         // Most targets have no matching pattern bindings. Do not allocate an
         // empty scope for them; matching declarations still run in full order.
         let mut pattern_scope = None;
@@ -914,13 +918,13 @@ impl Database {
                 if before != self.pattern_assignments.len() {
                     // Declarations inserted before the active binding can
                     // only affect later file activations.
-                    let current = order(&self.pattern_assignments, index);
+                    let current = self.pattern_assignments[index].order_key();
                     matching.extend((before..self.pattern_assignments.len()).filter(|&added| {
                         matches_target(&self.pattern_assignments[added])
-                            && order(&self.pattern_assignments, added) > current
+                            && self.pattern_assignments[added].order_key() > current
                     }));
                     matching.sort_unstable_by_key(|&index| {
-                        Reverse(order(&self.pattern_assignments, index))
+                        Reverse(self.pattern_assignments[index].order_key())
                     });
                 }
                 aliases_global
@@ -1273,7 +1277,7 @@ impl Database {
         &self,
     ) -> impl Iterator<Item = (&Pattern, crate::database::PatternVariableView<'_>)> {
         let mut declarations: Vec<_> = self.pattern_assignments.iter().collect();
-        declarations.sort_unstable_by_key(|assignment| assignment.declaration_order);
+        declarations.sort_unstable_by_key(|assignment| assignment.order_key());
         declarations
             .into_iter()
             .map(|declaration| (&declaration.pattern, declaration.variable.database_view()))
@@ -2777,6 +2781,18 @@ impl Database {
         result
     }
 
+    fn parsed_target_pattern(&self, target: &[u8]) -> Pattern {
+        let pattern = Pattern::for_rule_target(target);
+        // Filename parsing already recorded the source spelling. Removing
+        // percent quoting performs a second lookup, even for a literal name.
+        if let Some(history) = &self.database_history
+            && pattern.literal_bytes() != target
+        {
+            history.intern(pattern.literal_bytes());
+        }
+        pattern
+    }
+
     fn parsed_rule_filenames<'a>(
         &mut self,
         bytes: &'a [u8],
@@ -3841,7 +3857,7 @@ impl Database {
         for target in targets {
             let flag_source_offset = flag_source_offset.take();
             let target = target.as_ref();
-            let pattern = Pattern::new(target);
+            let pattern = self.parsed_target_pattern(target);
             if pattern.has_wildcard() {
                 // Name or RHS expansion can register another pattern. Record
                 // this declaration's position before running either effect.
@@ -7132,7 +7148,7 @@ impl Database {
                 )?);
             for target in targets {
                 let target = target.as_ref();
-                let pattern = Pattern::for_rule_target(target);
+                let pattern = self.parsed_target_pattern(target);
                 declaration.target_patterns.push(pattern.has_wildcard());
                 if pattern.has_wildcard() {
                     declaration
@@ -8914,6 +8930,53 @@ mod tests {
         assert_eq!(
             target_variables(&mut db, b"a%bc").expand(b"$(Z)").unwrap(),
             b""
+        );
+    }
+
+    #[test]
+    fn target_percent_unquoting_records_each_rewritten_name() {
+        let counts = |target: &str, tail: &str| {
+            let mut db = Database::default();
+            db.enable_database_history().unwrap();
+            let line = format!("{target}: {tail}\n");
+            db.read(line.repeat(2).as_bytes(), b"Makefile").unwrap();
+            db.database_history()
+                .unwrap()
+                .with_string_cache(|cache| cache.hash_stats())
+        };
+        for tail in ["X = local", ""] {
+            for (quoted, plain) in [(r"a\%b%", "a%b%"), (r"a\%b", "axb")] {
+                let original = counts(plain, tail);
+                let rewritten = counts(quoted, tail);
+                assert_eq!(rewritten.filled, original.filled + 1);
+                assert_eq!(rewritten.lookups, original.lookups + 2);
+            }
+            // Once the wildcard is selected the remaining bytes stay literal.
+            assert_eq!(counts(r"a%b\%", tail), counts("a%bx%", tail));
+        }
+    }
+
+    #[test]
+    fn database_patterns_share_activation_order_including_nested_registration() {
+        let mut db = Database::default();
+        db.read(
+            b"%.out: FIRST = value\nw%: OUTER := $(eval %t: INNER = value)value\n%: BROAD = value\nw%: LAST = value\n",
+            b"Makefile",
+        )
+        .unwrap();
+        let declarations: Vec<_> = db
+            .database_pattern_variables()
+            .map(|(pattern, variable)| (pattern.literal_bytes(), variable.name))
+            .collect();
+        assert_eq!(
+            declarations,
+            [
+                (b"%".as_slice(), b"BROAD".as_slice()),
+                (b"w%", b"OUTER"),
+                (b"%t", b"INNER"),
+                (b"w%", b"LAST"),
+                (b"%.out", b"FIRST"),
+            ]
         );
     }
 

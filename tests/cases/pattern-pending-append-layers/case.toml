@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "pattern-pending-append-layers"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "An outer pattern replacement leaves the selected inner append in place."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=selected-$@", "work.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+first=[base selected-leaf inner-leaf] next=[selected-leaf inner-leaf]
+parent=[selected-work.out]
+'''
+stderr = ""

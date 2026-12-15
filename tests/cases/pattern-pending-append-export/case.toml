@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "pattern-pending-append-export"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "A child environment expands the selected pattern append using the replacement body."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=selected-$@", "work.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+child=[base selected-work.out]
+'''
+stderr = ""

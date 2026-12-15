@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "pattern-pending-append-call"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "An inherited pattern replacement expands with the original call argument and the child automatic variables."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=$(1)-$@", "work.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+child=[base argument-leaf]
+parent=[-work.out]
+'''
+stderr = ""
