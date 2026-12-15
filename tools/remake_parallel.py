@@ -275,6 +275,7 @@ def models(*, duplicate_reads: bool = False, include_load: bool = False) -> list
     for suffix, prerequisite in (('', ''), ('-normal-prerequisite', 'primer'),
                                  ('-order-only-prerequisite', '| primer')):
         results += grouped_optional_mode_models(worker, markers, suffix, prerequisite)
+    results += grouped_prerequisite_mode_models(worker, markers)
     results += named_source_mode_models(worker, markers)
     results += assumed_current_source_models(worker, markers)
     results += assumed_source_write_models(worker, markers)
@@ -914,6 +915,81 @@ def grouped_optional_mode_models(worker: bytes, markers: dict[str, bytes],
                                     updates={**markers, **updates, **ordinary_updates},
                                     mtimes_ns=times)
                 results.append(HeldModel(model, True, BEFORE_SECOND, before_second_stdout=prefix))
+    return results
+
+
+def grouped_prerequisite_mode_models(worker: bytes, markers: dict[str, bytes]) -> list[HeldModel]:
+    both = '-include owner.gen peer.gen\n'
+    owner = '-include owner.gen\n'
+    mixed = '-include owner.gen\ninclude peer.gen\n'
+    reverse = '-include peer.gen owner.gen\n'
+    old = {'owner.gen': b'OWNER := old\n', 'peer.gen': b'PEER := old\n'}
+    new = {'owner.gen': b'OWNER := new\n', 'peer.gen': b'PEER := new\n'}
+    # The first release observes both prerequisites, except at an explicit barrier.
+    # A retained read peer triggers a restart even when the recipe rewrites neither file.
+    shapes = (
+        ('optional', both, 'left right', 'left right', '', True, True),
+        ('mixed', mixed, 'left | right', 'left', 'right', True, True),
+        ('reversed', reverse, 'left right', 'left right', '', False, True),
+        ('owner-only', owner, 'left | right', 'left', 'right', False, False),
+        ('order-only', both, '| left right', '', 'left right', False, False),
+        ('peer-goal', owner, 'left right', 'left right', '', True, True),
+        ('barrier', owner, 'left .WAIT right', 'left right', '', True, True),
+        ('nested', both, 'prepare', 'prepare', '', True, True),
+    )
+    results = []
+    for label, reads, deps, normal, order, write, restart in shapes:
+        goal = 'peer.gen' if label == 'peer-goal' else 'result'
+        group = ('printf "OWNER := new\\n" > owner.gen; printf "PEER := new\\n" > peer.gen'
+                 if write else ':')
+        nested = 'prepare: left right\n' if label == 'nested' else ''
+        source = (
+            '$(file >>seen,read-$(MAKE_RESTARTS))\n' + reads
+            + 'ifeq ($(MAKE_RESTARTS),)\n'
+            + f'owner.gen peer.gen &: {deps}\n'
+            + f'\t@$(file >>seen,group=[$^]|[$|]){group}\n'
+            + nested
+            + '.PHONY: left right\n'
+            + 'left: ; @python3 worker.py left success\n'
+            + 'right: ; @python3 worker.py right success\n'
+            + 'endif\n'
+            + 'result: ; @$(file >>seen,ordinary-$(OWNER)-$(PEER))printf "ordinary\\n" > "$@"\n'
+        )
+        files = {'Makefile': source.encode(), 'worker.py': worker, 'seen': ANCHOR}
+        if not write:
+            files.update(old)
+        settled = BEFORE_SECOND + b'right\n'
+        if label != 'order-only':
+            settled += f'group=[{normal}]|[{order}]\n'.encode()
+        if restart:
+            settled += b'read-1\n'
+        value = b'new' if write else b'old'
+        peer = b'' if reads == owner else value
+        for transport in ('pipe', 'fifo'):
+            for mode in 'nqt':
+                args = ('-rR', '--no-print-directory', '-j2', f'--jobserver-style={transport}',
+                        '-' + mode, goal)
+                updates = {**markers, **(new if write else {})}
+                seen = settled
+                status = 0
+                if goal == 'peer.gen':
+                    stdout = b'' if mode == 'q' else b"make: Nothing to be done for 'peer.gen'.\n"
+                elif mode == 't':
+                    stdout = b'touch result\n'
+                    updates['result'] = b''
+                else:
+                    seen += b'ordinary-' + value + b'-' + peer + b'\n'
+                    status = int(mode == 'q')
+                    stdout = b'' if mode == 'q' else b'printf "ordinary\\n" > "result"\n'
+                expected = {'exit_code': status, 'stdout_template_hex': stdout.hex(),
+                            'stderr_template_hex': ''}
+                model = debug.Model(
+                    f'grouped-prerequisite-mode-{label}-{mode}-{transport}', files, args,
+                    {'GNUMAKEFLAGS': ''}, expected, seen, updates=updates,
+                    mtimes_ns=dict.fromkeys(files, INPUT_TIME),
+                )
+                results.append(HeldModel(model, label != 'barrier', BEFORE_SECOND,
+                                         before_second_stdout=b''))
     return results
 
 
