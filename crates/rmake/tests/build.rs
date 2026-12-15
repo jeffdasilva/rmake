@@ -2316,6 +2316,45 @@ fn runtime_output_uses_body_config_export_order_and_distinct_locations() {
 }
 
 #[test]
+fn later_double_colon_branch_keeps_lookups_from_its_prerequisites() {
+    for (head, rule) in [("item::", "item::"), ("item peer &::", "item peer &::")] {
+        for (recipe, stats, has_stem) in [
+            (
+                "@$(info owner=[$@|$<|$(X)|$(.SHELLSTATUS)]):",
+                "Load=8/32=25%, Rehash=0, Collisions=1/33=3%",
+                true,
+            ),
+            ("", "Load=0/32=0%, Rehash=0, Collisions=0/18=0%", false),
+        ] {
+            let input = format!(
+                "X := root\nitem: X := owner\npeer: X := secondary\n\
+                 {head} first ; @$(info owner=[$@|$<|$(X)|$(.SHELLSTATUS)]):\n\
+                 {rule} a b c ; {recipe}\n\
+                 first a b c: ; @$(info child=[$@|$(X)|$(V)|$(.SHELLSTATUS)]):\n"
+            );
+            let project = Project::new(input.as_bytes());
+            let output = project
+                .command()
+                .args(["-p", "-j1", "item"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty());
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(stdout.starts_with("child=[first|owner||]\nowner=[item|first|owner|]\nchild=[a|owner||]\nchild=[b|owner||]\nchild=[c|owner||]\n"));
+            let (_, branch) = stdout.split_once("\nitem:: a b c\n").unwrap();
+            let (branch, _) = branch.split_once("\n\n").unwrap();
+            assert!(branch.contains(stats), "{branch}");
+            assert_eq!(
+                branch.contains("Implicit/static pattern stem:"),
+                has_stem,
+                "{branch}"
+            );
+        }
+    }
+}
+
+#[test]
 fn makefile_list_appends_raw_metadata_and_preserves_recursive_flavor() {
     let project = Project::new(b"MAKEFILE_LIST = $(warning untouched)old\n");
     fs::write(
@@ -2345,6 +2384,50 @@ fn makefile_list_appends_raw_metadata_and_preserves_recursive_flavor() {
     assert!(output.status.success(), "{:?}", output.stderr);
     assert_eq!(output.stdout, b"[Makefile]:[simple]\n");
     assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn grouped_double_colon_dump_reads_the_current_head_declaration() {
+    for (first, second) in [
+        ("item peer &::", "item peer &::"),
+        ("item peer &::", "item::"),
+        ("item::", "item peer &::"),
+    ] {
+        let input = format!(
+            "item: X := initial\npeer: X := sibling\n\
+             {first} first ; @$(info first=[$(X)]):\n\
+             {second} second edit ; @$(info second=[$(X)]):\n\
+             first second: ; @:\n\
+             edit: ; @$(eval item: X := new-$$@):\n"
+        );
+        let project = Project::new(input.as_bytes());
+        let output = project
+            .command()
+            .args(["-p", "-j1", "item"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.starts_with("first=[initial]\nsecond=[new-item]\n"));
+        let (_, files) = stdout.split_once("\n# Files\n").unwrap();
+        let declarations: Vec<_> = files
+            .lines()
+            .filter(|line| line.starts_with("item: X "))
+            .collect();
+        assert_eq!(declarations, ["item: X := new-item"]);
+        assert!(files.contains("\npeer: X := sibling\n"));
+        for prerequisite in ["first", "second"] {
+            let (_, branch) = files
+                .split_once(&format!("\nitem:: {prerequisite}"))
+                .unwrap();
+            let (branch, _) = branch.split_once("\n\n").unwrap();
+            assert!(
+                branch.contains(&format!("\n# < := {prerequisite}\n")),
+                "{branch}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -2433,6 +2516,83 @@ fn expanded_empty_export_lists_leave_child_export_all_policy_unchanged() {
             );
             assert!(output.stderr.is_empty());
         }
+    }
+}
+
+#[test]
+fn automatic_variable_collisions_follow_file_definition_order() {
+    // CHECK and the automatic names contend for slots in the same small
+    // table. With 23 prior entries, inserting the automatics also grows it.
+    let crowded = (0..23)
+        .map(|i| format!("x.out: V{i} := assigned\n"))
+        .collect::<String>();
+    let collision = "x.out: CHECK := assigned\n";
+    for (declarations, rule, expected_stem, names, stats) in [
+        (
+            "",
+            "x.out: seed seed",
+            "",
+            "@*<+%^?|",
+            "Rehash=0, Collisions=2/25=8%",
+        ),
+        (
+            collision,
+            "x.out: seed seed",
+            "",
+            "@|*<+%^?",
+            "Rehash=0, Collisions=13/27=48%",
+        ),
+        (
+            collision,
+            "x.out: seed seed $$(LATE)",
+            "",
+            "@|*<+%^?",
+            "Rehash=0, Collisions=21/36=58%",
+        ),
+        (
+            collision,
+            "%.out: seed seed $$(LATE)",
+            "x",
+            "@|*<+%^?",
+            "Rehash=0, Collisions=21/37=57%",
+        ),
+        (
+            crowded.as_str(),
+            "x.out: seed seed",
+            "",
+            "*%^@|<+?",
+            "Rehash=1, Collisions=99/81=122%",
+        ),
+    ] {
+        let secondary = if rule.contains("$$") {
+            ".SECONDEXPANSION:\n"
+        } else {
+            ""
+        };
+        let input = format!(
+            "{secondary}{declarations}{rule} | stamp\n\t@$(info values=[$@|$<|$*|$%|$+|$^|$?|$|]):\nseed stamp: ; @:\n"
+        );
+        let project = Project::new(input.as_bytes());
+        let output = project
+            .command()
+            .args(["-p", "-j1", "x.out"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.starts_with(&format!(
+            "values=[x.out|seed|{expected_stem}||seed seed|seed|seed|stamp]\n"
+        )));
+        let (_, file) = stdout.split_once("\nx.out: seed").unwrap();
+        let (file, _) = file.split_once("\n\n").unwrap();
+        let automatic: String = file
+            .split("# automatic\n# ")
+            .skip(1)
+            .map(|line| line.chars().next().unwrap())
+            .collect();
+        assert_eq!(automatic, names, "{file}");
+        assert!(file.contains(stats), "{file}");
     }
 }
 

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-priority-group-private"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A private assignment to the selected group member keeps the new command value out of later children."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=cli", "owner"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+early=[initial|file|simple]
+caller=[cli|command line|recursive]
+reread=[cli|command line|recursive]
+late=[root|file|simple]
+owner=[cli|command line|recursive]
+'''
+stderr = ""

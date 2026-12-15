@@ -200,6 +200,34 @@ fn promote_order_only_duplicates(dependencies: &mut [Dependency], ready: impl Fn
     }
 }
 
+struct AutomaticValues {
+    first: Vec<u8>,
+    stem: Vec<u8>,
+    repeated: Vec<u8>,
+    normal: Vec<u8>,
+    newer: Vec<u8>,
+    order_only: Vec<u8>,
+}
+
+impl AutomaticValues {
+    fn bindings(self, target: &[u8]) -> [(&'static [u8], Vec<u8>); 8] {
+        // These names share a file table with target-specific declarations.
+        // GNU's insertion order determines collision probes and the order in
+        // which a later database dump visits the occupied slots.
+        let (target, member) = target_variable_names(target);
+        [
+            (b"<", self.first),
+            (b"*", self.stem),
+            (b"@", target.to_vec()),
+            (b"%", member.to_vec()),
+            (b"+", self.repeated),
+            (b"^", self.normal),
+            (b"?", self.newer),
+            (b"|", self.order_only),
+        ]
+    }
+}
+
 fn secondary_automatic(
     target: &[u8],
     dependencies: &mut [Dependency],
@@ -228,44 +256,26 @@ fn secondary_automatic(
         })
         .map(|(d, _)| d)
         .collect();
-    [
-        (b"@".as_slice(), target_variable_names(target).0.to_vec()),
-        (b"<", first_normal),
-        (
-            b"^",
-            joined(
-                canonical
-                    .iter()
-                    .filter(|d| !d.order_only)
-                    .map(|d| prerequisite_variable_name(&d.name)),
-            ),
+    let normal = joined(
+        canonical
+            .iter()
+            .filter(|d| !d.order_only)
+            .map(|d| prerequisite_variable_name(&d.name)),
+    );
+    AutomaticValues {
+        first: first_normal,
+        stem,
+        repeated: plus,
+        newer: if always { normal.clone() } else { Vec::new() },
+        normal,
+        order_only: joined(
+            canonical
+                .iter()
+                .filter(|d| d.order_only)
+                .map(|d| prerequisite_variable_name(&d.name)),
         ),
-        (b"+", plus),
-        (
-            b"|",
-            joined(
-                canonical
-                    .iter()
-                    .filter(|d| d.order_only)
-                    .map(|d| prerequisite_variable_name(&d.name)),
-            ),
-        ),
-        (
-            b"?",
-            if always {
-                joined(
-                    canonical
-                        .iter()
-                        .filter(|d| !d.order_only)
-                        .map(|d| prerequisite_variable_name(&d.name)),
-                )
-            } else {
-                Vec::new()
-            },
-        ),
-        (b"%", target_variable_names(target).1.to_vec()),
-        (b"*", stem),
-    ]
+    }
+    .bindings(target)
 }
 
 fn location_prefix(location: &Location) -> Vec<u8> {
@@ -1558,12 +1568,12 @@ struct RuleState {
 }
 
 impl RuleState {
-    // Ordinary branches own their prerequisite edges. A group can combine
-    // prerequisites from several file records in the same traversal.
+    // Prerequisites from every peer inherit the recipe owner's branch.
+    // A peer's own scope is used only to expand its dependency list.
     fn scope_parent<'a>(&self, target: &'a [u8]) -> ScopeParent<&'a [u8]> {
         ScopeParent {
             target,
-            branch: self.branch.filter(|_| self.group.is_none()),
+            branch: self.branch,
         }
     }
 
@@ -8944,9 +8954,7 @@ impl Engine {
         }
         let child_parent = ScopeParent {
             target,
-            branch: double_colon
-                .then_some(0)
-                .filter(|_| rule.grouped_double_id().is_none()),
+            branch: double_colon.then_some(0),
         };
         let mut result = Outcome {
             time,
@@ -19647,46 +19655,31 @@ impl Engine {
                     .collect();
                 let newer: Vec<_> = newer.iter().map(|name| self.resolved_name(name)).collect();
                 let autos = (!recipes.is_empty()).then(|| {
-                    [
-                        (b"@".as_slice(), target_variable_names(target).0.to_vec()),
-                        (
-                            b"<",
-                            if rule.default_recipe || target == b".DEFAULT" {
-                                target_variable_names(target).0.to_vec()
-                            } else {
-                                repeated.first().cloned().unwrap_or_default()
-                            },
+                    AutomaticValues {
+                        first: if rule.default_recipe || target == b".DEFAULT" {
+                            target_variable_names(target).0.to_vec()
+                        } else {
+                            repeated.first().cloned().unwrap_or_default()
+                        },
+                        stem: rule.stem.clone().unwrap_or_else(|| {
+                            self.database
+                                .explicit_stem(prerequisite_variable_name(target))
+                                .to_vec()
+                        }),
+                        repeated: joined(
+                            repeated.iter().map(|name| prerequisite_variable_name(name)),
                         ),
-                        (
-                            b"^",
-                            joined(normal.iter().map(|name| prerequisite_variable_name(name))),
+                        normal: joined(normal.iter().map(|name| prerequisite_variable_name(name))),
+                        newer: joined(
+                            unique(&newer)
+                                .iter()
+                                .map(|name| prerequisite_variable_name(name)),
                         ),
-                        (
-                            b"+",
-                            joined(repeated.iter().map(|name| prerequisite_variable_name(name))),
+                        order_only: joined(
+                            order.iter().map(|name| prerequisite_variable_name(name)),
                         ),
-                        (
-                            b"?",
-                            joined(
-                                unique(&newer)
-                                    .iter()
-                                    .map(|name| prerequisite_variable_name(name)),
-                            ),
-                        ),
-                        (
-                            b"|",
-                            joined(order.iter().map(|name| prerequisite_variable_name(name))),
-                        ),
-                        (
-                            b"*",
-                            rule.stem.clone().unwrap_or_else(|| {
-                                self.database
-                                    .explicit_stem(prerequisite_variable_name(target))
-                                    .to_vec()
-                            }),
-                        ),
-                        (b"%", target_variable_names(target).1.to_vec()),
-                    ]
+                    }
+                    .bindings(target)
                 });
                 let recursive = recipes.iter().any(recipe_is_recursive);
                 if (!self.options.touch || recursive)
@@ -20423,7 +20416,6 @@ impl Engine {
             if ordinal != 0
                 && self.direct_named_head_reads()
                 && !self.aliases.contains_source_or_destination(&key.0)
-                && self.database.has_plain_double_colon_rules(&key.0)
                 && let Some(head) = self.database_branch_contexts.get(&(key.0, 0))
             {
                 // A prerequisite can update the head after this branch's
@@ -20435,14 +20427,19 @@ impl Engine {
         if ordinal == 0 {
             return self.target_variables(&key.0);
         }
-        let head_key = (key.0, 0);
-        if let Some(head) = self.database_branch_contexts.get(&head_key) {
-            return Ok(head.fresh_double_colon_scope(ordinal));
-        }
-        // A later branch can be the first one to expand a recipe.
-        let head = self.target_variables(&head_key.0)?;
-        let scope = head.fresh_double_colon_scope(ordinal);
-        self.database_branch_contexts.insert(head_key, head);
+        let head_key = (key.0.clone(), 0);
+        let scope = if let Some(head) = self.database_branch_contexts.get(&head_key) {
+            head.fresh_double_colon_scope(ordinal)
+        } else {
+            // A later branch can be the first one to expand a recipe.
+            let head = self.target_variables(&head_key.0)?;
+            let scope = head.fresh_double_colon_scope(ordinal);
+            self.database_branch_contexts.insert(head_key, head);
+            scope
+        };
+        // A prerequisite may be the first user of this branch's table.
+        // Reuse it for siblings and the recipe so their lookup history is shared.
+        self.database_branch_contexts.insert(key, scope.clone());
         Ok(scope)
     }
 

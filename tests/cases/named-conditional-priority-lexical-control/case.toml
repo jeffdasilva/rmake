@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-priority-lexical-control"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A lexical binding masks the command value during a grouped conditional."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=cli", "owner"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+early=[initial|file|simple]
+caller=[cli|command line|recursive]
+reread=[initial|file|simple]
+late=[initial|file|simple]
+owner=[initial|file|simple]
+'''
+stderr = ""

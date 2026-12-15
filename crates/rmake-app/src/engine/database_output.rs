@@ -381,11 +381,9 @@ impl Engine {
             || branch_key
                 .as_ref()
                 .is_some_and(|key| self.database_branch_implicit.contains(key));
-        view.stem = rule.and_then(|rule| rule.stem.as_deref()).or_else(|| {
-            variables
-                .and_then(|variables| variables.get(b"*"))
-                .map(|variable| variable.raw_value())
-        });
+        view.stem = rule
+            .and_then(|rule| rule.stem.as_deref())
+            .or_else(|| variables.and_then(VariableStore::local_automatic_stem));
         let no_intermediates = self.intermediate_policy.no_intermediates;
         let named_intermediate = self.special(b".INTERMEDIATE", name, false);
         let named_secondary = self.special(b".SECONDARY", name, false);
@@ -633,12 +631,11 @@ impl Engine {
         }
         let automatic = variables
             .map(|variables| {
-                // Later branches can update the shared named declaration
-                // after the head's automatic bindings were captured.
+                // A later branch or goal can change the head's named table.
+                // Grouped recipes still have a separate head for each member.
                 if branch.is_none()
                     || (is_head
                         && self.ordinary_include_open_times
-                        && self.database.has_plain_double_colon_rules(name)
                         && !self.aliases.contains_source_or_destination(name)
                         && rmake_core::filenames::archive_parts(name).is_none())
                 {

@@ -4181,16 +4181,12 @@ impl Database {
             {
                 let declarations = scope.context(&self.variables);
                 let caller = self.evaluation_scope.as_ref();
-                let target_destination = caller
-                    .filter(|caller| {
-                        !caller.is_file_read_context(target)
-                            && caller.file_scope_history(target).is_none()
-                    })
-                    .and_then(|_| {
-                        declarations
-                            .local_binding_slot(&name)
-                            .map(|(_, value)| value)
-                    });
+                // A caller can descend from the destination and still have a
+                // command binding of its own. Match the selected declaration
+                // by identity and resolve the caller after applying qualifiers.
+                let target_destination = declarations
+                    .local_binding_slot(&name)
+                    .map(|(_, value)| value);
                 let global_destination = caller
                     .and_then(|caller| caller.local_binding(&name))
                     .and_then(|_| {
@@ -4208,7 +4204,16 @@ impl Database {
                             )
                         })
                 });
-                let record_conditional = self.target_read.is_none()
+                let eligible_rule = |rule: &Rule| {
+                    rule.group.as_ref().is_none_or(|group| {
+                        group.implicit_identity.is_none()
+                            && context
+                                .target_reads
+                                .as_deref()
+                                .is_some_and(|reads| !reads.has_file_aliases())
+                    })
+                };
+                let record_active = self.target_read.is_none()
                     && declaration.head.is_none()
                     && !matches!(
                         name.as_slice(),
@@ -4220,23 +4225,8 @@ impl Database {
                             .is_some_and(|identity| {
                                 !self.detached_history_owners.contains_key(&identity)
                             })
-                    });
-                let rule = self.rules.get(target);
-                let record_active = record_conditional
-                    && rule.is_none_or(|rule| rule.double_colon.is_none() && rule.group.is_none());
-                // Grouped destinations qualify only through an already
-                // selected pattern binding.
-                let record_group_pattern = record_conditional
-                    && rule.is_some_and(|rule| {
-                        rule.double_colon.is_none()
-                            && rule.group.as_ref().is_some_and(|group| {
-                                group.double_id.is_none() && group.implicit_identity.is_none()
-                            })
                     })
-                    && context
-                        .target_reads
-                        .as_deref()
-                        .is_some_and(|reads| !reads.has_file_aliases());
+                    && self.rules.get(target).is_none_or(eligible_rule);
                 if let Some((owner, mut read)) = self.existing_target_read(
                     target,
                     &declarations,
@@ -4247,9 +4237,8 @@ impl Database {
                     let inherited_owner = if record_active {
                         read.inherited_target_binding(&name)
                             .filter(|(target, binding)| {
-                                self.rules.get(*target).is_some_and(|rule| {
-                                    rule.double_colon.is_none() && rule.group.is_none()
-                                }) && self.named_target_declaration(target).head.is_none()
+                                self.rules.get(*target).is_some_and(eligible_rule)
+                                    && self.named_target_declaration(target).head.is_none()
                                     && self
                                         .target_scopes
                                         .get(*target)
@@ -4260,12 +4249,12 @@ impl Database {
                     } else {
                         None
                     };
-                    let pattern_owner = if record_active || record_group_pattern {
+                    let pattern_owner = if record_active {
                         read.activated_pattern_binding_scope(&name)
                     } else {
                         None
                     };
-                    if record_active || pattern_owner.is_some() {
+                    if record_active {
                         (active_conditional, transfer_command) =
                             Self::record_active_named_conditional(
                                 &read,
@@ -4630,9 +4619,15 @@ impl Database {
         target: &'a [u8],
         reads: &dyn crate::diagnostic::TargetReadReceiver,
     ) -> crate::diagnostic::ScopeParent<&'a [u8]> {
+        // A named declaration reads the first double-colon branch, including
+        // when one or more branches own grouped recipes.
         reads.named_owner(crate::diagnostic::ScopeParent {
             target,
-            branch: self.has_plain_double_colon_rules(target).then_some(0),
+            branch: self
+                .rules
+                .get(target)
+                .and_then(|rule| rule.double_colon.as_ref())
+                .map(|_| 0),
         })
     }
 
