@@ -719,6 +719,169 @@ fn a_repeated_secondary_input_keeps_the_change_on_its_updating_occurrence() {
 }
 
 #[test]
+fn a_requested_secondary_input_still_waits_for_its_parent_freshness_check() {
+    for (seed, expected) in [(4, "original"), (8, "x.o")] {
+        let project = Project::new(
+            b".SECONDARY: x.o\n\
+              app: x.o ; @printf '%s' '$?' > app\n\
+              x.o: seed ; @printf updated > x.o; touch -d @3 x.o\n",
+        );
+        project.file("seed", b"", seed, 0);
+        project.file("app", b"original", 5, 0);
+        let result = project
+            .command()
+            .args(["--trace", "app", "x.o"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        if seed < 5 {
+            assert!(
+                stdout
+                    .lines()
+                    .next()
+                    .is_some_and(|line| line.ends_with("'app' is up to date.")),
+                "{stdout}"
+            );
+        } else {
+            assert!(
+                stdout.contains("update target 'app' due to: x.o\n"),
+                "{stdout}"
+            );
+        }
+        assert_eq!(fs::read_to_string(project.0.join("app")).unwrap(), expected);
+        assert_eq!(fs::read(project.0.join("x.o")).unwrap(), b"updated");
+    }
+}
+
+#[test]
+fn a_completed_secondary_input_can_make_another_parent_stale_without_changing_again() {
+    for (first, search, existing, seed, expected) in [
+        ("x.o", "", false, 8, "|x.o"),
+        ("x.o", "", false, 4, "original"),
+        ("x.o", "", true, 8, "original"),
+        ("first", "VPATH = src\n", false, 8, "|x.o"),
+    ] {
+        let makefile = format!(
+            "{search}.SECONDARY: x.o\n\
+             app: x.o ; @printf '%s|%s' '$?' '$^' > app\n\
+             first: x.o ; @printf ready > first\n\
+             x.o: seed ; @printf updated > x.o; touch -d @3 x.o\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        fs::create_dir(project.0.join("src")).unwrap();
+        let input = if search.is_empty() {
+            "seed"
+        } else {
+            "src/seed"
+        };
+        project.file(input, b"", seed, 0);
+        project.file("app", b"original", 5, 0);
+        if existing {
+            project.file("x.o", b"old", 2, 0);
+        }
+        let result = project
+            .command()
+            .args(["--debug=v", "--trace", first, "app"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert_eq!(
+            stdout.matches("printf updated > x.o").count(),
+            1,
+            "{stdout}"
+        );
+        assert_eq!(
+            stdout.contains("update target 'app' due to: unknown reasons"),
+            expected == "|x.o",
+            "{stdout}"
+        );
+        assert_eq!(fs::read_to_string(project.0.join("app")).unwrap(), expected);
+        assert_eq!(fs::read(project.0.join("x.o")).unwrap(), b"updated");
+    }
+}
+
+#[test]
+fn a_secondary_input_keeps_the_name_selected_by_directory_search() {
+    for search in ["VPATH = src", "vpath % src", "VPATH = src\nGPATH = src"] {
+        let makefile = format!(
+            "{search}\n.SECONDARY: x.o\n\
+             app: x.o ; @printf '%s|%s' '$?' '$^' > app\n\
+             first: x.o ; @printf ready > first\n\
+             x.o: seed ; @printf '%s' '$<' > x.o; touch -d @3 x.o\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file("src/seed", b"source", 8, 0);
+        project.file("app", b"original", 5, 0);
+        let result = project
+            .command()
+            .args(["--debug=v", "--trace", "first", "app"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains("Considering target file 'seed'."),
+            "{stdout}"
+        );
+        assert_eq!(
+            stdout.matches("Pruning file 'src/seed'.").count(),
+            2,
+            "{stdout}"
+        );
+        assert_eq!(fs::read(project.0.join("x.o")).unwrap(), b"src/seed");
+        assert_eq!(fs::read(project.0.join("app")).unwrap(), b"|x.o");
+    }
+}
+
+#[test]
+fn verbose_output_reports_a_materialized_hidden_secondary_input() {
+    let project = Project::new(
+        b"app: .EXTRA_PREREQS = x.o\n\
+          .SECONDARY: x.o\n\
+          app: stamp ; @printf '%s|%s|%s|%s' '$?' '$^' '$+' '$<' > app\n\
+          x.o: seed ; @printf changed > x.o; touch -d @3 x.o\n",
+    );
+    project.file("seed", b"", 4, 0);
+    project.file("app", b"original", 5, 0);
+    project.file("stamp", b"", 7, 0);
+    let output = project
+        .command()
+        .args(["--debug=v", "--trace", "app"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains(" Prerequisite 'x.o' is newer than target 'app'.\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("update target 'app' due to: stamp\n"),
+        "{stdout}"
+    );
+    assert_eq!(fs::read(project.0.join("x.o")).unwrap(), b"changed");
+    assert_eq!(
+        fs::read(project.0.join("app")).unwrap(),
+        b"stamp|stamp|stamp|stamp"
+    );
+}
+
+#[test]
 fn built_in_rules_preserve_completed_implicit_input_visits_and_freshness() {
     let project = Project::new(
         b"all: x.a | x.b ; @printf rebuilt > all\n\
