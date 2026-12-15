@@ -4197,10 +4197,9 @@ impl Database {
                         && self.evaluation_scope.is_some()
                         && file_rule().is_some_and(|rule| {
                             if rule.group.is_some() {
-                                context
-                                    .target_reads
-                                    .as_deref()
-                                    .is_some_and(|reads| !reads.has_file_aliases())
+                                // A searched input does not displace the group's
+                                // own automatic binding during a later named edit.
+                                context.target_reads.is_some()
                             } else {
                                 kind == Assignment::Append
                                     || (rule.implicit_pattern.is_none() && !rule.default_recipe)
@@ -4358,13 +4357,12 @@ impl Database {
                             )
                         })
                 });
+                // A directory search can leave aliases for other files. An
+                // explicit group still owns its selected declaration, even
+                // when the caller and destination values have identical bytes.
                 let eligible_rule = |rule: &Rule| {
                     rule.group.as_ref().is_none_or(|group| {
-                        group.implicit_identity.is_none()
-                            && context
-                                .target_reads
-                                .as_deref()
-                                .is_some_and(|reads| !reads.has_file_aliases())
+                        group.implicit_identity.is_none() && context.target_reads.is_some()
                     })
                 };
                 let record_active = declaration.head.is_none()

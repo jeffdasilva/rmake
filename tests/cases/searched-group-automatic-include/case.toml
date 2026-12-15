@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "searched-group-automatic-include"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A completed group member expands the suffix of an automatic append before priority preserves its target name."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[owner|automatic|simple]
+built=[owner|seed|seed seed|order]
+suffix=[owner|seed|seed seed|order]
+'''
+stderr = ""

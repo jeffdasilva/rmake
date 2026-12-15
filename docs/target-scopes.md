@@ -163,6 +163,11 @@ environment-override value unless a lexical binding masks it or the
 destination holds an override. A later assignment uses that same file
 binding, including its updated flavor and origin.
 
+A [completed member](../tests/cases/searched-group-automatic-include/Makefile)
+of an explicit single-colon group retains its own automatic bindings
+after directory search. An included append expands its suffix with the
+member's automatic variables even when an earlier input was renamed.
+
 A `call` inside an eager assignment can run while the caller's lexical
 bindings are suspended. The inner call still masks omitted arguments up to
 the outer call's highest position with empty automatic variables. Names
@@ -183,6 +188,13 @@ Later prerequisites and the owner see the change, subject to privacy.
 The binding can belong to a grouped target, a double-colon head or an
 ancestor. A lexical binding in the caller masks the command value, and
 an override at the destination keeps precedence.
+
+A searched prerequisite can rename a file or merge two records. An
+explicit group's selected binding still receives the caller's command
+value. Even when the text and flavor [already match](../tests/cases/searched-group-origin-same/Makefile),
+the new origin can change what the recipe exports. A generated makefile
+can retain that observation after the restart restores the initial
+command or environment value.
 
 When an immediate target assignment expands a nested `eval`, the file
 named by that immediate assignment supplies the caller's binding. This

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "searched-group-automatic-second"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A nested named read retains the automatic prerequisites of the second requested peer after a VPATH merge."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[seed|automatic|simple]
+built=[peer|seed|seed seed|order]
+suffix=[peer|seed|seed seed|order]
+'''
+stderr = ""
