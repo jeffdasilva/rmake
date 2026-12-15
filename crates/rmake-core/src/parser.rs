@@ -3993,7 +3993,9 @@ impl Database {
                 let caller_scope = if self.target_read.is_some() {
                     self.evaluation_scope.as_ref()
                 } else if scoped_read && (!physical_source || self.include_depth != 0) {
-                    self.active_eval_file_scope(context)
+                    // A later double-colon branch has its own active caller.
+                    // Its visible bindings also govern command-line precedence.
+                    self.active_eval_branch_scope(context)
                 } else {
                     None
                 };
@@ -5151,11 +5153,16 @@ impl Database {
     }
 
     fn active_eval_file_scope(&self, context: &ExpansionContext<'_>) -> Option<&VariableStore> {
+        self.active_eval_branch_scope(context)
+            .filter(|scope| !scope.is_later_double_colon_branch())
+    }
+
+    fn active_eval_branch_scope(&self, context: &ExpansionContext<'_>) -> Option<&VariableStore> {
         self.evaluation_scope.as_ref().filter(|scope| {
             self.rules_frozen
                 && self.target_read.is_none()
                 && scope
-                    .ordinary_file_locals_identity()
+                    .file_locals_identity()
                     .is_some_and(|identity| !self.detached_history_owners.contains_key(&identity))
                 && context
                     .target_reads

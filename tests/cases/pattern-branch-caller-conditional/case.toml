@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "pattern-branch-caller-conditional"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "A suppressed conditional keeps the raw pattern declaration and skips its deferred effect."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "scan"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+chosen=[future.next|command line|recursive|command]
+# X := $$(file >>seen,suffix)unused
+'''
+stderr = ""

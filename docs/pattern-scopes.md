@@ -92,6 +92,13 @@ A pattern declaration in a file included from recipe evaluation checks its
 origin against the active caller. A lexical binding can mask a command-line
 value while the declaration's recursive expression stays deferred.
 
+Each double-colon branch uses its own visible bindings when `eval` registers
+a pattern-specific variable. For example, a branch that sees a target-local
+`override X` can register `%.next: X = pattern` even with `X=command` on
+the command line. The recursive expression still runs when the new target
+uses it. This lookup also applies in secondary expansion, included files
+and child environment preparation.
+
 Deferred pattern shell assignments can evaluate nested make statements
 and includes while activating a target. A pattern registered during that
 expansion is considered for the current target only if it follows the

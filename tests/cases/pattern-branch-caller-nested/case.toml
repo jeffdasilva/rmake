@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "pattern-branch-caller-nested"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "An unrelated lexical binding in a call from the third branch preserves the local override against an environment override."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-e", "caller", "future.next"]
+timeout_seconds = 5
+
+[environment]
+X = "environment"
+
+[expected]
+exit_code = 0
+stdout = '''
+chosen=[future.next|file|recursive|example-future.next]
+'''
+stderr = ""
