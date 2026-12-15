@@ -1128,6 +1128,76 @@ consume: good ; @touch $@
 }
 
 #[test]
+fn parallel_direct_goal_keeps_literal_and_repeated_inputs_around_a_shared_intermediate() {
+    const BASE: u64 = 1_700_000_000;
+    let before_scan = br#"i=0
+while test ! -f middle.ready; do
+    i=$((i+1))
+    test "$i" -lt 250 || exit 1
+    sleep 0.01
+done
+touch -d @1700000000 scan.ready
+"#;
+    for (inputs, expected) in [
+        ("lit %.mid lit", "lit sample.mid|lit sample.mid lit"),
+        ("%.mid %.mid", "sample.mid|sample.mid sample.mid"),
+        ("%.mid lit", "sample.mid lit|sample.mid lit"),
+    ] {
+        for (visible, leaf_age) in [(true, 3), (false, 0)] {
+            let write = "touch -d @1700000001 $@";
+            let (start, finish) = if visible { (write, ":") } else { (":", write) };
+            let makefile = format!(
+                r#".PRECIOUS: %.mid
+.SECONDEXPANSION:
+.PHONY: before-scan release
+before-scan: $$(shell /bin/sh before-scan.sh)
+release: $$(shell test -f scan.ready && touch -d @1700000000 middle.release)
+%.out: %.mid ; @touch -d @1700000002 $@
+%.mid: %.in ; @{start}; touch middle.ready; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; {finish}
+%.final %.twin &: {inputs} | release order ; @printf '%s|%s|%s|%s\n' '$^' '$+' '$|' '$?' > $@; touch -d @1700000004 $@ $*.twin
+"#,
+            );
+            let project = Project::new(makefile.as_bytes());
+            project.file("before-scan.sh", before_scan, BASE, 0);
+            project.file("sample.in", b"input\n", BASE + leaf_age, 0);
+            for name in ["sample.final", "sample.twin"] {
+                project.file(name, b"previous\n", BASE + 1, 0);
+            }
+            for name in ["lit", "order"] {
+                project.file(name, b"", BASE, 0);
+            }
+            let output = project
+                .command()
+                .args([
+                    "-j2",
+                    "--jobserver-style=pipe",
+                    "sample.out",
+                    "before-scan",
+                    "sample.final",
+                ])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+            assert!(project.0.join("middle.release").exists());
+            let contents = if leaf_age == 3 {
+                format!("{expected}|release order|\n")
+            } else {
+                "previous\n".to_string()
+            };
+            assert_eq!(
+                fs::read_to_string(project.0.join("sample.final")).unwrap(),
+                contents
+            );
+            assert_eq!(
+                fs::metadata(project.0.join("sample.twin")).unwrap().mtime(),
+                (BASE + if leaf_age == 3 { 4 } else { 1 }) as i64
+            );
+        }
+    }
+}
+
+#[test]
 fn parallel_direct_goals_wait_for_the_final_clock_of_a_missing_intermediate() {
     const BASE: u64 = 1_700_000_000;
     let before_scan = br#"i=0
