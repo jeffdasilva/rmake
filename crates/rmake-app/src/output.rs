@@ -577,6 +577,14 @@ impl Buffer {
         self.prepare(self.reader && self.controller.mode().root_buffered());
         Ref::filter_map(self.spool.borrow(), Option::as_ref).ok()
     }
+    // The caller temporarily held direct expansion output while the
+    // interpreter was borrowed. It has no recipe lock or directory frame.
+    pub fn replay_direct(&self) {
+        if let Some(spool) = self.spool.borrow().as_ref() {
+            let _ = spool.dump(None, &mut |_| {}, &mut report_spool_error);
+        }
+    }
+
     pub fn dump(&self) {
         let error = {
             let spool = self.spool.borrow();
