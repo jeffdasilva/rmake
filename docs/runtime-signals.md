@@ -55,8 +55,19 @@ live child. Staged group delivery still sends the signal to the entire group;
 the helper records it and re-raises it after the cleanup/wait acknowledgment.
 Exact streams, status, file contents/types/modes/links, protected outputs, fixed
 timestamps, process containment and temporary-resource removal are checked.
-No signal output is sorted, stripped or normalized. Six tooling tests corrupt
-these anchors and verify borrowed resource identity and distinctive token bytes.
+The report retains the original signal output. The tooling tests corrupt
+the anchors and verify borrowed resource identity and distinctive token bytes.
+
+The parent-only pipe cases that send `SIGPIPE` followed by `SIGXCPU` check
+the complete sequence of readiness, delivery, acknowledgment and second
+delivery. GNU Make can print its waiting message again if the second signal
+arrives before it marks the first message as printed. The existing single-job
+check accepts either exact stream. In the two-job case, a
+[GNU self-test](https://github.com/jeffdasilva/rmake/actions/runs/49499361498/job/152385578058)
+recorded both forms with the same signal exit and files. Only the GNU side
+of that two-job check may print the waiting line twice. The candidate must
+print it once. Both forms require one deletion message afterward, empty
+stdout and termination by `SIGXCPU`.
 
 Two GNU behavior boundaries are explicit:
 
