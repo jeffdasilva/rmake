@@ -175,6 +175,83 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
             status = developer_flows.main()
         return status, json.loads(report.read_bytes()), launches
 
+    def test_preflight_failure_replaces_a_stale_report_before_running_any_case(self):
+        report = self.root / "summary.json"
+        for candidate in (self.root / "absent", self.root, self.binary):
+            args = ["--oracle", str(self.binary), "--candidate", str(candidate),
+                    "--report", str(report), "--case", "help", "--case", "help"]
+            with self.subTest(candidate=candidate), mock.patch.object(developer_flows, "Subject") as subject:
+                for previous in (False, True):
+                    if previous:
+                        report.write_text('{"cases": 1, "passed": 1, "results": [{"pass": true}]}\n')
+                    with self.assertRaisesRegex(developer_flows.h.HarnessError, "candidate executable"):
+                        developer_flows.main(args, verify_reference=lambda _: {})
+                    subject.assert_not_called()
+                    self.assertEqual(report.exists(), previous)
+                failure = json.loads(report.read_bytes())
+                self.assertEqual(failure["requested_cases"], ["help"])
+                self.assertEqual((failure["cases"], failure["passed"], failure["results"]), (0, 0, []))
+                self.assertIn("candidate executable", failure["error"])
+                self.assertNotIn("candidate_sha256", failure)
+                report.unlink()
+
+    def test_unrelated_or_linked_outputs_are_preserved_on_failed_setup(self):
+        other = self.root / "other"
+        other.write_text('{"passed": 1, "cases": 1}\n')
+        report = self.root / "linked"
+        report.symlink_to(other)
+        for path in (report, self.binary):
+            args = ["--oracle", str(self.binary), "--candidate", str(self.root / "missing"),
+                    "--report", str(path)]
+            before = path.read_bytes()
+            with self.subTest(path=path), self.assertRaisesRegex(developer_flows.h.HarnessError,
+                                                               "candidate executable"):
+                developer_flows.main(args, verify_reference=lambda _: {})
+            self.assertEqual(path.read_bytes(), before)
+        self.assertTrue(report.is_symlink())
+
+    def test_changed_makefile_invalidates_the_report(self):
+        report = self.root / "report.json"
+        report.write_text('{"cases": 1, "passed": 1}\n')
+        makefile = developer_flows.ROOT / "Makefile"
+        # The checkout starts with a symlink. Replace only that link with a
+        # disposable copy so the original repository file stays untouched.
+        content = makefile.read_bytes()
+        makefile.unlink()
+        makefile.write_bytes(content)
+
+        def edit(work, env, argv):
+            makefile.write_bytes(content + b"\n# new revision\n")
+            return HELP_OUTPUT, b"", 0, None, False
+
+        with self.assertRaisesRegex(developer_flows.h.HarnessError, "Makefile changed"):
+            self.mocked_campaign(("help",), edit)
+        failure = json.loads(report.read_bytes())
+        self.assertEqual((failure["passed"], failure["results"]), (0, []))
+        self.assertIn("Makefile changed", failure["error"])
+        self.assertNotIn("makefile_sha256", failure)
+
+    def test_replacement_candidate_cannot_claim_the_original_build_results(self):
+        candidate = self.root / "candidate"
+        report = self.root / "report.json"
+        report.write_text('{"cases": 1, "passed": 1}\n')
+        calls = 0
+
+        def replace(work, env, argv):
+            nonlocal calls
+            calls += 1
+            if calls == 3:
+                candidate.write_bytes(b"unmeasured replacement")
+            return HELP_OUTPUT, b"", 0, None, False
+
+        with self.assertRaisesRegex(developer_flows.h.HarnessError, "candidate changed"):
+            self.mocked_campaign(("help",), replace)
+        self.assertEqual(calls, 3)
+        failure = json.loads(report.read_bytes())
+        self.assertEqual((failure["passed"], failure["results"]), (0, []))
+        self.assertIn("candidate changed", failure["error"])
+        self.assertNotIn("candidate_sha256", failure)
+
     def include_build(self, fault=None, style="pipe"):
         calls = 0
 

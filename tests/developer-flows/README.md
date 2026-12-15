@@ -8,6 +8,14 @@ It uses the pinned compiler as an input and a private offline Cargo cache.
 An unexpected GNU exit status, process limit or retained child stops the
 campaign. The report retains completed comparisons and the observations
 captured before the stop, including any earlier phase of the current case.
+
+The candidate must be an executable file. The gate hashes the candidate and
+the top-level Makefile before and after the campaign. If either digest
+changes, the gate rejects the run. If setup or identity checks fail, an
+existing regular report at the requested path records the error, requested
+cases and zero completed comparisons. The failure handler leaves symlinks
+alone and does not create a report when none exists.
+
 The read-only flows compare the top-level help and verify that doctor invokes
 the pinned Cargo and oracle in order without changing the worktree.
 The catalog flows validate the owned files and install all 63 package assets
