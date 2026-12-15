@@ -787,8 +787,50 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(saved['compiler'], {'path': str(compiler)})
             self.assertEqual(saved['build_tools']['cc'], {'path': '/usr/bin/cc'})
 
+    def test_compiler_override_keeps_each_build_mode_and_reuses_the_pinned_archive(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        names = ['xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo']
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            compiler = root / 'compiler'
+            compiler.touch(mode=0o755)
+            report = root / 'report.json'
+
+            def extract(source, _archive, destination):
+                destination.mkdir(parents=True)
+                return destination
+
+            with (
+                patch.object(i, 'archive_for', return_value=root / 'source.tar.gz') as archive,
+                patch.object(i, 'extract', side_effect=extract),
+                patch.object(i, 'campaign', side_effect=lambda p, *a, **kw: {'id': p['id'], 'passed': True}) as run,
+                patch.object(h, 'executable_identity', side_effect=lambda path: {'path': str(path)}),
+            ):
+                options = [arg for name in names for arg in ('--case', name)]
+                status = i.main([*options, '--cc', str(compiler), '--report', str(report)],
+                                verify_reference=lambda _path: {'profile_id': 'test'})
+            self.assertEqual(status, 0)
+            self.assertEqual([call.args[0]['id'] for call in archive.call_args_list], names[:2])
+            self.assertEqual(len(run.call_args_list), len(names))
+            for name, call in zip(names, run.call_args_list, strict=True):
+                original = cases[name][0]
+                args = [f'CC={compiler}' if arg == 'CC=/usr/bin/cc' else arg
+                        for arg in original.get('args', plan['args'])]
+                self.assertEqual(call.args[0], dict(original, args=args))
+            saved = json.loads(report.read_bytes())
+            self.assertEqual(saved['manifest'], plan)
+            self.assertEqual(saved['compiler'], {'path': str(compiler)})
+            self.assertEqual([project['id'] for project in saved['projects']], names)
+
+    def test_compiler_override_rejects_missing_duplicate_or_flagged_assignments(self):
+        for args in ([], ['CC=/usr/bin/cc'] * 2, ['CC=/usr/bin/cc -std=gnu99']):
+            with self.subTest(args=args), self.assertRaises(h.HarnessError):
+                i.with_compiler({'id': 'bzip2-1.0.8', 'args': args}, {'args': ['CC=/usr/bin/cc']}, Path('/bin/cc'))
+
     def test_explicit_cc_rejects_unqualified_selections_before_archive_or_execution(self):
-        for selection in ([], ['--case', 'lua-5.4.9'], ['--case', 'xxhash-0.8.3', '--bootstrap-only']):
+        for selection in ([], ['--case', 'lua-5.4.9'], ['--case', 'xxhash-0.8.3', '--bootstrap-only'],
+                          ['--case', 'bzip2-1.0.8', '--case', 'zlib-1.3.2']):
             with self.subTest(selection=selection):
                 with patch.object(i, 'archive_for') as archive, patch.object(h, 'executable_identity') as execute:
                     with self.assertRaises(SystemExit) as error:
