@@ -1730,6 +1730,15 @@ enum ImplicitPresence {
     Absent,
 }
 
+// Group re-entered names by the rule which last consumed them. A rule
+// can have repeated occurrences, but each leaf has just one old binding.
+type ReenteredLeaves = HashMap<Vec<u8>, HashMap<Vec<u8>, LeafBinding>>;
+
+struct LeafBinding {
+    shadowed: bool,
+    retained: bool,
+}
+
 struct ImplicitSelection {
     name: Vec<u8>,
     rule: Rule,
@@ -1757,7 +1766,9 @@ struct ImplicitScope {
 struct ImplicitSearch {
     compatibility: bool,
     archive: bool,
-    intermediate_scope: Option<ImplicitScope>,
+    // Keep unused scope storage off each recursive search frame. The winning
+    // selection takes the box when secondary expansion prepared this scope.
+    intermediate_scope: Option<Box<ImplicitScope>>,
     branch: Option<usize>,
     single_stem_chain: bool,
 }
@@ -1768,6 +1779,7 @@ struct ImplicitSearchSession {
     debug_depth: usize,
     graph_root: bool,
     root_children: Vec<ImplicitSelection>,
+    root_leaves: ReenteredLeaves,
     published: HashMap<Vec<u8>, PublishedImplicit>,
     scope_revision: usize,
 }
@@ -1782,6 +1794,7 @@ struct PublishedImplicit {
 
 struct PendingImplicitRoot {
     selection: ImplicitSelection,
+    reentered_leaves: ReenteredLeaves,
     children: Vec<ImplicitSelection>,
     published: HashMap<Vec<u8>, PublishedImplicit>,
 }
@@ -12255,6 +12268,7 @@ impl Engine {
             debug_depth,
             graph_root: matches!(entry, ImplicitSearchEntry::GraphRoot),
             root_children: Vec::new(),
+            root_leaves: ReenteredLeaves::new(),
             published: HashMap::new(),
             scope_revision: 0,
         };
@@ -12272,6 +12286,7 @@ impl Engine {
             Ok(selection) => Ok(selection.map(|selection| PendingImplicitRoot {
                 selection,
                 children: session.root_children,
+                reentered_leaves: session.root_leaves,
                 published: session.published,
             })),
             Err(error) => {
@@ -12288,6 +12303,9 @@ impl Engine {
         mut plan: PendingImplicitRoot,
         placement: ImplicitPlacement,
     ) -> Option<Rule> {
+        if placement == ImplicitPlacement::Root {
+            self.retain_implicit_leaf_bindings(plan.reentered_leaves);
+        }
         self.publish_implicit_children(
             &plan.selection,
             plan.children,
@@ -12312,6 +12330,109 @@ impl Engine {
             ImplicitPlacement::Descendant,
         );
         None
+    }
+
+    fn record_implicit_leaf_binding(
+        &self,
+        leaves: &mut ReenteredLeaves,
+        input: &[u8],
+        presence: &ImplicitPresence,
+    ) {
+        let Some(searched) = self.resolved_names.get(input) else {
+            return;
+        };
+        let shadowed = match presence {
+            ImplicitPresence::Local => true,
+            ImplicitPresence::Search(path) if path == searched => false,
+            ImplicitPresence::Search(path) if !self.database.file_records.contains(path) => true,
+            _ => return,
+        };
+        // An earlier implicit rule consumed this leaf before its original
+        // lookup key was entered again. Only that completed edge follows the
+        // old record if the new rule found a different file.
+        if self.database.file_records.contains(input)
+            || self.database.file_records.logical_name(searched) != Some(input)
+            || self.database.rules.contains_key(input)
+            || self.database.explicit_names.contains(input)
+            || self.intermediates.contains(input)
+            || self.database.target_scopes.contains_key(input)
+            || self.database_contexts.contains_key(input)
+            || self.target_contexts.contains_key(input)
+            || self.has_requested_goal_name(input)
+            || !self.plain_implicit_basename(input)
+        {
+            return;
+        }
+        let Some(owner) = self
+            .retained_scope_parents
+            .get(input)
+            .or_else(|| self.file_traversals.visit(input)?.parent.as_ref())
+        else {
+            return;
+        };
+        let Some(rule) = self.database.rules.get(&owner.target) else {
+            return;
+        };
+        if owner.branch().is_some()
+            || !self.file_traversals.has_outcome(&owner.target)
+            || rule.implicit_pattern.is_none()
+            || rule.group.is_some()
+            || rule.secondary.is_some()
+        {
+            return;
+        }
+        leaves.entry(owner.target.clone()).or_default().insert(
+            input.to_vec(),
+            LeafBinding {
+                shadowed,
+                retained: false,
+            },
+        );
+    }
+
+    fn retain_implicit_leaf_bindings(&mut self, leaves: ReenteredLeaves) {
+        for (owner, mut inputs) in leaves {
+            let Some(rule) = self.database.rules.get_mut(&owner) else {
+                continue;
+            };
+            // Freeze all occurrences together, including order-only edges.
+            for prior in &mut rule.dependencies {
+                if let Some(binding) = inputs.get_mut(&prior.name)
+                    && let Some(searched) = self.resolved_names.get(&prior.name)
+                {
+                    prior.name.clone_from(searched);
+                    binding.retained = true;
+                }
+            }
+            for (input, binding) in inputs {
+                // An unchanged path will merge back into the old record
+                // during the new visit. Only a new winner needs a split.
+                if binding.retained && binding.shadowed {
+                    self.finish_implicit_leaf_rename(&input);
+                }
+            }
+        }
+    }
+
+    fn finish_implicit_leaf_rename(&mut self, input: &[u8]) {
+        // A local file or an earlier VPATH entry now wins. Complete the
+        // prior rename before entering the new key so the two visits keep
+        // independent observations, outcomes and lookup identities.
+        let searched = self.resolved_names.remove(input).expect("searched leaf");
+        self.database.file_records.rename(input, &searched);
+        self.file_traversals.rename_visit(input, &searched);
+        if let Some(outcome) = self.file_traversals.remove_outcome(input) {
+            self.file_traversals.set_outcome(&searched, outcome);
+        }
+        if let Some(parent) = self.retained_scope_parents.remove(input) {
+            self.retained_scope_parents.insert(searched.clone(), parent);
+        }
+        if self.database_implicit.remove(input) {
+            self.database_implicit.insert(searched.clone());
+        }
+        if self.database_secondary.remove(input) {
+            self.database_secondary.insert(searched);
+        }
     }
 
     fn publish_implicit_children(
@@ -13338,6 +13459,17 @@ impl Engine {
                 let record_wait_sibling_history = record_sibling_history && ordered_vpath_wait;
                 let mut plan: Vec<ImplicitSelection> = Vec::new();
                 let mut explicit_names = Vec::new();
+                let track_reentry = session.graph_root
+                    && !intermediate
+                    && !self.resolved_names.is_empty()
+                    && candidate.rule.group.is_none()
+                    && candidate.rule.secondary.is_none()
+                    && !candidate.rule.terminal
+                    && self.ordinary_implicit_leaf_search();
+                if !intermediate {
+                    // Discard tentative edges from a rejected root candidate.
+                    session.root_leaves.clear();
+                }
                 let mut intermediate_names = Vec::new();
                 let mut dependencies: Vec<Dependency> = Vec::new();
                 let mut found_input = false;
@@ -13619,6 +13751,13 @@ impl Engine {
                                     && self.reverse_assumed_new_vpath_history_allowed();
                                 let presence =
                                     self.implicit_presence(name, attempt, compatible_assumed_new)?;
+                                if track_reentry && stem_derived && !dependency.hidden {
+                                    self.record_implicit_leaf_binding(
+                                        &mut session.root_leaves,
+                                        name,
+                                        &presence,
+                                    );
+                                }
                                 found_input |= !matches!(presence, ImplicitPresence::Absent);
                                 if matches!(presence, ImplicitPresence::Local) {
                                     crate::debug::emit(
@@ -13826,7 +13965,7 @@ impl Engine {
                         rule: selected,
                         explicit_names,
                         intermediate_names,
-                        prepared_scope: search.intermediate_scope.take().map(Box::new),
+                        prepared_scope: search.intermediate_scope.take(),
                         single_stem_input,
                         found_stem_input: single_stem_input && found_input,
                         assumed_stem_input: single_stem_input && assumed_input,
@@ -13898,7 +14037,7 @@ impl Engine {
         target: &[u8],
         intermediate: bool,
         stem: Vec<u8>,
-        intermediate_scope: &mut Option<ImplicitScope>,
+        intermediate_scope: &mut Option<Box<ImplicitScope>>,
         branch: Option<usize>,
     ) -> Result<VariableStore, ExpandError> {
         if intermediate && intermediate_scope.is_none() {
@@ -13907,11 +14046,11 @@ impl Engine {
                 ScopedExpansionSite::Other,
                 |database, context| database.prepare_pattern_scope(target, context),
             )?;
-            *intermediate_scope = Some(ImplicitScope {
+            *intermediate_scope = Some(Box::new(ImplicitScope {
                 pattern,
                 runtime_metadata: VariableStore::default(),
                 revision: 0,
-            });
+            }));
         }
         let mut context = if let Some(prepared) = intermediate_scope.as_ref() {
             let mut context = match prepared.pattern.as_ref() {
@@ -23360,6 +23499,7 @@ mod tests {
                     sibling_history_prepared: false,
                 },
                 children: Vec::new(),
+                reentered_leaves: ReenteredLeaves::new(),
                 published: HashMap::new(),
             },
             ImplicitPlacement::Root,

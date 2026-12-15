@@ -960,7 +960,14 @@ sibling rebuild. If a later implicit rule enters the original name again,
 a search that reaches the same file merges the new entry and observes the
 current timestamp. The [regression cases](../crates/rmake/tests/build.rs)
 cover a second search directory, a declared input and startup or late `-p`.
-Changing the winning search path between visits needs separate qualification.
+If an intervening recipe creates a local file or an earlier search result,
+the next matching implicit rule can select it. Completed rules still name
+the input they used. This applies to ordinary ungrouped rules with repeated
+inputs, normal and order-only prerequisites, and inputs previously consumed
+by different rules. A rejected candidate leaves the prior bindings intact.
+The [search tests](../crates/rmake/tests/build.rs) check the recorded names,
+recipe arguments and rebuild decisions. Explicitly bound inputs, grouped
+owners and secondary expansion need separate qualification.
 
 An unvisited inferred intermediate and its input keep their lookup history
 when `-W` has already entered either name with an invocation-only logical age.
