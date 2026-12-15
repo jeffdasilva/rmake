@@ -481,6 +481,13 @@ literal delimiter bytes in the child's received flags.
   publishes its result in order, and real recipe completion preserves a clock
   acquired before the phony target's first visit. Distinct unnamed makefile
   remakes under directory search preserve the requested mode for ordinary goals.
+  During secondary expansion, the last include read determines whether a
+  prerequisite starts with a missing timestamp or checks the physical file.
+  The [implicit remake](../tests/cases/include-remake-secondary-phony-stale-parent/Makefile)
+  skips a current phony source, rebuilds the older dependent and restarts once.
+  Dry-run, touch and query also retain late reads, including when a
+  [forced child export](../tests/cases/include-late-mode-query-export/Makefile)
+  opens the source before a parallel query checks a current dependent.
 - [Early absolute-path selection](early-abspath.md) and
   [Linux absolute-path bounds](abspath-bounds.md).
 - [Imported restart state](restart-state.md),
