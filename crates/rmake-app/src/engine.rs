@@ -1739,18 +1739,13 @@ enum ImplicitPresence {
 // permanently, so only its old lookup key needs to be released.
 #[derive(Default)]
 struct ReenteredLeaves {
-    tentative: HashMap<Vec<u8>, HashMap<Vec<u8>, LeafBinding>>,
+    tentative: HashSet<Vec<u8>>,
     permanent: HashSet<Vec<u8>>,
 }
 
-struct LeafBinding {
-    shadowed: bool,
-    retained: bool,
-}
-
-// Declared occurrences keep the file selected at read time. When
-// GPATH is active, inferred occurrences can also refer to a permanent
-// rename. Index prior edges only when an accepted rule reuses a name.
+// Both declared and inferred edges have already selected a file. An
+// active parent can still hold an earlier occurrence when a child
+// reuses its name. Build this index only at the first split.
 #[derive(Default)]
 struct PreboundLeaves {
     occurrences: HashMap<Vec<u8>, Vec<BoundOccurrence>>,
@@ -1766,16 +1761,14 @@ struct BoundOccurrence {
 }
 
 impl PreboundLeaves {
-    fn remember(&mut self, database: &Database, name: &[u8], rule: &Rule, gpath: bool) {
+    fn remember(&mut self, database: &Database, name: &[u8], rule: &Rule) {
         let branches = rule
             .double_colon
             .as_deref()
             .unwrap_or(std::slice::from_ref(rule));
         let mut owner = None;
         for (ordinal, declaration) in branches.iter().enumerate() {
-            if declaration.secondary.is_some()
-                || (declaration.group.is_some() && declaration.implicit_pattern.is_some())
-            {
+            if declaration.secondary.is_some() {
                 continue;
             }
             let branch = rule.double_colon.as_ref().map(|_| ordinal);
@@ -1783,7 +1776,7 @@ impl PreboundLeaves {
                 if !input.hidden
                     && !input.is_wait_barrier()
                     && (database.explicit_names.contains(&input.name)
-                        || (gpath && declaration.implicit_pattern.is_some()))
+                        || declaration.implicit_pattern.is_some())
                     && !database.rules.contains_key(&input.name)
                 {
                     self.occurrences
@@ -8978,7 +8971,7 @@ impl Engine {
         self.intermediates.contains(target)
             && !self.database.rules.contains_key(target)
             && self.plain_implicit_basename(target)
-            && self.ordinary_implicit_leaf_search()
+            && self.ordinary_implicit_leaf_reentry()
             && !self.special(b".INTERMEDIATE", target, false)
             && !self.special(b".SECONDARY", target, false)
     }
@@ -12550,6 +12543,9 @@ impl Engine {
         let Some(searched) = self.aliases.leaf_destination(input) else {
             return false;
         };
+        // A shared prerequisite can have a provisional intermediate
+        // mark. An observed file without a rule or a build still owns
+        // the old binding, even when that mark followed a GPATH rename.
         self.gpath_match(input, searched)
             && !input.starts_with(b"-l")
             && !self.database.file_records.contains(input)
@@ -12559,11 +12555,10 @@ impl Engine {
             && !self.target_contexts.contains_key(searched)
             && !self.has_requested_goal_name(input)
             && !self.has_requested_goal_name(searched)
-            && !self.intermediates.contains(searched)
             && self
                 .file_traversals
                 .outcome(searched)
-                .is_some_and(|outcome| !outcome.failed && !outcome.ran)
+                .is_some_and(|outcome| !outcome.failed && !outcome.ran && outcome.time.is_some())
             && input.split(|b| *b == b'/').all(|part| {
                 !matches!(part, b"" | b"." | b"..")
                     && part
@@ -12581,20 +12576,24 @@ impl Engine {
         let Some(searched) = self.resolved_names.get(input) else {
             return;
         };
-        let shadowed = match presence {
-            ImplicitPresence::Local => true,
-            ImplicitPresence::Search(path) if path == searched => false,
-            ImplicitPresence::Search(path) if !self.database.file_records.contains(path) => true,
+        // When the same file wins again, the new record will merge
+        // during the visit. Keep every occurrence on its logical key
+        // until a different file wins, including active recipe copies.
+        match presence {
+            ImplicitPresence::Local => {}
+            ImplicitPresence::Search(path)
+                if path != searched && !self.database.file_records.contains(path) => {}
             _ => return,
-        };
-        // A declared occurrence was bound at read time. It only needs a
-        // new spelling if the implicit search found a different file.
+        }
         let prebound = self.database.explicit_names.contains(input);
-        if (prebound && !shadowed)
-            || self.database.file_records.contains(input)
+        if self.database.file_records.contains(input)
             || self.database.file_records.logical_name(searched) != Some(input)
             || self.database.rules.contains_key(input)
-            || self.intermediates.contains(input)
+            || (self.intermediates.contains(input)
+                && self
+                    .file_traversals
+                    .visit(input)
+                    .is_none_or(|visit| visit.existing_intermediate != Some(true)))
             || self.database.target_scopes.contains_key(input)
             || self.database_contexts.contains_key(input)
             || self.target_contexts.contains_key(input)
@@ -12629,24 +12628,13 @@ impl Engine {
         };
         if (rule.implicit_pattern.is_none() && !prebound)
             || !(self.file_traversals.has_outcome(&owner.target)
-                || (prebound && self.visiting.contains(&owner.target)))
+                || self.visiting.contains(&owner.target))
             || rule.double_colon.is_some()
-            || (rule.group.is_some() && (!prebound || rule.implicit_pattern.is_some()))
             || rule.secondary.is_some()
         {
             return;
         }
-        leaves
-            .tentative
-            .entry(owner.target.clone())
-            .or_default()
-            .insert(
-                input.to_vec(),
-                LeafBinding {
-                    shadowed,
-                    retained: prebound,
-                },
-            );
+        leaves.tentative.insert(input.to_vec());
     }
 
     fn retain_implicit_leaf_bindings(&mut self, leaves: ReenteredLeaves) {
@@ -12657,28 +12645,8 @@ impl Engine {
                 self.retain_prebound_leaves(&input, &searched);
             }
         }
-        for (owner, mut inputs) in leaves.tentative {
-            let Some(rule) = self.database.rules.get_mut(&owner) else {
-                continue;
-            };
-            // A declared name moves with every indexed owner. For a purely
-            // inferred edge, freeze the completed rule's occurrences here.
-            for prior in &mut rule.dependencies {
-                if let Some(binding) = inputs.get_mut(&prior.name)
-                    && !self.database.explicit_names.contains(&prior.name)
-                    && let Some(searched) = self.resolved_names.get(&prior.name)
-                {
-                    prior.name.clone_from(searched);
-                    binding.retained = true;
-                }
-            }
-            for (input, binding) in inputs {
-                // An unchanged path will merge back into the old record
-                // during the new visit. Only a new winner needs a split.
-                if binding.retained && binding.shadowed {
-                    self.finish_implicit_leaf_rename(&input);
-                }
-            }
+        for input in leaves.tentative {
+            self.finish_implicit_leaf_rename(&input);
         }
     }
 
@@ -12686,7 +12654,7 @@ impl Engine {
         let leaves = self.prebound_leaves.get_or_insert_with(|| {
             let mut leaves = Box::<PreboundLeaves>::default();
             for (name, rule) in &self.database.rules {
-                leaves.remember(&self.database, name, rule, !self.gpath_dirs.is_empty());
+                leaves.remember(&self.database, name, rule);
             }
             leaves
         });
@@ -12735,8 +12703,9 @@ impl Engine {
         // prior rename before entering the new key so the two visits keep
         // independent observations, outcomes and lookup identities.
         let searched = self.resolved_names.remove(input).expect("searched leaf");
-        if self.database.explicit_names.contains(input) {
-            self.retain_prebound_leaves(input, &searched);
+        self.retain_prebound_leaves(input, &searched);
+        if self.intermediates.remove(input) {
+            self.intermediates.insert(searched.clone());
         }
         self.database.file_records.rename(input, &searched);
         self.file_traversals.rename_visit(input, &searched);
@@ -13603,7 +13572,7 @@ impl Engine {
         } else {
             self.invalidate_phony_names(&name);
             if let Some(leaves) = &mut self.prebound_leaves {
-                leaves.remember(&self.database, &name, &rule, !self.gpath_dirs.is_empty());
+                leaves.remember(&self.database, &name, &rule);
             }
             self.database.rules.insert(name, rule);
             None
@@ -13905,11 +13874,12 @@ impl Engine {
                 let record_wait_sibling_history = record_sibling_history && ordered_vpath_wait;
                 let mut plan: Vec<ImplicitSelection> = Vec::new();
                 let mut explicit_names = Vec::new();
+                // A grouped pattern selects its inputs once for all peers.
+                // Re-enter them on behalf of the chosen recipe owner.
                 let track_reentry = session.graph_root
                     && !intermediate
                     && (!self.resolved_names.is_empty()
                         || (!self.gpath_dirs.is_empty() && !self.aliases.is_empty()))
-                    && candidate.rule.group.is_none()
                     && candidate.rule.secondary.is_none()
                     && !candidate.rule.terminal
                     && self.ordinary_implicit_leaf_reentry();

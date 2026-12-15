@@ -1008,7 +1008,11 @@ repeated occurrences on an active parent. Alias chains and detached
 command-line goals keep their existing identities.
 The [search tests](../crates/rmake/tests/build.rs) check recorded names,
 recipe arguments and rebuild decisions with and without database printing.
-Implicit grouped owners and secondary expansion need separate qualification.
+In a serial build, the selected owner of a grouped pattern rule searches
+once for the whole group. A child can select a new file without changing
+the parent's earlier occurrences. When the parent resumes, `$<`, `$^` and
+`$+` still refer to the files it selected, including repeated inputs.
+Secondary expansion needs separate qualification.
 
 An unvisited inferred intermediate and its input keep their lookup history
 when `-W` has already entered either name with an invocation-only logical age.
