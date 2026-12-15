@@ -8729,6 +8729,7 @@ impl Engine {
                 .insert(target.to_vec());
         }
         emit(&self.output, Event::Considering(name, depth));
+        self.output.finish_search_diagnostics();
     }
 
     fn debug_was_considered(&self, target: &[u8]) -> bool {
@@ -9457,25 +9458,30 @@ impl Engine {
             })
     }
 
+    fn serial_phony_secondary(&self, name: &[u8]) -> bool {
+        self.special(b".PHONY", name, false) && self.serial_secondary_input(name)
+    }
+
     // A separate goal does not force a secondary file to be built during
-    // the parent's freshness check. Cleanup still protects requested files.
+    // the parent's freshness check, even after a permanent search rename.
+    // Cleanup still protects requested files.
     fn inspect_as_intermediate(&self, target: &[u8]) -> bool {
         self.intermediate(target)
-            || ((self.serial_secondary_input(target)
-                || (self.intermediates.contains(target)
-                    && self.database.unmentioned_double_colon(target)))
+            || self.serial_secondary_input(target)
+            || (self.intermediates.contains(target)
+                && self.database.unmentioned_double_colon(target)
                 && self.has_requested_goal_name(target))
     }
 
     // A secondary file absent at the initial observation keeps its
-    // intermediate status after its recipe creates it. Reuse the completed
-    // dependency chain without repeating secondary expansion or search.
+    // intermediate status whether or not its recipe creates it. Reuse the
+    // completed inputs without repeating secondary expansion or search.
     fn completed_serial_secondary(&self, name: &[u8]) -> bool {
         self.file_traversals.outcome(name).is_some_and(|child| {
             !child.failed
                 && child.ran_refresh()
                 && !child.search_after_update
-                && child.time.is_some()
+                && (child.time.is_some() || !self.special(b".PHONY", name, false))
         }) && self
             .file_traversals
             .visit(name)
@@ -9587,7 +9593,7 @@ impl Engine {
                 outcome = self.observe_updated(target, outcome);
             }
             return Inspection {
-                needs_rebuild: self.prerequisite_stale(time, outcome),
+                needs_rebuild: self.prerequisite_timestamp_stale(target, time, outcome),
                 outcome,
                 pending: self.pending(target),
             };
@@ -9656,7 +9662,9 @@ impl Engine {
             time,
             ..Outcome::default()
         };
-        let mut stale = self.always_make();
+        // The parent already accounts for -B. Only an actual timestamp
+        // comparison can explain why it needed rebuilding without that flag.
+        let mut stale = false;
         let mut waiting = false;
         self.visiting.insert(target.to_vec());
         // Freshness follows declaration order, even when later builds are
@@ -12964,6 +12972,17 @@ impl Engine {
                         self.record_merged_goal_reports(owners, &name);
                     }
                     self.file_traversals.set_outcome(&name, outcome);
+                    // A fresh GPATH rename preserves the current pass's
+                    // consideration of the file under its permanent name.
+                    if !self.parallel_graph()
+                        && self.ordinary_implicit_update()
+                        && self.gpath_match(target, &name)
+                        && !self.aliases.merged(target)
+                        && let Some(considered) = &mut self.debug_considered
+                        && considered.remove(target)
+                    {
+                        considered.insert(name.clone());
+                    }
                     if retire_visited_source || self.database.has_detached_file_head(&name) {
                         // A new record can reuse the old lookup key. Keep the
                         // completed update on its physical destination.
@@ -16058,6 +16077,17 @@ impl Engine {
         // Goal search preparation can observe a timestamp before the graph
         // visit. Its warning belongs after that goal's consideration line.
         let goal_clock = parent.is_none();
+        // A goal or the direct input of a missing intermediate reaches
+        // directory search after its consideration line. A normal parent
+        // already looked up its prerequisite before visiting it.
+        let defer_search = (goal_clock || visit == BuildVisit::IntermediateInput)
+            && !known_alias
+            && (self.database.has_vpaths() || !self.vpath_dirs.is_empty())
+            && !self.parallel_graph()
+            && self.ordinary_implicit_update()
+            && self.output.debug_mask().has(crate::debug::Mask::VERBOSE)
+            && !self.file_traversals.has_outcome(target);
+        let _search_diagnostics = defer_search.then(|| self.output.defer_search_diagnostics());
         self.delay_clock_checks = goal_clock;
         let prepared = self.prepare_search_name(target);
         self.delay_clock_checks = false;
@@ -20112,20 +20142,19 @@ impl Engine {
                     {
                         return stale;
                     }
-                    self.file_traversals
-                        .outcome(name)
-                        .is_some_and(|child| self.prerequisite_stale(state.comparison, *child))
-                        || (recheck_implicit_goal_input
-                            && self
-                                .settled_assumed_new_intermediate_input_time(name)
-                                .or_else(|| {
-                                    if shared_input == Some(name) {
-                                        self.resumed_physical_input_time(target, &state, name)
-                                    } else {
-                                        None
-                                    }
-                                })
-                                .is_some_and(|time| Some(time) > state.comparison))
+                    self.file_traversals.outcome(name).is_some_and(|child| {
+                        self.prerequisite_stale(name, state.comparison, *child)
+                    }) || (recheck_implicit_goal_input
+                        && self
+                            .settled_assumed_new_intermediate_input_time(name)
+                            .or_else(|| {
+                                if shared_input == Some(name) {
+                                    self.resumed_physical_input_time(target, &state, name)
+                                } else {
+                                    None
+                                }
+                            })
+                            .is_some_and(|time| Some(time) > state.comparison))
                 });
         }
         // A stale parent can launch its intermediate while a sibling
@@ -20172,6 +20201,12 @@ impl Engine {
                     // Inspection alone did not run this recipe. Observe the
                     // change on the occurrence that forces the actual update.
                     let observe = self.tracks_serial_prerequisite_change(target, &state, index);
+                    // A forced update can change a prerequisite of a recipe-less
+                    // target too. Only its first occurrence observes that change.
+                    let observe_debug = observe_intermediate
+                        && self.always_make()
+                        && self.output.debug_mask().has(crate::debug::Mask::BASIC)
+                        && !self.file_traversals.has_outcome(dependency);
                     if observe && let Some(considered) = &mut self.debug_considered {
                         // A forced update reconsiders each occurrence, even
                         // when another one has already completed the recipe.
@@ -20209,22 +20244,23 @@ impl Engine {
                         self.deferred_implicit_vpath.remove(dependency);
                         child = self.observe_updated_with_search_key(dependency, child, true);
                     }
-                    // A newly created local secondary file settles its search
-                    // before another consumer can inspect the completed rule.
-                    let local_secondary = state.group.is_none()
-                        && child.time.is_some()
-                        && self.serial_secondary_input(dependency);
+                    // An absent local output can now be found in a search
+                    // directory. Settle the search before another inspection.
+                    let secondary =
+                        state.group.is_none() && self.serial_secondary_input(dependency);
+                    let search_missing =
+                        secondary && child.time.is_none() && child.search_after_update;
                     if observe_intermediate
                         && !pending
                         && child.ran
                         && !child.failed
                         && !child.question_outdated
                         && child.completion == CompletionTime::Refresh
-                        && (!child.search_after_update || local_secondary)
+                        && (!child.search_after_update || secondary)
                         && !self.aliases.contains_source_or_destination(dependency)
                         && !self.reopened_include_times.contains(dependency)
                         && rmake_core::filenames::archive_parts(dependency).is_none()
-                        && (local_secondary
+                        && (secondary
                             || self.parent_observes_intermediate(&state, dependency, child))
                     {
                         // The parent consumes the settled timestamp before
@@ -20256,7 +20292,7 @@ impl Engine {
                         && !pending
                         && !child.failed
                         && child.ran_refresh()
-                        && child.time.is_some()
+                        && (child.time.is_some() || secondary)
                         && !self.always_make()
                         && let Some(stale) = &mut state.intermediate_stale
                     {
@@ -20265,19 +20301,20 @@ impl Engine {
                         // change on this occurrence and the final timestamp.
                         stale.remove(&index);
                     }
-                    if !pending
+                    let automatic = !pending
                         && self.serial_prerequisite_changed(
                             dependency,
                             initial_time,
                             state.comparison,
                             child,
-                        )
-                    {
+                            search_missing,
+                        );
+                    if automatic || (!pending && observe_debug && child.debug_time_changed) {
                         state.changed_edges.get_or_insert_default().insert(
                             index,
                             PrerequisiteChange {
                                 debug: true,
-                                automatic: true,
+                                automatic,
                                 group_stale: None,
                             },
                         );
@@ -20545,6 +20582,7 @@ impl Engine {
         initial_time: Option<Option<SystemTime>>,
         comparison: Option<SystemTime>,
         child: Outcome,
+        searched_missing: bool,
     ) -> bool {
         // Even under -n or -t, an entirely recursive recipe runs
         // and refreshes the physical timestamp. Simulated completions
@@ -20556,10 +20594,11 @@ impl Engine {
             && initial_time.zip(child.time).is_some_and(|(before, after)| {
                 before != Some(after) && Some(after) <= comparison
             })
-            // Follow the selected path just as the timestamp observation
-            // did. With -L the clock already accounts for the link itself.
-            && fs::metadata(os(self.resolved_name_ref(dependency)))
-                .is_ok_and(|metadata| metadata.is_file())
+            // A successful search can leave the local spelling absent. The
+            // new timestamp then belongs to the searched output itself.
+            && ((searched_missing && initial_time == Some(None))
+                || fs::metadata(os(self.resolved_name_ref(dependency)))
+                    .is_ok_and(|metadata| metadata.is_file()))
     }
 
     fn tracks_serial_prerequisite_change(
@@ -20730,10 +20769,9 @@ impl Engine {
         } else {
             false
         };
-        let recheck = first_intermediate_visit
-            && !missing_middle
-            && self.completed_serial_secondary(dependency);
-        let inspect = previous_inspection.is_some() || missing_middle || recheck;
+        let recheck = first_intermediate_visit && self.completed_serial_secondary(dependency);
+        let phony_secondary = first_intermediate_visit && self.serial_phony_secondary(dependency);
+        let inspect = previous_inspection.is_some() || missing_middle || recheck || phony_secondary;
         let observe_recipe_less =
             first && state.unchanged_recipe_less_prerequisites && !occurrence.order_only;
         if inspect {
@@ -20784,7 +20822,7 @@ impl Engine {
                 && previously_provisional
                 && !self.settled_intermediate_is_current(target, state, dependency, child);
             if (needs_rebuild && !provisional_stale) || carry_stale {
-                if !recheck {
+                if !recheck || self.always_make() {
                     state
                         .intermediate_stale
                         .get_or_insert_default()
@@ -20803,9 +20841,9 @@ impl Engine {
                 );
             } else {
                 state.inspections.remove(&index);
-                if recheck {
-                    // The prior update already established this input's
-                    // timestamp. Only the forced diagnostic visit remains.
+                if recheck || phony_secondary {
+                    // A phony secondary was updated directly during inspection.
+                    // Like a completed input, it only needs a diagnostic visit.
                     state
                         .deferred_intermediates
                         .push(DeferredIntermediate::Reconsider(index));
@@ -20928,6 +20966,8 @@ impl Engine {
                 outcome.unwrap_or_default()
             };
             let pending = shared_head.is_none() && self.pending(dependency);
+            let search_missing =
+                child.ran_refresh() && child.search_after_update && child.time.is_none();
             let child = if pending {
                 child
             } else if (matches!(
@@ -20959,8 +20999,12 @@ impl Engine {
                     )
                     && initial_time.is_some_and(|before| before.is_some() && child.time == before);
             }
+            // The recipe may have written a file only in a search directory.
+            // A VPATH hit can leave the local spelling absent even though
+            // the newly observed timestamp belongs to this occurrence.
+            let found = search_missing && child.time.is_some();
             let debug = observe_debug
-                && child.debug_time_changed
+                && (child.debug_time_changed || (serial_observation && found))
                 && (serial_observation
                     || (self.parallel_jobs.is_empty() && self.debug_has_logical_time(child)));
             let automatic = !pending
@@ -20969,26 +21013,29 @@ impl Engine {
                     initial_time,
                     state.comparison,
                     child,
+                    search_missing,
                 );
             // A serial consumer decides whether it needs a rebuild as each
             // prerequisite finishes. An implicit group may subsequently run
             // for another member, even through an order-only dependency.
-            let group_stale = (first
-                && !pending
-                && !child.failed
-                && !child.question_outdated
-                && child.time.is_some()
-                && state.comparison.is_some()
-                && state.branch.is_none()
-                && !self.parallel_graph()
-                && self
-                    .database
-                    .rules
-                    .get(dependency)
-                    .is_some_and(|rule| rule.implicit_pattern.is_some() && rule.group.is_some())
-                && self.local_implicit_update()
-                && self.plain_implicit_search_leaf_name(dependency))
-            .then(|| !occurrence.order_only && self.prerequisite_stale(state.comparison, child));
+            let group_stale =
+                (first
+                    && !pending
+                    && !child.failed
+                    && !child.question_outdated
+                    && child.time.is_some()
+                    && state.comparison.is_some()
+                    && state.branch.is_none()
+                    && !self.parallel_graph()
+                    && self.database.rules.get(dependency).is_some_and(|rule| {
+                        rule.implicit_pattern.is_some() && rule.group.is_some()
+                    })
+                    && self.local_implicit_update()
+                    && self.plain_implicit_search_leaf_name(dependency))
+                .then(|| {
+                    !occurrence.order_only
+                        && self.prerequisite_stale(dependency, state.comparison, child)
+                });
             if !pending && (debug || automatic || group_stale.is_some()) {
                 state.changed_edges.get_or_insert_default().insert(
                     index,
@@ -21103,11 +21150,22 @@ impl Engine {
         self.phase_always_make.unwrap_or(self.options.always)
     }
 
-    fn prerequisite_stale(&self, before: Option<SystemTime>, child: Outcome) -> bool {
-        self.always_make() || self.prerequisite_timestamp_stale(before, child)
+    fn prerequisite_stale(&self, name: &[u8], before: Option<SystemTime>, child: Outcome) -> bool {
+        self.always_make() || self.prerequisite_timestamp_stale(name, before, child)
     }
 
-    fn prerequisite_timestamp_stale(&self, before: Option<SystemTime>, child: Outcome) -> bool {
+    fn prerequisite_timestamp_stale(
+        &self,
+        name: &[u8],
+        before: Option<SystemTime>,
+        child: Outcome,
+    ) -> bool {
+        // A successful secondary recipe may leave its output absent. Its
+        // inspected inputs decide freshness, and the absent file neither
+        // gained a timestamp nor changed on this visit.
+        if before.is_some() && child.time.is_none() && self.completed_serial_secondary(name) {
+            return false;
+        }
         if child.completion == CompletionTime::AssumeNew
             && self
                 .assumptions
@@ -21371,7 +21429,7 @@ impl Engine {
                 .is_some_and(|edges| edges.contains(&index));
             if !order_only {
                 stale |= inspected_stale;
-                let timestamp_stale = self.prerequisite_stale(comparison, child)
+                let timestamp_stale = self.prerequisite_stale(dependency, comparison, child)
                     || (inspected_stale && !self.parallel_graph());
                 // The final clock is visible in $? and verbose output, but
                 // does not replace an earlier implicit group freshness check.
@@ -21382,7 +21440,15 @@ impl Engine {
                 // An actual serial change belongs in $? when the parent runs,
                 // even when the final prerequisite timestamp is still older.
                 let changed = first_visible && edge.is_some_and(|edge| edge.automatic);
+                // The forced visit to a phony secondary sees the same
+                // missing timestamp. It made the parent stale, but that
+                // second visit did not change the file for $?.
+                let unchanged_phony = child.time.is_none()
+                    && comparison.is_some()
+                    && !self.always_make()
+                    && self.serial_phony_secondary(dependency);
                 if (timestamp_stale || changed)
+                    && !unchanged_phony
                     && capture_automatic
                     && !occurrence.hidden
                     && visible_normal
@@ -21490,8 +21556,13 @@ impl Engine {
                 {
                     dependencies_changed |= changed;
                     if always_make {
-                        natural_remake |=
-                            inspected_stale || self.prerequisite_timestamp_stale(comparison, child);
+                        // The decision to build a missing intermediate precedes
+                        // its recipe. Its final clock only affects $? and the
+                        // prerequisite diagnostic, not why the parent ran.
+                        natural_remake |= inspected_stale
+                            || (!deferred.contains(dependency.as_slice())
+                                && self
+                                    .prerequisite_timestamp_stale(dependency, comparison, child));
                     }
                 }
                 // A missing peer makes the whole group absent for the trace.
@@ -21507,8 +21578,10 @@ impl Engine {
                             || child.time > comparison
                             || (child.completion == CompletionTime::AssumeNew
                                 && ((!logical_time && always_make)
-                                    || self.prerequisite_timestamp_stale(comparison, child)))
-                            || inspected_stale
+                                    || self.prerequisite_timestamp_stale(
+                                        dependency, comparison, child,
+                                    )))
+                            || (inspected_stale && !always_make)
                         {
                             Prerequisite::Newer
                         } else {
