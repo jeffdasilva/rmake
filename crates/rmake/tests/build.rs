@@ -906,11 +906,17 @@ while test ! -f sample.mid; do
 done
 touch -d @1700000000 scan.ready
 "#;
-    for (assumed_new, input_time) in [
-        (false, 1_700_000_000),
-        (false, 1_700_000_003),
-        (true, 1_700_000_000),
+    for (assumptions, input_time) in [
+        (&[][..], 1_700_000_000),
+        (&[], 1_700_000_003),
+        (&["sample.in"], 1_700_000_000),
+        (&["other"], 1_700_000_000),
+        (&["other"], 1_700_000_003),
+        (&["other", "sample.in"], 1_700_000_000),
+        (&["sample.in", "sample.final"], 1_700_000_000),
+        (&["sample.twin", "sample.in"], 1_700_000_000),
     ] {
+        let assumed_new = assumptions.contains(&"sample.in");
         for (peer_time, expected) in [
             (None, b"sample.mid|sample.mid|release\n".as_slice()),
             (Some(1_700_000_000), b"sample.mid|sample.mid|release\n"),
@@ -926,8 +932,8 @@ touch -d @1700000000 scan.ready
             }
             let mut command = project.command();
             command.args(["-j2", "--jobserver-style=pipe", "-p"]);
-            if assumed_new {
-                command.args(["-W", "sample.in"]);
+            for name in assumptions {
+                command.args(["-W", name]);
             }
             let output = command
                 .args(["sample.out", "before-scan", "sample.final"])
@@ -954,6 +960,12 @@ touch -d @1700000000 scan.ready
                 );
                 continue;
             }
+            // A newest peer does not lower the owner's comparison time.
+            let expected = if assumptions.contains(&"sample.twin") {
+                b"|sample.mid|release\n".as_slice()
+            } else {
+                expected
+            };
             assert_eq!(fs::read(project.0.join("sample.final")).unwrap(), expected);
             for name in ["sample.final", "sample.twin"] {
                 assert_eq!(
@@ -961,6 +973,41 @@ touch -d @1700000000 scan.ready
                     1_700_000_004
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn a_completed_group_replaces_the_assumed_age_of_its_peer() {
+    const BASE: u64 = 1_700_000_000;
+    for rule in [
+        "sample.final sample.twin &: sample.in",
+        "%.final %.twin &: %.in",
+        "%.final %.twin: %.in",
+    ] {
+        for jobs in ["-j1", "-j2"] {
+            let makefile = format!(
+                ".PHONY: all\nall: sample.final .WAIT last\n\
+                 {rule} ; @touch -d @1700000002 sample.final sample.twin\n\
+                 last: sample.twin ; @printf '%s' '$?' > $@\n"
+            );
+            let project = Project::new(makefile.as_bytes());
+            project.file("sample.in", b"input", BASE, 0);
+            project.file("last", b"current", BASE + 4, 0);
+            let output = project
+                .command()
+                .args([jobs, "--jobserver-style=pipe", "-W", "sample.twin", "all"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+            for name in ["sample.final", "sample.twin"] {
+                assert_eq!(
+                    fs::metadata(project.0.join(name)).unwrap().mtime(),
+                    (BASE + 2) as i64
+                );
+            }
+            assert_eq!(fs::read(project.0.join("last")).unwrap(), b"current");
         }
     }
 }

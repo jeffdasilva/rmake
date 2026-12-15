@@ -13266,7 +13266,7 @@ impl Engine {
             && self.plain_implicit_history_allowed()
             && !self.options.check_symlink_times
             && self.options.old_files.is_empty()
-            && self.options.new_files.len() == 1
+            && !self.options.new_files.is_empty()
     }
 
     fn plain_implicit_basename(&self, name: &[u8]) -> bool {
@@ -18754,7 +18754,9 @@ impl Engine {
             // its recipe. A missing peer makes the whole group stale.
             for peer in peers {
                 let cached = self.database_times.borrow().get(peer).copied();
-                let time = cached.unwrap_or_else(|| modified(peer));
+                let time = self
+                    .assumed_time(peer)
+                    .or_else(|| cached.unwrap_or_else(|| modified(peer)));
                 group.peer_times_after_wait.push(time);
                 if time.is_none() {
                     break;
@@ -19242,10 +19244,12 @@ impl Engine {
         };
         // GNU installs the implicit group on the first pass. A subsequent
         // comparison checks peers in reverse order up to the first absence.
-        let remember = self.assumptions.is_none() && group.peer_times_after_wait.is_empty();
+        let remember = group.peer_times_after_wait.is_empty();
         for peer in peers {
             let cached = self.database_times.borrow().get(peer).copied();
-            let time = cached.unwrap_or_else(|| self.name_time(peer));
+            let time = self
+                .assumed_time(peer)
+                .or_else(|| cached.unwrap_or_else(|| self.name_time(peer)));
             if remember {
                 group.peer_times_after_wait.push(time);
             }
@@ -19318,7 +19322,19 @@ impl Engine {
         } else {
             self.settled_assumed_new_intermediate_input_time(input)
         };
-        input_time > state.comparison
+        // Even an assumed-new owner can have an older or missing peer.
+        input_time.is_some() && (state.group.is_some() || input_time > state.comparison)
+    }
+
+    fn shared_input_uses_physical_time(&self, input: &[u8]) -> bool {
+        // Assumptions on unrelated files or on the outputs do not
+        // replace the physical ages of the intermediate and its input.
+        self.assumptions.is_none()
+            || (self.options.old_files.is_empty()
+                && self.assumed_time(input).is_none()
+                && self
+                    .plain_inferred_intermediate_leaf(input)
+                    .is_some_and(|leaf| self.assumed_time(leaf).is_none()))
     }
 
     fn resumed_physical_input_time(
@@ -19327,7 +19343,7 @@ impl Engine {
         state: &RuleState,
         input: &[u8],
     ) -> Option<SystemTime> {
-        if self.assumptions.is_some()
+        if !self.shared_input_uses_physical_time(input)
             || self.options.check_symlink_times
             || self.always_make()
             || !self.parallel_graph()
@@ -19578,7 +19594,7 @@ impl Engine {
                     .is_none_or(|group| self.implicit_goal_peers(target, &group.run).is_some())
                 && self.parallel_graph()
                 && self.plain_implicit_history_allowed()
-                && self.assumptions.is_none()
+                && self.shared_input_uses_physical_time(dependency)
                 && !self.options.check_symlink_times
                 && !self.always_make()
                 && self.parallel_jobs.contains_key(dependency)
@@ -20962,6 +20978,11 @@ impl Engine {
                 || (((track_read_peers && !outcome.failed) || trace_failed_read_peers)
                     && self.makefile_names.contains(&peer));
             self.mark_remade_group_peer(&peer, phony, &mut completed);
+            // The recipe writes the group's outputs together. As for its
+            // owner, a completed peer now has a physical timestamp.
+            if !self.remaking && !phony && !outcome.failed && outcome.ran_refresh() {
+                self.release_assumed_new(&peer);
+            }
             completed.search_after_update = false;
             completed.time = if phony {
                 None
