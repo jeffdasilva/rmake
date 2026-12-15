@@ -1155,6 +1155,58 @@ fn old_file_rebuilt_during_intermediate_inspection_supplies_its_real_clock() {
 }
 
 #[test]
+fn phony_search_destinations_keep_only_the_tentative_clock() {
+    for permanent in [false, true] {
+        for recipe in [false, true] {
+            let path = if permanent { "GPATH = src\n" } else { "" };
+            let action = if recipe {
+                " ; @printf rebuilt > $@"
+            } else {
+                ""
+            };
+            let project = Project::new(
+                format!("VPATH = src\n{path}.PHONY: src/leaf\nsrc/leaf: seed{action}\n").as_bytes(),
+            );
+            fs::create_dir(project.0.join("src")).unwrap();
+            project.file("src/leaf", b"original", 3, 0);
+            project.file("seed", b"earlier", 2, 0);
+            let output = project
+                .command()
+                .args(["--debug=v", "leaf"])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success() && output.stderr.is_empty(),
+                "{output:?}"
+            );
+            let trace = String::from_utf8(output.stdout).unwrap();
+            assert_eq!(
+                trace.contains("File 'src/leaf' does not exist."),
+                permanent,
+                "{trace}"
+            );
+            assert_eq!(
+                trace.contains("Prerequisite 'seed' is older than target 'src/leaf'."),
+                !permanent,
+                "{trace}"
+            );
+            assert_eq!(
+                trace.contains("No recipe for 'src/leaf' and no prerequisites actually changed."),
+                !permanent && !recipe,
+                "{trace}"
+            );
+            let bytes: &[u8] = if permanent && recipe {
+                b"rebuilt"
+            } else {
+                b"original"
+            };
+            assert_eq!(fs::read(project.0.join("src/leaf")).unwrap(), bytes);
+            assert!(!project.0.join("leaf").exists());
+        }
+    }
+}
+
+#[test]
 fn assumed_new_phony_goal_compares_inputs_before_skipping_its_recipe() {
     let project = Project::new(b".PHONY: app\napp: seed ; @printf built > app\n");
     project.file("seed", b"data", 2, 0);
@@ -1175,6 +1227,53 @@ fn assumed_new_phony_goal_compares_inputs_before_skipping_its_recipe() {
         "{stdout}"
     );
     assert!(!project.0.join("app").exists());
+}
+
+#[test]
+fn repeated_intermediate_inputs_prune_the_original_record_during_inspection() {
+    for (search, name) in [
+        ("VPATH = src", "leaf"),
+        ("VPATH = src\nGPATH = src", "src/leaf"),
+    ] {
+        let project = Project::new(
+            format!(
+                "{search}\n\
+                 .SECONDARY: middle\n\
+                 app: middle ; @:\n\
+                 middle: leaf leaf ; @printf '%s' '$+' > middle\n"
+            )
+            .as_bytes(),
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file("src/leaf", b"source", 2, 0);
+        let output = project
+            .command()
+            .args(["--debug=v", "-o", "src/leaf", "app"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (inspection, build) = stdout
+            .split_once(" Considering target file 'middle'.")
+            .unwrap_or_else(|| panic!("{stdout}"));
+        assert!(
+            inspection.ends_with(&format!("  Pruning file '{name}'.\n")),
+            "{stdout}"
+        );
+        assert!(
+            build.contains(
+                "  File 'src/leaf' was considered already.\n  Pruning file 'src/leaf'.\n"
+            ),
+            "{stdout}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("middle")).unwrap(),
+            b"src/leaf src/leaf"
+        );
+    }
 }
 
 #[test]

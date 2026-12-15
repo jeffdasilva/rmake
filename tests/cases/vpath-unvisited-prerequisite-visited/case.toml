@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-unvisited-prerequisite-visited"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "Every visited sibling follows a merged VPATH input."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "report"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+right: inputs/scan
+left: inputs/scan
+'''
+stderr = ""

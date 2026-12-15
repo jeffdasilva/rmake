@@ -28,8 +28,10 @@ Current-directory VPATH entries are omitted, matching GNU's search-list setup.
 Selected filenames participate in existing record merges and automatic-variable
 identity. An existing destination's rule and scope can win over the logical `-l`
 record, with exact conflict diagnostics. Rebuilding without a permanent searched
-name uses the logical target as GNU does. The pre-merge physical observation
-survives a destination's later phony flag; normal phony records still skip stat.
+name uses the logical target as GNU does. A tentative VPATH merge keeps the
+physical time observed before the destination's phony flag takes effect.
+A permanent GPATH move uses the phony destination's missing timestamp.
+Ordinary phony records still skip stat.
 A declared VPATH destination can be selected without a physical file and then
 built, touched or queried. Implicit viability does not invent support for `-l%`
 prerequisites when GNU rejects that candidate.

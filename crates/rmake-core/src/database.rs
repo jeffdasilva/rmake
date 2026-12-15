@@ -424,6 +424,11 @@ fn write_pattern_variables_with_presentation(
 /// Static components omit this view and preserve declaration spelling.
 pub trait FileNames {
     fn resolve<'a>(&'a self, name: &'a [u8]) -> &'a [u8];
+
+    /// An unvisited rule can still refer to a file that was merged away.
+    fn prerequisite<'a>(&'a self, _parent: &[u8], name: &'a [u8]) -> &'a [u8] {
+        self.resolve(name)
+    }
 }
 
 fn resolved_file_name<'a>(names: Option<&'a dyn FileNames>, name: &'a [u8]) -> &'a [u8] {
@@ -431,14 +436,14 @@ fn resolved_file_name<'a>(names: Option<&'a dyn FileNames>, name: &'a [u8]) -> &
 }
 
 pub fn write_prerequisites(output: &mut impl Write, dependencies: &[Dependency]) -> io::Result<()> {
-    write_prerequisites_with_names(output, dependencies, None, None)
+    write_prerequisites_with_names(output, dependencies, None, |name| name)
 }
 
-fn write_prerequisites_with_names(
+fn write_prerequisites_with_names<'a>(
     output: &mut impl Write,
-    dependencies: &[Dependency],
+    dependencies: &'a [Dependency],
     deferred: Option<&[SecondaryPrerequisite]>,
-    names: Option<&dyn FileNames>,
+    resolve: impl Fn(&'a [u8]) -> &'a [u8],
 ) -> io::Result<()> {
     let occurrences = dependencies.iter().enumerate().map(|(index, dependency)| {
         let name = if deferred.is_some_and(|clauses| {
@@ -448,7 +453,7 @@ fn write_prerequisites_with_names(
         }) {
             crate::parser::trim(&dependency.name)
         } else {
-            resolved_file_name(names, &dependency.name)
+            resolve(&dependency.name)
         };
         (name, dependency.order_only)
     });
@@ -529,7 +534,7 @@ fn write_implicit_rule_targets<'a>(
         output,
         &rule.dependencies,
         rule.secondary.as_deref().map(Vec::as_slice),
-        None,
+        |name| name,
     )?;
     if let Some(recipes) = &rule.recipes {
         write_recipes_with_presentation(
@@ -1444,7 +1449,9 @@ impl<'a, W: Write> FilePrinter<'a, W> {
             ),
             (None, None) => (&[][..], None),
         };
-        write_prerequisites_with_names(output, dependencies, deferred, names)?;
+        write_prerequisites_with_names(output, dependencies, deferred, |name| {
+            names.map_or(name, |names| names.prerequisite(file.name, name))
+        })?;
         for (selected, text) in [
             (
                 file.precious,

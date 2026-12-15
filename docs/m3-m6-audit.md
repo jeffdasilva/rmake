@@ -617,6 +617,12 @@ covers mixed required and optional failure policies.
   An ordinary recipe or implicit group can still find the new file there.
   [Generated source](../tests/cases/gpath-group-owner-restart/Makefile) ·
   [Implicit group](../tests/cases/gpath-group-owner-implicit/Makefile)
+- When a VPATH search merges with an existing file record, `-p` shows
+  the searched name on visited prerequisite edges and the original spelling
+  on untouched siblings. A permanent GPATH move or a search into a vacant
+  record changes the name visible through every edge.
+  [Order-only sibling](../tests/cases/vpath-unvisited-prerequisite-sibling/Makefile) ·
+  [Permanent merge](../tests/cases/vpath-unvisited-prerequisite-permanent/Makefile)
 - Late GPATH cases cover queued summaries for raw and canonical operands,
   named and unnamed visited destinations with prerequisite ancestry, and a
   separate row for a recreated raw spelling. Unvisited canonical rows preserve

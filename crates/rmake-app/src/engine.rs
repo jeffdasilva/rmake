@@ -9546,6 +9546,28 @@ impl Engine {
             })
     }
 
+    // Inspection follows a rename after checking each edge. Another
+    // occurrence still points at the original file until it too is checked.
+    fn debug_inspected_alias<'a>(&'a self, target: &'a [u8]) -> Option<&'a [u8]> {
+        if !self.output.debug_mask().has(crate::debug::Mask::VERBOSE)
+            || !self.aliases.merged(target)
+            || !self.debug_was_considered(target)
+        {
+            return None;
+        }
+        let selected = self.aliases.resolve(target);
+        let outcome = self.file_traversals.outcome(selected)?;
+        if outcome.failed || outcome.fatal || outcome.question_outdated {
+            return None;
+        }
+        // Only GPATH has already changed the original file's printed name.
+        Some(if self.gpath_match(target, selected) {
+            selected
+        } else {
+            target
+        })
+    }
+
     /// Missing intermediate files do not by themselves make a parent stale.
     /// Update their real inputs first, and materialize the chain only if an
     /// input is newer than the parent (or another prerequisite requires it).
@@ -9556,6 +9578,7 @@ impl Engine {
         time: Option<SystemTime>,
         depth: usize,
         recheck: bool,
+        first_parent_inspection: bool,
     ) -> Inspection {
         let prepared = if rmake_core::filenames::archive_parts(target).is_some() {
             match self.prepare_search_name(target) {
@@ -9616,7 +9639,12 @@ impl Engine {
             let visit = if parent.branch.is_none() && self.debug_inspects_completed_leaf(target) {
                 BuildVisit::InspectIntermediate
             } else if !self.parallel_graph() && self.ordinary_implicit_update() {
-                BuildVisit::IntermediateInput
+                if first_parent_inspection && let Some(name) = self.debug_inspected_alias(target) {
+                    crate::debug::emit(&self.output, crate::debug::Event::Pruning(name, depth));
+                    BuildVisit::InspectIntermediate
+                } else {
+                    BuildVisit::IntermediateInput
+                }
             } else {
                 BuildVisit::Ordinary
             };
@@ -9631,6 +9659,7 @@ impl Engine {
                 pending: self.pending(target),
             };
         }
+        let first_inspection = self.file_traversals.visit(target).is_none();
         let records = &self.database.file_records;
         self.file_traversals.remember_visit(target, || FileVisit {
             parent: Some(OwnedScopeParent::new(parent, records.id(parent.target))),
@@ -9736,6 +9765,7 @@ impl Engine {
                 time,
                 depth + 1,
                 self.completed_serial_secondary(&dep.name),
+                first_inspection,
             );
             if let Some(remake) = &mut self.active_makefile_remake {
                 remake.optional = optional;
@@ -11429,6 +11459,20 @@ impl Engine {
                             self.retain_database_time(&name, time);
                         }
                     }
+                    // GPATH changes the name before the destination's
+                    // phony status is checked. A tentative VPATH merge
+                    // instead carries its pre-merge clock into the update.
+                    let time = if permanent
+                        && !reopened_phony
+                        && self.ordinary_implicit_update()
+                        && !self.parallel_graph()
+                        && self.assumed_time(&name).is_none()
+                        && self.special(b".PHONY", &name, false)
+                    {
+                        None
+                    } else {
+                        time
+                    };
                     self.path_observations
                         .insert(name.clone(), Some((None, time)));
                     return Ok(Some(name));
@@ -20896,6 +20940,7 @@ impl Engine {
                 state.comparison,
                 state.depth + 1,
                 recheck,
+                false,
             );
             // A cached running recipe can report no timestamp while a sibling
             // is still writing the intermediate. Wait for its final clock.
@@ -21601,6 +21646,16 @@ impl Engine {
                 .as_ref()
                 .is_some_and(|files| files.is_new_time(before));
         let assumed_phony = newest_phony && rule.recipes.is_none();
+        // A tentative search can observe a real clock before merging
+        // into a phony file. Use it for the prerequisite report even
+        // if this destination has no recipe.
+        let searched_phony = phony
+            && before.is_some()
+            && branch.is_none()
+            && group.is_none()
+            && self.ordinary_implicit_update()
+            && !self.parallel_graph()
+            && self.aliases.contains_source_or_destination(target);
         let mask = self.output.debug_mask();
         let always_make = self.always_make();
         let show_prerequisites = mask.has(crate::debug::Mask::BASIC);
@@ -21621,6 +21676,7 @@ impl Engine {
             && (!phony
                 || assumed_phony
                 || reopened_phony
+                || searched_phony
                 || (newest_phony && self.ordinary_implicit_update() && !self.parallel_graph()))
             && !outcome.failed
             && !outcome.question_outdated
@@ -21737,7 +21793,7 @@ impl Engine {
             && !outcome.question_outdated
             && !double_without_prerequisites
             && before.is_some()
-            && (!phony || ((assumed_phony || reopened_phony) && !stale))
+            && (!phony || searched_phony || ((assumed_phony || reopened_phony) && !stale))
             && !rule.record_only
             && rule.recipes.is_none()
             && !always_make
