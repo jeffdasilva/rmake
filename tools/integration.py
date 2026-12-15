@@ -232,6 +232,57 @@ def retained_file_metadata(work, names):
     return observed
 
 
+def recover_missing_output(step, work, files, recovery, command, witness):
+    name = str(safe_name(recovery['output']))
+    output = work / name
+    relink = set(recovery.get('relink', ()))
+    original = files.get('work/' + name)
+    if (original is None or original['type'] != 'file'
+            or not output.resolve(strict=True).is_relative_to(work.resolve(strict=True))):
+        raise h.HarnessError('missing-output recovery needs a regular workspace file')
+    if relink:
+        magic = b'!<arch>\n'
+    else:
+        if not original['mode'] & 0o111:
+            raise h.HarnessError('missing-output recovery needs an executable')
+        magic = b'\x7fELF'
+    with output.open('rb') as stream:
+        if stream.read(len(magic)) != magic:
+            raise h.HarnessError('selected output has unexpected file magic')
+    preserved = set(recovery['preserve'])
+    preserved.update(str(path.relative_to(work)) for path in output.parent.glob('*.o'))
+    before = retained_file_metadata(work, preserved)
+    if relink:
+        witness['linked_before'] = retained_file_metadata(work, relink | {name})
+    output.unlink()
+    witness.update(output=name, absent=not os.path.lexists(output), preserved_before=before,
+                   before={key: original[key] for key in ('sha256', 'mode')})
+    if not witness['absent']:
+        raise h.HarnessError('selected output was not absent before recovery')
+    recovered = step('recover-missing-output', command)
+    replacement = recovered.filesystem.get('work/' + name, {})
+    witness['after'] = {key: replacement.get(key) for key in ('sha256', 'mode')}
+    after = retained_file_metadata(work, preserved)
+    witness['preserved_after'] = after
+    errors = []
+    if recovered.filesystem != files or before != after:
+        errors.append('missing-output recovery changed output bytes, modes or retained files')
+    if relink:
+        # A deterministic linker can reproduce identical bytes. Verify that both
+        # consumers were actually updated after the archive was recreated.
+        linked = retained_file_metadata(work, relink | {name})
+        witness['linked_after'] = linked
+        for path, metadata in linked.items():
+            if (metadata['mtime_ns'] <= witness['linked_before'][path]['mtime_ns']
+                    or metadata['mtime_ns'] < linked[name]['mtime_ns']):
+                errors.append('missing or stale archive rebuild: ' + path)
+        noop = step('recovery-noop', command)
+        witness['noop'] = retained_file_metadata(work, preserved | relink | {name})
+        if noop.filesystem != recovered.filesystem or witness['noop'] != (after | linked):
+            errors.append('no-op modified the recovered archive build')
+    return errors
+
+
 def staged_reinstall(step, work, files, removed, install_command):
     stage = work / 'stage'
     if stage.resolve(strict=True) != work.resolve(strict=True) / 'stage' or not stage.is_dir():
@@ -331,14 +382,19 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         recovery_name = str(safe_name(recovery['output']))
         if recovery_name not in project['watched'] or recovery_name in recovery['preserve']:
             raise h.HarnessError('missing-output recovery must select one watched output to remove')
-        expected_steps += 2
+        relink = set(recovery.get('relink', ()))
+        if (bool(relink) != recovery_name.endswith('.a')
+                or not relink.issubset(project['watched'])
+                or relink.intersection([recovery_name, *recovery['preserve']])):
+            raise h.HarnessError('archive recovery requires distinct watched link targets')
+        expected_steps += 3 if relink else 2
     if configuration is not None:
         expected_steps += 1
         row['configuration_command'] = [str(runtime / 'bin/make'), *configuration['args']]
     expected_stdout = {}
     if 'expected_build_stdout_hex' in project:
         expected_stdout.update(dict.fromkeys(
-            ('fresh', 'noop', 'rebuild', 'recover-missing-output', 'rebuild-after-clean'),
+            ('fresh', 'noop', 'rebuild', 'recover-missing-output', 'recovery-noop', 'rebuild-after-clean'),
             bytes.fromhex(project['expected_build_stdout_hex'])))
     expected_stderr = {}
     if 'expected_build_stderr_hex' in project:
@@ -473,32 +529,10 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 if not validate_smoke(reinstall_smoke, expected_smoke):
                     check(['independent reinstalled shared library smoke bytes'])
             if recovery is not None:
-                work = runtime / 'work'
-                output = work / recovery_name
-                original = smoke.filesystem.get('work/' + recovery_name)
-                if (original is None or original['type'] != 'file' or not original['mode'] & 0o111
-                        or not output.resolve(strict=True).is_relative_to(work.resolve(strict=True))):
-                    raise h.HarnessError('missing-output recovery needs a regular workspace executable')
-                with output.open('rb') as executable:
-                    if executable.read(4) != b'\x7fELF':
-                        raise h.HarnessError('missing-output recovery needs an ELF executable')
-                preserved = set(recovery['preserve'])
-                preserved.update(str(path.relative_to(work)) for path in output.parent.glob('*.o'))
-                before = retained_file_metadata(work, preserved)
-                output.unlink()
-                witness = {'output': recovery_name, 'absent': not os.path.lexists(output),
-                           'before': {key: original[key] for key in ('sha256', 'mode')},
-                           'preserved_before': before}
+                witness = {}
                 run['missing_output_witness'] = witness
-                if not witness['absent']:
-                    raise h.HarnessError('selected output was not absent before recovery')
-                recovered = step('recover-missing-output', command)
-                replacement = recovered.filesystem.get('work/' + recovery_name, {})
-                witness['after'] = {key: replacement.get(key) for key in ('sha256', 'mode')}
-                after = retained_file_metadata(work, preserved)
-                witness['preserved_after'] = after
-                if recovered.filesystem != smoke.filesystem or before != after:
-                    check(['missing-output recovery changed output bytes, modes or retained files'])
+                check(recover_missing_output(step, runtime / 'work', smoke.filesystem,
+                                             recovery, command, witness))
                 recovered_smoke = step('recovered-smoke', smoke_command, 10)
                 if not validate_smoke(recovered_smoke, expected_smoke):
                     check(['independent recovered executable smoke bytes'])

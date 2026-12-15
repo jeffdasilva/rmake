@@ -301,14 +301,77 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(raw['returncode'], failure[2])
                 self.assertEqual(raw.get('filesystem_complete', True), not guarded)
 
-    def test_missing_output_recovery_is_opt_in_for_the_lua_pipe_profile(self):
+    def test_missing_output_recovery_selects_only_the_reviewed_profiles(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))
         enabled = {name: profile['missing_output_recovery']
                    for name, (profile, _) in cases.items() if 'missing_output_recovery' in profile}
-        self.assertEqual(enabled, {'lua-5.4.9': {
-            'output': 'src/lua',
-            'preserve': ['src/lua.o', 'src/lapi.o', 'src/luac.o', 'src/liblua.a', 'src/luac'],
-        }})
+        self.assertEqual(enabled, {
+            'lua-5.4.9': {
+                'output': 'src/lua',
+                'preserve': ['src/lua.o', 'src/lapi.o', 'src/luac.o', 'src/liblua.a', 'src/luac'],
+            },
+            'zlib-1.3.2-parallel-relink': {
+                'output': 'libz.a', 'relink': ['example', 'minigzip'],
+                'preserve': ['adler32.o', 'example.o', 'minigzip.o'],
+            },
+        })
+        parallel, source = cases['zlib-1.3.2-parallel-relink']
+        self.assertIs(source, cases['zlib-1.3.2'][0])
+        self.assertEqual(parallel['configure'], ['/bin/sh', './configure', '--static'])
+        self.assertEqual(parallel['args'][:3], ['-j3', '--jobserver-style=fifo', '--output-sync=target'])
+        self.assertEqual(parallel['expected_build_stdout_hex'], '')
+        self.assertEqual(parallel['expected_build_stderr_hex'], '')
+
+    def test_archive_recovery_requires_relinked_consumers_and_unmodified_objects(self):
+        action = {'output': 'libx.a', 'relink': ['left', 'right'], 'preserve': ['one.o']}
+        for fault in ('none', 'unchanged', 'older', 'object', 'content', 'noop'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                archive = work / 'libx.a'
+                archive.write_bytes(b'!<arch>\n')
+                for name in ('left', 'right', 'one.o', 'other.o'):
+                    (work / name).write_bytes(b'\x7fELF')
+                for path in work.iterdir():
+                    os.utime(path, (100, 100))
+                files = h.snapshot({'work': work})
+
+                phases = []
+
+                def recover(label, command):
+                    phases.append(label)
+                    self.assertEqual(command, ['make', 'static'])
+                    if label == 'recovery-noop':
+                        if fault == 'noop':
+                            os.utime(work / 'left', (300, 300))
+                        return h.Observation(b'', b'', 0, None, h.snapshot({'work': work}))
+                    self.assertFalse(archive.exists())
+                    archive.write_bytes(b'!<arch>\n')
+                    os.utime(archive, (200, 200))
+                    os.utime(work / 'left', (210, 210))
+                    if fault != 'unchanged':
+                        stamp = 150 if fault == 'older' else 210
+                        os.utime(work / 'right', (stamp, stamp))
+                    if fault == 'object':
+                        os.utime(work / 'other.o', (250, 250))
+                    if fault == 'content':
+                        archive.write_bytes(b'!<arch>\nchanged')
+                        os.utime(archive, (200, 200))
+                    return h.Observation(b'', b'', 0, None, h.snapshot({'work': work}))
+
+                witness = {}
+                errors = i.recover_missing_output(recover, work, files, action, ['make', 'static'], witness)
+                self.assertEqual(phases, ['recover-missing-output', 'recovery-noop'])
+                self.assertTrue(witness['absent'])
+                self.assertEqual(set(witness['preserved_before']), {'one.o', 'other.o'})
+                if fault in ('unchanged', 'older'):
+                    self.assertEqual(errors, ['missing or stale archive rebuild: right'])
+                elif fault == 'noop':
+                    self.assertEqual(errors, ['no-op modified the recovered archive build'])
+                elif fault != 'none':
+                    self.assertEqual(errors, ['missing-output recovery changed output bytes, modes or retained files'])
+                else:
+                    self.assertEqual(errors, [])
+                    self.assertEqual(witness['before'], witness['after'])
 
     def test_clean_rebuild_is_opt_in_for_the_pinned_xxhash_profile(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))
