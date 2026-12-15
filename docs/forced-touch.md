@@ -115,6 +115,14 @@ launch can finalize twice, matching duplicate touch output. Initial dispatch
 exhaustion also follows the latter path. Focused helper tests check these
 transitions separately from shell preparation and filesystem effects.
 
+When touch mode begins during recipe expansion, a [plus supplied by a
+variable](../tests/cases/forced-touch-live-prefix-body/Makefile) can force
+a command to run. Skipping the completion touch also requires a recursive
+line in the original recipe. A [literal forced sibling](../tests/cases/forced-touch-live-prefix-sibling/Makefile)
+meets that requirement if all lines are forced after expansion. For a
+[generated include](../tests/cases/forced-touch-live-prefix-remake/Makefile),
+the completion touch can create the missing file and restart the reader.
+
 A one-shell recipe can enter touch mode during body or shell configuration
 expansion. If the prepared script ends in a scan without launching a child,
 both completion passes can touch the target. Plain touch selected before

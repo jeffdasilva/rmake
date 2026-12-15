@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-export-launch-multi"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "build.out", "later", "verify"]
+timeout_seconds = 5
+description = "Later lines of an already expanded recipe can be skipped after the first launch enabled touch mode."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+touch build.out
+touch build.out
+touch later
+ran=[enabled] targets=[build.out later] effects=[] value=[] restarts=[]
+'''
+stderr = ""

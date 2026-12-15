@@ -23275,6 +23275,12 @@ impl Engine {
                         child.env_remove(os(name));
                     }
                 }
+                // Export expansion happens after the launch decision. Keep
+                // this command, but use the live options for its completion
+                // and for the next recipe, even if that recipe skips expansion.
+                if let Some(options) = self.flag_state.take() {
+                    self.options = options;
+                }
                 if let Some((first, reads)) = first_export_include {
                     self.retain_scoped_include_open_times(first, reads);
                 }
@@ -23749,13 +23755,11 @@ impl Engine {
                 return Execution::fatal(ran);
             }
         }
-        // An expanded one-shell prefix forces execution, including queued
-        // script tails. A touch completion uses the declared recursion.
-        let all_recursive = if one_shell && self.options.touch {
-            flow.has_declared_recursion()
-        } else {
-            !flow.has_ordinary()
-        };
+        // An expanded '+' can force a command to run after touch mode
+        // becomes active. Suppressing the completion touch also requires
+        // at least one recursive line in the original recipe.
+        let all_recursive =
+            !flow.has_ordinary() && (!self.options.touch || flow.has_declared_recursion());
         if !self.options.touch || phony || all_recursive {
             return Execution::success(ran).with_recursion(all_recursive);
         }

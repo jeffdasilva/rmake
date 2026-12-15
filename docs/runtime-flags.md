@@ -53,6 +53,20 @@ active by recipe time and is included in the flags passed to recursive builds.
 GNU's [special-variable reference](https://www.gnu.org/software/make/manual/html_node/Quick-Reference.html)
 explains the portability role of `GNUMAKEFLAGS`.
 
+## Changes while preparing a child environment
+
+An exported variable can set `MAKEFLAGS` after make has decided to run a
+command. The [selected command](../tests/cases/runtime-flags-export-launch-touch/Makefile)
+still runs. If the export enables `-t`, completion can touch the target,
+and the next ordinary recipe skips expansion. A [recursive child](../tests/cases/runtime-flags-export-launch-child/Makefile)
+can still run without touching its parent target.
+
+When remaking an included makefile, the same timing can [create the
+source and restart the reader](../tests/cases/runtime-flags-export-launch-restart/Makefile).
+An export that enables `-n` instead can [leave a newly written file on
+disk](../tests/cases/runtime-flags-export-launch-dry/Makefile) without
+restarting the reader.
+
 ## Check a runtime option change
 
 From the rmake checkout, prepare the comparison tools and run the relevant

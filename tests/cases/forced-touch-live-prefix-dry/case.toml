@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "forced-touch-live-prefix-dry"
+requirement = "serial.forced-touch"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "build.out", "later", "verify"]
+timeout_seconds = 5
+description = "The same forced command runs without a physical touch when expansion enables dry run."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+printf selected > launched
+printf final > later
+files=[launched expanded] restarts=[] loaded=[]
+:
+'''
+stderr = ""

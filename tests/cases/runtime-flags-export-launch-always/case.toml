@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-export-launch-always"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "later", "verify"]
+timeout_seconds = 5
+description = "Always-make selected during a makefile update rebuilds an existing ordinary goal."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] loaded=[]
+ran=[enabled] targets=[later] effects=[expanded] value=[final] restarts=[]
+'''
+stderr = ""
