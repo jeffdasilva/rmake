@@ -42,24 +42,31 @@ When using a provisioned reference from another checkout, pass its executable
 with `--oracle PATH` and its verified profile with `--oracle-profile PATH`.
 Without the profile option, the runner uses the current checkout's profile.
 
-To compare an alternate C compiler, select the serial xxHash profile, either
-bzip2 profile, or any combination of those three. Supply the compiler
-executable and name each profile explicitly.
+To compare an alternate C compiler, choose any combination of serial xxHash,
+serial or parallel bzip2, and either Lua jobserver profile. Supply the
+compiler executable and name each profile explicitly.
 
 ```sh
 python3 tools/integration.py --case xxhash-0.8.3 --cc /usr/bin/clang-19 \
   --case bzip2-1.0.8 --case bzip2-1.0.8-parallel-fifo \
+  --case lua-5.4.9 --case lua-5.4.9-parallel-fifo \
   --candidate target/release/rmake --stop-on-unexpected-gnu \
-  --report artifacts/integration/xxhash-bzip2-clang.json
+  --report artifacts/integration/alternate-compiler.json
 ```
 
-The runner replaces the single `CC=/usr/bin/cc` operand for each selected
-profile. It records the chosen executable's identity alongside the host tools
-and preserves the original manifest in the report. Each comparison uses the
-same compiler for both GNU runs and rmake. The xxHash profile retains its
+The runner replaces the compiler in the single `CC` operand for each selected
+profile. Lua keeps its `-std=gnu99` flag through the recursive build under
+both pipe and FIFO jobservers. The separate `--link-retry` campaign still
+requires the pinned compiler. The runner records the chosen executable's
+identity alongside the host tools and preserves the original manifest in
+the report. Each comparison uses the same compiler for both GNU runs and rmake. The xxHash profile retains its
 recursive clean and checksum checks. Both bzip2 builds must pass the source
 rebuild and compression round trip, including the four-slot FIFO build with
 target output synchronization.
+
+If an executable identity check fails, the runner replaces any existing
+summary at the requested report path with a failed result. This happens
+before it creates a raw record directory or starts a project build.
 
 ## Choose a profile
 

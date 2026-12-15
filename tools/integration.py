@@ -30,7 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / 'tests/integration/projects.json'
 SOURCE_TIME = 1600000000000000000
 IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9._-]*')
-ALTERNATE_CC_PROFILES = ('xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo')
+LUA_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
+ALTERNATE_CC_PROFILES = ('xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo', *LUA_PROFILES)
 STAGED_INSTALL_ARGS = ('DESTDIR=stage', 'LDCONFIG=:', 'install')
 
 
@@ -137,10 +138,12 @@ def project_profiles(plan):
 def with_compiler(project, plan, compiler):
     command_args = list(project.get('args', plan['args']))
     operands = [index for index, arg in enumerate(command_args) if arg.startswith('CC=')]
-    if len(operands) != 1 or command_args[operands[0]] != 'CC=/usr/bin/cc':
-        raise h.HarnessError(f"{project['id']} requires one plain CC=/usr/bin/cc assignment")
+    suffix = ' -std=gnu99' if project['id'] in LUA_PROFILES else ''
+    expected = 'CC=/usr/bin/cc' + suffix
+    if len(operands) != 1 or command_args[operands[0]] != expected:
+        raise h.HarnessError(f"{project['id']} requires one {expected} assignment")
     # The assignment becomes a shell command after Make expands its value.
-    command_args[operands[0]] = 'CC=' + shlex.quote(str(compiler)).replace('$', '$$')
+    command_args[operands[0]] = 'CC=' + shlex.quote(str(compiler)).replace('$', '$$') + suffix
     return dict(project, args=command_args)
 
 
@@ -579,7 +582,6 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     return row
 
 
-LUA_RETRY_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
 LUA_LINK_ERROR = (b'make[2]: *** [Makefile:64: lua] Error 1\n'
                   b'make[1]: *** [Makefile:126: linux-noreadline] Error 2\n'
                   b'make: *** [Makefile:55: linux] Error 2\n')
@@ -590,7 +592,7 @@ def link_retry_campaign(project, fixture, runtime, binaries, plan, parts):
     name = project['id']
     command = [str(runtime / 'bin/make'), *project['args'], project['target']]
     assignments = [i for i, arg in enumerate(command) if arg.startswith('CC=')]
-    if name not in LUA_RETRY_PROFILES or len(assignments) != 1:
+    if name not in LUA_PROFILES or len(assignments) != 1:
         raise h.HarnessError('link retry requires a reviewed Lua compiler assignment')
     rejected = command.copy()
     rejected[assignments[0]] = 'CC=/usr/bin/false'
@@ -737,7 +739,7 @@ def main(argv=None, *, verify_reference=None):
     if args.link_retry:
         if args.bootstrap_only or args.cc is not None:
             parser.error('--link-retry requires the pinned Lua build tools and inputs')
-        cases = {name: cases[name] for name in LUA_RETRY_PROFILES}
+        cases = {name: cases[name] for name in LUA_PROFILES}
     if args.case and set(args.case) - cases.keys():
         parser.error('unknown exact project or profile')
     if args.cc is not None and (
@@ -765,6 +767,13 @@ def main(argv=None, *, verify_reference=None):
             profile = oracle.verify(reference, args.oracle_profile)
         else:
             profile = verify_reference(reference)
+        binaries = [reference, reference]
+        if args.candidate:
+            binaries.append(args.candidate.resolve())
+        identities = [h.executable_identity(binary) for binary in binaries]
+        compiler_identity = h.executable_identity(compiler)
+        build_tools = {name: h.executable_identity(Path('/usr/bin') / name)
+                       for name in ('cc', 'as', 'ar', 'ld')}
     except (h.HarnessError, oracle.OracleError, OSError, ValueError) as error:
         if not args.bootstrap_only:
             # Keep the preflight error if the previous report is unwritable.
@@ -776,8 +785,6 @@ def main(argv=None, *, verify_reference=None):
                               'projects': [], 'passed': False, 'error': str(error)}
                     args.report.write_text(json.dumps(failed, indent=2) + '\n')
         raise
-    binaries = [reference, reference]
-    if args.candidate: binaries.append(args.candidate.resolve())
     args.report.parent.mkdir(parents=True, exist_ok=True)
     parts = Path(tempfile.mkdtemp(prefix=args.report.stem + '-raw-', dir=args.report.parent))
     report = {'classification': plan['classification'], 'manifest': plan,
@@ -785,16 +792,14 @@ def main(argv=None, *, verify_reference=None):
               'record_tool_sha256': h.sha256_file(Path(integration_records.__file__)),
               'reference_profile': profile['profile_id'],
               'affinity': sorted(os.sched_getaffinity(0)), 'oracle_only': args.candidate is None,
-              'binaries': [h.executable_identity(b) for b in binaries],
-              'compiler': h.executable_identity(compiler), 'projects': []}
+              'binaries': identities, 'compiler': compiler_identity, 'projects': []}
     report['host'] = {'python': sys.version, 'kernel': platform.uname()._asdict(),
                       'libc': platform.libc_ver(), 'locale': 'C'}
     if args.link_retry:
         report['classification'] = 'recursive Lua link failure and retry'
         report['expected_link_failure'] = {'returncode': 2, 'stdout_hex': '', 'stderr_hex': LUA_LINK_ERROR.hex()}
         report['failure_command'] = {'path': '/usr/bin/false', 'sha256': h.sha256_file(Path('/usr/bin/false'))}
-    report['build_tools'] = {name: h.executable_identity(Path('/usr/bin') / name)
-                             for name in ('cc', 'as', 'ar', 'ld')}
+    report['build_tools'] = build_tools
     shell = Path('/bin/sh').resolve()
     report['shell'] = {'path': str(shell), 'sha256': h.sha256_file(shell)}
     try:
