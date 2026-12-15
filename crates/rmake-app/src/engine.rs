@@ -11577,7 +11577,8 @@ impl Engine {
             || self.has_requested_goal_name(to);
         let bare_destination = tentative_archive.is_none()
             && (named_destination || self.makefile_names.contains(to))
-            && self.serial_goal_execution()
+            && self.job_slots() == 1
+            && (!self.remaking || !self.makefile_names.contains(to))
             && !self.options.question
             && self.assumptions.is_none()
             && self.file_traversals.visit(from).is_none()
@@ -18732,7 +18733,9 @@ impl Engine {
     }
 
     fn serial_search_declarations(&self, target: &[u8]) -> bool {
-        self.serial_goal_execution()
+        // A makefile's ordinary prerequisites use the same search clocks
+        // and names as goals. The makefile itself owns its read observation.
+        self.job_slots() == 1
             && !self.options.question
             && self.assumptions.is_none()
             && !self.makefile_names.contains(target)

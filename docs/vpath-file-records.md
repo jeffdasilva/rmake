@@ -54,6 +54,13 @@ first double-colon declaration to that record. Even if [another goal
 already checked the file](../tests/cases/vpath-merged-head-warm/Makefile),
 the newly attached declaration gets its own update check.
 
+The same serial search rules apply to ordinary prerequisites of an
+included makefile. A [copy into a GPATH directory](../tests/cases/vpath-remake-input-clock/Makefile)
+can make the include stale and trigger a restart. A [previously mentioned
+destination](../tests/cases/vpath-remake-input-mentioned/Makefile) can keep
+the include current. The include itself retains its read-time filename and
+timestamp for the restart decision.
+
 ## Merge phase and rule metadata
 
 Double-colon record merging combines the two heads. The destination keeps its

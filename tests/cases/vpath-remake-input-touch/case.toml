@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-remake-input-touch"
+requirement = "resolution.vpath-records"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-t", "result"]
+timeout_seconds = 5
+description = "Touch mode updates a searched input while remaking a missing include and exposes the new value to the restarted parent."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] value=[] files=[Makefile]
+tail=[cache/item.dat] first=[inputs/second.in] changed=[inputs/second.in]
+write=[settings.mk] input=[cache/item.dat] changed=[cache/item.dat]
+read=[1] value=[second via cache/item.dat] files=[Makefile settings.mk]
+result=[second via cache/item.dat] restarts=[1]
+'''
+stderr = ""
