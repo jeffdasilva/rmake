@@ -2222,6 +2222,64 @@ fn a_literal_implicit_input_only_marks_an_inferred_child_explicit() {
 }
 
 #[test]
+fn later_implicit_rules_recheck_inputs_in_restored_target_directories() {
+    for (change, selected) in [
+        (":", None),
+        ("touch -d @1600000002 $<", Some("source/d/sub/x.in")),
+        (
+            "touch -d @1600000002 alt/d/sub/x.in",
+            Some("alt/d/sub/x.in"),
+        ),
+        ("touch -d @1600000002 d/sub/x.in", Some("d/sub/x.in")),
+    ] {
+        let source = format!(
+            "vpath %.in alt:source\n\
+             all: d/sub/x.a d/sub/x.b\n\
+             %.a: %.in ; @{change}; printf '%s' '$<' > $@\n\
+             d/sub/%.b: d/sub/%.in ; @printf '%s' '$<|$?' > $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for dir in ["d/sub", "alt/d/sub", "source/d/sub"] {
+            fs::create_dir_all(project.0.join(dir)).unwrap();
+        }
+        project.file("source/d/sub/x.in", b"input", 1_600_000_000, 0);
+        project.file("d/sub/x.b", b"current", 1_600_000_001, 0);
+        let result = project
+            .command()
+            .args(["-s", "-p", "all"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let expected =
+            selected.map_or_else(|| "current".to_owned(), |input| format!("{input}|{input}"));
+        assert_eq!(
+            fs::read(project.0.join("d/sub/x.a")).unwrap(),
+            b"source/d/sub/x.in"
+        );
+        assert_eq!(
+            fs::read(project.0.join("d/sub/x.b")).unwrap(),
+            expected.as_bytes()
+        );
+        let selected = selected.unwrap_or("source/d/sub/x.in");
+        assert!(
+            stdout.contains("\nd/sub/x.a: source/d/sub/x.in\n"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!("\nd/sub/x.b: {selected}\n")),
+            "{stdout}"
+        );
+        assert_eq!(
+            stdout.matches("\nsource/d/sub/x.in:\n").count(),
+            1,
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\

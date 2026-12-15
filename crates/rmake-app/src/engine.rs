@@ -10591,7 +10591,7 @@ impl Engine {
                 && self.database.file_records.contains(target)
                 && self.database.file_records.logical_name(searched) == Some(target)
                 && !self.database.rules.contains_key(target)
-                && self.plain_implicit_basename(target)
+                && self.plain_implicit_search_leaf_name(target)
                 && self.ordinary_implicit_leaf_search()
                 && modified(target).is_none()
                 && let Some((Some(name), time)) = self
@@ -12494,7 +12494,7 @@ impl Engine {
             || self.database_contexts.contains_key(input)
             || self.target_contexts.contains_key(input)
             || self.has_requested_goal_name(input)
-            || !self.plain_implicit_basename(input)
+            || !self.plain_implicit_search_leaf_name(input)
         {
             return;
         }
@@ -13123,6 +13123,12 @@ impl Engine {
         } else {
             b""
         }
+    }
+
+    fn plain_implicit_search_leaf_name(&self, name: &[u8]) -> bool {
+        // A rule without a slash can restore the target's directory on
+        // its input. Re-entry follows the resulting relative name.
+        self.plain_implicit_history_name(name, rmake_core::implicit::directory_prefix(name))
     }
 
     fn plain_implicit_history_name(&self, name: &[u8], prefix: &[u8]) -> bool {
