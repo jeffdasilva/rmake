@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "searched-append-gpath"
+requirement = "variables.rhs-effects"
+candidate = "required"
+description = "A GPATH input before a later branch leaves the hidden append deferred until another target prepares its export."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[tail] origin=[undefined]
+caller=[caller]
+suffix=[]
+source=[inputs/scan]
+'''
+stderr = ""

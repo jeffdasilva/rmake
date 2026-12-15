@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "searched-pattern-caller-replay"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "A caller on the restarted pass keeps its override in a secondary-expansion include following a GPATH input."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=command", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] mode=[ready] source=[inputs/scan]
+SAVED := pattern
+caller=[caller]
+selected=[future.next]
+'''
+stderr = ""

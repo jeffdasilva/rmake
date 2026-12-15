@@ -5186,10 +5186,17 @@ impl Database {
     }
 
     fn active_eval_file_scope(&self, context: &ExpansionContext<'_>) -> Option<&VariableStore> {
-        self.active_eval_branch_scope(context)
-            .filter(|scope| !scope.is_later_double_colon_branch())
+        self.active_eval_branch_scope(context).filter(|scope| {
+            !scope.is_later_double_colon_branch()
+                && context
+                    .target_reads
+                    .as_deref()
+                    .is_some_and(|reads| !reads.has_file_aliases())
+        })
     }
 
+    // An unrelated search can rename or merge a prerequisite. The active
+    // branch still supplies its own append base and pattern caller scope.
     fn active_eval_branch_scope(&self, context: &ExpansionContext<'_>) -> Option<&VariableStore> {
         self.evaluation_scope.as_ref().filter(|scope| {
             self.rules_frozen
@@ -5197,10 +5204,7 @@ impl Database {
                 && scope
                     .file_locals_identity()
                     .is_some_and(|identity| !self.detached_history_owners.contains_key(&identity))
-                && context
-                    .target_reads
-                    .as_deref()
-                    .is_some_and(|reads| !reads.has_file_aliases())
+                && context.target_reads.is_some()
         })
     }
 

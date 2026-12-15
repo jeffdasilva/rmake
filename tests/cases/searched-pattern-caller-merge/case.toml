@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "searched-pattern-caller-merge"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "A caller override still masks a command assignment when an earlier VPATH prerequisite merged into a declared file."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=command", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[pattern] origin=[command line]
+caller=[caller]
+selected=[future.next]
+source=[inputs/scan]
+'''
+stderr = ""

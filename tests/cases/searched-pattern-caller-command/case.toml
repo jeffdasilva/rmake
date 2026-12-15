@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "searched-pattern-caller-command"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "Command precedence remains in force when no local override masks the global binding."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=command", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[command] origin=[command line]
+caller=[caller]
+source=[inputs/scan]
+'''
+stderr = ""

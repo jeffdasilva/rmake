@@ -99,6 +99,12 @@ the command line. The recursive expression still runs when the new target
 uses it. This lookup also applies in secondary expansion, included files
 and child environment preparation.
 
+A directory search can rename the caller or merge a different prerequisite
+into a declared file. The caller still supplies its visible override when
+an include registers a pattern. On [restart](../tests/cases/searched-pattern-caller-merge/Makefile),
+the command assignment is read again and the generated file retains the
+value saved by the earlier pattern.
+
 Deferred pattern shell assignments can evaluate nested make statements
 and includes while activating a target. A pattern registered during that
 expansion is considered for the current target only if it follows the
