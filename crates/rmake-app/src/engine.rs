@@ -200,6 +200,36 @@ fn promote_order_only_duplicates(dependencies: &mut [Dependency], ready: impl Fn
     }
 }
 
+fn resolve_prerequisite_aliases(aliases: &Aliases, dependencies: &mut [Dependency]) {
+    for dependency in dependencies {
+        let name = aliases.resolve(&dependency.name);
+        if name != dependency.name {
+            dependency.name = name.to_vec();
+        }
+    }
+}
+
+fn promote_prepared_duplicates(
+    aliases: &Aliases,
+    stored: &mut [Dependency],
+    prepared: &[Dependency],
+) {
+    if stored == prepared {
+        promote_order_only_duplicates(stored, |_| true);
+    } else if !aliases.is_empty() && stored.len() == prepared.len() {
+        // Directory search may have merged two spellings during traversal.
+        // Match the whole prepared chain before copying back just the roles.
+        let mut resolved = stored.to_vec();
+        resolve_prerequisite_aliases(aliases, &mut resolved);
+        if resolved == prepared {
+            promote_order_only_duplicates(&mut resolved, |_| true);
+            for (saved, entry) in stored.iter_mut().zip(resolved) {
+                saved.order_only = entry.order_only;
+            }
+        }
+    }
+}
+
 struct AutomaticValues {
     first: Vec<u8>,
     stem: Vec<u8>,
@@ -1627,7 +1657,8 @@ struct RuleState {
 }
 
 enum DeferredIntermediate {
-    Build(Vec<u8>),
+    // Preserve the inspected name and the declaration that owns its change.
+    Build { name: Vec<u8>, index: usize },
     // A completed input needs only the owner's verbose update visit.
     Reconsider(usize),
 }
@@ -19972,8 +20003,8 @@ impl Engine {
                     && self.ordinary_queries.first_verdict.is_none()
                     && !MakefileModes::from_options(&self.options).active();
                 for deferred in &state.deferred_intermediates {
-                    let dependency = match deferred {
-                        DeferredIntermediate::Build(name) => name,
+                    let (dependency, index) = match deferred {
+                        DeferredIntermediate::Build { name, index } => (name, *index),
                         DeferredIntermediate::Reconsider(index) => {
                             // GNU clears the considered mark before each forced
                             // update, including repeated and order-only edges.
@@ -19996,10 +20027,22 @@ impl Engine {
                         merge_child(&mut state.outcome, *child);
                         continue;
                     }
-                    let mut child = self.build(
+                    // Inspection alone did not run this recipe. Observe the
+                    // change on the occurrence that forces the actual update.
+                    let observe = self.tracks_serial_prerequisite_change(target, &state, index);
+                    if observe && let Some(considered) = &mut self.debug_considered {
+                        // A forced update reconsiders each occurrence, even
+                        // when another one has already completed the recipe.
+                        considered.remove(self.aliases.resolve(dependency));
+                    }
+                    let mut initial_time = None;
+                    let mut child = self.build_recording_initial_time(
                         dependency,
                         Some(state.scope_parent(target)),
                         state.depth + 1,
+                        observe.then_some(&mut initial_time),
+                        BuildVisit::Ordinary,
+                        None,
                     );
                     let pending = self.pending(dependency);
                     if observe_intermediate
@@ -20061,6 +20104,36 @@ impl Engine {
                         child.search_after_update = false;
                         self.file_traversals.set_outcome(dependency, child);
                     }
+                    if observe
+                        && !pending
+                        && !child.failed
+                        && child.ran_refresh()
+                        && child.time.is_some()
+                        && !self.always_make()
+                        && let Some(stale) = &mut state.intermediate_stale
+                    {
+                        // Inspection already made the parent stale. After
+                        // materialization, $? and verbose output reflect the
+                        // change on this occurrence and the final timestamp.
+                        stale.remove(&index);
+                    }
+                    if !pending
+                        && self.serial_prerequisite_changed(
+                            dependency,
+                            initial_time,
+                            state.comparison,
+                            child,
+                        )
+                    {
+                        state.changed_edges.get_or_insert_default().insert(
+                            index,
+                            PrerequisiteChange {
+                                debug: true,
+                                automatic: true,
+                                group_stale: None,
+                            },
+                        );
+                    }
                     merge_child(&mut state.outcome, child);
                     waiting |= pending;
                 }
@@ -20090,7 +20163,8 @@ impl Engine {
     }
 
     fn ready_intermediate_goal(&self, state: &RuleState) -> bool {
-        let [DeferredIntermediate::Build(name)] = state.deferred_intermediates.as_slice() else {
+        let [DeferredIntermediate::Build { name, .. }] = state.deferred_intermediates.as_slice()
+        else {
             return false;
         };
         state.stale
@@ -20317,6 +20391,29 @@ impl Engine {
                 .is_some_and(|time| Some(time) <= comparison)
     }
 
+    fn serial_prerequisite_changed(
+        &self,
+        dependency: &[u8],
+        initial_time: Option<Option<SystemTime>>,
+        comparison: Option<SystemTime>,
+        child: Outcome,
+    ) -> bool {
+        // Even under -n or -t, an entirely recursive recipe runs
+        // and refreshes the physical timestamp. Simulated completions
+        // already contribute their logical time in the freshness check.
+        !child.failed
+            && child.ran_refresh()
+            // A known absence is a real observation. A recipe that
+            // creates a file with an old clock still changed this edge.
+            && initial_time.zip(child.time).is_some_and(|(before, after)| {
+                before != Some(after) && Some(after) <= comparison
+            })
+            // Follow the selected path just as the timestamp observation
+            // did. With -L the clock already accounts for the link itself.
+            && fs::metadata(os(self.resolved_name_ref(dependency)))
+                .is_ok_and(|metadata| metadata.is_file())
+    }
+
     fn tracks_serial_prerequisite_change(
         &self,
         target: &[u8],
@@ -20339,7 +20436,9 @@ impl Engine {
             && state.branch.is_none()
             && state.comparison.is_some()
             && !state.phony
-            && !dependency.order_only
+            // A normal duplicate can promote an order-only first occurrence
+            // after directory search. Keep its observation until finish_rule
+            // knows the canonical roles used for $?.
             && !dependency.hidden
             && rmake_core::filenames::archive_parts(target).is_none()
             && rmake_core::filenames::archive_parts(&dependency.name).is_none()
@@ -20547,7 +20646,10 @@ impl Engine {
                 if !self.file_traversals.has_outcome(dependency) {
                     state
                         .deferred_intermediates
-                        .push(DeferredIntermediate::Build(dependency.clone()));
+                        .push(DeferredIntermediate::Build {
+                            name: dependency.clone(),
+                            index,
+                        });
                 }
                 if !occurrence.order_only && (child.time.is_none() || child.time > state.comparison)
                 {
@@ -20695,21 +20797,13 @@ impl Engine {
                 && child.debug_time_changed
                 && (serial_observation
                     || (self.parallel_jobs.is_empty() && self.debug_has_logical_time(child)));
-            // Even under -n or -t, an entirely recursive recipe runs
-            // and refreshes the physical timestamp. Simulated completions
-            // already contribute their logical time in the freshness check.
             let automatic = !pending
-                && !child.failed
-                && child.ran_refresh()
-                // A known absence is a real observation. A recipe that
-                // creates a file with an old clock still changed this edge.
-                && initial_time.zip(child.time).is_some_and(|(before, after)| {
-                    before != Some(after) && Some(after) <= state.comparison
-                })
-                // Follow the selected path just as the timestamp observation
-                // did. With -L the clock already accounts for the link itself.
-                && fs::metadata(os(self.resolved_name_ref(dependency)))
-                    .is_ok_and(|metadata| metadata.is_file());
+                && self.serial_prerequisite_changed(
+                    dependency,
+                    initial_time,
+                    state.comparison,
+                    child,
+                );
             // A serial consumer decides whether it needs a rebuild as each
             // prerequisite finishes. An implicit group may subsequently run
             // for another member, even through an order-only dependency.
@@ -20934,19 +21028,9 @@ impl Engine {
             ..
         } = state;
         if !self.aliases.is_empty() {
-            for dependency in &mut rule.dependencies {
-                let name = self.aliases.resolve(&dependency.name);
-                if name != dependency.name {
-                    dependency.name = name.to_vec();
-                }
-            }
+            resolve_prerequisite_aliases(&self.aliases, &mut rule.dependencies);
             if let Some(group) = &mut group {
-                for dependency in &mut group.recipe_rule.dependencies {
-                    let name = self.aliases.resolve(&dependency.name);
-                    if name != dependency.name {
-                        dependency.name = name.to_vec();
-                    }
-                }
+                resolve_prerequisite_aliases(&self.aliases, &mut group.recipe_rule.dependencies);
             }
         }
         let recipe_rule = group.as_ref().map_or(&rule, |group| &group.recipe_rule);
@@ -21200,7 +21284,7 @@ impl Engine {
             let deferred: HashSet<_> = deferred_intermediates
                 .iter()
                 .filter_map(|item| match item {
-                    DeferredIntermediate::Build(name) => Some(self.aliases.resolve(name)),
+                    DeferredIntermediate::Build { name, .. } => Some(self.aliases.resolve(name)),
                     DeferredIntermediate::Reconsider(_) => None,
                 })
                 .collect();
@@ -22697,10 +22781,10 @@ impl Engine {
         {
             return;
         }
-        if let Some(captured) = self.expanded_prerequisites_mut(target, trace.branch)
-            && captured.as_slice() == trace.dependencies
+        if let Some(captured) = self.database_expanded_prerequisites.as_mut()
+            && let Some(stored) = captured.dependencies_mut(target, trace.branch)
         {
-            promote_order_only_duplicates(captured, |_| true);
+            promote_prepared_duplicates(&self.aliases, stored, trace.dependencies);
         }
         let ordinary_group = trace.branch.is_none()
             && !self.remaking
@@ -22722,16 +22806,16 @@ impl Engine {
         };
         let prepared = if rule.group.is_none() {
             trace.dependencies
-        } else if ordinary_group && rule.implicit_pattern.is_none() && rule.double_colon.is_none() {
+        } else if ordinary_group && rule.double_colon.is_none() {
             // Only the selected file's dependencies enter its automatic variables.
             trace.owner_dependencies
         } else {
             return;
         };
-        if rule.secondary.is_none() && rule.dependencies.as_slice() == prepared {
+        if rule.secondary.is_none() {
             // $< and $+ have already captured the original normal
             // occurrences. The role changes survive for the database dump.
-            promote_order_only_duplicates(&mut rule.dependencies, |_| true);
+            promote_prepared_duplicates(&self.aliases, &mut rule.dependencies, prepared);
         }
     }
 
