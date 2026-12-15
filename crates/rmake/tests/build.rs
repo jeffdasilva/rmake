@@ -1676,6 +1676,166 @@ fn database_clears_an_inferred_leaf_marker_before_its_first_search() {
 }
 
 #[test]
+fn database_retains_searched_stem_children_among_literal_prerequisites() {
+    // Measured on GNU Make 4.4.1. A declaration at the searched spelling
+    // already owns a file-table entry, but the child still looks up its input.
+    // Enumerate source first. A selective search can otherwise stop at x.in
+    // before reading either or both dot entries, depending on readdir order.
+    for (route, declaration, files, strings) in [
+        ("VPATH := source", "", 56, 48),
+        ("VPATH := source", "source/x.in:\n", 57, 50),
+        ("vpath %.in source", "", 44, 48),
+        ("vpath %.in source", "source/x.in:\n", 45, 50),
+    ] {
+        for startup in [false, true] {
+            let enable = if startup {
+                ""
+            } else {
+                "$(eval MAKEFLAGS += -p)"
+            };
+            let source = format!(
+                "files := $(wildcard source/*)\n{route}\n%.final: %.mid literal | %.aux\n\
+                 \t@{enable}touch -d @1600000043.500 $@\n\
+                 %.mid: %.in ; @touch -d @1600000040.125 $@\n\
+                 %.aux: %.in ; @touch -d @1600000041.250 $@\n{declaration}"
+            );
+            let project = Project::new(source.as_bytes());
+            fs::create_dir(project.0.join("source")).unwrap();
+            project.file("source/x.in", b"input\n", 1_600_000_000, 0);
+            project.file("literal", b"", 1_600_000_000, 0);
+
+            let mut command = project.command();
+            command.env("TZ", "UTC").arg("-s");
+            if startup {
+                command.arg("-p");
+            }
+            let result = command.arg("x.final").output().unwrap();
+            assert!(result.status.success(), "{:?}", result.stderr);
+            assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+            let stdout = String::from_utf8(result.stdout).unwrap();
+            let file_stats = stdout.split_once("# files hash-table stats:\n").unwrap().1;
+            assert!(
+                file_stats
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .contains(&format!("/{files}=")),
+                "{stdout}"
+            );
+            let lookups = if startup { strings - 3 } else { strings };
+            assert!(
+                stdout.contains(&format!("# strcache performance: lookups = {lookups} /")),
+                "{stdout}"
+            );
+            for (name, time) in [("x.mid", "12:27:20.125"), ("x.aux", "12:27:21.25")] {
+                let record = stdout
+                    .split_once(&format!("\n{name}: "))
+                    .unwrap()
+                    .1
+                    .split("\n\n")
+                    .next()
+                    .unwrap();
+                assert!(
+                    record.contains(&format!("#  Last modified 2020-09-13 {time}\n")),
+                    "{record}"
+                );
+                assert!(!project.0.join(name).exists());
+            }
+            assert!(project.0.join("x.final").is_file());
+            assert_eq!(fs::read(project.0.join("source/x.in")).unwrap(), b"input\n");
+        }
+    }
+}
+
+#[test]
+fn first_sibling_observes_a_searched_input_before_inspecting_it_as_missing() {
+    for route in ["VPATH := source", "vpath %.in source"] {
+        let source = format!(
+            "{route}\n%.final: %.mid literal | %.aux\n\
+             \t@$(eval MAKEFLAGS += -p)touch $@\n\
+             %.mid: %.in ; @printf '%s\\n' '$<' > $@\n\
+             %.aux: %.in ; @touch $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        fs::create_dir(project.0.join("source")).unwrap();
+        project.file("source/x.in", b"input\n", 1_600_000_000, 0);
+        project.file("literal", b"", 1_600_000_000, 0);
+        project.file("x.mid", b"stale\n", 1_599_999_999, 0);
+        let result = project.command().args(["-s", "x.final"]).output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert_eq!(fs::read(project.0.join("x.mid")).unwrap(), b"source/x.in\n");
+        assert!(!project.0.join("x.aux").exists());
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let input = stdout
+            .split_once("\nsource/x.in:\n")
+            .unwrap()
+            .1
+            .split("\n\n")
+            .next()
+            .unwrap();
+        assert!(
+            !input.contains("#  File is an intermediate prerequisite."),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn implicit_rules_reenter_a_searched_leaf_before_reusing_its_timestamp() {
+    // Read all directory entries before comparing exact string-cache counts.
+    for (route, files, strings) in [
+        ("VPATH := source", 47, 51),
+        ("vpath %.in source", 41, 48),
+        ("vpath %.in other:source", 45, 56),
+    ] {
+        for refresh in [false, true] {
+            let update = if refresh {
+                "touch -d @1600000002 $<; "
+            } else {
+                ""
+            };
+            let source = format!(
+                "files := $(wildcard source/*)\n{route}\nall: x.a x.b\n\t@$(eval MAKEFLAGS += -p):\n\
+                 %.a: %.in\n\t@{update}printf \"%s\\n\" \"$<\" > $@; touch -d @1600000003 $@\n\
+                 %.b: %.in\n\t@printf \"%s\\n\" \"$<\" > $@; touch -d @1600000004 $@\n"
+            );
+            let project = Project::new(source.as_bytes());
+            fs::create_dir(project.0.join("source")).unwrap();
+            if route.contains("other:") {
+                fs::create_dir(project.0.join("other")).unwrap();
+            }
+            project.file("source/x.in", b"source", 1_600_000_000, 0);
+            project.file("x.b", b"existing\n", 1_600_000_001, 0);
+
+            let result = project.command().args(["-s", "all"]).output().unwrap();
+            assert!(result.status.success(), "{:?}", result.stderr);
+            assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+            let stdout = String::from_utf8(result.stdout).unwrap();
+            assert_eq!(fs::read(project.0.join("x.a")).unwrap(), b"source/x.in\n");
+            let expected: &[u8] = if refresh {
+                b"source/x.in\n"
+            } else {
+                b"existing\n"
+            };
+            assert_eq!(fs::read(project.0.join("x.b")).unwrap(), expected);
+            assert_eq!(stdout.matches("\nsource/x.in:\n").count(), 1, "{stdout}");
+            assert!(!stdout.contains("\nx.in:\n"));
+            assert!(
+                stdout.contains(&format!(
+                    "# files hash-table stats:\n# Load=7/1024=1%, Rehash=0, Collisions=0/{files}=0%"
+                )),
+                "{stdout}"
+            );
+            assert!(
+                stdout.contains(&format!("# strcache performance: lookups = {strings} /")),
+                "{stdout}"
+            );
+        }
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\
