@@ -929,6 +929,8 @@ def grouped_prerequisite_mode_models(worker: bytes, markers: dict[str, bytes]) -
     # A retained read peer triggers a restart even when the recipe rewrites neither file.
     shapes = (
         ('optional', both, 'left right', 'left right', '', True, True),
+        ('repeat-peer', '-include owner.gen peer.gen ./peer.gen\n', 'left | right', 'left', 'right', True, True),
+        ('repeat-owner', '-include owner.gen ./owner.gen peer.gen\n', 'left right', 'left right', '', False, True),
         ('mixed', mixed, 'left | right', 'left', 'right', True, True),
         ('reversed', reverse, 'left right', 'left right', '', False, True),
         ('owner-only', owner, 'left | right', 'left', 'right', False, False),

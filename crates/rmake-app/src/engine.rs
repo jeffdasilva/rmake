@@ -5387,6 +5387,14 @@ impl Engine {
                 // without a rule uses the timestamp of its first graph visit.
                 let mut before = if failed_opens.contains(name) {
                     Some(None)
+                } else if pending_peer
+                    && !visit_modes.active()
+                    && let Some(job) = self.parallel_jobs.primary.get(name)
+                    && job.continuation.branch.is_none()
+                {
+                    // An earlier source started this recipe as a prerequisite.
+                    // Its running child may already have changed the file.
+                    Some(job.before)
                 } else {
                     self.database
                         .rules
@@ -8155,13 +8163,13 @@ impl Engine {
                                     && self.options.load_limit.is_none()
                                     && !self.database.loaded_modules.contains_key(name)
                                     && self.database.rules.get(name).is_some_and(|rule| {
-                                        rule.group.is_none()
-                                            && rule.double_colon.is_none()
+                                        // Same-policy reads share the prerequisite
+                                        // traversal and the single-colon recipe.
+                                        rule.double_colon.is_none()
                                             && rule.recipes.is_some()
-                                            && ((rule.dependencies.is_empty()
-                                                && rule.secondary.is_none())
+                                            && (rule.secondary.is_none()
                                                 || (file.optional
-                                                    && rule.secondary.is_some()
+                                                    && rule.group.is_none()
                                                     && self.is_makefile_goal(name, named_sources)
                                                     && self.simple_named_remake(
                                                         file,
