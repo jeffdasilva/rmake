@@ -2080,6 +2080,14 @@ The [developer-flow gate](../tests/developer-flows/README.md) exercises the actu
 top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,
 cleanup modes, benchmark failures and positive untimed reports. Cold/warm
 bootstrap checks use verified inputs and disposable installation prefixes.
+The incremental build flow changes the packager's `RMAKE_INCLUDEDIR`
+setting through the top-level Makefile. It checks the compiled path, a real
+rebuild, and a repeated build that preserves the executable. The focused
+self-hosted target exercises the same flow through rmake. A second flow
+builds both development and release executables in one Cargo target tree.
+It changes `RMAKE_LIBDIR` for the release product alone and runs both
+executables after each make invocation to check profile isolation.
+
 At `6b77d3a7`, all 21 maintained developer flows matched two GNU runs in
 each default build. Verification checked 156 phase records, including the
 failure-and-retry cases and positive untimed benchmarks, and restored 21

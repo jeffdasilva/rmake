@@ -20,6 +20,46 @@ A destination retry checks the exact partial package left by a regular file
 blocking a locale directory. It removes the obstruction, retries in the same
 staging tree, and verifies the complete package and the pre-existing files.
 
+The `build-includedir-change` flow builds the Rust fixture three times in
+the same private Cargo target directory with two jobs and a pipe jobserver.
+The top-level `build` target receives `RMAKE_INCLUDEDIR=/opt/SDK one/include`
+and then `RMAKE_INCLUDEDIR=/opt/SDK two/include` twice. These are literal
+packaging settings. The test writes nothing to either prefix.
+
+The fixture uses the same compile-time variable as rmake. After each build,
+the gate runs its executable with `--print-includedir` in an environment
+without the setting. Changing the prefix must recompile the fixture, change
+the executable digest and print the new path. Repeating the command must
+skip compilation and preserve the digest, mode, device, inode and nanosecond
+modification time. Each driver starts from an empty target directory and
+removes it after the three phases. The default target directory stays absent.
+
+The report stores the initial, changed and repeated build results in
+`initial_runs`, `changed_runs` and `runs`. The comparison masks only Cargo's
+elapsed field. The per-engine `file_witnesses` retain the original Cargo
+stderr, make arguments, executable identity and smoke test results for
+each phase. Run the flow with
+`make test-developer-flows DEVELOPER_FLOW_CASE=build-includedir-change`.
+The self-hosted run writes `artifacts/developer-flows/selfhost-build.json`.
+
+The `build-profile-isolation` flow runs three serial invocations with the
+same private Cargo target directory. Each invocation runs both executables
+to check their compiled library paths and debug assertions.
+
+| Goals | Command-line setting | Expected compilation |
+| --- | --- | --- |
+| `build release` | `RMAKE_LIBDIR=/opt/SDK one/lib` | Development followed by release |
+| `release` | `RMAKE_LIBDIR=/opt/SDK two/lib` | Only release |
+| `build` | `RMAKE_LIBDIR=/opt/SDK one/lib` | Neither profile |
+
+The development executable keeps the first path throughout. The release
+executable changes on the second invocation and retains the second path
+on the third. Every product outside the requested rebuild must keep its
+digest, mode, device, inode and timestamp. The `products` field in each
+phase's file witness holds both executable identities and smoke results.
+Select the flow with `DEVELOPER_FLOW_CASE=build-profile-isolation`. The
+self-hosted report is `artifacts/developer-flows/selfhost-profiles.json`.
+
 The fixture runs warm oracle bootstrap and retries it after a real advisory
 lock conflict in the same disposable workspace. It compares both transcripts
 and checks that the installed oracle and lock file are preserved. The integrity
