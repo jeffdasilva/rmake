@@ -19,13 +19,40 @@ warnings. Mixed single/double-colon records fail after those warnings.
 When every double-colon declaration is current, the parent and database use
 the timestamp observed on the selected VPATH file. That sample still applies
 if secondary expansion later retimes or removes the file or creates a local
-file with the same name. A recipe that rebuilds the target discards the
+file with the same name. A stale head that runs its recipe discards the
 tentative path and can establish a local timestamp.
+
+In a serial build a current head commits the VPATH filename for later
+declarations. [Secondary expansion](../tests/cases/vpath-current-head-secondary/Makefile),
+automatic variables and [touch mode](../tests/cases/vpath-current-head-touch/Makefile)
+use that name. The declarations still share their initial comparison time.
+If a later recipe runs, the dependent observes the selected output.
+An [order-only prerequisite](../tests/cases/vpath-current-head-order/Makefile)
+can run while every declaration remains current and the dependent still
+uses the original sample.
+
+When `GPATH` permanently moves a serial double-colon target to a new
+name, the first declaration takes the search timestamp. Each later
+declaration checks the [physical file](../tests/cases/gpath-declaration-equal/Makefile)
+before visiting its own prerequisites. A previous copy can move the time
+forward or backward and change both the decision to run and the contents
+of [`$?`](../tests/cases/gpath-declaration-changed/Makefile).
+The last declaration supplies the clock for the dependent, including
+when an [earlier dry run](../tests/cases/gpath-declaration-dry-current/Makefile)
+simulated a change. Existing local files and tentative searches that
+rebuild locally retain their initial comparison time.
 
 Ordinary VPATH search without an existing destination record remains tentative.
 GPATH additionally retains new searched identities. Archive containers use the
 same declared-record eligibility before member lookup; implicit viability still
 probes the full literal archive-member prerequisite separately.
+
+An [unused prerequisite](../tests/cases/vpath-merged-head-mentioned/Makefile),
+a named scope or a command-line goal can enter a searched filename before
+a rule exists for it. In a serial build the merge brings only the source's
+first double-colon declaration to that record. Even if [another goal
+already checked the file](../tests/cases/vpath-merged-head-warm/Makefile),
+the newly attached declaration gets its own update check.
 
 ## Merge phase and rule metadata
 

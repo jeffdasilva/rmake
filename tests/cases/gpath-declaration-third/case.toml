@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "gpath-declaration-third"
+requirement = "resolution.vpath-records"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "result"]
+timeout_seconds = 5
+description = "The third declaration observes the copy performed by the second declaration."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+head=[cache/item.dat] first=[inputs/first.in] changed=[inputs/first.in]
+tail=[cache/item.dat] first=[inputs/second.in] changed=[inputs/second.in]
+result=[cache/item.dat] changed=[cache/item.dat] disk=[second]
+'''
+stderr = ""

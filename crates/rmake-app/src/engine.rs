@@ -11570,28 +11570,31 @@ impl Engine {
         } else {
             self.database.file_records.rename(from, to);
         }
-        // A successful read entered the searched name even without a rule.
-        // The later goal search merges into that existing file record.
-        let read_destination = tentative_archive.is_none()
-            && self.makefile_names.contains(to)
+        // A mention, requested goal or successful read can enter the searched
+        // name even without an update rule. A search merges into that file.
+        let named_destination = self.database.explicit_names.contains(to)
+            || destination_has_scope
+            || self.has_requested_goal_name(to);
+        let bare_destination = tentative_archive.is_none()
+            && (named_destination || self.makefile_names.contains(to))
             && self.serial_goal_execution()
             && !self.options.question
             && self.assumptions.is_none()
             && self.file_traversals.visit(from).is_none()
             && rmake_core::filenames::archive_parts(to).is_none()
-            && self.file_traversals.outcome(to).is_some_and(|outcome| {
-                outcome.time.is_some()
-                    && !outcome.ran
-                    && outcome.terminal_verdict().is_none()
-                    && outcome.completion == CompletionTime::Unchanged
-            })
+            && self.file_traversals.outcome(to).map_or_else(
+                || !self.makefile_names.contains(to),
+                |outcome| {
+                    outcome.time.is_some()
+                        && !outcome.ran
+                        && outcome.terminal_verdict().is_none()
+                        && outcome.completion == CompletionTime::Unchanged
+                },
+            )
             && self.database.rules.get(to).is_none_or(|rule| {
                 rule.record_only && rule.group.is_none() && rule.double_colon.is_none()
             });
-        let merged = self.database.explicit_names.contains(to)
-            || read_destination
-            || destination_has_scope
-            || self.has_requested_goal_name(to);
+        let merged = named_destination || bare_destination;
         let ordinary_vpath = tentative_archive.is_none()
             && self.gpath_dirs.is_empty()
             && !self.remaking
@@ -11603,11 +11606,11 @@ impl Engine {
             && rmake_core::filenames::archive_parts(to).is_none();
         self.invalidate_phony_names(from);
         self.invalidate_phony_names(to);
-        let new_read_head = read_destination && self.database.has_plain_double_colon_rules(from);
-        if new_read_head {
-            // The file was checked before this double-colon head existed.
-            // Its branches have their own update state. An ordinary rule
-            // instead keeps the existing file's completed verdict.
+        let new_file_head = bare_destination && self.database.has_plain_double_colon_rules(from);
+        if new_file_head {
+            // If checked earlier, this file completed before the double-colon
+            // head existed. Give the new head its own update state. An ordinary
+            // rule keeps the existing file's completed verdict.
             self.file_traversals.remove_outcome(to);
         }
         let source = self.database.rules.remove(from);
@@ -11725,7 +11728,7 @@ impl Engine {
                 if merged {
                     source.stem = None;
                 }
-                if (disjoint_file_head || new_read_head)
+                if (disjoint_file_head || new_file_head)
                     && let Some(branches) = &mut source.double_colon
                 {
                     branches.truncate(1);
@@ -15413,14 +15416,17 @@ impl Engine {
                 self.record_explicit_stem_lookup();
                 explicit_stem_prepared = true;
             }
+            let file = self
+                .retained_declaration_path(target, branch)
+                .unwrap_or(target);
             let stem = stem
                 .unwrap_or_else(|| {
                     self.database
-                        .explicit_stem(prerequisite_variable_name(target))
+                        .explicit_stem(prerequisite_variable_name(file))
                 })
                 .to_vec();
             for (name, value) in secondary_automatic(
-                target,
+                file,
                 &mut rule.dependencies[..visible],
                 &ready,
                 stem,
@@ -18711,7 +18717,48 @@ impl Engine {
         false
     }
 
+    // A current head commits a tentative VPATH name for later declarations.
+    // The original key still owns the branch contexts and their shared clock.
+    fn retained_declaration_path(&self, target: &[u8], branch: Option<usize>) -> Option<&[u8]> {
+        if branch? == 0 {
+            return None;
+        }
+        self.searched_declaration_path(target)
+    }
+
+    fn searched_declaration_path(&self, target: &[u8]) -> Option<&[u8]> {
+        let path = self.resolved_names.get(target)?;
+        self.serial_search_declarations(target).then_some(path)
+    }
+
+    fn serial_search_declarations(&self, target: &[u8]) -> bool {
+        self.serial_goal_execution()
+            && !self.options.question
+            && self.assumptions.is_none()
+            && !self.makefile_names.contains(target)
+            && rmake_core::filenames::archive_parts(target).is_none()
+            && self.database.has_plain_double_colon_rules(target)
+    }
+
+    fn moved_gpath_declarations(&self, target: &[u8]) -> bool {
+        !self.gpath_dirs.is_empty()
+            && !self.aliases.is_empty()
+            && self.gpath_dirs.iter().any(|dir| {
+                target
+                    .strip_prefix(dir.as_slice())
+                    .and_then(|rest| rest.strip_prefix(b"/"))
+                    .is_some_and(|original| {
+                        !self.aliases.merged(original) && self.aliases.resolve(original) == target
+                    })
+            })
+            && self.serial_search_declarations(target)
+    }
+
     fn resume_double_colon_state(&mut self, target: &[u8], mut state: DoubleColonState) -> Outcome {
+        let moved_gpath = state.before.is_some()
+            && !state.phony
+            && !state.branches.is_empty()
+            && self.moved_gpath_declarations(target);
         let fresh_parallel_remake_source = state.last_epoch.is_none()
             && state.before.is_some()
             && !state.phony
@@ -18806,8 +18853,16 @@ impl Engine {
                 state.combined.late_input_failed |= result.late_input_failed;
                 state.combined.search_after_update |= result.search_after_update;
                 state.combined.remake_group_peer_updated |= result.remake_group_peer_updated;
-                state.combined.completion = state.combined.completion.max(result.completion);
-                if result.database_result.has_simulated_time()
+                // A later GPATH lookup replaces an earlier simulated time.
+                // The last declaration supplies the clock seen by a consumer.
+                let replace_time = moved_gpath && ordinal != 0 && !state.combined.failed;
+                state.combined.completion = if replace_time {
+                    result.completion
+                } else {
+                    state.combined.completion.max(result.completion)
+                };
+                if replace_time
+                    || result.database_result.has_simulated_time()
                     || matches!(
                         result.database_result,
                         DatabaseResult::ObservedDoubleColon
@@ -18886,6 +18941,7 @@ impl Engine {
                     }
                     state.combined.database_result = DatabaseResult::ObservedDoubleColon;
                 }
+                let selected = self.searched_declaration_path(target);
                 state.combined.time = if self.physical_dry_run_declaration(target, &state) {
                     state.combined.completion = CompletionTime::Preserve;
                     state.combined.database_result = DatabaseResult::ObservedDoubleColon;
@@ -18896,12 +18952,14 @@ impl Engine {
                     || state.combined.completion.preserves()
                     || state.combined.failed
                     || (!state.combined.ran && self.resolved_names.contains_key(target))
+                    || (selected.is_some()
+                        && state.combined.completion == CompletionTime::Unchanged)
                 {
-                    // Current VPATH branches share the timestamp from their
-                    // selected path. A rebuild discards that path before running.
+                    // A prerequisite may have run while every declaration
+                    // remained current. Keep the initial VPATH observation.
                     state.combined.time
                 } else {
-                    self.modified(target)
+                    self.modified(selected.unwrap_or(target))
                 };
                 // After all declarations settle, a logical simulation counts
                 // as an update. A resampled owner needs a changed file time.
@@ -19091,7 +19149,12 @@ impl Engine {
             }
             // The target visit announced the first declaration.
             let mut branch_before = state.before;
-            if declared
+            if moved_gpath && declared && ordinal != 0 && !state.combined.failed {
+                // A permanent GPATH move supplied the search time to the
+                // head. Each later declaration observes the moved file when
+                // it starts, before expanding its own prerequisites.
+                branch_before = self.modified(target);
+            } else if declared
                 && ordinal != 0
                 && branch_before.is_none()
                 && !state.phony
@@ -21508,6 +21571,10 @@ impl Engine {
             );
         }
         if debug_remake {
+            let retained = self
+                .retained_declaration_path(target, branch)
+                .map(Vec::from);
+            let file = retained.as_deref().unwrap_or(target);
             if report_remake {
                 crate::debug::emit(
                     &self.output,
@@ -21536,7 +21603,9 @@ impl Engine {
                     .filter(|name| automatic_drops.is_none_or(|set| !set.contains(*name)))
                     .map(Vec::from)
                     .collect();
-                if let Some(discarded) = self.resolved_names.remove(target) {
+                if retained.is_none()
+                    && let Some(discarded) = self.resolved_names.remove(target)
+                {
                     // A rebuild has selected the local name permanently for
                     // this file. A missing result must stay missing.
                     self.ignored_vpath.insert(target.to_vec());
@@ -21555,13 +21624,13 @@ impl Engine {
                 let autos = (!recipes.is_empty()).then(|| {
                     AutomaticValues {
                         first: if rule.default_recipe || target == b".DEFAULT" {
-                            target_variable_names(target).0.to_vec()
+                            target_variable_names(file).0.to_vec()
                         } else {
                             repeated.first().cloned().unwrap_or_default()
                         },
                         stem: rule.stem.clone().unwrap_or_else(|| {
                             self.database
-                                .explicit_stem(prerequisite_variable_name(target))
+                                .explicit_stem(prerequisite_variable_name(file))
                                 .to_vec()
                         }),
                         repeated: joined(
@@ -21577,7 +21646,7 @@ impl Engine {
                             order.iter().map(|name| prerequisite_variable_name(name)),
                         ),
                     }
-                    .bindings(target)
+                    .bindings(file)
                 });
                 let recursive = recipes.iter().any(recipe_is_recursive);
                 if (!self.options.touch || recursive)
@@ -21809,7 +21878,7 @@ impl Engine {
                     && !self.parallel_graph()
                     && !self.options.check_symlink_times
                     && !MakefileModes::from_options(&self.options).active();
-                self.observed_modified(target, true, refresh_regular_recipe)
+                self.observed_modified(file, true, refresh_regular_recipe)
             } else {
                 before
             };
@@ -21838,7 +21907,7 @@ impl Engine {
             // Only the head inherits that state, never the later branches.
             // Finishing the now-current rule touches it without expanding its
             // recipe. Only a physical touch can make its consumer stale.
-            let touch = self.touch_target(target);
+            let touch = self.touch_target(target, branch);
             outcome.ran |= touch.ran;
             outcome.failed = matches!(touch.status, Status::Failure | Status::Fatal);
             outcome.fatal |= touch.status == Status::Fatal;
@@ -22529,7 +22598,7 @@ impl Engine {
             return if phony {
                 Execution::success(false)
             } else {
-                self.touch_target(target)
+                self.touch_target(target, branch)
             };
         }
         if !has_commands {
@@ -22537,7 +22606,7 @@ impl Engine {
                 && !phony
                 && recipes.iter().any(|recipe| !recursive_line(recipe))
             {
-                self.touch_target(target)
+                self.touch_target(target, branch)
             } else {
                 Execution::success(false)
             };
@@ -24012,7 +24081,7 @@ impl Engine {
             {
                 buffer.dump();
             }
-            let mut touched = self.touch_target(target);
+            let mut touched = self.touch_target(target, branch);
             ran |= touched.ran;
             touch = touched.touch;
             if matches!(touched.status, Status::Failure | Status::Fatal) {
@@ -24031,7 +24100,11 @@ impl Engine {
         }
     }
 
-    fn touch_target(&mut self, target: &[u8]) -> Execution {
+    fn touch_target(&mut self, target: &[u8], branch: Option<usize>) -> Execution {
+        let selected = self
+            .retained_declaration_path(target, branch)
+            .map(Vec::from);
+        let target = selected.as_deref().unwrap_or(target);
         self.commands_started = self.commands_started.wrapping_add(1);
         if !self.globally_silent() {
             self.stdout(&[b"touch ".as_slice(), target].concat());
