@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-serial-owner-clock-peer"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "result"]
+timeout_seconds = 5
+description = "A second included member still causes a reread even when the owner has restored its timestamp."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] color=[blue]
+refresh=[config.mk] newer=[force]
+read=[1] color=[green]
+goal=[1] color=[green]
+'''
+stderr = ""

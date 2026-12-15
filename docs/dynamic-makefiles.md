@@ -37,6 +37,22 @@ definitions from the original read. A [later visit](../tests/cases/include-live-
 can instead trigger a restart based on the timestamp at completion, even
 if another recipe restored the old timestamp in the meantime.
 
+An earlier recipe may change a second include before its own recipe runs.
+In a serial build, a [grouped owner](../tests/cases/include-serial-owner-clock-group/Makefile)
+compares the final timestamp with the one observed before either recipe.
+Restoring that timestamp keeps the original definitions. A separately
+[read peer](../tests/cases/include-serial-owner-clock-peer/Makefile) can
+still cause a restart. A declared source that inherits a pattern recipe
+also keeps its original timestamp when the ordinary goals use dry-run,
+query or touch mode.
+
+In a parallel build, an early recipe expansion can write a later include
+before its worker starts. With ordinary visits and a single declaration
+per source, the timestamp from before the remake pass governs both
+[prerequisite freshness](../tests/cases/include-parallel-owner-clock-freshness/Makefile)
+and the [restart decision](../tests/cases/include-parallel-owner-clock-write/Makefile).
+The new definitions reach recursive goals only after the parent reloads.
+
 Safety limits bound include nesting and restarts. There is no persistent cache.
 Search directories (`-I`) are covered by the [include search slice](include-search.md).
 Startup [MAKEFILES preloading](startup-makefiles.md) is also implemented.

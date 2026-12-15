@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-serial-owner-clock-group"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "result"]
+timeout_seconds = 5
+description = "An earlier include changes the settings file before its grouped recipe runs. The child sees the reloaded value."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] color=[blue]
+refresh=[config.mk] newer=[force]
+read=[1] color=[green]
+goal=[1] color=[green]
+child=[] color=[green]
+'''
+stderr = ""

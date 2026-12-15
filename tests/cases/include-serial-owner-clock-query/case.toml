@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-serial-owner-clock-query"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-q", "result"]
+timeout_seconds = 5
+description = "A declared source inheriting a pattern recipe retains its original time while the goals use query mode."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 1
+stdout = '''
+read=[] color=[blue]
+refresh=[config.mk] newer=[input]
+read=[1] color=[green]
+goal=[1] color=[green]
+'''
+stderr = ""

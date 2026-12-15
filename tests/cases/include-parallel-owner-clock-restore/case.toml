@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-parallel-owner-clock-restore"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "result"]
+timeout_seconds = 5
+description = "A parallel recipe restores the original timestamp after a sibling changed its definition."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] color=[blue]
+refresh=[config.mk] newer=[force]
+goal=[] color=[blue]
+'''
+stderr = ""
