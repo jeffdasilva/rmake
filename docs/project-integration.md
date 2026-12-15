@@ -150,6 +150,24 @@ their identity and timestamps.
 The native AArch64 glibc job runs both Lua profiles with the optimized rmake
 build and uploads the reports for the pipe and FIFO comparisons.
 
+### Recursive link failure and retry
+
+Run `make test-integration-retry` to exercise a failed link under both Lua
+jobservers. This separate check also runs in `test`, `check` and the optimized
+gate. It writes `artifacts/integration/retry-development.json` or
+`artifacts/integration/retry-optimized.json`. To select one profile, run
+`python3 tools/integration.py --link-retry --case lua-5.4.9 --candidate target/debug/rmake`.
+
+After a successful build, the runner removes only `src/lua` in its disposable
+workspace and repeats the recursive build with `CC=/usr/bin/false`. The link
+must fail with status 2, empty stdout and the exact three diagnostics from
+the nested makes. The executable must remain absent. The retry uses the
+original compiler and must restore the complete build. All objects, the
+library and `luac` must keep their identities and timestamps through both
+attempts. A no-op and a Lua sorting and version check follow. Each phase
+records the full filesystem and process result. An unexpected GNU result
+stops the comparison before another engine runs.
+
 ### GNU gzip, Patch and Make
 
 [GNU gzip 1.14](https://lists.gnu.org/archive/html/info-gnu/2025-04/msg00007.html)
