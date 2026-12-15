@@ -1104,6 +1104,59 @@ mod tests {
     }
 
     #[test]
+    fn postread_export_tracking_does_not_add_variable_lookups() {
+        // The include switch selects the incremental option decoder.
+        for prefix in ["-s", "-I."] {
+            let decode = |payload: &str| {
+                let mut engine = engine();
+                let variables = &mut engine.database.variables;
+                variables
+                    .define_literal(b"DB_POST_KEEP", b"protected", Origin::File)
+                    .unwrap();
+                variables
+                    .define_literal(
+                        b"GNUMAKEFLAGS",
+                        format!("{prefix}{payload}").as_bytes(),
+                        Origin::Override,
+                    )
+                    .unwrap();
+                let before = variables.database_stats().unwrap().lookups;
+                engine.read_runtime_flags(0, false).unwrap();
+                let lookups = engine.database.variables.database_stats().unwrap().lookups - before;
+                (engine, lookups)
+            };
+            let (_, baseline) = decode("");
+            let (engine, lookups) =
+                decode(" -- DB_POST_X=first DB_POST_X=last DB_POST_KEEP=weaker");
+            assert_eq!(lookups - baseline, 3);
+            assert_eq!(
+                engine
+                    .database
+                    .variables
+                    .get(b"DB_POST_X")
+                    .unwrap()
+                    .raw_value(),
+                b"last"
+            );
+            assert_eq!(
+                engine
+                    .database
+                    .variables
+                    .get(b"DB_POST_KEEP")
+                    .unwrap()
+                    .raw_value(),
+                b"protected"
+            );
+            assert!(engine.inherited_exports.contains(b"DB_POST_X".as_slice()));
+            assert!(
+                !engine
+                    .inherited_exports
+                    .contains(b"DB_POST_KEEP".as_slice())
+            );
+        }
+    }
+
+    #[test]
     fn publishing_flags_keeps_recursive_payloads_raw_and_preserves_remake_debug_mask() {
         let mut engine = engine();
         engine

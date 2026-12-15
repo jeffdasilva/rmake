@@ -14,6 +14,18 @@ with environment origin and the then-applicable environment override policy.
 The policy at each assignment's argument position matters: `X=value -e` differs
 from `-e X=value` when an imported X already exists.
 
+An empty append or an ordinary assignment blocked by `-e` can leave the
+canonical `MAKEFLAGS` binding in place. Its setter still decodes the
+selected command assignments at file origin. This includes the public
+`MAKEOVERRIDES` suffix and the command-line snapshot used in POSIX mode.
+The change is visible in the same expansion, in later goals and when
+preparing a recursive child.
+
+A file assignment in a recipe or secondary expansion can also write an
+explicit reference to the command assignments. The decoder consumes that
+reference in the selected scope, including inside an eager target assignment
+evaluated by a running recipe.
+
 [Ordered warning events](live-warning-phases.md) now share that cursor and retain
 active diagnostic locations. Eager RHS effects still run before selecting which
 value survives stronger priority; conditional definitions retain their skips.

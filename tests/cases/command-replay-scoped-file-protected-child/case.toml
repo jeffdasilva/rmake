@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "command-replay-scoped-file-protected-child"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "An append blocked by environment precedence decodes the current public alias before recursive export."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-e", "START=on", "parent", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+parent=[live|file]
+child=[live|command line]
+later=[live|file]
+'''
+stderr = ""

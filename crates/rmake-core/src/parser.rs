@@ -3663,9 +3663,13 @@ impl Database {
             let source = if retained_canonical {
                 FlagResetSource::RetainedCanonicalConditional
             } else if origin == Origin::File
-                && global_reader
-                && !context.preparing_shell_environment
-                && definition.is_some_and(|location| !location.file.is_null())
+                && definition.is_some_and(|location| {
+                    scoped_eval
+                        || preparation_eval
+                        || (global_reader
+                            && !context.preparing_shell_environment
+                            && !location.file.is_null())
+                })
                 && self.evaluation_lexical_binding(b"MAKEFLAGS").is_none()
             {
                 FlagResetSource::FileAssignment
@@ -3791,20 +3795,16 @@ impl Database {
                 && variable
                     .definition()
                     .is_some_and(|location| !location.file.is_null());
-            // A suppressed conditional can replay the retained canonical
-            // suffix at the attempted assignment's origin.
+            // An empty append, a lower-priority file assignment under -e,
+            // or a suppressed conditional can retain canonical flags. Decode
+            // their public or POSIX suffix at the attempted assignment's origin.
             let replay_canonical_overrides = self.canonical_flags_published
                 && variable.flavor() == Flavor::Recursive
                 && variable.definition().is_none()
-                && match source {
-                    FlagResetSource::FileAssignment => {
-                        // Under -e an ordinary assignment can retain the public suffix.
-                        variable.origin() == Origin::EnvironmentOverride
-                            && raw.ends_with(PUBLIC_COMMAND_OVERRIDES_REFERENCE)
-                    }
-                    FlagResetSource::RetainedCanonicalConditional => true,
-                    FlagResetSource::Other => false,
-                };
+                && matches!(
+                    source,
+                    FlagResetSource::FileAssignment | FlagResetSource::RetainedCanonicalConditional
+                );
             !authored_override
                 && !authored_file
                 && !replay_canonical_overrides
@@ -5443,10 +5443,9 @@ impl Database {
     }
 
     fn is_eager_target_eval(&self) -> bool {
-        !self.rules_frozen
-            && self.evaluation_depth != 0
-            && self.target_read.is_some()
-            && self.evaluation_scope.is_some()
+        // Immediate named assignments can be read during parsing or by eval
+        // in an already running recipe.
+        self.evaluation_depth != 0 && self.target_read.is_some() && self.evaluation_scope.is_some()
     }
 
     fn refresh_makeflags_file_scope(&mut self, context: &ExpansionContext<'_>) -> bool {
