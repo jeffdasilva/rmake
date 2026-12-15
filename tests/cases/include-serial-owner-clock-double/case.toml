@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-serial-owner-clock-double"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-n", "result"]
+timeout_seconds = 5
+description = "A grouped double-colon recipe compares the updated include with its timestamp before either recipe ran."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] color=[blue]
+refresh=[config.mk] newer=[force]
+read=[1] color=[green]
+goal=[1] color=[green]
+echo green > result
+'''
+stderr = ""

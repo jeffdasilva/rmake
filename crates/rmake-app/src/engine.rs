@@ -4816,6 +4816,23 @@ impl Engine {
                         )));
             let parallel_remakes =
                 self.job_slots() > 1 && remakes_can_overlap && parallel_remake_debug;
+            // An earlier recipe expansion can change a later source before
+            // its worker is started. Preserve the original observations for
+            // ordinary parallel visits as well as serial ones.
+            // A chain of double-colon declarations can settle one branch
+            // before the last recipe. Leave that comparison to the chain.
+            let parallel_source_clocks = self.job_slots() > 1
+                && self.assumptions.is_none()
+                && read_files.iter().all(|(file, skip)| {
+                    *skip
+                        || ((!ordinary_mode || !named_include(file))
+                            && self
+                                .database
+                                .rules
+                                .get(&file.name)
+                                .and_then(|rule| rule.double_colon.as_deref())
+                                .is_none_or(|branches| branches.len() <= 1))
+                });
             // An existing unruled primary has no recipe to run in dry-run mode.
             let serial_ordinary_source_clocks = self.job_slots() == 1
                 && modes.active()
@@ -5085,7 +5102,7 @@ impl Engine {
                 (outcome, retained_worker_restart)
             };
             let mut loaded_prerequisite_times = HashMap::new();
-            if !parallel_remakes {
+            if !parallel_remakes || parallel_source_clocks {
                 let has_implicit_recipes = !self.database.database_implicit_rules().is_empty();
                 for (source_index, (makefile, skip)) in read_files.iter().enumerate() {
                     let name = makefile.name.as_slice();
@@ -5102,7 +5119,8 @@ impl Engine {
                             .insert(name.to_vec(), Some((None, Some(time))));
                         // A serial prerequisite can refresh an unnamed include
                         // before its own visit, even under dry-run, query or touch.
-                        if source_index != 0
+                        if !parallel_remakes
+                            && source_index != 0
                             && (!modes.active() || serial_ordinary_source_clocks)
                             && self.assumptions.is_none()
                             && !self.special(b".PHONY", name, false)
@@ -5404,6 +5422,13 @@ impl Engine {
                     // An earlier source started this recipe as a prerequisite.
                     // Its running child may already have changed the file.
                     Some(job.before)
+                } else if parallel_source_clocks
+                    && !makefile.missing
+                    && self.aliases.resolve(name) == name
+                    && let Some(Some((None, Some(time)))) = self.path_observations.get(name)
+                {
+                    // The graph consumes this same clock for the first visit.
+                    Some(Some(*time))
                 } else {
                     self.database
                         .rules
@@ -5469,16 +5494,25 @@ impl Engine {
                         && rule.grouped_targets().is_none()
                         && rule.recipes.is_none()
                     {
-                        // Its visit can still select an implicit recipe.
-                        (None, (!modes.active()).then_some(time))
+                        // Its visit can still select a recipe, including a grouped
+                        // pattern. Unnamed sources run it even under -n, -q or -t.
+                        (
+                            None,
+                            (!modes.active() || serial_ordinary_source_clocks).then_some(time),
+                        )
                     } else {
+                        // A grouped owner keeps the same pre-remake clock as
+                        // an ordinary source. Its peers settle independently.
+                        let grouped = declared
+                            .iter()
+                            .any(|branch| branch.grouped_targets().is_some());
                         let declared_time = (!declared.is_empty()
+                            && (!grouped || !modes.active() || serial_ordinary_source_clocks)
                             && declared.iter().all(|branch| {
-                                branch.grouped_targets().is_none()
-                                    && branch.recipes.is_some()
+                                branch.recipes.is_some()
                                     && (!modes.active() || branch.implicit_pattern.is_none())
                             }))
-                        .then_some((time, declared.len()));
+                        .then_some((time, declared.len(), grouped));
                         (declared_time, None)
                     }
                 } else {
@@ -5600,16 +5634,19 @@ impl Engine {
                 );
                 result = source_outcome(self, makefile, result, None).0;
                 let chain_failed = result.failed;
+                // Failed groups use their own peer observations.
+                let loaded_source = loaded_source
+                    .filter(|&(_, _, grouped)| !grouped || !chain_failed)
+                    .map(|(time, declarations, _)| (time, declarations));
                 let refreshed_implicit_time = loaded_implicit_time.filter(|_| {
                     !MakefileModes::from_options(&self.options).active()
-                        && !result.fatal
                         && !result.question_outdated
-                        && !result.blocked
-                        && result.ran
-                        && result.completion == CompletionTime::Refresh
+                        && result.ran_refresh()
                         && self.aliases.resolve(name) == name
                         && self.database.rules.get(name).is_some_and(|rule| {
-                            rule.implicit_pattern.is_some() && rule.grouped_targets().is_none()
+                            rule.implicit_pattern.is_some()
+                                && (!chain_failed
+                                    || (!modes.active() && rule.grouped_targets().is_none()))
                         })
                 });
                 // The raw branch results retain whether a recipe really

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-parallel-owner-clock-write"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "result"]
+timeout_seconds = 5
+description = "An earlier file function changes a loaded include before its own parallel update. A child receives the new setting."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] color=[blue]
+refresh=[config.mk] newer=[force]
+read=[1] color=[green]
+goal=[1] color=[green]
+child=[] color=[green]
+'''
+stderr = ""
