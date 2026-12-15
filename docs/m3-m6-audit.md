@@ -996,6 +996,12 @@ implicit rule makes a recursively inferred child explicit. For an existing
 input, a later rule can still mark the file intermediate.
 Later implicit rules can search again for a literal filename or a stem-derived
 name, including a plain relative directory restored from the target.
+An output directory in `GPATH` leaves a tentative input eligible for
+another lookup. If the input itself moved permanently, a later implicit
+rule can reuse its original spelling. Only an accepted search releases
+that spelling. Prior prerequisites keep the file they selected, including
+repeated occurrences on an active parent. Alias chains and detached
+command-line goals keep their existing identities.
 The [search tests](../crates/rmake/tests/build.rs) check recorded names,
 recipe arguments and rebuild decisions with and without database printing.
 Implicit grouped owners and secondary expansion need separate qualification.

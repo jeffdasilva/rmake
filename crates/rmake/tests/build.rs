@@ -2458,6 +2458,101 @@ fn database_preserves_not_intermediate_on_an_existing_input_without_a_rule() {
 }
 
 #[test]
+fn a_permanent_output_directory_does_not_freeze_an_implicit_input() {
+    for (change, selected) in [
+        (":", None),
+        ("touch -d @1600000002 $<", Some("source/x.in")),
+        ("touch -d @1600000002 alt/x.in", Some("alt/x.in")),
+        ("touch -d @1600000002 x.in", Some("x.in")),
+    ] {
+        let source = format!(
+            "VPATH := out:alt:source\nGPATH := out:alt\n\
+             all: x.a x.b ; @printf '%s' '$^' > $@\n\
+             out/%.a: %.in ; @{change}; printf '%s' '$@|$<' > $@\n\
+             out/%.b: %.in ; @printf '%s' '$@|$<|$?' > $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for directory in ["source", "alt", "out"] {
+            fs::create_dir(project.0.join(directory)).unwrap();
+        }
+        project.file("out/x.a", b"old", 1_599_999_999, 0);
+        project.file("source/x.in", b"original", 1_600_000_000, 0);
+        project.file("out/x.b", b"current", 1_600_000_001, 0);
+        let result = project.command().args(["-s", "all"]).output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert_eq!(fs::read(project.0.join("all")).unwrap(), b"out/x.a out/x.b");
+        assert_eq!(
+            fs::read(project.0.join("out/x.a")).unwrap(),
+            b"out/x.a|source/x.in"
+        );
+        let expected = selected.map_or_else(
+            || "current".to_owned(),
+            |name| format!("out/x.b|{name}|{name}"),
+        );
+        assert_eq!(
+            fs::read(project.0.join("out/x.b")).unwrap(),
+            expected.as_bytes()
+        );
+        assert!(!project.0.join("x.a").exists());
+        assert!(!project.0.join("x.b").exists());
+        assert_eq!(
+            fs::read(project.0.join("source/x.in")).unwrap(),
+            b"original"
+        );
+    }
+}
+
+#[test]
+fn a_later_implicit_search_can_reuse_an_input_name_moved_to_gpath() {
+    // A second lookup of the same GPATH file keeps its completed update.
+    // A different winner gets its own timestamp and must not change the
+    // earlier rule or the two occurrences in the active parent.
+    for (change, selected) in [
+        (":", None),
+        ("touch -d @1600000002 $<", None),
+        ("touch -d @1600000002 x.in", Some("x.in")),
+        ("touch -d @1600000002 alt/x.in", Some("alt/x.in")),
+    ] {
+        let source = format!(
+            "VPATH := alt:source\nGPATH := source\n\
+             all: x.in x.a x.b x.in ; @$(eval MAKEFLAGS += -p)printf '%s' '$+' > $@\n\
+             %.a: %.in ; @{change}; printf '%s' '$<' > $@\n\
+             %.b: %.in ; @printf '%s' '$<|$?' > $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for directory in ["source", "alt"] {
+            fs::create_dir(project.0.join(directory)).unwrap();
+        }
+        project.file("source/x.in", b"original", 1_600_000_000, 0);
+        project.file("x.b", b"current", 1_600_000_001, 0);
+        let result = project.command().args(["-s", "all"]).output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert_eq!(
+            fs::read(project.0.join("all")).unwrap(),
+            b"source/x.in x.a x.b source/x.in"
+        );
+        assert_eq!(fs::read(project.0.join("x.a")).unwrap(), b"source/x.in");
+        let expected =
+            selected.map_or_else(|| "current".to_owned(), |name| format!("{name}|{name}"));
+        assert_eq!(
+            fs::read(project.0.join("x.b")).unwrap(),
+            expected.as_bytes()
+        );
+        assert_eq!(
+            fs::read(project.0.join("source/x.in")).unwrap(),
+            b"original"
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let input = selected.unwrap_or("source/x.in");
+        assert!(stdout.contains("\nx.a: source/x.in\n"), "{stdout}");
+        assert!(stdout.contains(&format!("\nx.b: {input}\n")), "{stdout}");
+        assert_eq!(stdout.matches("\nsource/x.in:\n").count(), 1, "{stdout}");
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\

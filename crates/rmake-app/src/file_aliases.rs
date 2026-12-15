@@ -41,6 +41,21 @@ impl Aliases {
                 .any(|(destination, _)| destination.as_slice() == name)
     }
 
+    /// A standalone move can release its old key without redirecting an
+    /// alias chain or changing the status of a detached command-line goal.
+    pub fn leaf_destination(&self, name: &[u8]) -> Option<&[u8]> {
+        let (destination, AliasKind::Rename | AliasKind::Merge) = self.names.get(name)? else {
+            return None;
+        };
+        (!self.contains(destination) && !self.names.values().any(|(other, _)| other == name))
+            .then_some(destination)
+    }
+
+    pub fn detach_leaf(&mut self, name: &[u8]) -> Option<Vec<u8>> {
+        self.leaf_destination(name)?;
+        self.names.remove(name).map(|(destination, _)| destination)
+    }
+
     pub fn merged(&self, name: &[u8]) -> bool {
         self.names
             .get(name)
@@ -60,5 +75,35 @@ impl Aliases {
             let to = to.to_vec();
             self.names.insert(from.to_vec(), (to, kind));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AliasKind, Aliases};
+
+    #[test]
+    fn releasing_one_spelling_keeps_other_aliases_and_detached_goals() {
+        for kind in [AliasKind::Rename, AliasKind::Merge] {
+            let mut aliases = Aliases::default();
+            aliases.insert(b"x", b"src/x", kind);
+            aliases.insert(b"goal", b"src/x", AliasKind::DetachedHead);
+            assert_eq!(aliases.detach_leaf(b"goal"), None);
+            assert_eq!(aliases.detach_leaf(b"x"), Some(b"src/x".to_vec()));
+            assert_eq!(aliases.resolve(b"x"), b"x");
+            assert_eq!(aliases.resolve(b"goal"), b"src/x");
+            assert!(aliases.retains_goal_status(b"goal"));
+        }
+    }
+
+    #[test]
+    fn neither_end_of_an_alias_chain_can_be_released_independently() {
+        let mut aliases = Aliases::default();
+        aliases.insert(b"x", b"one/x", AliasKind::Rename);
+        aliases.insert(b"one/x", b"two/x", AliasKind::Merge);
+        assert_eq!(aliases.detach_leaf(b"x"), None);
+        assert_eq!(aliases.detach_leaf(b"one/x"), None);
+        assert_eq!(aliases.resolve(b"x"), b"two/x");
+        assert!(aliases.merged(b"one/x"));
     }
 }

@@ -1732,18 +1732,22 @@ enum ImplicitPresence {
     Absent,
 }
 
-// Group re-entered names by the rule which last consumed them. A rule
-// can have repeated occurrences, but each leaf has just one old binding.
-type ReenteredLeaves = HashMap<Vec<u8>, HashMap<Vec<u8>, LeafBinding>>;
+// Tentative names still have a logical owner. GPATH moved the record
+// permanently, so only its old lookup key needs to be released.
+#[derive(Default)]
+struct ReenteredLeaves {
+    tentative: HashMap<Vec<u8>, HashMap<Vec<u8>, LeafBinding>>,
+    permanent: HashSet<Vec<u8>>,
+}
 
 struct LeafBinding {
     shadowed: bool,
     retained: bool,
 }
 
-// A declared occurrence belongs to the file record selected at read
-// time, including every peer and every distinct double-colon declaration.
-// Index these edges only when a later implicit search splits a record.
+// Declared occurrences keep the file selected at read time. When
+// GPATH is active, inferred occurrences can also refer to a permanent
+// rename. Index prior edges only when an accepted rule reuses a name.
 #[derive(Default)]
 struct PreboundLeaves {
     occurrences: HashMap<Vec<u8>, Vec<BoundOccurrence>>,
@@ -1759,7 +1763,7 @@ struct BoundOccurrence {
 }
 
 impl PreboundLeaves {
-    fn remember(&mut self, database: &Database, name: &[u8], rule: &Rule) {
+    fn remember(&mut self, database: &Database, name: &[u8], rule: &Rule, gpath: bool) {
         let branches = rule
             .double_colon
             .as_deref()
@@ -1775,7 +1779,8 @@ impl PreboundLeaves {
             for (index, input) in declaration.dependencies.iter().enumerate() {
                 if !input.hidden
                     && !input.is_wait_barrier()
-                    && database.explicit_names.contains(&input.name)
+                    && (database.explicit_names.contains(&input.name)
+                        || (gpath && declaration.implicit_pattern.is_some()))
                     && !database.rules.contains_key(&input.name)
                 {
                     self.occurrences
@@ -8897,10 +8902,18 @@ impl Engine {
     }
 
     fn ordinary_implicit_leaf_search(&self) -> bool {
+        self.gpath_dirs.is_empty() && self.ordinary_implicit_leaf_reentry()
+    }
+
+    fn ordinary_implicit_leaf_reentry(&self) -> bool {
+        // A permanent GPATH result is already an alias. A tentative
+        // VPATH result still needs a new lookup, even when another
+        // directory on the search path is permanent.
         self.assumptions.is_none()
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
-            && self.ordinary_implicit_vpath_history_allowed()
+            && !self.parallel_graph()
+            && self.ordinary_implicit_search_routes()
     }
 
     fn inferred_search_leaf(&self, target: &[u8]) -> bool {
@@ -10599,7 +10612,7 @@ impl Engine {
                 && self.database.file_records.logical_name(searched) == Some(target)
                 && !self.database.rules.contains_key(target)
                 && self.plain_implicit_search_leaf_name(target)
-                && self.ordinary_implicit_leaf_search()
+                && self.ordinary_implicit_leaf_reentry()
                 && modified(target).is_none()
                 && let Some((Some(name), time)) = self
                     .searched_file(target)
@@ -12411,7 +12424,7 @@ impl Engine {
             debug_depth,
             graph_root: matches!(entry, ImplicitSearchEntry::GraphRoot),
             root_children: Vec::new(),
-            root_leaves: ReenteredLeaves::new(),
+            root_leaves: ReenteredLeaves::default(),
             published: HashMap::new(),
             scope_revision: 0,
         };
@@ -12473,6 +12486,32 @@ impl Engine {
             ImplicitPlacement::Descendant,
         );
         None
+    }
+
+    fn reentered_gpath_leaf(&self, input: &[u8]) -> bool {
+        let Some(searched) = self.aliases.leaf_destination(input) else {
+            return false;
+        };
+        self.gpath_match(input, searched)
+            && !input.starts_with(b"-l")
+            && !self.database.file_records.contains(input)
+            && !self.database.rules.contains_key(searched)
+            && !self.database.target_scopes.contains_key(searched)
+            && !self.database_contexts.contains_key(searched)
+            && !self.target_contexts.contains_key(searched)
+            && !self.has_requested_goal_name(input)
+            && !self.has_requested_goal_name(searched)
+            && !self.intermediates.contains(searched)
+            && self
+                .file_traversals
+                .outcome(searched)
+                .is_some_and(|outcome| !outcome.failed && !outcome.ran)
+            && input.split(|b| *b == b'/').all(|part| {
+                !matches!(part, b"" | b"." | b"..")
+                    && part
+                        .iter()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte))
+            })
     }
 
     fn record_implicit_leaf_binding(
@@ -12539,17 +12578,28 @@ impl Engine {
         {
             return;
         }
-        leaves.entry(owner.target.clone()).or_default().insert(
-            input.to_vec(),
-            LeafBinding {
-                shadowed,
-                retained: prebound,
-            },
-        );
+        leaves
+            .tentative
+            .entry(owner.target.clone())
+            .or_default()
+            .insert(
+                input.to_vec(),
+                LeafBinding {
+                    shadowed,
+                    retained: prebound,
+                },
+            );
     }
 
     fn retain_implicit_leaf_bindings(&mut self, leaves: ReenteredLeaves) {
-        for (owner, mut inputs) in leaves {
+        // The earlier file already lives under its permanent name. Keep
+        // existing edges on that file before entering a fresh local key.
+        for input in leaves.permanent {
+            if let Some(searched) = self.aliases.detach_leaf(&input) {
+                self.retain_prebound_leaves(&input, &searched);
+            }
+        }
+        for (owner, mut inputs) in leaves.tentative {
             let Some(rule) = self.database.rules.get_mut(&owner) else {
                 continue;
             };
@@ -12578,12 +12628,13 @@ impl Engine {
         let leaves = self.prebound_leaves.get_or_insert_with(|| {
             let mut leaves = Box::<PreboundLeaves>::default();
             for (name, rule) in &self.database.rules {
-                leaves.remember(&self.database, name, rule);
+                leaves.remember(&self.database, name, rule, !self.gpath_dirs.is_empty());
             }
             leaves
         });
-        self.database.explicit_names.remove(input);
-        self.database.explicit_names.insert(searched.to_vec());
+        if self.database.explicit_names.remove(input) {
+            self.database.explicit_names.insert(searched.to_vec());
+        }
         for BoundOccurrence {
             owner,
             branch,
@@ -12876,12 +12927,15 @@ impl Engine {
     }
 
     fn implicit_child_vpath_searches_allowed(&self) -> bool {
+        self.gpath_dirs.is_empty() && self.ordinary_implicit_search_routes()
+    }
+
+    fn ordinary_implicit_search_routes(&self) -> bool {
         let selective = self
             .database
             .database_vpaths()
             .flat_map(|path| path.directories);
         self.ordinary_implicit_history_allowed()
-            && self.gpath_dirs.is_empty()
             && (!self.vpath_dirs.is_empty() || self.database.has_vpaths())
             && selective.chain(&self.vpath_dirs).all(|directory| {
                 let path = directory.strip_suffix(b"/").unwrap_or(directory);
@@ -13395,7 +13449,7 @@ impl Engine {
         } else {
             self.invalidate_phony_names(&name);
             if let Some(leaves) = &mut self.prebound_leaves {
-                leaves.remember(&self.database, &name, &rule);
+                leaves.remember(&self.database, &name, &rule, !self.gpath_dirs.is_empty());
             }
             self.database.rules.insert(name, rule);
             None
@@ -13699,14 +13753,16 @@ impl Engine {
                 let mut explicit_names = Vec::new();
                 let track_reentry = session.graph_root
                     && !intermediate
-                    && !self.resolved_names.is_empty()
+                    && (!self.resolved_names.is_empty()
+                        || (!self.gpath_dirs.is_empty() && !self.aliases.is_empty()))
                     && candidate.rule.group.is_none()
                     && candidate.rule.secondary.is_none()
                     && !candidate.rule.terminal
-                    && self.ordinary_implicit_leaf_search();
+                    && self.ordinary_implicit_leaf_reentry();
                 if !intermediate {
                     // Discard tentative edges from a rejected root candidate.
-                    session.root_leaves.clear();
+                    session.root_leaves.tentative.clear();
+                    session.root_leaves.permanent.clear();
                 }
                 let mut intermediate_names = Vec::new();
                 let mut dependencies: Vec<Dependency> = Vec::new();
@@ -13820,7 +13876,19 @@ impl Engine {
                             dependency.hidden = occurrence.hidden;
                             let identity = self.aliases.resolve(&dependency.name);
                             if identity != dependency.name {
-                                dependency.name = identity.to_vec();
+                                // Search a new implicit occurrence under its original
+                                // spelling. A rejected candidate cannot release the alias.
+                                if track_reentry
+                                    && !dependency.hidden
+                                    && self.reentered_gpath_leaf(&dependency.name)
+                                {
+                                    session
+                                        .root_leaves
+                                        .permanent
+                                        .insert(dependency.name.clone());
+                                } else {
+                                    dependency.name = identity.to_vec();
+                                }
                             }
                             let name = &dependency.name;
                             let event_depth = debug_depth + session.active.len() + 1;
@@ -23879,7 +23947,7 @@ mod tests {
                     sibling_history_prepared: false,
                 },
                 children: Vec::new(),
-                reentered_leaves: ReenteredLeaves::new(),
+                reentered_leaves: ReenteredLeaves::default(),
                 published: HashMap::new(),
             },
             ImplicitPlacement::Root,
