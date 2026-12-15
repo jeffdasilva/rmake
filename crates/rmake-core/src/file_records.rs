@@ -312,6 +312,12 @@ impl FileRecords {
         self.rehashed_names.insert(to.to_vec(), original);
     }
 
+    /// Adopt the spelling of an existing tentative key. The old name
+    /// may already belong to a different, newly entered file record.
+    pub fn adopt_rehashed_name(&mut self, key: &[u8]) {
+        self.rehashed_names.remove(key);
+    }
+
     pub fn rename(&mut self, from: &[u8], to: &[u8]) {
         if from == to || from.is_empty() || to.is_empty() {
             return;
@@ -567,6 +573,25 @@ mod tests {
         assert!(!records.contains(b"d/other"));
         assert_eq!(records.names().count(), 1);
         assert_eq!(records.logical_name(b"d/input"), None);
+    }
+
+    #[test]
+    fn adopting_a_searched_key_preserves_the_new_owner_of_the_old_name() {
+        let history = crate::database::History::default();
+        let mut records = FileRecords::default();
+        records.enable_database_history(history.clone());
+        records.insert(b"input");
+        let original = records.id(b"input").unwrap();
+        records.rehash(b"input", b"src/input");
+        records.enter_prerequisite(b"input");
+        let fresh = records.id(b"input").unwrap();
+        assert_ne!(original, fresh);
+        let stats = history.file_stats();
+        records.adopt_rehashed_name(b"src/input");
+        assert_eq!(records.logical_name(b"src/input"), None);
+        assert_eq!(records.id(b"src/input"), Some(original));
+        assert_eq!(records.id(b"input"), Some(fresh));
+        assert_eq!(history.file_stats(), stats);
     }
 
     #[test]

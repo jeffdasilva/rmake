@@ -2785,6 +2785,58 @@ fn expanded_explicit_inputs_keep_their_bindings_while_a_later_rule_searches_agai
 }
 
 #[test]
+fn explicit_secondary_search_observes_the_new_key_when_its_turn_arrives() {
+    for (inputs, created, unique, repeated) in [
+        (
+            "stage $$(NEED)",
+            "x.in",
+            "stage x.in source/x.in",
+            "stage x.in source/x.in",
+        ),
+        (
+            "stage $$(NEED)",
+            "alt/x.in",
+            "stage alt/x.in source/x.in",
+            "stage alt/x.in source/x.in",
+        ),
+        (
+            "$$(NEED) stage",
+            "x.in",
+            "source/x.in stage",
+            "source/x.in stage source/x.in",
+        ),
+    ] {
+        let source = format!(
+            "VPATH := alt:source\n.SECONDEXPANSION:\nNEED = x.in\n\
+             x.a: x.in ; @printf '%s' '$<' > $@\n\
+             stage: ; @printf new > {created}; printf prepared > $@\n\
+             x.b: x.in\n\
+             x.b: $$(info before $$@ [$$<]){inputs} ; @printf '%s' '$^|$+' > $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for dir in ["source", "alt"] {
+            fs::create_dir(project.0.join(dir)).unwrap();
+        }
+        project.file("source/x.in", b"input", 1_600_000_000, 0);
+        let result = project
+            .command()
+            .args(["-s", "x.a", "x.b"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert_eq!(result.stdout, b"before x.b [source/x.in]\n");
+        assert_eq!(fs::read(project.0.join("source/x.in")).unwrap(), b"input");
+        assert_eq!(fs::read(project.0.join(created)).unwrap(), b"new");
+        assert_eq!(fs::read(project.0.join("x.a")).unwrap(), b"source/x.in");
+        assert_eq!(
+            fs::read(project.0.join("x.b")).unwrap(),
+            format!("{unique}|{repeated}").as_bytes()
+        );
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\

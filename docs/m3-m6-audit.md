@@ -1017,8 +1017,14 @@ secondary expansion. A rejected candidate leaves the earlier binding
 alone. An explicit rule can also contribute an input during secondary
 expansion. Keep those occurrences on the file they selected, including
 ones on an active grouped owner. If `GPATH` made that name permanent, a
-new deferred occurrence can reuse the original spelling. The timing of
-a fresh tentative lookup on an explicit rule needs separate qualification.
+new deferred occurrence can reuse the original spelling.
+
+On an explicit rule, secondary expansion enters a new tentative name
+before directory search chooses its file. A sibling that runs before
+the first visit can create the local file or an earlier `VPATH` match.
+A later sibling cannot change that choice. Immediate occurrences that
+already selected a file retain it even when both inputs use the same
+spelling. If both searches select the original file, the records merge.
 
 An unvisited inferred intermediate and its input keep their lookup history
 when `-W` has already entered either name with an invocation-only logical age.
