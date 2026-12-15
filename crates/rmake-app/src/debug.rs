@@ -165,7 +165,7 @@ pub fn directory_cache_invalidated(
         let observed = observed.map_or(0, |generation| generation.wrapping_add(1));
         let observed = observed.to_string();
         let current = current.wrapping_add(1).to_string();
-        raw(&[
+        output.directory_diagnostic(&[
             b"Directory ",
             path,
             b" cache invalidated (count ",

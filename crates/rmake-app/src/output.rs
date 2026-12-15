@@ -57,6 +57,7 @@ struct State {
     changed_directory: Cell<bool>,
     recursive: Cell<bool>,
     debug: Cell<crate::debug::Mask>,
+    search_diagnostics: RefCell<Option<Vec<u8>>>,
     debug_signal: Cell<Option<rmake_linux::signals::DebugHandle>>,
     print_database: Cell<bool>,
     compatibility_header: Cell<bool>,
@@ -64,6 +65,16 @@ struct State {
 
 #[derive(Clone)]
 pub struct Controller(Rc<State>);
+
+// A search can return early, for example on an assumed or cached file.
+// Never leave its diagnostics waiting for an unrelated goal.
+pub struct DeferredSearchDiagnostics(Controller);
+
+impl Drop for DeferredSearchDiagnostics {
+    fn drop(&mut self) {
+        self.0.finish_search_diagnostics();
+    }
+}
 
 impl Controller {
     pub fn new(mode: Mode, program: &[u8]) -> Self {
@@ -81,10 +92,31 @@ impl Controller {
             changed_directory: Cell::new(false),
             recursive: Cell::new(false),
             debug: Cell::new(crate::debug::Mask::NONE),
+            search_diagnostics: RefCell::new(None),
             debug_signal: Cell::new(None),
             print_database: Cell::new(false),
             compatibility_header: Cell::new(false),
         }))
+    }
+    pub fn defer_search_diagnostics(&self) -> DeferredSearchDiagnostics {
+        self.0.search_diagnostics.replace(Some(Vec::new()));
+        DeferredSearchDiagnostics(self.clone())
+    }
+    pub fn directory_diagnostic(&self, parts: &[&[u8]]) {
+        if let Some(bytes) = self.0.search_diagnostics.borrow_mut().as_mut() {
+            for part in parts {
+                bytes.extend_from_slice(part);
+            }
+        } else {
+            crate::debug::raw(parts);
+        }
+    }
+    pub fn finish_search_diagnostics(&self) {
+        if let Some(bytes) = self.0.search_diagnostics.take()
+            && !bytes.is_empty()
+        {
+            crate::debug::raw(&[&bytes]);
+        }
     }
     pub fn bind_debug_signal(&self, handle: rmake_linux::signals::DebugHandle) {
         self.0.debug_signal.set(Some(handle));

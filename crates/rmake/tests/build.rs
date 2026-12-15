@@ -882,6 +882,218 @@ fn verbose_output_reports_a_materialized_hidden_secondary_input() {
 }
 
 #[test]
+fn forced_secondary_diagnostics_distinguish_inspection_from_materialization() {
+    for (first, seed, built, reason, change) in [
+        ("app", 4, 3, true, "newer"),
+        ("app", 4, 9, true, "newer"),
+        ("app", 8, 3, false, "newer"),
+        ("x.o", 4, 3, true, "older"),
+        ("x.o", 8, 3, false, "older"),
+    ] {
+        let makefile = format!(
+            ".SECONDARY: x.o\n\
+             app: x.o ; @printf '%s' '$?' > app\n\
+             x.o: seed ; @printf fresh > x.o; touch -d @{built} x.o\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        project.file("seed", b"input", seed, 0);
+        project.file("app", b"original", 5, 0);
+        let next = if first == "app" { "x.o" } else { "app" };
+        let output = project
+            .command()
+            .args(["-B", "--debug=v", first, next])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            stdout.contains("Making 'app' due to always-make flag."),
+            reason,
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!(
+                "Prerequisite 'x.o' is {change} than target 'app'."
+            )),
+            "{stdout}"
+        );
+        assert_eq!(fs::read(project.0.join("app")).unwrap(), b"x.o");
+        assert_eq!(fs::read(project.0.join("x.o")).unwrap(), b"fresh");
+    }
+}
+
+#[test]
+fn directory_invalidation_follows_goal_consideration_but_precedes_a_normal_input() {
+    for search in ["VPATH = src", "vpath % src", "VPATH = src\nGPATH = src"] {
+        let makefile = format!(
+            "{search}\n\
+             first: seed ; @printf '%s' '$<' > first\n\
+             second: ; @printf done > second\n\
+             .PHONY: final\n\
+             final: leaf ; @printf '%s' '$<' > log\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file("src/seed", b"seed", 1, 0);
+        project.file("src/leaf", b"leaf", 2, 0);
+        let output = project
+            .command()
+            .args(["--debug=v", "first", "second", "final"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains(
+            "Considering target file 'second'.\nDirectory src cache invalidated (count 1 != command 2)\n File 'second' does not exist."
+        ), "{stdout}");
+        let leaf = if search.contains("GPATH") {
+            "src/leaf"
+        } else {
+            "leaf"
+        };
+        assert!(stdout.contains(&format!(
+            "Directory src cache invalidated (count 2 != command 3)\n Considering target file '{leaf}'."
+        )), "{stdout}");
+        assert_eq!(fs::read(project.0.join("first")).unwrap(), b"src/seed");
+        assert_eq!(fs::read(project.0.join("log")).unwrap(), b"src/leaf");
+    }
+}
+
+#[test]
+fn completed_secondary_without_an_output_uses_its_inputs_for_freshness() {
+    for (first, seed, stamp, output, expected) in [
+        ("x.o", 4, 1, "", "original"),
+        ("x.o", 8, 1, "", "|x.o stamp"),
+        ("x.o", 4, 7, "", "stamp|x.o stamp"),
+        ("app", 8, 1, "", "|x.o stamp"),
+        ("app", 8, 1, "; touch -d @3 src/x.o", "x.o|x.o stamp"),
+    ] {
+        let makefile = format!(
+            "VPATH = src\n.SECONDARY: x.o\n\
+             app: x.o stamp ; @printf '%s|%s' '$?' '$^' > app\n\
+             x.o: seed ; @printf updated >> log{output}\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file("src/seed", b"", seed, 0);
+        project.file("stamp", b"", stamp, 0);
+        project.file("app", b"original", 5, 0);
+        let next = if first == "app" { "x.o" } else { "app" };
+        let result = project
+            .command()
+            .args(["--debug=v", "--trace", first, next])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert_eq!(
+            stdout.contains("Prerequisite 'x.o' of target 'app' does not exist."),
+            output.is_empty(),
+            "{stdout}"
+        );
+        assert_eq!(fs::read_to_string(project.0.join("app")).unwrap(), expected);
+        assert_eq!(fs::read(project.0.join("log")).unwrap(), b"updated");
+        assert!(!project.0.join("x.o").exists());
+        assert_eq!(project.0.join("src/x.o").exists(), !output.is_empty());
+    }
+}
+
+#[test]
+fn discovered_recipe_outputs_keep_their_change_and_completed_search_visit() {
+    for (policy, search, first, expected, pruned) in [
+        ("", "", "app", "x.o stamp|x.o stamp", "x.o"),
+        (
+            "",
+            "GPATH = src",
+            "app",
+            "src/x.o stamp|src/x.o stamp",
+            "src/x.o",
+        ),
+        (
+            ".SECONDARY: x.o",
+            "GPATH = src",
+            "x.o",
+            "|src/x.o stamp",
+            "src/seed",
+        ),
+    ] {
+        let makefile = format!(
+            "VPATH = src\n{search}\n{policy}\n\
+             app: x.o stamp ; @printf '%s|%s' '$?' '$^' > app\n\
+             x.o: seed ; @printf '%s' '$<' > src/x.o; touch -d @3 src/x.o\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file("src/seed", b"", 8, 0);
+        project.file("app", b"original", 5, 0);
+        project.file("stamp", b"", if policy.is_empty() { 7 } else { 1 }, 0);
+        let next = if first == "app" { "x.o" } else { "app" };
+        let result = project
+            .command()
+            .args(["--debug=v", "--trace", first, next])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("Pruning file '{pruned}'.")),
+            "{stdout}"
+        );
+        assert_eq!(fs::read_to_string(project.0.join("app")).unwrap(), expected);
+        assert_eq!(fs::read(project.0.join("src/x.o")).unwrap(), b"src/seed");
+        assert!(!project.0.join("x.o").exists());
+    }
+}
+
+#[test]
+fn phony_secondary_inputs_force_a_rebuild_without_a_second_change() {
+    for (secondary, stamp, expected) in [
+        (".SECONDARY: prepare", 1, "|prepare stamp"),
+        (".SECONDARY: prepare", 7, "stamp|prepare stamp"),
+        ("", 1, "prepare|prepare stamp"),
+        ("", 7, "prepare stamp|prepare stamp"),
+    ] {
+        let makefile = format!(
+            ".PHONY: prepare\n{secondary}\n\
+             app: prepare stamp ; @printf '%s|%s' '$?' '$^' > app\n\
+             prepare: ; @printf once >> log\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        project.file("app", b"original", 5, 0);
+        project.file("stamp", b"", stamp, 0);
+        let output = project
+            .command()
+            .args(["--debug=v", "--trace", "app"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            stdout.contains("File 'prepare' was considered already."),
+            !secondary.is_empty(),
+            "{stdout}"
+        );
+        assert_eq!(fs::read_to_string(project.0.join("app")).unwrap(), expected);
+        assert_eq!(fs::read(project.0.join("log")).unwrap(), b"once");
+    }
+}
+
+#[test]
 fn built_in_rules_preserve_completed_implicit_input_visits_and_freshness() {
     let project = Project::new(
         b"all: x.a | x.b ; @printf rebuilt > all\n\
