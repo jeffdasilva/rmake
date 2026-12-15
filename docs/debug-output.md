@@ -102,6 +102,13 @@ prerequisites, double-colon rules, and dry-run, touch and question modes. They
 also compare a newly encountered prerequisite and a build that starts with
 verbose output enabled.
 
+During a parallel build, a `$(shell ...)` command that finishes while make
+expands a recipe or its prerequisites can start another goal pass. With the
+recipe still running, verbose output reports `Still updating file '…'.`
+A shell expansion during startup and a skipped branch leave the goal pass
+unchanged. The [shell expansion cases](../tests/debug-output/shell-pass.toml)
+hold a worker until the expected output appears.
+
 With verbose output active, `$(file <path)` reports a failed open immediately
 on stdout and returns an empty value when the file is absent. The report uses
 the error from that open, the active locale, and the original filename bytes.

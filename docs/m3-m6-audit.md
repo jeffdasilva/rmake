@@ -1006,12 +1006,14 @@ stderr, filesystem effects and stdout outside the existing directory
 summaries. All 102 held controls preserved prior results.
 [Completed intermediate timestamps](https://github.com/jeffdasilva/rmake/pull/1354)
 
-A grouped goal yields to the command-line goal scan when a pending normal
-prerequisite finishes during the current scan on the assumed-new input path.
-The earlier goal can then dispatch first. Both builds matched the GNU wait
-advisory in 16 controlled cases and kept it in 24 cases with a live sibling
-worker. Status and filesystem effects matched. Unheld completions can vary,
-and some held cases retain a sibling database timestamp difference.
+Ordinary and grouped implicit goals yield to the command-line goal scan
+when a pending normal prerequisite finishes during the current scan on the
+assumed-new input path. The earlier goal can then dispatch first. In a
+parallel local build with built-in rules disabled, a successful goal that
+finishes during the failure drain keeps its timestamp unchecked. An earlier
+goal visit or a later consumer under `-k` can still observe the timestamp.
+Both builds matched the full database, wait advisory, status and filesystem
+effects in 190 controlled cases. Unheld completion order can vary.
 [Grouped launch order](https://github.com/jeffdasilva/rmake/pull/1357)
 
 In an ordinary serial build, the database retains the completed local

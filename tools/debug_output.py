@@ -139,6 +139,7 @@ def models() -> list[Model]:
               + _model_file('implicit-group-wait-frontiers.toml')
               + _model_file('intermediate-inspection-wait.toml')
               + _model_file('notparallel-reap.toml') + _model_file('file-write-pass.toml')
+              + _model_file('shell-pass.toml')
               + _model_file('later-file-write.toml') + _model_file('goal-own-wait.toml')
               + _model_file('ordinary-grouped-peer.toml')
               + _model_file('recursive-question.toml')

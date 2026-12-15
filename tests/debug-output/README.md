@@ -49,6 +49,7 @@ checks all other bytes and the surrounding effects.
 | --- | --- |
 | Original and extension cases | Debug levels, option reset and serialization, trace, startup and live flags, source annotations, and output order. |
 | Child and goal waits | Real workers held at declared boundaries, `.WAIT` and targeted `.NOTPARALLEL`, and the exact trace after a child can finish. |
+| [Shell expansion cases](shell-pass.toml) | A goal visit after a shell command finishes during recipe expansion, secondary expansion or a late include. Startup and skipped branches serve as controls. |
 | [Recursive question cases](recursive-question.toml) | Forced exit status one, nested and double-colon parents, keep-going and current children, and directory messages around a sub-make include. |
 | [Remake cache cases](remake-cache-phase.toml) | Required and optional reads, restarts, named goals and cached results. Eight cases hold workers across Makefile and ordinary phases. Four more check verbose output enabled in the middle of ordinary traversal. |
 
