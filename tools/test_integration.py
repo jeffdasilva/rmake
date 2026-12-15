@@ -576,6 +576,36 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(archive.read_bytes(), b'not the pinned archive')
             self.assertEqual((archive.stat().st_ino, archive.stat().st_mtime_ns), (before.st_ino, before.st_mtime_ns))
 
+    def test_rejected_executable_identity_invalidates_only_an_existing_summary(self):
+        for option, message in (('--candidate', 'executable not found or not executable'),
+                                ('--cc', 'unable to obtain executable identity')):
+            with self.subTest(option=option), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                executable = root / 'tool'
+                if option == '--cc':
+                    executable.write_bytes(b'#!/bin/sh\n[ "$1" != --version ] || exit 7\n')
+                    executable.chmod(0o755)
+                report = root / 'report.json'
+                args = ['--case', 'lua-5.4.9', '--oracle', sys.executable,
+                        option, str(executable), '--report', str(report)]
+                # Only the source and oracle checks are stubbed. Run the real
+                # identity probes before any extraction or project execution.
+                with patch.object(i, 'archive_for'), patch.object(i, 'extract') as extract:
+                    for previous in (False, True):
+                        if previous:
+                            report.write_text('{"passed": true}\n')
+                        before = set(root.iterdir())
+                        with self.assertRaisesRegex(h.HarnessError, message) as error:
+                            i.main(args, verify_reference=lambda _: {'profile_id': 'test'})
+                        extract.assert_not_called()
+                        self.assertEqual(set(root.iterdir()), before)
+                saved = json.loads(report.read_bytes())
+                self.assertFalse(saved['passed'])
+                self.assertEqual(saved['error'], str(error.exception))
+                self.assertEqual(saved['requested_profiles'], ['lua-5.4.9'])
+                self.assertEqual(saved['projects'], [])
+                self.assertEqual(saved['oracle_only'], option == '--cc')
+
     def test_bootstrap_cli_reports_directory_blocking_cached_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -790,7 +820,8 @@ class IntegrationTests(unittest.TestCase):
     def test_compiler_override_keeps_each_build_mode_and_reuses_the_pinned_archive(self):
         plan = json.loads(i.MANIFEST.read_text())
         cases = i.project_profiles(plan)
-        names = ['xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo']
+        names = ['xxhash-0.8.3', 'lua-5.4.9', 'bzip2-1.0.8',
+                 'lua-5.4.9-parallel-fifo', 'bzip2-1.0.8-parallel-fifo']
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             compiler = root / 'compiler'
@@ -811,11 +842,11 @@ class IntegrationTests(unittest.TestCase):
                 status = i.main([*options, '--cc', str(compiler), '--report', str(report)],
                                 verify_reference=lambda _path: {'profile_id': 'test'})
             self.assertEqual(status, 0)
-            self.assertEqual([call.args[0]['id'] for call in archive.call_args_list], names[:2])
+            self.assertEqual([call.args[0]['id'] for call in archive.call_args_list], names[:3])
             self.assertEqual(len(run.call_args_list), len(names))
             for name, call in zip(names, run.call_args_list, strict=True):
                 original = cases[name][0]
-                args = [f'CC={compiler}' if arg == 'CC=/usr/bin/cc' else arg
+                args = [arg.replace('CC=/usr/bin/cc', f'CC={compiler}')
                         for arg in original.get('args', plan['args'])]
                 self.assertEqual(call.args[0], dict(original, args=args))
             saved = json.loads(report.read_bytes())
@@ -828,8 +859,19 @@ class IntegrationTests(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(h.HarnessError):
                 i.with_compiler({'id': 'bzip2-1.0.8', 'args': args}, {'args': ['CC=/usr/bin/cc']}, Path('/bin/cc'))
 
+    def test_lua_compiler_preserves_the_language_flag_outside_the_quoted_path(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        for name in ('lua-5.4.9', 'lua-5.4.9-parallel-fifo'):
+            args = ['CC=/usr/bin/cc -std=gnu99']
+            selected = i.with_compiler({'id': name, 'args': args}, plan, Path('/bin/test $cc'))
+            self.assertEqual(selected['args'], ["CC='/bin/test $$cc' -std=gnu99"])
+            self.assertEqual(args, ['CC=/usr/bin/cc -std=gnu99'])
+            for changed in (['CC=/usr/bin/cc'], ['CC=/usr/bin/cc -std=c11'], args * 2):
+                with self.subTest(name=name, args=changed), self.assertRaises(h.HarnessError):
+                    i.with_compiler({'id': name, 'args': changed}, plan, Path('/bin/cc'))
+
     def test_explicit_cc_rejects_unqualified_selections_before_archive_or_execution(self):
-        for selection in ([], ['--case', 'lua-5.4.9'], ['--case', 'xxhash-0.8.3', '--bootstrap-only'],
+        for selection in ([], ['--case', 'sed-4.10'], ['--case', 'xxhash-0.8.3', '--bootstrap-only'],
                           ['--case', 'bzip2-1.0.8', '--case', 'zlib-1.3.2']):
             with self.subTest(selection=selection):
                 with patch.object(i, 'archive_for') as archive, patch.object(h, 'executable_identity') as execute:
