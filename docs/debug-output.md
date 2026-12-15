@@ -90,6 +90,26 @@ search and cleanup, the [verbose comparisons](../tests/debug-verbose/README.md)
 for timestamp decisions, and the [JOBS guide](job-debug.md) for process identity.
 The [compatibility audit](m3-m6-audit.md) records remaining M3/M6 work.
 
+## Follow directory search across double-colon rules
+
+If the first declaration is current, [trace output](../tests/cases/trace-vpath-current-head/Makefile)
+uses the selected VPATH name for later recipes. Verbose output keeps that
+name when it [prunes repeated visits](../tests/cases/debug-vpath-retained-prunes/Makefile).
+If the first declaration rebuilds locally, `--debug=b` reports the
+[discarded path](../tests/cases/debug-vpath-ignored-twice/Makefile) on each
+declaration that rebuilds until a declaration is current. That declaration
+[retains the path for subsequent recipes](../tests/cases/vpath-split-declarations/Makefile)
+and [secondary expansion](../tests/cases/vpath-split-secondary/Makefile).
+The parent still sees the local head. A repeated goal
+[prunes each declaration](../tests/cases/debug-vpath-split-prunes/Makefile)
+under its final name.
+
+When the searched file was already mentioned as a prerequisite, verbose
+output starts with the [original name](../tests/cases/debug-vpath-merged-head/Makefile)
+and finishes the merged declaration under the searched name. A
+[permanent GPATH move](../tests/cases/debug-vpath-permanent-head/Makefile)
+uses the searched name from the first visit.
+
 ## Enable verbose output during a build
 
 A Makefile can append `--debug=v` to `MAKEFLAGS` while expanding a recipe or

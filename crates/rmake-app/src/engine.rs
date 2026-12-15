@@ -1963,6 +1963,13 @@ struct ImplicitScope {
     revision: usize,
 }
 
+// Once the head rebuilds locally, its own spelling stays local. A later
+// current declaration can still retain the searched name for its suffix.
+struct IgnoredVpath {
+    path: Vec<u8>,
+    retained_from: Option<usize>,
+}
+
 struct ImplicitSearch {
     compatibility: bool,
     archive: bool,
@@ -2075,6 +2082,10 @@ pub struct Engine {
     command_replay: bool,
     #[allow(clippy::box_collection)]
     debug_considered: Option<Box<HashSet<Vec<u8>>>>,
+    // A VPATH merge resolves its destination during prerequisite preparation,
+    // but the first consideration still announces the source declaration.
+    #[allow(clippy::box_collection)]
+    debug_search_heads: Option<Box<HashMap<Vec<u8>, Vec<u8>>>>,
     recipe_reaps: u64,
     continued_recipe_reaps: u64,
     commands_started: u64,
@@ -2146,7 +2157,7 @@ pub struct Engine {
     running_phony_include_observations: HashMap<Vec<u8>, Result<PathObservation, ExpandError>>,
     resolved_names: HashMap<Vec<u8>, Vec<u8>>,
     prebound_leaves: Option<Box<PreboundLeaves>>,
-    ignored_vpath: HashSet<Vec<u8>>,
+    ignored_vpath: HashMap<Vec<u8>, IgnoredVpath>,
     archive_reads: RefCell<Option<Box<ArchiveReads>>>,
     archive_completion_times: HashMap<Vec<u8>, ArchiveCompletion>,
     initial_flags: Vec<u8>,
@@ -2687,6 +2698,7 @@ impl Engine {
             inherited_exports,
             command_replay,
             debug_considered: None,
+            debug_search_heads: None,
             recipe_reaps: 0,
             continued_recipe_reaps: 0,
             commands_started: 0,
@@ -2746,7 +2758,7 @@ impl Engine {
             running_phony_include_observations: HashMap::new(),
             resolved_names: HashMap::new(),
             prebound_leaves: None,
-            ignored_vpath: HashSet::new(),
+            ignored_vpath: HashMap::new(),
             archive_reads: RefCell::new(None),
             archive_completion_times: HashMap::new(),
             initial_flags,
@@ -8728,7 +8740,14 @@ impl Engine {
                 .get_or_insert_default()
                 .insert(target.to_vec());
         }
-        emit(&self.output, Event::Considering(name, depth));
+        let source = self
+            .debug_search_heads
+            .as_mut()
+            .and_then(|heads| heads.remove(target));
+        emit(
+            &self.output,
+            Event::Considering(source.as_deref().unwrap_or(name), depth),
+        );
         self.output.finish_search_diagnostics();
     }
 
@@ -8878,10 +8897,12 @@ impl Engine {
                     }
                 }
             }
-            for _ in 0..repeats {
+            for ordinal in 1..=repeats {
+                // A revisit prunes each declaration by its final name.
+                let file = self.declaration_path_after(name, ordinal).unwrap_or(name);
                 emit(
                     &self.output,
-                    Event::Pruning(name, usize::from(self.remaking)),
+                    Event::Pruning(file, usize::from(self.remaking)),
                 );
             }
         }
@@ -11617,6 +11638,13 @@ impl Engine {
         self.invalidate_phony_names(to);
         let new_file_head = bare_destination && self.database.has_plain_double_colon_rules(from);
         if new_file_head {
+            if self.output.debug_mask().has(crate::debug::Mask::VERBOSE)
+                && !self.gpath_match(from, to)
+            {
+                self.debug_search_heads
+                    .get_or_insert_default()
+                    .insert(to.to_vec(), from.to_vec());
+            }
             // If checked earlier, this file completed before the double-colon
             // head existed. Give the new head its own update state. An ordinary
             // rule keeps the existing file's completed verdict.
@@ -11856,11 +11884,13 @@ impl Engine {
             &mut self.database_implicit,
             &mut self.terminal_prerequisites,
             &mut self.database_secondary,
-            &mut self.ignored_vpath,
         ] {
             if flags.remove(from) {
                 flags.insert(to.to_vec());
             }
+        }
+        if let Some(discarded) = self.ignored_vpath.remove(from) {
+            self.ignored_vpath.entry(to.to_vec()).or_insert(discarded);
         }
         let scope = self.database.target_scopes.get(to);
         if adopt_retained_scope {
@@ -12517,7 +12547,7 @@ impl Engine {
             }
             return Ok(Some((None, Some(time))));
         }
-        if self.ignored_vpath.contains(target) {
+        if self.ignored_vpath.contains_key(target) {
             return Ok(None);
         }
         let mut searched = self.searched_file(target)?;
@@ -12738,7 +12768,7 @@ impl Engine {
 
     fn update_search_pending(&self, target: &[u8], phony: bool, all_recursive: bool) -> bool {
         !phony
-            && !self.ignored_vpath.contains(target)
+            && !self.ignored_vpath.contains_key(target)
             && (self.vpath_searchable(target) || target.starts_with(b"-l"))
             && (!(self.options.dry_run || self.options.question || self.options.touch)
                 || all_recursive)
@@ -18751,8 +18781,16 @@ impl Engine {
     // A current head commits a tentative VPATH name for later declarations.
     // The original key still owns the branch contexts and their shared clock.
     fn retained_declaration_path(&self, target: &[u8], branch: Option<usize>) -> Option<&[u8]> {
-        if branch? == 0 {
-            return None;
+        self.declaration_path_after(target, branch?.checked_sub(1)?)
+    }
+
+    fn declaration_path_after(&self, target: &[u8], ordinal: usize) -> Option<&[u8]> {
+        if let Some(discarded) = self.ignored_vpath.get(target)
+            && discarded
+                .retained_from
+                .is_some_and(|first| ordinal >= first)
+        {
+            return Some(&discarded.path);
         }
         self.searched_declaration_path(target)
     }
@@ -19203,16 +19241,13 @@ impl Engine {
                 && (!self.remaking || serial_remake_root || fresh_parallel_remake_source)
                 && assumed_time.is_none()
             {
+                let file = self
+                    .retained_declaration_path(target, Some(ordinal))
+                    .unwrap_or(target);
                 let depth = state.depth + usize::from(self.remaking);
-                crate::debug::emit(
-                    &self.output,
-                    crate::debug::Event::Considering(target, depth),
-                );
+                crate::debug::emit(&self.output, crate::debug::Event::Considering(file, depth));
                 if branch_before.is_none() {
-                    crate::debug::emit(
-                        &self.output,
-                        crate::debug::Event::Missing(target, depth + 1),
-                    );
+                    crate::debug::emit(&self.output, crate::debug::Event::Missing(file, depth + 1));
                 }
             }
             // A fresh assumed-new entry is appended after declarations
@@ -21466,6 +21501,10 @@ impl Engine {
             self.remember_optional_prerequisite(target, &rule, Some(&dropped));
         }
         let debug_depth = depth + usize::from(self.remaking);
+        let retained = self
+            .retained_declaration_path(target, branch)
+            .map(Vec::from);
+        let file = retained.as_deref().unwrap_or(target);
         // A stopped graph still settles its blocked frames internally.
         let stopping_dependency = (outcome.question_outdated && self.forced_query_stop)
             || (outcome.blocked
@@ -21476,7 +21515,7 @@ impl Engine {
         if !stopping_dependency {
             crate::debug::emit(
                 &self.output,
-                crate::debug::Event::Finished(target, debug_depth),
+                crate::debug::Event::Finished(file, debug_depth),
             );
         }
         // A phony target normally has no timestamp. An explicit newest
@@ -21595,7 +21634,7 @@ impl Engine {
                     crate::debug::Event::Prerequisite(
                         state,
                         self.resolved_name_ref(dependency),
-                        target,
+                        file,
                         debug_depth + 1,
                     ),
                 );
@@ -21633,28 +21672,24 @@ impl Engine {
         if debug_remake && double_without_prerequisites {
             crate::debug::emit(
                 &self.output,
-                crate::debug::Event::DoubleWithoutPrerequisites(target, debug_depth),
+                crate::debug::Event::DoubleWithoutPrerequisites(file, debug_depth),
             );
         } else if no_recipe_no_changes {
             crate::debug::emit(
                 &self.output,
-                crate::debug::Event::NoRecipeNoChanges(target, debug_depth),
+                crate::debug::Event::NoRecipeNoChanges(file, debug_depth),
             );
         } else if debug_remake && always_make && rule.recipes.is_some() && !natural_remake {
             crate::debug::emit(
                 &self.output,
-                crate::debug::Event::AlwaysMake(target, debug_depth),
+                crate::debug::Event::AlwaysMake(file, debug_depth),
             );
         }
         if debug_remake {
-            let retained = self
-                .retained_declaration_path(target, branch)
-                .map(Vec::from);
-            let file = retained.as_deref().unwrap_or(target);
             if report_remake {
                 crate::debug::emit(
                     &self.output,
-                    crate::debug::Event::MustRemake(target, debug_depth),
+                    crate::debug::Event::MustRemake(file, debug_depth),
                 );
             }
             if before.is_none() && rule.recipes.is_none() {
@@ -21684,10 +21719,25 @@ impl Engine {
                 {
                     // A rebuild has selected the local name permanently for
                     // this file. A missing result must stay missing.
-                    self.ignored_vpath.insert(target.to_vec());
                     crate::debug::emit(
                         &self.output,
                         crate::debug::Event::IgnoringVpath(&discarded),
+                    );
+                    self.ignored_vpath.insert(
+                        target.to_vec(),
+                        IgnoredVpath {
+                            path: discarded,
+                            retained_from: None,
+                        },
+                    );
+                } else if retained.is_none()
+                    && branch.is_some_and(|ordinal| ordinal != 0)
+                    && let Some(discarded) = self.ignored_vpath.get(target)
+                    && self.serial_search_declarations(target)
+                {
+                    crate::debug::emit(
+                        &self.output,
+                        crate::debug::Event::IgnoringVpath(&discarded.path),
                     );
                 }
                 let normal: Vec<_> = normal.iter().map(|name| self.resolved_name(name)).collect();
@@ -22021,10 +22071,7 @@ impl Engine {
             && !self.forced_query_stop
         {
             if outcome.blocked || prerequisite_question {
-                crate::debug::emit(
-                    &self.output,
-                    crate::debug::Event::GiveUp(target, debug_depth),
-                );
+                crate::debug::emit(&self.output, crate::debug::Event::GiveUp(file, debug_depth));
                 // A double-colon goal reports each blocked declaration as it finishes.
                 if branch.is_some() && debug_depth == 0 && outcome.failed && outcome.blocked {
                     self.report_blocked_goal(target);
@@ -22033,15 +22080,26 @@ impl Engine {
                 crate::debug::emit(
                     &self.output,
                     if outcome.failed {
-                        crate::debug::Event::Failed(target, debug_depth)
+                        crate::debug::Event::Failed(file, debug_depth)
                     } else if outcome.question_outdated {
-                        crate::debug::Event::QuestionOutdated(target, debug_depth)
+                        crate::debug::Event::QuestionOutdated(file, debug_depth)
                     } else {
-                        crate::debug::Event::Remade(target, debug_depth)
+                        crate::debug::Event::Remade(file, debug_depth)
                     },
                 );
+            } else if let Some(ordinal) = branch
+                && ordinal != 0
+                && retained.is_none()
+                && self.serial_search_declarations(target)
+                && let Some(discarded) = self.ignored_vpath.get_mut(target)
+            {
+                discarded.retained_from = Some(ordinal);
+                crate::debug::emit(
+                    &self.output,
+                    crate::debug::Event::NoNeed(target, Some(&discarded.path), debug_depth),
+                );
             } else {
-                self.debug_no_remake(target, debug_depth);
+                self.debug_no_remake(file, debug_depth);
             }
         }
         self.visiting.remove(target);
@@ -22967,7 +23025,10 @@ impl Engine {
                     TraceReason::Prerequisites(&prerequisites)
                 }
             };
-            crate::debug::trace_reason(&self.output, location, target, reason);
+            let file = self
+                .retained_declaration_path(target, branch)
+                .unwrap_or(target);
+            crate::debug::trace_reason(&self.output, location, file, reason);
         }
         let state = RecipeState {
             branch,
