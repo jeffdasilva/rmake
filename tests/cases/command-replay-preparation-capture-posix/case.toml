@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "command-replay-preparation-capture-posix"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "A second launch in POSIX mode decodes the original command snapshot after an explicit public alias."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "MARK=original", "parent", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+captured=[public-override]
+witness=[original-override]
+later=[original|override]
+'''
+stderr = ""

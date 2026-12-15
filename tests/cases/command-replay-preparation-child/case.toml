@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "command-replay-preparation-child"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "A recursive export publishes the override origin before starting a child with the command operand."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "START=ready", "parent", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+child=[public-override|public|command line]
+later=[public|override]
+'''
+stderr = ""

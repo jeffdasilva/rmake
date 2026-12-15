@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "command-replay-preparation-repeat-let"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "An automatic alias supplies the canonical operand published in a let frame under environment precedence."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-e", "START=ready", "parent", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+step=[lexical|override|]
+parent=[lexical|override]
+later=[lexical|override]
+'''
+stderr = ""

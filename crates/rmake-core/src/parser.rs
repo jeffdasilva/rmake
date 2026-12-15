@@ -3641,10 +3641,7 @@ impl Database {
             let global_reader =
                 !self.rules_frozen && self.evaluation_scope.is_none() && self.target_read.is_none();
             let reads = context.target_reads.as_deref();
-            let preparation_eval = self.evaluation_depth != 0
-                && (context.preparing_recipe_environment
-                    || context.preparing_shell_environment
-                    || reads.is_some_and(|reads| reads.is_shell_configuration()));
+            let preparation_eval = self.is_flag_preparation_eval(&context);
             let scoped_eval = self.is_eager_target_eval()
                 || (self.evaluation_depth != 0
                     && reads.is_some_and(|reads| {
@@ -3783,9 +3780,8 @@ impl Database {
             .as_ref()
             .filter(|_| matches!(source, FlagResetSource::RetainedCanonicalConditional))
             .and_then(|scope| scope.get(b"MAKEFLAGS"));
-        let flags = self
-            .evaluation_lexical_binding(b"MAKEFLAGS")
-            .or(file_flags)
+        let scoped_flags = self.evaluation_lexical_binding(b"MAKEFLAGS").or(file_flags);
+        let flags = scoped_flags
             .or(retained_flags)
             .or_else(|| self.variables.get(b"MAKEFLAGS"));
         let encoded_overrides = flags.is_some_and(|variable| {
@@ -3796,15 +3792,18 @@ impl Database {
                     .definition()
                     .is_some_and(|location| !location.file.is_null());
             // An empty append, a lower-priority file assignment under -e,
-            // or a suppressed conditional can retain canonical flags. Decode
-            // their public or POSIX suffix at the attempted assignment's origin.
+            // or a suppressed conditional can retain canonical flags. A later
+            // eval can also read flags published in a file or lexical frame.
+            // Decode the selected suffix at the attempted assignment's origin.
             let replay_canonical_overrides = self.canonical_flags_published
                 && variable.flavor() == Flavor::Recursive
                 && variable.definition().is_none()
-                && matches!(
-                    source,
-                    FlagResetSource::FileAssignment | FlagResetSource::RetainedCanonicalConditional
-                );
+                && (scoped_flags.is_some()
+                    || matches!(
+                        source,
+                        FlagResetSource::FileAssignment
+                            | FlagResetSource::RetainedCanonicalConditional
+                    ));
             !authored_override
                 && !authored_file
                 && !replay_canonical_overrides
@@ -5448,6 +5447,16 @@ impl Database {
         self.evaluation_depth != 0 && self.target_read.is_some() && self.evaluation_scope.is_some()
     }
 
+    fn is_flag_preparation_eval(&self, context: &ExpansionContext<'_>) -> bool {
+        self.evaluation_depth != 0
+            && (context.preparing_recipe_environment
+                || context.preparing_shell_environment
+                || context
+                    .target_reads
+                    .as_deref()
+                    .is_some_and(|reads| reads.is_shell_configuration()))
+    }
+
     fn refresh_makeflags_file_scope(&mut self, context: &ExpansionContext<'_>) -> bool {
         let eager_target_read = self.is_eager_target_eval();
         let runtime_file_read = context.target_reads.as_deref().is_some_and(|reads| {
@@ -5456,7 +5465,11 @@ impl Database {
                 && self.active_eval_file_scope(context).is_some();
             secondary_read || recipe_read
         });
-        if context.preparing_shell_environment || !(eager_target_read || runtime_file_read) {
+        // Shell configuration and exported values can evaluate an override
+        // while the selected file still supplies the flag source.
+        let preparation_read =
+            self.evaluation_scope.is_some() && self.is_flag_preparation_eval(context);
+        if !(eager_target_read || runtime_file_read || preparation_read) {
             return false;
         }
         // Classify flags against the same file declarations as the upcoming expansion.

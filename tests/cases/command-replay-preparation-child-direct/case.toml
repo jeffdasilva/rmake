@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "command-replay-preparation-child-direct"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "An authored literal override remains distinct from the command assignments sent to the child."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "START=ready", "parent", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+child=[direct-override|public|command line]
+later=[direct|override]
+'''
+stderr = ""
