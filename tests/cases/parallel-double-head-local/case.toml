@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "parallel-double-head-local"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A prepared grouped branch preserves its own shell status across updates to the head."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "parent"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+head=[parent|first|19]
+later=[parent|child|13]
+'''
+stderr = ""

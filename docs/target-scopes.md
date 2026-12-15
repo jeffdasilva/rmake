@@ -207,7 +207,7 @@ locals. A read uses the later branch's live table when that branch is the
 current or suspended caller. A named declaration on the double-colon
 target itself still selects its head.
 
-In a serial build, this also applies when a double-colon chain includes
+In both serial and parallel builds, the same rule applies to chains with
 grouped recipes. Each peer expands its own prerequisites. Those prerequisites
 inherit the branch of the member that drives the recipe, including its shell
 status. A named assignment can update the head after a later branch has

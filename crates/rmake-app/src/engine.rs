@@ -1205,9 +1205,9 @@ struct TargetReads<'a> {
     base: &'a HashMap<Vec<u8>, VariableStore>,
     recipes: &'a mut HashMap<Vec<u8>, VariableStore>,
     branches: &'a mut HashMap<(Vec<u8>, usize), VariableStore>,
-    direct_heads: bool,
+    serial_goals: bool,
     recipe_body: bool,
-    remake_recipe_body: bool,
+    remaking: bool,
     expansion_site: ScopedExpansionSite,
 }
 
@@ -1236,7 +1236,7 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
     }
 
     fn is_ordinary_recipe_body(&self) -> bool {
-        self.direct_heads && self.recipe_body
+        self.serial_goals && self.recipe_body
     }
 
     fn is_recipe_body(&self) -> bool {
@@ -1244,7 +1244,7 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
     }
 
     fn is_makefile_remake_recipe_body(&self) -> bool {
-        self.remake_recipe_body
+        self.remaking && self.expansion_site == ScopedExpansionSite::RecipeBody
     }
 
     fn is_recipe_expansion(&self) -> bool {
@@ -1260,8 +1260,10 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
     }
 
     fn named_owner<'a>(&self, mut owner: ScopeParent<&'a [u8]>) -> ScopeParent<&'a [u8]> {
+        // The job count does not change which branch a named assignment
+        // reopens. Remade makefiles and renamed records keep their own path.
         if owner.branch.is_some()
-            && (!self.direct_heads || self.aliases.contains_source_or_destination(owner.target))
+            && (self.remaking || self.aliases.contains_source_or_destination(owner.target))
         {
             owner.branch = None;
         }
@@ -2624,10 +2626,10 @@ impl Engine {
         site: ScopedExpansionSite,
         operation: impl FnOnce(&mut Database, ExpansionContext<'_>) -> T,
     ) -> T {
-        let direct_heads = self.direct_named_head_reads();
+        let serial_goals = self.serial_goal_execution();
         let remake_recipe_body = self.remaking && site == ScopedExpansionSite::RecipeBody;
         let observe_recipe_includes = self.ordinary_include_open_times
-            && !direct_heads
+            && !serial_goals
             && matches!(
                 site,
                 ScopedExpansionSite::RecipeBody | ScopedExpansionSite::ShellConfiguration
@@ -2668,9 +2670,9 @@ impl Engine {
             base: &self.target_contexts,
             recipes: &mut self.database_contexts,
             branches: &mut self.database_branch_contexts,
-            direct_heads,
+            serial_goals,
             recipe_body: ordinary_goal && site == ScopedExpansionSite::RecipeBody,
-            remake_recipe_body,
+            remaking: self.remaking,
             expansion_site: site,
         };
         let mut open_results = Vec::new();
@@ -2679,7 +2681,7 @@ impl Engine {
         // Secondary expansion can open a source before its first prerequisite
         // visit, including while remaking a makefile. Replay those opens in
         // reader order so a later miss can supersede an earlier success.
-        if (self.ordinary_include_open_times && direct_heads)
+        if (self.ordinary_include_open_times && serial_goals)
             || (site == ScopedExpansionSite::Secondary
                 && (self.remaking || self.ordinary_include_open_times))
         {
@@ -7270,11 +7272,11 @@ impl Engine {
         let mut load_sources_without_fallback = None;
         read_files.iter().enumerate().all(|(index, (file, skip))| {
             let name = without_dot_prefix(&file.name);
-            // Directory-qualified includes need a directly matched goal
-            // before they can use the parallel named remake path.
+            // A plain relative include can share a directory with an ordinary
+            // goal. Only a matching goal gives the source the requested mode.
             if has_subdirectory_goal
                 && name.contains(&b'/')
-                && !self.qualified_directory_named_include(file, name, named_sources)
+                && !self.qualified_directory_include(file, name, named_sources)
             {
                 return false;
             }
@@ -7519,16 +7521,17 @@ impl Engine {
         })
     }
 
-    fn qualified_directory_named_include(
+    fn qualified_directory_include(
         &self,
         file: &Makefile,
         name: &[u8],
         named_sources: Option<&HashSet<&[u8]>>,
     ) -> bool {
-        self.options.load_limit.is_some()
-            && file.location.is_some()
+        file.location.is_some()
             && !self.options.check_symlink_times
             && self.options.include_directories.is_empty()
+            && self.assumptions.is_none()
+            && !self.database.loaded_modules.contains_key(name)
             && !name.starts_with(b"~")
             && !name.starts_with(b"-l")
             && rmake_core::filenames::archive_parts(name).is_none()
@@ -7536,8 +7539,9 @@ impl Engine {
             && name
                 .split(|&byte| byte == b'/')
                 .all(|component| !matches!(component, b"" | b"." | b".."))
-            && self.is_makefile_goal(name, named_sources)
-            && self.simple_named_remake(file, name, &[], MakefileModes::default())
+            && (!self.is_makefile_goal(name, named_sources)
+                || (self.options.load_limit.is_some()
+                    && self.simple_named_remake(file, name, &[], MakefileModes::default())))
     }
 
     fn qualified_load_debug_sources(
@@ -7577,7 +7581,9 @@ impl Engine {
             }
             let name = without_dot_prefix(&file.name);
             let supported_name = plain_name(name)
-                || (named_load_sources && self.qualified_directory_named_include(file, name, None));
+                || (named_load_sources
+                    && self.has_requested_goal_name(name)
+                    && self.qualified_directory_include(file, name, None));
             if !supported_name
                 || !seen.insert(name)
                 || self.database.loaded_modules.contains_key(name)
@@ -8047,7 +8053,7 @@ impl Engine {
             let name = without_dot_prefix(&file.name);
             *skip
                 || ((!name.contains(&b'/')
-                    || self.qualified_directory_named_include(file, name, named_sources))
+                    || self.qualified_directory_include(file, name, named_sources))
                     && !name.starts_with(b"~")
                     && !name.starts_with(b"-l")
                     && archive_parts(name).is_none()
@@ -10728,7 +10734,7 @@ impl Engine {
                 .contains_key(&(from.to_vec(), 0));
         let disjoint_file_head = retained_head
             && tentative_archive.is_none()
-            && self.direct_named_head_reads()
+            && self.serial_goal_execution()
             && self.gpath_match(from, to)
             && destination_has_scope
             && self.database.has_plain_double_colon_rules(from)
@@ -20535,7 +20541,7 @@ impl Engine {
         Ok(variables)
     }
 
-    fn direct_named_head_reads(&self) -> bool {
+    fn serial_goal_execution(&self) -> bool {
         !self.remaking && !self.parallel_graph()
     }
 
@@ -20553,7 +20559,7 @@ impl Engine {
         if let Some(scope) = self.database_branch_contexts.get(&key) {
             let mut scope = scope.clone();
             if ordinal != 0
-                && self.direct_named_head_reads()
+                && !self.remaking
                 && !self.aliases.contains_source_or_destination(&key.0)
                 && let Some(head) = self.database_branch_contexts.get(&(key.0, 0))
             {
@@ -21576,7 +21582,7 @@ impl Engine {
                         (self.database.makefiles.len(), reads)
                     })
                 };
-                let direct_heads = self.direct_named_head_reads();
+                let serial_goals = self.serial_goal_execution();
                 let mut target_reads = TargetReads {
                     visits: &self.file_traversals,
                     retained_parents: &self.retained_scope_parents,
@@ -21585,9 +21591,9 @@ impl Engine {
                     base: &self.target_contexts,
                     recipes: &mut self.database_contexts,
                     branches: &mut self.database_branch_contexts,
-                    direct_heads,
+                    serial_goals,
                     recipe_body: false,
-                    remake_recipe_body: false,
+                    remaking: self.remaking,
                     expansion_site: ScopedExpansionSite::Other,
                 };
                 for (name, selection) in selected {
@@ -23744,6 +23750,54 @@ mod tests {
             .read(b"vpath %.gen build\n", b"Makefile")
             .unwrap();
         assert!(!engine.ordinary_mode_remakes_settle(&reads, None, modes, false));
+    }
+
+    #[test]
+    fn ordinary_mode_remakes_admit_distinct_relative_includes() {
+        let launch = Engine::invocation(
+            ["-rR", "-n", "./build/result"]
+                .into_iter()
+                .map(OsString::from),
+            b"rmake",
+            OsStr::new("rmake"),
+            None,
+            None,
+        )
+        .unwrap();
+        let mut engine =
+            Engine::from_invocation(launch, b"rmake".to_vec(), OsStr::new("rmake")).unwrap();
+        let modes = MakefileModes::from_options(&engine.options);
+        let mut include = Makefile {
+            name: b"./build/generated.mk".to_vec(),
+            optional: false,
+            missing: true,
+            location: Some(Location {
+                file: b"Makefile".as_slice().into(),
+                line: 2,
+            }),
+            interrupted_source_spelling: None,
+            read_error: None,
+        };
+        let admitted = |engine: &Engine, file: &Makefile| {
+            engine.ordinary_mode_remakes_settle(&[(file.clone(), false)], None, modes, false)
+        };
+        assert!(admitted(&engine, &include));
+        include.optional = true;
+        assert!(admitted(&engine, &include));
+        for name in [
+            b"./build/result".as_slice(),
+            b"build/../generated.mk",
+            b"build/./generated.mk",
+            b"build//generated.mk",
+            b"/build/generated.mk",
+            b"build/lib.a(generated.mk)",
+        ] {
+            let mut alias = include.clone();
+            alias.name = name.to_vec();
+            assert!(!admitted(&engine, &alias));
+        }
+        engine.vpath_dirs.push(b"build".to_vec());
+        assert!(!admitted(&engine, &include));
     }
 
     #[test]

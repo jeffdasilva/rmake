@@ -89,7 +89,7 @@ required failure replay and the considered state after an early optional pass.
 Both jobserver transports are covered.
 
 The selector runs 26 duplicate-read profiles separately. The developer gates
-run all 4,199 profiles. Leading `./` spellings share one target record and
+run all 4,326 profiles. Leading `./` spellings share one target record and
 still appear twice in `MAKEFILE_LIST`. A spelling with an internal `../`
 retains a separate target record even when it refers to the same physical file.
 
@@ -285,12 +285,13 @@ counter exactly once per visit, including while earlier workers are held.
 Default goals and simple explicit goals can run required makefile remakes
 in parallel under `-n`, `-q`, and `-t`. The explicit controls cover leading
 `./` in goal spelling and a named prerequisite of a required makefile.
-Twenty-four subdirectory-goal profiles check that both include workers
+Thirty-six subdirectory-goal profiles check that both include workers
 overlap under dry-run, question, and touch. They cover required and optional
 sources, both jobserver transports, and leading `./` normalization on the
-goal and read makefiles. This admission applies to plain directory components
-with leaf makefile names. Directory search, path-qualified makefiles, and
-relative alias components use the serial path.
+goal and read makefiles. Twelve profiles put both generated sources beside
+the ordinary goal in `cfg/`. Each source must be loaded after one restart.
+Directory search and relative aliases such as `../` still restrict parallel
+remakes with subdirectory goals.
 The held profiles require both children to overlap and the ordinary mode
 to take effect after a successful restart. The
 required-failure profiles check that the sibling finishes its second command

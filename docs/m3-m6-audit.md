@@ -702,8 +702,12 @@ covers mixed required and optional failure policies.
 
 **What remains**
 
-Extend directory-qualified sources, expanded source identities and combinations
-of load limits, grouped remakes, build modes and debug output. Tests now cover
+For plain relative paths, parallel remakes can update independent includes
+in a subdirectory even when the requested goal is in the same directory.
+The [held workers](../tests/remake-parallel/README.md) check overlap for
+required and optional sources under dry-run, question and touch modes.
+Extend coverage of expanded source identities and combinations of load limits,
+grouped remakes, build modes and debug output. Tests now cover
 serial and parallel explicit grouped rules that restart after leaving a read peer
 unchanged or missing. The serial tests include an empty recipe. Implicit grouped
 single-colon rules have serial and held parallel cases. Grouped double-colon
@@ -905,8 +909,9 @@ and [grouped double-colon database models](../tools/database_grouped_double_outp
 record secondary prerequisites, stems, branch ownership, physical timestamps,
 query paths and repeated grouped owners.
 
-In a serial grouped double-colon chain, a named assignment reads the head
-of the named member. Each prerequisite inherits the branch that drives its
+In a grouped double-colon chain, a named assignment reads the head of the
+named member in both serial and [parallel builds](../tests/cases/parallel-double-head-sibling/Makefile).
+Each prerequisite inherits the branch that drives its
 recipe. A [later branch](../tests/cases/grouped-double-head-prepared-write/Makefile)
 can therefore pick up a change to the head made during its own prerequisite
 visit. The database shows the updated declaration alongside each branch's

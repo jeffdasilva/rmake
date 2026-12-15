@@ -25,8 +25,9 @@ if mode == 'named-value':
 else:
     with Path('seen').open('ab') as stream:
         stream.write((name + '\n').encode())
-if mode in ('include', 'include-fail'):
-    output = Path(name + '.gen')
+if mode in ('include', 'include-fail', 'include-directory'):
+    directory = 'cfg' if mode == 'include-directory' else '.'
+    output = Path(directory, name + '.gen')
     output.write_bytes((name.upper() + ' := loaded\n').encode())
     os.utime(output, ns=(1_000_000_001_000_000_000, 1_000_000_001_000_000_000))
 if mode in ('write-assumed-source', 'restore-assumed-source'):
