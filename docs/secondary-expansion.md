@@ -24,6 +24,11 @@ Original probes of the pinned GNU Make 4.4.1 executable establish these rules:
   line, even for prerequisite clauses in included files. Without a recipe, use
   the program prefix. Clause source lines are not GNU's diagnostic context.
 
+Unvisited static clauses retain their first-expanded text in the printed
+database. When a target is visited, rewrite the first percent in each word
+to its stem reference just before expansion. Selecting one target leaves
+unvisited siblings from the same declaration unchanged.
+
 The core stores an optional boxed vector of deferred indices and static stems.
 Ordinary dependency entries retain their compact representation, with no clause
 allocation. The engine tracks readiness only during this pass and replaces each

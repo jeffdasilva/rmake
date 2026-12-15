@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "static-deferred-print-selected"
+requirement = "resolution.secondary-clauses"
+candidate = "required"
+description = "A selected static clause still substitutes percents inside deferred function arguments."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "scan"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+chosen=[seed|seed.src|]
+seed.out: seed.src
+'''
+stderr = ""

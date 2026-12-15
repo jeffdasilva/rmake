@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-glob-prefix-nested"
+requirement = "resolution.implicit-secondary"
+candidate = "required"
+description = "A glob inside a deferred function uses its own directory before restoring a multi-component prefix."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "assets/d/seed.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+primary=[assets/d/seed.out|assets/d/seed|assets/d/d/seed.c|assets/d/d/seed.c|assets/d/d/seed.c|assets/d/d/seed.c|]
+'''
+stderr = ""

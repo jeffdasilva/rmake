@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "wait-file-new-glob"
+requirement = "rules.implicit"
+candidate = "required"
+description = "A fresh glob introduced by implicit stem replacement selects a real file."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "WAI.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+result=[WAI.out|WAI|.WAIT|.WAIT tail|.WAIT tail|.WAIT tail|]
+'''
+stderr = ""

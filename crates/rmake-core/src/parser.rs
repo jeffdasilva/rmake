@@ -1829,25 +1829,6 @@ fn static_prerequisite(
     Ok(result)
 }
 
-/// GNU's deferred static prerequisite pass rewrites the first percent in each
-/// whitespace-delimited word to a stem reference, even inside surviving syntax.
-fn static_secondary_prerequisites(bytes: &[u8]) -> Vec<u8> {
-    let mut rewritten = Vec::with_capacity(bytes.len());
-    let mut replaced = false;
-    for &byte in bytes {
-        if byte.is_ascii_whitespace() || byte == 0x0b {
-            replaced = false;
-        }
-        if byte == b'%' && !replaced {
-            rewritten.extend_from_slice(b"$*");
-            replaced = true;
-        } else {
-            rewritten.push(byte);
-        }
-    }
-    rewritten
-}
-
 #[cfg(test)]
 mod include_tests {
     use super::*;
@@ -2930,7 +2911,7 @@ impl Database {
         context: &mut ExpansionContext<'_>,
     ) -> Result<impl Iterator<Item = Cow<'a, [u8]>> + use<'a>, ParseError> {
         Ok(self
-            .parsed_filename_events(bytes, location, context)?
+            .parsed_filename_events(bytes, location, context, false)?
             .map(|(name, _)| name))
     }
 
@@ -2939,8 +2920,9 @@ impl Database {
         bytes: &'a [u8],
         location: &Location,
         context: &mut ExpansionContext<'_>,
+        skip_wait_history: bool,
     ) -> Result<impl Iterator<Item = (Cow<'a, [u8]>, bool)> + use<'a>, ParseError> {
-        self.prepared_filenames::<true>(bytes, &mut context.at(Some(location)), false)
+        self.prepared_filenames::<true>(bytes, &mut context.at(Some(location)), skip_wait_history)
             .map_err(|error| ParseError {
                 unlocated: error.is_unlocated(),
                 location: error
@@ -5524,6 +5506,52 @@ impl Database {
         Ok(captured)
     }
 
+    // Before any target is searched, GNU observes the fixed directories
+    // of pattern prerequisites. Deferred prerequisite lists are still one
+    // unexpanded string here, including any preceding words and separators.
+    fn observe_implicit_directories(
+        &self,
+        context: &mut ExpansionContext<'_>,
+    ) -> Result<(), ExpandError> {
+        for (index, (_, rule)) in self.implicit_rules.iter().enumerate() {
+            if rule
+                .implicit_group_identity()
+                .is_some_and(|owner| owner != index)
+            {
+                continue;
+            }
+            for (position, dependency) in rule.dependencies.iter().enumerate() {
+                let mut name = dependency.name.as_slice();
+                if rule
+                    .secondary
+                    .as_ref()
+                    .is_some_and(|clauses| clauses.iter().any(|clause| clause.index == position))
+                {
+                    name = trim(name);
+                }
+                let Some(slash) = name.iter().rposition(|&byte| byte == b'/') else {
+                    continue;
+                };
+                if !name[slash + 1..].contains(&b'%') {
+                    continue;
+                }
+                if self.implicit_rule_replaced(index, true) {
+                    break;
+                }
+                let directory = &name[..slash.max(1)];
+                if let Some(result) =
+                    context.perform_filesystem(FilesystemEffect::DirectoryName(directory))
+                {
+                    result.map_err(|error| match error {
+                        FilesystemError::Caller(message) => ExpandError::FileError(message),
+                        FilesystemError::Unlocated(message) => ExpandError::UnlocatedError(message),
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn snap_implicit_extra_prerequisites(
         &mut self,
         context: &mut ExpansionContext<'_>,
@@ -5533,6 +5561,8 @@ impl Database {
             .database_lookup(b".EXTRA_PREREQS")
             .map(|variable| variable.raw_value().to_vec());
         let global = self.extra_prerequisites(raw.as_deref(), context)?;
+        // Extra prerequisites are attached after the directory checks.
+        self.observe_implicit_directories(context)?;
         self.invalidate_implicit_rule_indexes();
         for (_, rule) in &mut self.implicit_rules {
             rule.dependencies.extend(global.iter().cloned());
@@ -7450,7 +7480,7 @@ impl Database {
             let mut names = Vec::new();
             for (text, order_only) in [(normal, false), (order, true)] {
                 for (name, wait_barrier) in
-                    self.parsed_filename_events(text, closing_location, context)?
+                    self.parsed_filename_events(text, closing_location, context, true)?
                 {
                     let literal_wait = name == b".WAIT".as_slice() && !wait_barrier;
                     names.push((name, order_only, literal_wait));
@@ -7650,11 +7680,7 @@ impl Database {
                         },
                     );
                     rule.dependencies.push(Dependency {
-                        name: if stem.is_some() {
-                            static_secondary_prerequisites(prereqs)
-                        } else {
-                            prereqs.to_vec()
-                        },
+                        name: prereqs.to_vec(),
                         order_only: false,
                         hidden: false,
                         literal_wait: false,
@@ -7687,9 +7713,6 @@ impl Database {
                         // introduce leading dot components of its own.
                         let normalized = (!observed_prereqs && name.starts_with(b"./"))
                             .then(|| crate::filenames::without_dot_prefix(&name));
-                        // GNU recognizes the barrier before stripping dot prefixes or globbing.
-                        let literal_wait = !implicit
-                            && (normalized == Some(b".WAIT".as_slice()) || observed_literal_wait);
                         let name = if let Some(stem) = &stem {
                             let original = normalized.unwrap_or(&name);
                             let pattern = Pattern::new(original);
@@ -7699,9 +7722,12 @@ impl Database {
                                     location: location.clone(),
                                     message: error.diagnostic(),
                                 })?;
+                            // Filename parsing observes the original spelling.
+                            // A static substitution also registers each result,
+                            // including when a glob was parsed in the same list.
                             if pattern.has_wildcard()
                                 && !expanded.is_empty()
-                                && let Some(history) = history
+                                && let Some(history) = &self.database_history
                             {
                                 if stem.is_empty() {
                                     // Empty-stem replacement registers the copied NUL.
@@ -7734,6 +7760,11 @@ impl Database {
                         {
                             history.intern(&name);
                         }
+                        // A filename can become .WAIT through prefix removal,
+                        // globbing or static stem replacement after marker parsing.
+                        // Preserve that spelling in implicit rule definitions too.
+                        let literal_wait =
+                            (!wait_marker || observed_literal_wait) && name == b".WAIT";
                         Dependency {
                             name,
                             order_only,
@@ -9048,6 +9079,34 @@ mod tests {
     }
 
     #[test]
+    fn static_substitutions_register_each_result_after_filename_expansion() {
+        use crate::database::Interned;
+
+        let mut database = Database::default();
+        database.enable_database_history().unwrap();
+        database
+            .read_with(
+                b"one.out two.out: %.out: %.src | seed.?\n",
+                b"rules",
+                ExpansionContext::pure().with_filesystem(&mut |effect| {
+                    assert!(matches!(effect, FilesystemEffect::RuleGlob(b"seed.?")));
+                    Ok(b"seed.c\0seed.h\0".to_vec())
+                }),
+            )
+            .unwrap();
+        let history = database.database_history().unwrap();
+        for name in [
+            b"%.src".as_slice(),
+            b"seed.c",
+            b"seed.h",
+            b"one.src",
+            b"two.src",
+        ] {
+            assert_eq!(history.intern(name), Interned::Existing);
+        }
+    }
+
+    #[test]
     fn target_percent_unquoting_records_each_rewritten_name() {
         let counts = |target: &str, tail: &str| {
             let mut db = Database::default();
@@ -9236,6 +9295,37 @@ mod tests {
                 b" @terminal".to_vec()
             ],
         );
+    }
+
+    #[test]
+    fn implicit_directories_use_visible_declarations_before_extra_prerequisites() {
+        let mut database = Database::default();
+        database
+            .read(
+                b".SECONDEXPANSION:\n\
+                  .EXTRA_PREREQS := extras/%\n\
+                  %.old: input/%.in ; @before\n\
+                  %.old %.peer: input/%.in ; @after\n\
+                  %.cancel: archive/%.in\n\
+                  %.late: seed | ./ta% $$(ZERO) ; @:\n\
+                  %.other: root/%/fixed ; @:\n\
+                  explicit: unrelated/%\n",
+                b"rules",
+            )
+            .unwrap();
+        let mut directories = Vec::new();
+        database
+            .snap_implicit_extra_prerequisites(&mut ExpansionContext::pure().with_filesystem(
+                &mut |effect| {
+                    let FilesystemEffect::DirectoryName(path) = effect else {
+                        panic!("unexpected filesystem operation")
+                    };
+                    directories.push(path.to_vec());
+                    Ok(Vec::new())
+                },
+            ))
+            .unwrap();
+        assert_eq!(directories, [b"input".as_slice(), b"archive", b"seed | ."]);
     }
 
     #[test]

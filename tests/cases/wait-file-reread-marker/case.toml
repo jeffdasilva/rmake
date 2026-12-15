@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "wait-file-reread-marker"
+requirement = "rules.implicit"
+candidate = "required"
+description = "An original marker remains attached to its following prerequisite through selection."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "scan"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+%.out: seed .WAIT tail
+WAIT.out: seed .WAIT tail
+'''
+stderr = ""

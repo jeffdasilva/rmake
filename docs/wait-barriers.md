@@ -14,6 +14,11 @@ prerequisite declarations for the special `.WAIT` target retain their ordinary
 requested-goal behavior and emit GNU's category-once warnings at declaration
 completion. Header locations and output ordering are preserved.
 
+An immediate static pattern recognizes markers before substituting the
+stem. For example, `WAIT.out: %.out: .%` depends on the file `.WAIT`.
+A bare `.WAIT` in the original prerequisite list remains a marker even if
+a file of that name exists.
+
 Validation adds 28 required original differential fixtures. Two-stage barriers
 prove parallel work within phases; the local-scope case would deadlock if a
 barrier waited on all active jobs. Other cases exercise automatic lists,

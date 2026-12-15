@@ -14440,6 +14440,16 @@ impl Engine {
                     {
                         Self::trim_implicit_waits(&mut dependencies);
                     }
+                    // A filename normalized or substituted to .WAIT is
+                    // parsed again as one word. Its marker has no following
+                    // name there. A wait attached to that word also expires.
+                    if !deferred
+                        && occurrence.name == b".WAIT"
+                        && (occurrence.literal_wait || candidate.stem_dependencies.contains(&index))
+                    {
+                        Self::trim_implicit_waits(&mut dependencies);
+                        continue;
+                    }
                     let mut words = rmake_core::implicit::Words::new(&occurrence.name);
                     let mut immediate = Some(occurrence.name.as_slice());
                     while let Some(part) = if deferred {
@@ -15133,22 +15143,29 @@ impl Engine {
             std::borrow::Cow::Borrowed(name)
         };
         let name = name.as_ref();
-        let name = directory.map_or_else(|| name.to_vec(), |dir| [dir, name].concat());
-        if !name.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
+        // For a deferred percent word GNU expands the glob in the original
+        // directory, then restores the target's prefix on each result.
+        let prerequisite = |name: &[u8]| {
+            let name = directory.map_or_else(|| name.to_vec(), |dir| [dir, name].concat());
             if let Some(history) = self.database.database_history() {
                 history.intern(&name);
             }
-            return Ok(ImplicitFilenames::Single(Dependency {
+            // Bare markers were handled before this filename parse. A
+            // normalized path or glob match can name an actual .WAIT file.
+            Dependency {
+                literal_wait: name == b".WAIT",
                 name,
                 order_only,
                 hidden: false,
-                literal_wait: false,
-            }));
+            }
+        };
+        if !name.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
+            return Ok(ImplicitFilenames::Single(prerequisite(name)));
         }
         let bytes = self
             .filesystem
             .borrow_mut()
-            .execute(rmake_core::diagnostic::FilesystemEffect::RuleGlob(&name))
+            .execute(rmake_core::diagnostic::FilesystemEffect::RuleGlob(name))
             .map_err(|error| match error {
                 rmake_core::diagnostic::FilesystemError::Caller(message) => {
                     ExpandError::FileError(message)
@@ -15161,17 +15178,7 @@ impl Engine {
             bytes
                 .split(|&byte| byte == 0)
                 .filter(|name| !name.is_empty())
-                .map(|name| {
-                    if let Some(history) = self.database.database_history() {
-                        history.intern(name);
-                    }
-                    Dependency {
-                        name: name.to_vec(),
-                        order_only,
-                        hidden: false,
-                        literal_wait: false,
-                    }
-                })
+                .map(prerequisite)
                 .collect(),
         ))
     }
@@ -15301,10 +15308,17 @@ impl Engine {
                 variables.define_literal(name, &value, Origin::Automatic)?;
             }
             let occurrence = &rule.dependencies[index];
+            // An unvisited static clause still prints its original percents.
+            // Rewrite them to stem references only for this expansion.
+            let text = if clause.stem.is_some() && occurrence.name.contains(&b'%') {
+                Cow::Owned(rmake_core::implicit::stem_references(&occurrence.name, false).0)
+            } else {
+                Cow::Borrowed(occurrence.name.as_slice())
+            };
             let value = self.with_scoped_expansion(
                 rule.prerequisite_location.as_ref(),
                 ScopedExpansionSite::Secondary,
-                |database, context| database.expand_in(&mut variables, &occurrence.name, context),
+                |database, context| database.expand_in(&mut variables, &text, context),
             )?;
             let order_only = occurrence.order_only;
             let mut filesystem = |effect: rmake_core::diagnostic::FilesystemEffect<'_>| {

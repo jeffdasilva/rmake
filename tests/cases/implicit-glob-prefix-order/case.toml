@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-glob-prefix-order"
+requirement = "resolution.implicit-secondary"
+candidate = "required"
+description = "Restored order-only names come from the unprefixed bracket glob."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "assets/seed.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+primary=[assets/seed.out|assets/seed|seed|seed|seed|seed|assets/seed.c]
+'''
+stderr = ""

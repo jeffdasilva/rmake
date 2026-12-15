@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "wait-file-order"
+requirement = "resolution.implicit-secondary"
+candidate = "required"
+description = "A deferred glob can add a real order-only prerequisite named .WAIT."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "WAIT.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+result=[WAIT.out|WAIT|seed|seed|seed|seed|.WAIT]
+'''
+stderr = ""

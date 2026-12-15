@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-glob-prefix-rejection"
+requirement = "resolution.implicit-secondary"
+candidate = "required"
+description = "A missing restored name rejects the candidate even when the target directory has a partial match."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "assets/seed.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+alternate=[assets/seed.out|assets/seed|fallback|fallback|fallback|fallback|]
+'''
+stderr = ""
