@@ -1741,39 +1741,78 @@ struct LeafBinding {
     retained: bool,
 }
 
-// The file table can re-enter a name after its old record moved to
-// VPATH. Ordinary declared occurrences still refer to that old record.
-// Build this reverse index only when one of those names actually splits.
+// A declared occurrence belongs to the file record selected at read
+// time, including every peer and every distinct double-colon declaration.
+// Index these edges only when a later implicit search splits a record.
 #[derive(Default)]
 struct PreboundLeaves {
     occurrences: HashMap<Vec<u8>, Vec<BoundOccurrence>>,
-    active: HashMap<Vec<u8>, Vec<(usize, Vec<u8>)>>,
+    active: HashMap<Vec<u8>, ActiveBindings>,
 }
+
+type ActiveBindings = HashMap<Option<usize>, Vec<(usize, Vec<u8>)>>;
 
 struct BoundOccurrence {
     owner: Arc<[u8]>,
+    branch: Option<usize>,
     index: usize,
 }
 
 impl PreboundLeaves {
     fn remember(&mut self, database: &Database, name: &[u8], rule: &Rule) {
-        if rule.secondary.is_some() || rule.group.is_some() || rule.double_colon.is_some() {
-            return;
-        }
+        let branches = rule
+            .double_colon
+            .as_deref()
+            .unwrap_or(std::slice::from_ref(rule));
         let mut owner = None;
-        for (index, input) in rule.dependencies.iter().enumerate() {
-            if !input.hidden
-                && !input.is_wait_barrier()
-                && database.explicit_names.contains(&input.name)
-                && !database.rules.contains_key(&input.name)
+        for (ordinal, declaration) in branches.iter().enumerate() {
+            if declaration.secondary.is_some()
+                || (declaration.group.is_some() && declaration.implicit_pattern.is_some())
             {
-                self.occurrences
-                    .entry(input.name.clone())
-                    .or_default()
-                    .push(BoundOccurrence {
-                        owner: Arc::clone(owner.get_or_insert_with(|| Arc::from(name))),
-                        index,
-                    });
+                continue;
+            }
+            let branch = rule.double_colon.as_ref().map(|_| ordinal);
+            for (index, input) in declaration.dependencies.iter().enumerate() {
+                if !input.hidden
+                    && !input.is_wait_barrier()
+                    && database.explicit_names.contains(&input.name)
+                    && !database.rules.contains_key(&input.name)
+                {
+                    self.occurrences
+                        .entry(input.name.clone())
+                        .or_default()
+                        .push(BoundOccurrence {
+                            owner: Arc::clone(owner.get_or_insert_with(|| Arc::from(name))),
+                            branch,
+                            index,
+                        });
+                }
+            }
+        }
+    }
+
+    fn update_active(
+        &mut self,
+        target: &[u8],
+        branch: Option<usize>,
+        rule: &mut Rule,
+        mut group: Option<&mut GroupState>,
+    ) {
+        let Some(updates) = self
+            .active
+            .get_mut(target)
+            .and_then(|branches| branches.remove(&branch))
+        else {
+            return;
+        };
+        for (index, name) in updates {
+            if let Some(group) = group.as_deref_mut()
+                && let Some(input) = group.recipe_rule.dependencies.get_mut(index)
+            {
+                input.name.clone_from(&name);
+            }
+            if let Some(input) = rule.dependencies.get_mut(index) {
+                input.name = name;
             }
         }
     }
@@ -12466,15 +12505,28 @@ impl Engine {
         else {
             return;
         };
-        let Some(rule) = self.database.rules.get(&owner.target) else {
+        let Some(head) = self.database.rules.get(&owner.target) else {
             return;
         };
-        if owner.branch().is_some()
-            || (rule.implicit_pattern.is_none() && !prebound)
+        let rule = match owner.branch() {
+            Some(ordinal) if prebound => {
+                let Some(branch) = head
+                    .double_colon
+                    .as_ref()
+                    .and_then(|branches| branches.get(ordinal))
+                else {
+                    return;
+                };
+                branch
+            }
+            None => head,
+            Some(_) => return,
+        };
+        if (rule.implicit_pattern.is_none() && !prebound)
             || !(self.file_traversals.has_outcome(&owner.target)
                 || (prebound && self.visiting.contains(&owner.target)))
             || rule.double_colon.is_some()
-            || rule.group.is_some()
+            || (rule.group.is_some() && (!prebound || rule.implicit_pattern.is_some()))
             || rule.secondary.is_some()
         {
             return;
@@ -12483,7 +12535,7 @@ impl Engine {
             input.to_vec(),
             LeafBinding {
                 shadowed,
-                retained: false,
+                retained: prebound,
             },
         );
     }
@@ -12493,15 +12545,14 @@ impl Engine {
             let Some(rule) = self.database.rules.get_mut(&owner) else {
                 continue;
             };
-            // Freeze all occurrences together, including order-only edges.
+            // A declared name moves with every indexed owner. For a purely
+            // inferred edge, freeze the completed rule's occurrences here.
             for prior in &mut rule.dependencies {
                 if let Some(binding) = inputs.get_mut(&prior.name)
+                    && !self.database.explicit_names.contains(&prior.name)
                     && let Some(searched) = self.resolved_names.get(&prior.name)
                 {
-                    // A prebound name must move with all its other owners.
-                    if !self.database.explicit_names.contains(&prior.name) {
-                        prior.name.clone_from(searched);
-                    }
+                    prior.name.clone_from(searched);
                     binding.retained = true;
                 }
             }
@@ -12525,23 +12576,37 @@ impl Engine {
         });
         self.database.explicit_names.remove(input);
         self.database.explicit_names.insert(searched.to_vec());
-        for BoundOccurrence { owner, index } in leaves.occurrences.remove(input).unwrap_or_default()
+        for BoundOccurrence {
+            owner,
+            branch,
+            index,
+        } in leaves.occurrences.remove(input).unwrap_or_default()
         {
-            let Some(prior) = self
-                .database
-                .rules
-                .get_mut(owner.as_ref())
+            let Some(head) = self.database.rules.get_mut(owner.as_ref()) else {
+                continue;
+            };
+            let declaration = match branch {
+                Some(ordinal) => head
+                    .double_colon
+                    .as_mut()
+                    .and_then(|branches| branches.get_mut(ordinal)),
+                None => Some(head),
+            };
+            let Some(prior) = declaration
                 .and_then(|rule| rule.dependencies.get_mut(index))
                 .filter(|prior| prior.name == input)
             else {
                 continue;
             };
             prior.name = searched.to_vec();
-            // Serial traversal may already have cloned a calling rule.
+            // Serial traversal may already have cloned the active recipe,
+            // its group, or subsequent double-colon declarations.
             if self.visiting.contains(owner.as_ref()) {
                 leaves
                     .active
                     .entry(owner.to_vec())
+                    .or_default()
+                    .entry(branch)
                     .or_default()
                     .push((index, searched.to_vec()));
             }
@@ -12682,22 +12747,17 @@ impl Engine {
                     .enter_prerequisite(&dependency.name);
             }
         }
-        // Bind a literal child as explicit when it enters the graph. Other
-        // inputs of a provisional parent wait until that parent is attached.
+        // A literal prerequisite makes an inferred child explicit. For an
+        // existing input, only this edge was literal. A later stem lookup
+        // can still mark that file intermediate.
         self.database.explicit_names.extend(
             parent
                 .explicit_names
                 .iter()
-                .filter(|name| {
-                    placement != ImplicitPlacement::Descendant
-                        || inferred.contains_key(name.as_slice())
-                })
+                .filter(|name| inferred.contains_key(name.as_slice()))
                 .cloned(),
         );
         for child in &children {
-            self.database
-                .explicit_names
-                .extend(child.explicit_names.iter().cloned());
             published.entry(child.name.clone()).or_insert_with(|| {
                 let declaration = self.database.rules.get(&child.name).map(|rule| Rule {
                     dependencies: rule.dependencies.clone(),
@@ -17886,6 +17946,12 @@ impl Engine {
                     }
                 }
             };
+            // Queued declarations were cloned before the first branch ran.
+            // Refresh their original slots before an inferred recipe can
+            // prepend more prerequisites or a group can clone its recipe.
+            if declared && let Some(leaves) = &mut self.prebound_leaves {
+                leaves.update_active(target, Some(ordinal), &mut branch, None);
+            }
             if let Some(id) = branch.grouped_double_id() {
                 if let Some(mut result) = self.completed_group_branches.get(&id).copied() {
                     // Commands executed for a previous goal must not suppress
@@ -18515,16 +18581,13 @@ impl Engine {
             PrerequisiteVisit::Resume
         };
         while !state.stopped && self.graph_abort.is_none() && !self.remake_stopped() {
-            if let Some(updates) = self
-                .prebound_leaves
-                .as_mut()
-                .and_then(|leaves| leaves.active.remove(target))
-            {
-                for (index, name) in updates {
-                    if let Some(occurrence) = state.rule.dependencies.get_mut(index) {
-                        occurrence.name = name;
-                    }
-                }
+            if let Some(leaves) = &mut self.prebound_leaves {
+                leaves.update_active(
+                    target,
+                    state.branch,
+                    &mut state.rule,
+                    state.group.as_deref_mut(),
+                );
             }
             if state.next == state.rule.dependencies.len() {
                 let Some((peer, ordinal)) = state
