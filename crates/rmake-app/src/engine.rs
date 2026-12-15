@@ -11477,7 +11477,26 @@ impl Engine {
         } else {
             self.database.file_records.rename(from, to);
         }
+        // A successful read entered the searched name even without a rule.
+        // The later goal search merges into that existing file record.
+        let read_destination = tentative_archive.is_none()
+            && self.makefile_names.contains(to)
+            && self.serial_goal_execution()
+            && !self.options.question
+            && self.assumptions.is_none()
+            && self.file_traversals.visit(from).is_none()
+            && rmake_core::filenames::archive_parts(to).is_none()
+            && self.file_traversals.outcome(to).is_some_and(|outcome| {
+                outcome.time.is_some()
+                    && !outcome.ran
+                    && outcome.terminal_verdict().is_none()
+                    && outcome.completion == CompletionTime::Unchanged
+            })
+            && self.database.rules.get(to).is_none_or(|rule| {
+                rule.record_only && rule.group.is_none() && rule.double_colon.is_none()
+            });
         let merged = self.database.explicit_names.contains(to)
+            || read_destination
             || destination_has_scope
             || self.has_requested_goal_name(to);
         let ordinary_vpath = tentative_archive.is_none()
@@ -11491,6 +11510,13 @@ impl Engine {
             && rmake_core::filenames::archive_parts(to).is_none();
         self.invalidate_phony_names(from);
         self.invalidate_phony_names(to);
+        let new_read_head = read_destination && self.database.has_plain_double_colon_rules(from);
+        if new_read_head {
+            // The file was checked before this double-colon head existed.
+            // Its branches have their own update state. An ordinary rule
+            // instead keeps the existing file's completed verdict.
+            self.file_traversals.remove_outcome(to);
+        }
         let source = self.database.rules.remove(from);
         if let Some(mut source) = source {
             if let Some(destination) = self.database.rules.get_mut(to) {
@@ -11606,7 +11632,9 @@ impl Engine {
                 if merged {
                     source.stem = None;
                 }
-                if disjoint_file_head && let Some(branches) = &mut source.double_colon {
+                if (disjoint_file_head || new_read_head)
+                    && let Some(branches) = &mut source.double_colon
+                {
                     branches.truncate(1);
                 }
                 self.database.rules.insert(to.to_vec(), source);
@@ -21605,6 +21633,35 @@ impl Engine {
                 && !outcome.failed
                 && !self.parallel_jobs.contains_key(target)
                 && self.debug_timestamp_changed(before, outcome);
+        }
+        if self.options.touch
+            && !self.options.question
+            && !stale
+            && !prerequisite_question
+            && !outcome.failed
+            && !phony
+            && before.is_some()
+            && branch.is_none_or(|ordinal| ordinal == 0)
+            && rule.recipes.is_some()
+            && rule.group.is_none()
+            && self.serial_goal_execution()
+            && self.makefile_names.contains(target)
+            && self.aliases.contains_source_or_destination(target)
+            && self.assumptions.is_none()
+            && rmake_core::filenames::archive_parts(target).is_none()
+        {
+            // The read already finished this file before the search merge.
+            // Only the head inherits that state, never the later branches.
+            // Finishing the now-current rule touches it without expanding its
+            // recipe. Only a physical touch can make its consumer stale.
+            let touch = self.touch_target(target);
+            outcome.ran |= touch.ran;
+            outcome.failed = matches!(touch.status, Status::Failure | Status::Fatal);
+            outcome.fatal |= touch.status == Status::Fatal;
+            if touch.touch == TouchCompletion::Physical {
+                outcome.time = self.modified(target);
+                outcome.completion = CompletionTime::Refresh;
+            }
         }
         let unchanged_recipe_less = ((unchanged_recipe_less_prerequisites && !always_make)
             || forced_current_target)

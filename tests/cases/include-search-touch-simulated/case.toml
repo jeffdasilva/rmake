@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-search-touch-simulated"
+requirement = "includes.search"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-I-", "-Iinc", "-nt", "check"]
+timeout_seconds = 5
+description = "Dry touch reports the resolved name and keeps the physical include and its newer dependent current."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+touch inc/config.mk
+newer=[no] disk=[MODE := original] result=[current]
+:
+'''
+stderr = ""

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-search-touch-stale"
+requirement = "includes.search"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-I-", "-Iinc", "-t", "check"]
+timeout_seconds = 5
+description = "A stale head executes its recursive command normally and the copied file keeps the input clock."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+run=[inc/config.mk] first=[src/config.in]
+newer=[yes] disk=[MODE := changed] result=[current]
+'''
+stderr = ""

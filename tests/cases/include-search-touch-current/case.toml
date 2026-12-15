@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-search-touch-current"
+requirement = "includes.search"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-I-", "-Iinc", "-t", "check"]
+timeout_seconds = 5
+description = "Refreshing a current merged head in touch mode changes its timestamp and makes a newer result stale without expanding the head recipe."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+touch inc/config.mk
+rebuild=[inc/config.mk] changed=[inc/config.mk]
+newer=[yes] disk=[MODE := original] result=[rebuilt]
+'''
+stderr = ""

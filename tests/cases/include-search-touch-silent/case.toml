@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-search-touch-silent"
+requirement = "includes.search"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-I-", "-Iinc", "-st", "check"]
+timeout_seconds = 5
+description = "Silent touch still updates the physical file and changes the dependent."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+rebuild=[inc/config.mk] changed=[inc/config.mk]
+newer=[yes] disk=[MODE := original] result=[rebuilt]
+'''
+stderr = ""

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-search-merge-touch-copy"
+requirement = "includes.search"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-I-", "-Iinc", "-t", "result"]
+timeout_seconds = 5
+description = "A stale merged declaration in touch mode updates the resolved timestamp without copying the input."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[local] files=[Makefile inc/config.mk]
+touch inc/config.mk
+result=[inc/config.mk] changed=[inc/config.mk] mode=[local] disk=[MODE := local] restarts=[]
+'''
+stderr = ""
