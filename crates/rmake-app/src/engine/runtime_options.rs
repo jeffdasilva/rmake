@@ -1143,6 +1143,21 @@ impl Engine {
         Ok(())
     }
 
+    fn retain_flag_exports(&mut self, names: Vec<Vec<u8>>) {
+        // The decoder already selected each binding. Counting another Make
+        // lookup for export bookkeeping would inflate the printed statistics.
+        for name in names {
+            if self.database.variables.get(&name).is_some_and(|variable| {
+                matches!(
+                    variable.origin(),
+                    Origin::Environment | Origin::EnvironmentOverride
+                )
+            }) {
+                self.inherited_exports.insert(name);
+            }
+        }
+    }
+
     fn apply_runtime_flag_source(&mut self, value: Vec<u8>) -> Result<Option<usize>, ()> {
         let has_input = nonempty_flag_source(&value);
         // Source expansion can itself change policy; capture its completed state.
@@ -1196,21 +1211,7 @@ impl Engine {
                         return Err(());
                     }
                 };
-                for name in names {
-                    if self
-                        .database
-                        .variables
-                        .database_lookup(&name)
-                        .is_some_and(|v| {
-                            matches!(
-                                v.origin(),
-                                Origin::Environment | Origin::EnvironmentOverride
-                            )
-                        })
-                    {
-                        self.inherited_exports.insert(name);
-                    }
-                }
+                self.retain_flag_exports(names);
                 if let Some(options) = self.flag_state.take() {
                     self.options = options;
                 }
@@ -1283,23 +1284,7 @@ impl Engine {
                 },
             );
             match names {
-                Ok(names) => {
-                    for name in names {
-                        if self
-                            .database
-                            .variables
-                            .database_lookup(&name)
-                            .is_some_and(|variable| {
-                                matches!(
-                                    variable.origin(),
-                                    Origin::Environment | Origin::EnvironmentOverride
-                                )
-                            })
-                        {
-                            self.inherited_exports.insert(name);
-                        }
-                    }
-                }
+                Ok(names) => self.retain_flag_exports(names),
                 Err(error) => {
                     self.expansion_error(None, &error);
                     return Err(());

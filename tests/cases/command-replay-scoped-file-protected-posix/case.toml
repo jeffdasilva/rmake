@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "command-replay-scoped-file-protected-posix"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "A rejected simple assignment in POSIX mode decodes the private command snapshot instead of the public alias."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-e", "MARK=original", "parent", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+parent=[original|file]
+later=[original|file]
+'''
+stderr = ""

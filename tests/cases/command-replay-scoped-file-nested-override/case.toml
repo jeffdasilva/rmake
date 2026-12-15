@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "command-replay-scoped-file-nested-override"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "An override inside an immediate declaration made by a running recipe uses the destination alias."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "START=on", "parent", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+saved=[destination-override]
+later=[destination|override]
+'''
+stderr = ""

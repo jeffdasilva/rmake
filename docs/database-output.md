@@ -32,6 +32,11 @@ roles, order, streams, and file effects. The development reports are under
 
 ## What the dump contains
 
+When the post-read flag decoder applies assignments from `GNUMAKEFLAGS` or
+`MAKEFLAGS`, each assignment records its normal variable-table operations.
+Tracking the resulting environment exports adds no extra lookup. The same
+rule applies when an include option requires incremental decoding.
+
 The database starts explicit file printing with the recipe prefix active when
 the database is emitted. Each file can then publish a transition to its own
 stored prefix. Implicit rule commands use the active prefix throughout their
