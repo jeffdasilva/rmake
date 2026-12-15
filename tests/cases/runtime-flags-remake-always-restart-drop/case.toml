@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-remake-always-restart-drop"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "result"]
+timeout_seconds = 5
+description = "A live request from a generated include recipe stays in the old process image."
+provenance = "Original phase and restart case checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+read=[] flags=[rR]
+read=[1] flags=[rR]
+adjust=[rR]
+make: 'result' is up to date.
+'''

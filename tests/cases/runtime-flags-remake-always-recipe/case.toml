@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-remake-always-recipe"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "result"]
+timeout_seconds = 5
+description = "Defer a live -B until the ordinary goal phase and publish all older prerequisites in the forced goal."
+provenance = "Original phase and restart case checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+read=[] flags=[rR]
+adjust=[BrR]
+goal=[result] newer=[input] flags=[BrR]
+'''

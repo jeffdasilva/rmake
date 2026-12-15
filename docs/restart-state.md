@@ -44,6 +44,15 @@ nonzero restart count, Make suppresses `-B` while considering makefile remakes.
 [Remaking makefiles](https://www.gnu.org/software/make/manual/make.html#Remaking-Makefiles),
 [`-B` and `--always-make`](https://www.gnu.org/software/make/manual/html_node/Options-Summary.html).
 
+Make decides whether to force updates at the start of each phase. A
+[remake recipe](../tests/cases/runtime-flags-remake-always-recipe/Makefile)
+that adds `-B` to `MAKEFLAGS` leaves other current makefiles alone during
+that pass. A [recursive child](../tests/cases/runtime-flags-remake-always-child-touch/Makefile)
+can inherit the request immediately. The parent applies it to ordinary
+goals if it continues in the same process. A restart replays the original
+invocation. [Changing another flag after the restart](../tests/cases/runtime-flags-remake-always-restart-silent/Makefile)
+keeps command-line `-B` suppressed until the ordinary goal phase.
+
 ### Interpret `MAKE_RESTARTS`
 
 Read `MAKE_RESTARTS` to see the count for this invocation. On ordinary startup
