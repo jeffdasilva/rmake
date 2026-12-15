@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-open-unvisited"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "result"]
+timeout_seconds = 5
+description = "An include opened by a remake recipe does not enter the current remake list on its own."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[blue]
+result=[] mode=[blue] hint=[] list=[Makefile driver.mk config.mk]
+'''
+stderr = ""

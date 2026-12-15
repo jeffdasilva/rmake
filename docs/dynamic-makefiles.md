@@ -53,6 +53,20 @@ per source, the timestamp from before the remake pass governs both
 and the [restart decision](../tests/cases/include-parallel-owner-clock-write/Makefile).
 The new definitions reach recursive goals only after the parent reloads.
 
+An include opened while preparing a remake command does not join the
+current list of makefiles to update. Its first open can still affect a
+later prerequisite. If an [optional read](../tests/cases/include-remake-open-recipe/Makefile)
+finds no file, a write alone leaves the prerequisite due for an update.
+A [successful reopen](../tests/cases/include-remake-open-reopen/Makefile)
+clears that observation. The same rule applies when the read occurs while
+selecting the shell or expanding a variable for the child environment.
+
+An unvisited member of an explicit group also retains an earlier missing
+read. A [different member](../tests/cases/include-group-open-peer/Makefile)
+can then run the recipe because its peer was missing. This also applies
+to a [single double-colon declaration](../tests/cases/include-group-open-double/Makefile)
+and to late reads during ordinary goals.
+
 Safety limits bound include nesting and restarts. There is no persistent cache.
 Search directories (`-I`) are covered by the [include search slice](include-search.md).
 Startup [MAKEFILES preloading](startup-makefiles.md) is also implemented.

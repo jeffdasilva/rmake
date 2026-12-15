@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-group-open-settled"
+requirement = "includes.read"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "result"]
+timeout_seconds = 5
+description = "An optional read after the group ran leaves the completed peer with its original visit."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+update=[peer.mk]
+result=[peer.mk inspect hint.mk] list=[Makefile]
+'''
+stderr = ""

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-open-dry"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-n", "result"]
+timeout_seconds = 5
+description = "A late optional read still updates a prerequisite when the ordinary goal uses dry-run mode."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[blue]
+refresh=[hint.mk] newer=[input]
+update=[config.mk] newer=[hint.mk]
+read=[1] mode=[green]
+result=[1] mode=[green] hint=[] list=[Makefile driver.mk config.mk]
+echo green > result
+'''
+stderr = ""
