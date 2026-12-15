@@ -711,6 +711,13 @@ under these modes. The [grouped query case](../tests/cases/include-remake-groupe
 checks that a wait barrier orders the recipes and a changed include still
 triggers a reread before the query returns.
 
+Repeated reads with matching include policies share a single-colon recipe
+and its prerequisites. When an earlier include has already started the
+recipe, the restart check compares the final file with its timestamp before
+the recipe began. The [restored grouped owner](../tests/cases/include-remake-running-source-group-restore/Makefile)
+and [repeated ordinary source](../tests/cases/include-remake-running-source-plain-repeat/Makefile)
+check both restart outcomes during an active write.
+
 Extend coverage of expanded source identities and combinations of load limits,
 grouped remakes, build modes and debug output. Tests now cover
 serial and parallel explicit grouped rules that restart after leaving a read peer
