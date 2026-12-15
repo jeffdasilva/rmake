@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-priority-grouped-double-pattern"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A named conditional selects the activated pattern on the grouped double-colon head."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=cli", "owner"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+early=[matched|file|simple]
+caller=[cli|command line|recursive]
+reread=[cli|command line|recursive]
+late=[cli|command line|recursive]
+owner=[cli|command line|recursive]
+owner=[cli|command line|recursive]
+'''
+stderr = ""

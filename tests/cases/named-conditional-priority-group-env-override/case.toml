@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-priority-group-env-override"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A promoted environment binding replaces the selected grouped declaration."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-e", "owner"]
+timeout_seconds = 5
+
+[environment]
+X = "external"
+
+[expected]
+exit_code = 0
+stdout = '''
+early=[initial|file|simple]
+caller=[external|environment override|recursive]
+reread=[external|environment override|recursive]
+late=[external|environment override|recursive]
+owner=[external|environment override|recursive]
+'''
+stderr = ""

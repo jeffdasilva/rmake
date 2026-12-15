@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-priority-grouped-completed"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A later goal retains a grouped declaration and adopts the caller value with its original flavor."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=after-$@", "owner", "caller"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+built=[before|file]
+seen=[after-owner|command line|recursive]
+'''
+stderr = ""

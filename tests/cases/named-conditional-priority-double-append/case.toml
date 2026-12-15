@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-priority-double-append"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A command value replaces a double-colon append and clears its outer expansion."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=cmd-$@", "owner"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+early=[root suffix|file|recursive]
+caller=[cmd-caller|command line|recursive]
+reread=[cmd-|command line|recursive]
+late=[cmd-late|command line|recursive]
+owner=[cmd-owner|command line|recursive]
+owner=[cmd-owner|command line|recursive]
+'''
+stderr = ""

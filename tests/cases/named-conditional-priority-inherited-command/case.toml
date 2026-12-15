@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-conditional-priority-inherited-command"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A grandchild can use its inherited command binding to update a grouped destination."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X:=literal-$$", "owner"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+early=[initial|file|simple]
+caller=[literal-$|command line|simple]
+reread=[literal-$|command line|simple]
+middle=[literal-$|command line|simple]
+late=[literal-$|command line|simple]
+owner=[literal-$|command line|simple]
+'''
+stderr = ""

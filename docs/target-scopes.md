@@ -148,6 +148,14 @@ flag and any explicit export policy, so later reads of its owner see the
 same qualifiers. Reading a declaration on an unvisited file preserves the
 initial lookup and leaves its pattern variables unactivated.
 
+A prerequisite can hold a command-line or environment-override value of
+its own while it inherits the destination's scope. If its recipe evaluates
+a named `?=`, the existing destination binding can receive that value.
+Later prerequisites and the owner see the change, subject to privacy.
+The binding can belong to a grouped target, a double-colon head or an
+ancestor. A lexical binding in the caller masks the command value, and
+an override at the destination keeps precedence.
+
 An `eval` inside a deferred pattern assignment reads the same retained target
 values as `eval` inside an ordinary secondary expansion word. This includes
 an already visited ancestor's automatic variables and shell status when the
