@@ -666,15 +666,18 @@ def subdirectory_goal_models(worker: bytes, markers: dict[str, bytes]) -> list[H
     results = []
     for transport in ('pipe', 'fifo'):
         for directive, role in (('include', 'required'), ('-include', 'optional')):
-            for label, goal, operand, sources in (
-                ('plain', 'build/result', 'build/result', 'left.gen right.gen'),
-                ('normalized', 'obj/deep/result', './obj/deep/result', './left.gen ././right.gen'),
+            for label, goal, operand, sources, prefix in (
+                ('plain', 'build/result', 'build/result', 'left.gen right.gen', ''),
+                ('normalized', 'obj/deep/result', './obj/deep/result', './left.gen ././right.gen', ''),
+                ('qualified', 'cfg/result', './cfg/result', './cfg/left.gen cfg/right.gen', 'cfg/'),
             ):
+                action = 'include-directory' if prefix else 'include'
+                generated = {prefix + name: data for name, data in loaded.items()}
                 source = (
                     '$(file >>seen,read-$(MAKE_RESTARTS))\n'
                     f'{directive} {sources}\n'
-                    'left.gen: ; @python3 worker.py left include\n'
-                    'right.gen: ; @python3 worker.py right include\n'
+                    f'{prefix}left.gen: ; @python3 worker.py left {action}\n'
+                    f'{prefix}right.gen: ; @python3 worker.py right {action}\n'
                     f'{goal}: ; @$(file >>seen,expanded-$(LEFT)-$(RIGHT))'
                     'printf "ordinary\\n" > "$@"\n'
                 )
@@ -693,7 +696,7 @@ def subdirectory_goal_models(worker: bytes, markers: dict[str, bytes]) -> list[H
                                 'stderr_template_hex': ''}
                     model = debug.Model(
                         f'subdirectory-goal-{role}-{label}-{mode}-{transport}', files, args,
-                        {'GNUMAKEFLAGS': ''}, expected, seen, updates={**markers, **loaded, **updates},
+                        {'GNUMAKEFLAGS': ''}, expected, seen, updates={**markers, **generated, **updates},
                         mtimes_ns=dict.fromkeys(files, INPUT_TIME),
                     )
                     results.append(HeldModel(model, True, BEFORE_SECOND, before_second_stdout=b''))

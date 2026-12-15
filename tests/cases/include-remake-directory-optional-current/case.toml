@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-directory-optional-current"
+requirement = "includes.remake"
+candidate = "required"
+description = "An unchanged optional source allows a parallel query of an existing goal to return zero."
+provenance = "Original parallel include case checked with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-q", "all"]
+timeout_seconds = 8
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+read rst=[] files=[Makefile cfg/gen.mk] seed=[old] flags=[qrR]
+remake [cfg/gen.mk] observed=[parallel]
+'''

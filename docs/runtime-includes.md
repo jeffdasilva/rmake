@@ -103,6 +103,15 @@ command line. The unnamed makefile recipes run with ordinary update flags.
 After a changed source triggers a restart, the requested mode is restored for
 the ordinary goals. An unchanged source leaves the current process in place.
 
+Without directory search, a relative include such as `cfg/gen.mk` can also
+run its prerequisites in parallel. This applies to required and optional
+includes, even when the ordinary goal shares their directory. Naming the
+include itself as a goal keeps the requested mode for that visit. An explicit
+`.WAIT` still orders the prerequisites.
+[Required query](../tests/cases/include-remake-directory-required-query/Makefile) ·
+[Optional dry run](../tests/cases/include-remake-directory-optional-dry/Makefile) ·
+[Named source](../tests/cases/include-remake-directory-named/Makefile)
+
 The original fixtures cover the current, removed and stale cases. GNU Make
 4.4.1 `src/read.c` (`eval_makefile`), `src/file.c` (`snap_deps`) and
 `src/remake.c` (`update_file_1` and `notice_finished_file`) were consulted for

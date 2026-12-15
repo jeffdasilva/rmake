@@ -702,8 +702,12 @@ covers mixed required and optional failure policies.
 
 **What remains**
 
-Extend directory-qualified sources, expanded source identities and combinations
-of load limits, grouped remakes, build modes and debug output. Tests now cover
+For plain relative paths, parallel remakes can update independent includes
+in a subdirectory even when the requested goal is in the same directory.
+The [held workers](../tests/remake-parallel/README.md) check overlap for
+required and optional sources under dry-run, question and touch modes.
+Extend coverage of expanded source identities and combinations of load limits,
+grouped remakes, build modes and debug output. Tests now cover
 serial and parallel explicit grouped rules that restart after leaving a read peer
 unchanged or missing. The serial tests include an empty recipe. Implicit grouped
 single-colon rules have serial and held parallel cases. Grouped double-colon

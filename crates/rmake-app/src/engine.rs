@@ -7272,11 +7272,11 @@ impl Engine {
         let mut load_sources_without_fallback = None;
         read_files.iter().enumerate().all(|(index, (file, skip))| {
             let name = without_dot_prefix(&file.name);
-            // Directory-qualified includes need a directly matched goal
-            // before they can use the parallel named remake path.
+            // A plain relative include can share a directory with an ordinary
+            // goal. Only a matching goal gives the source the requested mode.
             if has_subdirectory_goal
                 && name.contains(&b'/')
-                && !self.qualified_directory_named_include(file, name, named_sources)
+                && !self.qualified_directory_include(file, name, named_sources)
             {
                 return false;
             }
@@ -7521,16 +7521,17 @@ impl Engine {
         })
     }
 
-    fn qualified_directory_named_include(
+    fn qualified_directory_include(
         &self,
         file: &Makefile,
         name: &[u8],
         named_sources: Option<&HashSet<&[u8]>>,
     ) -> bool {
-        self.options.load_limit.is_some()
-            && file.location.is_some()
+        file.location.is_some()
             && !self.options.check_symlink_times
             && self.options.include_directories.is_empty()
+            && self.assumptions.is_none()
+            && !self.database.loaded_modules.contains_key(name)
             && !name.starts_with(b"~")
             && !name.starts_with(b"-l")
             && rmake_core::filenames::archive_parts(name).is_none()
@@ -7538,8 +7539,9 @@ impl Engine {
             && name
                 .split(|&byte| byte == b'/')
                 .all(|component| !matches!(component, b"" | b"." | b".."))
-            && self.is_makefile_goal(name, named_sources)
-            && self.simple_named_remake(file, name, &[], MakefileModes::default())
+            && (!self.is_makefile_goal(name, named_sources)
+                || (self.options.load_limit.is_some()
+                    && self.simple_named_remake(file, name, &[], MakefileModes::default())))
     }
 
     fn qualified_load_debug_sources(
@@ -7579,7 +7581,9 @@ impl Engine {
             }
             let name = without_dot_prefix(&file.name);
             let supported_name = plain_name(name)
-                || (named_load_sources && self.qualified_directory_named_include(file, name, None));
+                || (named_load_sources
+                    && self.has_requested_goal_name(name)
+                    && self.qualified_directory_include(file, name, None));
             if !supported_name
                 || !seen.insert(name)
                 || self.database.loaded_modules.contains_key(name)
@@ -8049,7 +8053,7 @@ impl Engine {
             let name = without_dot_prefix(&file.name);
             *skip
                 || ((!name.contains(&b'/')
-                    || self.qualified_directory_named_include(file, name, named_sources))
+                    || self.qualified_directory_include(file, name, named_sources))
                     && !name.starts_with(b"~")
                     && !name.starts_with(b"-l")
                     && archive_parts(name).is_none()
@@ -23746,6 +23750,54 @@ mod tests {
             .read(b"vpath %.gen build\n", b"Makefile")
             .unwrap();
         assert!(!engine.ordinary_mode_remakes_settle(&reads, None, modes, false));
+    }
+
+    #[test]
+    fn ordinary_mode_remakes_admit_distinct_relative_includes() {
+        let launch = Engine::invocation(
+            ["-rR", "-n", "./build/result"]
+                .into_iter()
+                .map(OsString::from),
+            b"rmake",
+            OsStr::new("rmake"),
+            None,
+            None,
+        )
+        .unwrap();
+        let mut engine =
+            Engine::from_invocation(launch, b"rmake".to_vec(), OsStr::new("rmake")).unwrap();
+        let modes = MakefileModes::from_options(&engine.options);
+        let mut include = Makefile {
+            name: b"./build/generated.mk".to_vec(),
+            optional: false,
+            missing: true,
+            location: Some(Location {
+                file: b"Makefile".as_slice().into(),
+                line: 2,
+            }),
+            interrupted_source_spelling: None,
+            read_error: None,
+        };
+        let admitted = |engine: &Engine, file: &Makefile| {
+            engine.ordinary_mode_remakes_settle(&[(file.clone(), false)], None, modes, false)
+        };
+        assert!(admitted(&engine, &include));
+        include.optional = true;
+        assert!(admitted(&engine, &include));
+        for name in [
+            b"./build/result".as_slice(),
+            b"build/../generated.mk",
+            b"build/./generated.mk",
+            b"build//generated.mk",
+            b"/build/generated.mk",
+            b"build/lib.a(generated.mk)",
+        ] {
+            let mut alias = include.clone();
+            alias.name = name.to_vec();
+            assert!(!admitted(&engine, &alias));
+        }
+        engine.vpath_dirs.push(b"build".to_vec());
+        assert!(!admitted(&engine, &include));
     }
 
     #[test]
