@@ -2611,7 +2611,6 @@ impl Engine {
             )
             && !self.remaking
             && self.active_makefile_remake.is_none()
-            && !MakefileModes::from_options(&self.options).active()
             && (site == ScopedExpansionSite::RecipeBody
                 || self.parallel_jobs.is_empty()
                 || self.one_running_ordinary_recipe());
@@ -2821,9 +2820,9 @@ impl Engine {
             let running_phony = self.running_phony_recipe(&name).is_some();
             // Phony classification supplies a missing time without a stat.
             // A successful late open resets that time for the next file visit.
+            // Dry-run, query and touch still use it to decide what is stale.
             let reopened_phony = recorded_time.is_none_or(|time| time.is_none())
                 && !name.starts_with(b"-l")
-                && (self.remaking || !MakefileModes::from_options(&self.options).active())
                 && (running_phony
                     || ((!self.parallel_graph() || !self.pending(&name))
                         && !self.file_traversals.has_outcome(&name)))
@@ -10490,10 +10489,8 @@ impl Engine {
             return Ok(None);
         }
         let phony = self.special(b".PHONY", target, false);
-        let reopened_phony = phony
-            && self.reopened_include_times.contains(target)
-            && !self.remaking
-            && !MakefileModes::from_options(&self.options).active();
+        let reopened_phony =
+            phony && self.reopened_include_times.contains(target) && !self.remaking;
         if phony && !reopened_phony {
             return Ok(None);
         }
@@ -21433,8 +21430,7 @@ impl Engine {
                 } else {
                     (self.ordinary_include_open_times
                         && self.active_makefile_remake.is_none()
-                        && (self.parallel_jobs.is_empty() || self.one_running_ordinary_recipe())
-                        && !MakefileModes::from_options(&self.options).active())
+                        && (self.parallel_jobs.is_empty() || self.one_running_ordinary_recipe()))
                     .then(|| {
                         let reads = if self.parallel_jobs.is_empty() {
                             IncludeClockReads::All

@@ -77,6 +77,14 @@ makefile remake and to parallel goals.
 [Repeated reads](../tests/cases/include-remake-secondary-last-open/Makefile) ·
 [Parallel goal](../tests/cases/include-late-secondary-last-miss/Makefile)
 
+Dry-run, touch and query use the same source timestamps to decide which
+targets need updating. A query returns zero for a current dependent and one
+for an older dependent. Read effects also apply when Make expands a command
+for display or prepares the shell or exports for a forced command.
+[Current query](../tests/cases/include-late-mode-query-current/Makefile) ·
+[Stale query](../tests/cases/include-late-mode-query-stale/Makefile) ·
+[Dry-run directory search](../tests/cases/include-late-mode-dry-search/Makefile)
+
 A recipe that remakes a makefile also records successful phony includes.
 During a parallel remake, a phony prerequisite can be held in its own recipe
 while a sibling reads the file. Its dependent uses the sampled clock and
