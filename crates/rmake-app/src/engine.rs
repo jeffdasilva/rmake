@@ -7185,6 +7185,9 @@ impl Engine {
             if already_done && !self.parallel_graph() {
                 self.wait_target(&goal);
             }
+            // A shell expansion in a preceding goal can already have
+            // reaped this command. That visit reports immediately.
+            let entered_running = already_done && self.goal_recipe_waiting(&goal);
             let mut started_command = false;
             let outcome = self.build_recording_initial_time(
                 &goal,
@@ -7222,7 +7225,18 @@ impl Engine {
                     completed_report = Some(outcome);
                 }
             }
-            if completed_report.is_none() && (deferred_query || (self.parallel_graph() && pending))
+            // The initial goal scan can reap a prerequisite just as it
+            // reaches that file's own goal. Its earlier consumer gets the
+            // next pass before this completed goal reports its status.
+            let shared_completion = !pending
+                && entered_running
+                && !started_command
+                && !requested.is_empty()
+                && self
+                    .settled_goal_parent(&goal, outcome)
+                    .is_some_and(|parent| self.graph_pending(parent));
+            if completed_report.is_none()
+                && (deferred_query || (self.parallel_graph() && (pending || shared_completion)))
             {
                 if self.options.question {
                     // An earlier double-colon branch can have reported a
@@ -7380,6 +7394,21 @@ impl Engine {
                     .iter()
                     .any(|goal| self.pending(&goal.name) || self.queued_query_tail(&goal.name))
             {
+                // Another prerequisite may keep an earlier goal waiting.
+                // Report each completed shared goal before blocking again.
+                requested.retain(|goal| {
+                    if goal.already_done
+                        && !goal.started_command
+                        && !self.pending(&goal.name)
+                        && let Some(&outcome) = self.file_traversals.outcome(&goal.name)
+                        && self.settled_goal_parent(&goal.name, outcome).is_some()
+                    {
+                        let outcome = self.observe_updated(&goal.name, outcome);
+                        self.report_goal(&goal.name, false, outcome, true);
+                        return false;
+                    }
+                    true
+                });
                 self.reap_job();
             }
         }
@@ -8796,6 +8825,28 @@ impl Engine {
                 Event::Already(name, 0)
             },
         );
+    }
+
+    fn settled_goal_parent(&self, name: &[u8], outcome: Outcome) -> Option<&[u8]> {
+        if !outcome.ran_refresh()
+            || outcome.goal_verdict().is_some()
+            || outcome.search_after_update
+            || self.graph_abort.is_some()
+            || self.parallel_failed
+            || self.output.debug_mask() != crate::debug::Mask::NONE
+            || MakefileModes::from_options(&self.options).active()
+            || self.assumptions.is_some()
+            || !self.plain_implicit_basename(name)
+            || self.resolved_names.contains_key(name)
+            || self.reopened_include_times.contains(name)
+        {
+            return None;
+        }
+        let parent = self.file_traversals.visit(name)?.parent.as_ref()?;
+        let rule = self.database.rules.get(name)?;
+        (rule.group.is_none()
+            && (rule.double_colon.is_none() || self.database.has_plain_double_colon_rules(name)))
+        .then_some(parent.target.as_slice())
     }
 
     fn report_blocked_goal(&self, goal: &[u8]) {
@@ -19547,6 +19598,11 @@ impl Engine {
                                 })
                                 .is_some_and(|time| Some(time) > state.comparison)))
             });
+        }
+        // A stale parent can launch its intermediate while a sibling
+        // is running. A later request for that same file then shares
+        // the parent's update and retains its own goal summary.
+        if !waiting || self.ready_intermediate_goal(&state) {
             self.apply_graph_abort(&mut state.outcome);
             if state.stale
                 && !state.outcome.failed
@@ -19661,6 +19717,27 @@ impl Engine {
             return outcome;
         }
         self.finish_rule(target, state)
+    }
+
+    fn ready_intermediate_goal(&self, state: &RuleState) -> bool {
+        let [name] = state.deferred_intermediates.as_slice() else {
+            return false;
+        };
+        state.stale
+            && !state.waited_for_prerequisites
+            && !state.stopped
+            && state.next == state.rule.dependencies.len()
+            && state.depth == 0
+            && state.branch.is_none()
+            && state.group.is_none()
+            && state.rule.implicit_pattern.is_some()
+            && self.parallel_graph()
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
+            && !MakefileModes::from_options(&self.options).active()
+            && self.assumptions.is_none()
+            && self.database.unmentioned_double_colon(name)
+            && self.has_requested_goal_name(name)
     }
 
     fn observe_implicit_goal_peers(

@@ -1058,15 +1058,48 @@ touch -d @1700000000 worker.exited
 #[cfg(target_os = "linux")]
 const SHARED_BRANCH: &str = r#"%.out: %.mid ; @$(info parent):
 sample.mid:: seed ; @$(info child)touch -d @1700000001 $@; printf '%s\n' "$$$$" > middle.pid.tmp; mv middle.pid.tmp middle.pid; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; :
-sample.mid:: gate ; @$(info branch2):
 seed gate: ; @:
 between: ; @$(shell /bin/sh before-scan.sh && /bin/sh release.sh)$(info between):
 "#;
 
 #[cfg(target_os = "linux")]
+const SECOND_BRANCH: &str = "sample.mid:: gate ; @$(info branch2):\n";
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_goal_already_reaped_during_shell_expansion_reports_immediately() {
+    for mode in ["--output-sync=none", "--output-sync=target"] {
+        let project = Project::new(SHARED_BRANCH.as_bytes());
+        install_middle_worker_barrier(&project);
+        let output = project
+            .command()
+            .args([
+                "-j2",
+                "--jobserver-style=pipe",
+                mode,
+                "sample.out",
+                "between",
+                "sample.mid",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        assert!(project.0.join("worker.exited").is_file());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "child\nbetween\nrmake: 'sample.mid' is up to date.\nparent\n",
+            "{mode}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn parallel_goal_scan_leaves_the_next_branch_with_its_first_consumer() {
-    let makefile = format!("{SHARED_BRANCH}leaf: sample.mid ; @$(info leaf):\n");
+    let makefile = format!("{SHARED_BRANCH}{SECOND_BRANCH}leaf: sample.mid ; @$(info leaf):\n");
     // The middle job has exited by the time the initial scan reaches
     // the third goal. The first goal still owns the rest of the chain.
     for (goals, expected) in [
@@ -1106,7 +1139,7 @@ fn parallel_goal_scan_leaves_the_next_branch_with_its_first_consumer() {
 #[cfg(target_os = "linux")]
 #[test]
 fn verbose_implicit_reentry_visits_the_branch_at_prerequisite_depth() {
-    let project = Project::new(SHARED_BRANCH.as_bytes());
+    let project = Project::new(format!("{SHARED_BRANCH}{SECOND_BRANCH}").as_bytes());
     install_middle_worker_barrier(&project);
     let output = project
         .command()

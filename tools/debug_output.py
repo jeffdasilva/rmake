@@ -141,7 +141,7 @@ def models() -> list[Model]:
               + _model_file('notparallel-reap.toml') + _model_file('file-write-pass.toml')
               + _model_file('shell-pass.toml')
               + _model_file('later-file-write.toml') + _model_file('goal-own-wait.toml')
-              + _model_file('ordinary-grouped-peer.toml')
+              + _model_file('ordinary-grouped-peer.toml') + _model_file('shared-goal-order.toml')
               + _model_file('recursive-question.toml')
               + _model_file('held-dispatch-failure.toml')
               + _model_file('remake-cache-phase.toml') + stem_limit_models())
