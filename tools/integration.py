@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / 'tests/integration/projects.json'
 SOURCE_TIME = 1600000000000000000
 IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9._-]*')
+ALTERNATE_CC_PROFILES = ('xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo')
 STAGED_INSTALL_ARGS = ('DESTDIR=stage', 'LDCONFIG=:', 'install')
 
 
@@ -131,6 +132,16 @@ def project_profiles(plan):
         case = {**defaults, **{field: profile[field] for field in fields if field in profile}, 'id': name}
         cases[name] = (case, source)
     return cases
+
+
+def with_compiler(project, plan, compiler):
+    command_args = list(project.get('args', plan['args']))
+    operands = [index for index, arg in enumerate(command_args) if arg.startswith('CC=')]
+    if len(operands) != 1 or command_args[operands[0]] != 'CC=/usr/bin/cc':
+        raise h.HarnessError(f"{project['id']} requires one plain CC=/usr/bin/cc assignment")
+    # The assignment becomes a shell command after Make expands its value.
+    command_args[operands[0]] = 'CC=' + shlex.quote(str(compiler)).replace('$', '$$')
+    return dict(project, args=command_args)
 
 
 def raw_observation(value, *, filesystem_complete=True):
@@ -712,7 +723,8 @@ def main(argv=None, *, verify_reference=None):
     parser.add_argument('--case', action='append')
     parser.add_argument('--link-retry', action='store_true',
                         help='test recursive Lua link failure and retry in a separate campaign')
-    parser.add_argument('--cc', type=Path, help='C compiler executable for the selected xxhash-0.8.3 profile')
+    parser.add_argument('--cc', type=Path,
+                        help='C compiler for explicitly selected profiles: ' + ', '.join(ALTERNATE_CC_PROFILES))
     parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
                         help='retain the first unexpected GNU phase and stop before any further project execution')
     args = parser.parse_args(argv)
@@ -728,8 +740,9 @@ def main(argv=None, *, verify_reference=None):
         cases = {name: cases[name] for name in LUA_RETRY_PROFILES}
     if args.case and set(args.case) - cases.keys():
         parser.error('unknown exact project or profile')
-    if args.cc is not None and (args.bootstrap_only or set(args.case or ()) != {'xxhash-0.8.3'}):
-        parser.error('--cc requires a comparison with --case xxhash-0.8.3')
+    if args.cc is not None and (
+            args.bootstrap_only or not args.case or not set(args.case).issubset(ALTERNATE_CC_PROFILES)):
+        parser.error('--cc requires explicit --case selections from ' + ', '.join(ALTERNATE_CC_PROFILES))
     selected = [(case, source) for name, (case, source) in cases.items()
                 if not args.case or name in args.case]
     sources = {source['id']: source for _, source in selected}
@@ -739,16 +752,7 @@ def main(argv=None, *, verify_reference=None):
             compiler = args.cc.resolve(strict=True)
             if not compiler.is_file() or not os.access(compiler, os.X_OK):
                 raise h.HarnessError('selected C compiler is not executable')
-            [(project, source)] = selected
-            command_args = list(project.get('args', plan['args']))
-            compiler_operands = [index for index, argument in enumerate(command_args)
-                                 if argument.startswith('CC=')]
-            if len(compiler_operands) != 1:
-                raise h.HarnessError('xxHash argument list must contain one compiler assignment')
-            # The assignment becomes a shell command after Make expands its value.
-            quoted = shlex.quote(str(compiler)).replace('$', '$$')
-            command_args[compiler_operands[0]] = 'CC=' + quoted
-            selected = [(dict(project, args=command_args), source)]
+            selected = [(with_compiler(project, plan, compiler), source) for project, source in selected]
         archives = {name: archive_for(source, args.cache) for name, source in sources.items()}
         if args.bootstrap_only:
             with tempfile.TemporaryDirectory(prefix='rmake-integration-source-check-') as tmp:
