@@ -20427,14 +20427,19 @@ impl Engine {
         if ordinal == 0 {
             return self.target_variables(&key.0);
         }
-        let head_key = (key.0, 0);
-        if let Some(head) = self.database_branch_contexts.get(&head_key) {
-            return Ok(head.fresh_double_colon_scope(ordinal));
-        }
-        // A later branch can be the first one to expand a recipe.
-        let head = self.target_variables(&head_key.0)?;
-        let scope = head.fresh_double_colon_scope(ordinal);
-        self.database_branch_contexts.insert(head_key, head);
+        let head_key = (key.0.clone(), 0);
+        let scope = if let Some(head) = self.database_branch_contexts.get(&head_key) {
+            head.fresh_double_colon_scope(ordinal)
+        } else {
+            // A later branch can be the first one to expand a recipe.
+            let head = self.target_variables(&head_key.0)?;
+            let scope = head.fresh_double_colon_scope(ordinal);
+            self.database_branch_contexts.insert(head_key, head);
+            scope
+        };
+        // A prerequisite may be the first user of this branch's table.
+        // Reuse it for siblings and the recipe so their lookup history is shared.
+        self.database_branch_contexts.insert(key, scope.clone());
         Ok(scope)
     }
 

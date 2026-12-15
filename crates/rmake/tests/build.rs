@@ -2313,6 +2313,45 @@ fn runtime_output_uses_body_config_export_order_and_distinct_locations() {
 }
 
 #[test]
+fn later_double_colon_branch_keeps_lookups_from_its_prerequisites() {
+    for (head, rule) in [("item::", "item::"), ("item peer &::", "item peer &::")] {
+        for (recipe, stats, has_stem) in [
+            (
+                "@$(info owner=[$@|$<|$(X)|$(.SHELLSTATUS)]):",
+                "Load=8/32=25%, Rehash=0, Collisions=1/33=3%",
+                true,
+            ),
+            ("", "Load=0/32=0%, Rehash=0, Collisions=0/18=0%", false),
+        ] {
+            let input = format!(
+                "X := root\nitem: X := owner\npeer: X := secondary\n\
+                 {head} first ; @$(info owner=[$@|$<|$(X)|$(.SHELLSTATUS)]):\n\
+                 {rule} a b c ; {recipe}\n\
+                 first a b c: ; @$(info child=[$@|$(X)|$(V)|$(.SHELLSTATUS)]):\n"
+            );
+            let project = Project::new(input.as_bytes());
+            let output = project
+                .command()
+                .args(["-p", "-j1", "item"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty());
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(stdout.starts_with("child=[first|owner||]\nowner=[item|first|owner|]\nchild=[a|owner||]\nchild=[b|owner||]\nchild=[c|owner||]\n"));
+            let (_, branch) = stdout.split_once("\nitem:: a b c\n").unwrap();
+            let (branch, _) = branch.split_once("\n\n").unwrap();
+            assert!(branch.contains(stats), "{branch}");
+            assert_eq!(
+                branch.contains("Implicit/static pattern stem:"),
+                has_stem,
+                "{branch}"
+            );
+        }
+    }
+}
+
+#[test]
 fn makefile_list_appends_raw_metadata_and_preserves_recursive_flavor() {
     let project = Project::new(b"MAKEFILE_LIST = $(warning untouched)old\n");
     fs::write(

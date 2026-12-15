@@ -1415,6 +1415,15 @@ impl VariableStore {
             })
     }
 
+    /// Only this file's automatic stem is part of its database entry.
+    /// A prerequisite can initialize a branch before it has any automatic values.
+    pub fn local_automatic_stem(&self) -> Option<&[u8]> {
+        self.variables
+            .get(b"*".as_slice())
+            .filter(|binding| binding.origin() == Origin::Automatic)
+            .map(Variable::raw_value)
+    }
+
     /// Read the shell status owned by this table rather than an ancestor.
     pub fn local_shell_status(&self) -> Option<&Variable> {
         self.variables.get(b".SHELLSTATUS".as_slice())

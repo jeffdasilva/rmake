@@ -381,11 +381,9 @@ impl Engine {
             || branch_key
                 .as_ref()
                 .is_some_and(|key| self.database_branch_implicit.contains(key));
-        view.stem = rule.and_then(|rule| rule.stem.as_deref()).or_else(|| {
-            variables
-                .and_then(|variables| variables.get(b"*"))
-                .map(|variable| variable.raw_value())
-        });
+        view.stem = rule
+            .and_then(|rule| rule.stem.as_deref())
+            .or_else(|| variables.and_then(VariableStore::local_automatic_stem));
         let no_intermediates = self.intermediate_policy.no_intermediates;
         let named_intermediate = self.special(b".INTERMEDIATE", name, false);
         let named_secondary = self.special(b".SECONDARY", name, false);
