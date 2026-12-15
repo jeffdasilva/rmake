@@ -970,9 +970,12 @@ the next matching implicit rule can select it. Completed rules still name
 the input they used. This applies to ordinary ungrouped rules with repeated
 inputs, normal and order-only prerequisites, and inputs previously consumed
 by different rules. A rejected candidate leaves the prior bindings intact.
-The [search tests](../crates/rmake/tests/build.rs) check the recorded names,
-recipe arguments and rebuild decisions. Explicitly bound inputs, grouped
-owners and secondary expansion need separate qualification.
+An explicit prerequisite of an ordinary rule stays bound to its original
+file, including when that rule is waiting on another prerequisite. Later
+implicit rules can search again for a literal filename or a stem-derived
+name. The [search tests](../crates/rmake/tests/build.rs) check recorded
+names, recipe arguments and rebuild decisions with and without database
+printing. Grouped owners and secondary expansion need separate qualification.
 
 An unvisited inferred intermediate and its input keep their lookup history
 when `-W` has already entered either name with an invocation-only logical age.
