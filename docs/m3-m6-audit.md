@@ -1058,6 +1058,11 @@ effects in 190 controlled cases. Unheld completion order can vary.
 In an ordinary serial build, the database retains the completed local
 intermediate's timestamp after cleanup. This includes an implicit group whose
 directory search found the intermediate's input through `VPATH` or `vpath`.
+When each rule in a two-step search has one immediate input, either input
+can be a literal or a stem substitution. Installing the child records its
+input lookup even when a prior declaration or visit already entered the
+file. An existing ruleless file named by `.NOTINTERMEDIATE` keeps that
+designation without acquiring a secondary marker.
 In ordinary serial and parallel builds, a failed implicit group leaves its
 waiting parent unupdated when traversal stops. With keep-going, an ordinary
 parent records the failure and observes the recipe owner's timestamp. Keep the

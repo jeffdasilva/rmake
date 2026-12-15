@@ -2350,6 +2350,88 @@ fn later_implicit_rules_recheck_inputs_in_restored_target_directories() {
 }
 
 #[test]
+fn database_observes_a_nested_implicit_child_with_literal_or_declared_inputs() {
+    for (route, child, leaf, later, files, strings) in [
+        ("VPATH := source", "%.mid", "x.in", "%.last: %.in", 61, 59),
+        ("vpath %.in source", "%.mid", "%.in", "x.last: x.in", 41, 44),
+        ("VPATH := source", "x.mid", "%.in", "%.last: %.in", 61, 59),
+        ("vpath %.in source", "x.mid", "x.in", "x.last: x.in", 41, 44),
+        ("vpath %.in source", "%.mid", "%.in", "%.last: %.in", 47, 53),
+    ] {
+        // Read the entire search directory so readdir order cannot
+        // change the number of string-cache lookups.
+        let source = format!(
+            "files := $(wildcard source/*)\n{route}\nall: x.out x.last ; @$(eval MAKEFLAGS += -p):\n\
+             %.out: {child} ; @cat $< > $@\n\
+             %.mid: {leaf} ; @printf \"%s\" \"$<\" > $@; touch -d @1600000002.125 $@\n\
+             {later} ; @printf \"%s\" \"$<\" > $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        fs::create_dir(project.0.join("source")).unwrap();
+        project.file("source/x.in", b"original", 1_600_000_000, 0);
+        let result = project
+            .command()
+            .env("TZ", "UTC")
+            .args(["-s", "all"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let (_, record) = stdout.split_once("\nx.mid: source/x.in\n").unwrap();
+        let (record, _) = record.split_once("\n\n").unwrap();
+        assert!(
+            record.contains("#  Last modified 2020-09-13 12:26:42.125\n"),
+            "{record}"
+        );
+        assert!(
+            stdout.contains(&format!(
+                "# files hash-table stats:\n# Load=8/1024=1%, Rehash=0, Collisions=0/{files}=0%"
+            )),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!("# strcache performance: lookups = {strings} /")),
+            "{stdout}"
+        );
+        for target in ["x.out", "x.last"] {
+            assert_eq!(fs::read(project.0.join(target)).unwrap(), b"source/x.in");
+        }
+        assert_eq!(project.0.join("x.mid").exists(), child == "x.mid");
+        assert_eq!(
+            fs::read(project.0.join("source/x.in")).unwrap(),
+            b"original"
+        );
+    }
+}
+
+#[test]
+fn database_preserves_not_intermediate_on_an_existing_input_without_a_rule() {
+    for (name, protected) in [("x.in", true), ("other", false), ("%.in", false)] {
+        let source = format!(".NOTINTERMEDIATE: {name}\nall: x.in ; @$(eval MAKEFLAGS += -p):\n");
+        let project = Project::new(source.as_bytes());
+        project.file("x.in", b"original", 1_600_000_000, 0);
+        let result = project.command().args(["-s", "all"]).output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let (_, input) = stdout.split_once("\nx.in:\n").unwrap();
+        let (input, _) = input.split_once("\n\n").unwrap();
+        assert_eq!(
+            input.contains("#  File is a prerequisite of .NOTINTERMEDIATE."),
+            protected,
+            "{input}"
+        );
+        assert_eq!(
+            input.contains("#  File is secondary (prerequisite of .SECONDARY)."),
+            !protected,
+            "{input}"
+        );
+        assert_eq!(fs::read(project.0.join("x.in")).unwrap(), b"original");
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\

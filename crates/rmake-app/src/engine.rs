@@ -1824,7 +1824,7 @@ struct ImplicitSelection {
     prepared_scope: Option<Box<ImplicitScope>>,
     explicit_names: Vec<Vec<u8>>,
     intermediate_names: Vec<Vec<u8>>,
-    single_stem_input: bool,
+    single_immediate_input: bool,
     found_stem_input: bool,
     assumed_stem_input: bool,
     recorded_vpath_input: bool,
@@ -12364,6 +12364,7 @@ impl Engine {
                 .borrow()
                 .get(target)
                 .is_some_and(Option::is_some)
+            && !self.special(b".NOTINTERMEDIATE", target, true)
         {
             self.database_secondary.insert(target.to_vec());
         }
@@ -12666,7 +12667,7 @@ impl Engine {
         let defer_vpath_history = vpath_history && !self.parallel_graph();
         let single_child_input = if history.is_some()
             && placement == ImplicitPlacement::Root
-            && parent.single_stem_input
+            && parent.single_immediate_input
             && let [child] = children.as_slice()
         {
             let retain_vpath = !child.recorded_vpath_input
@@ -13165,7 +13166,7 @@ impl Engine {
         };
         // A named intermediate or an assumed-new target can have a file
         // record before the recursive search attaches its recipe.
-        if !child.single_stem_input
+        if !child.single_immediate_input
             || child.rule.group.is_some()
             || (self.database.file_records.contains(&child.name)
                 && !self.named_intermediate_under_global_policy(&child.name)
@@ -13181,6 +13182,7 @@ impl Engine {
         }
         if self.database.file_records.contains(&input.name)
             && !self.ordinary_explicit_recipe_leaf(&input.name)
+            && !self.ordinary_implicit_input_record(&input.name)
             && !self.unvisited_assumed_new_implicit_input(&input.name)
             && !self.unvisited_assumed_old_implicit_input(&input.name)
         {
@@ -13237,15 +13239,20 @@ impl Engine {
         })
     }
 
-    fn unvisited_declared_search_input(&self, name: &[u8]) -> bool {
-        // An empty declaration at the searched spelling establishes a key,
-        // but it has not performed the implicit child's input lookup.
-        self.ordinary_implicit_leaf_search()
-            && !self.file_traversals.has_outcome(name)
+    fn ordinary_implicit_input_record(&self, name: &[u8]) -> bool {
+        // A prerequisite or an empty declaration can establish the input
+        // record before search. Attaching each new child still enters its
+        // input, even if another rule already visited that file.
+        self.serial_implicit_history_allowed()
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && self.shuffle.preserves_order()
+            && !self.visiting.contains(name)
             && !self.aliases.contains_source_or_destination(name)
-            && self
-                .ordinary_explicit_leaf(name)
-                .is_some_and(|rule| rule.recipes.is_none())
+            && (!self.database.rules.contains_key(name)
+                || self
+                    .ordinary_explicit_leaf(name)
+                    .is_some_and(|rule| rule.recipes.is_none()))
     }
 
     fn declared_vpath_leaf_history_allowed(&self, name: &[u8]) -> bool {
@@ -13310,7 +13317,7 @@ impl Engine {
             prepared_scope,
             explicit_names: _,
             intermediate_names,
-            single_stem_input: _,
+            single_immediate_input: _,
             found_stem_input: _,
             assumed_stem_input: _,
             recorded_vpath_input: _,
@@ -13615,10 +13622,14 @@ impl Engine {
                 if stem_too_long {
                     continue;
                 }
-                let single_stem_candidate = candidate.rule.secondary.is_none()
+                // Child publication visits an immediate literal just like a
+                // stem substitution. Invocation-age handling below still
+                // depends on a chain made entirely of stem substitutions.
+                let single_immediate_candidate = candidate.rule.secondary.is_none()
                     && !candidate.rule.terminal
-                    && candidate.rule.dependencies.len() == 1
-                    && candidate.stem_dependencies.contains(&0);
+                    && candidate.rule.dependencies.len() == 1;
+                let single_stem_candidate =
+                    single_immediate_candidate && candidate.stem_dependencies.contains(&0);
                 // Other candidates and sibling inputs can replay compatibility
                 // searches. Retain this history for a direct single-stem chain.
                 let assumed_stem_history = search.single_stem_chain
@@ -14015,7 +14026,7 @@ impl Engine {
                                             && !self.file_traversals.has_outcome(&path)
                                             && !self.aliases.contains_source_or_destination(&path);
                                         recorded_vpath_input |= !unvisited_assumed_input
-                                            && !self.unvisited_declared_search_input(&path);
+                                            && !self.ordinary_implicit_input_record(&path);
                                     }
                                     if let Some(label) = &debug_label {
                                         let known = self.implicit_known_file(name);
@@ -14182,8 +14193,9 @@ impl Engine {
                         archive_search,
                         debug_depth + session.active.len() + 1,
                     );
-                    let single_stem_input = single_stem_candidate
-                        && matches!(dependencies.as_slice(), [input] if !input.hidden);
+                    let single_immediate_input = single_immediate_candidate
+                        && matches!(dependencies.as_slice(), [input] if !input.hidden && !input.is_wait_barrier());
+                    let single_stem_input = single_stem_candidate && single_immediate_input;
                     let mut selected = std::mem::take(&mut candidate.rule);
                     // A pattern barrier cannot cross into the target's explicit prerequisites.
                     Self::trim_implicit_waits(&mut dependencies);
@@ -14195,7 +14207,7 @@ impl Engine {
                         explicit_names,
                         intermediate_names,
                         prepared_scope: search.intermediate_scope.take(),
-                        single_stem_input,
+                        single_immediate_input,
                         found_stem_input: single_stem_input && found_input,
                         assumed_stem_input: single_stem_input && assumed_input,
                         recorded_vpath_input,
@@ -23846,7 +23858,7 @@ mod tests {
                     explicit_names: Vec::new(),
                     intermediate_names: Vec::new(),
                     prepared_scope: None,
-                    single_stem_input: false,
+                    single_immediate_input: false,
                     found_stem_input: false,
                     assumed_stem_input: false,
                     recorded_vpath_input: false,
