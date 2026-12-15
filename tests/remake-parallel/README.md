@@ -65,10 +65,9 @@ without timing out.
 
 The serial remake path remains for broader debug combinations and makefile
 debug with load limits. With `-n`, `-q`, or `-t`, grouped optional
-sources use the serial path with a load limit or when a prerequisite
-can require another remake. Double-colon optional sources also use the serial path. A
-load-limited optional source with prerequisites uses that path
-when another read source has a rule. A makefile named as a goal uses the
+sources use the serial path with a load limit. Double-colon optional
+sources also use the serial path. A load-limited optional source with
+prerequisites uses that path when another read source has a rule. A makefile named as a goal uses the
 requested mode for its visit.
 
 ## Duplicate reads
@@ -89,7 +88,7 @@ required failure replay and the considered state after an early optional pass.
 Both jobserver transports are covered.
 
 The selector runs 26 duplicate-read profiles separately. The developer gates
-run all 4,326 profiles. Leading `./` spellings share one target record and
+run all 4,374 profiles. Leading `./` spellings share one target record and
 still appear twice in `MAKEFILE_LIST`. A spelling with an internal `../`
 retains a separate target record even when it refers to the same physical file.
 
@@ -204,6 +203,13 @@ Ninety-six grouped optional profiles add an existing normal or order-only
 prerequisite to success and failure cases under dry-run, question and touch.
 They cover optional and required peer reads, two visitation orders, both
 jobserver transports, and a restart after an optional group fails.
+
+Forty-eight grouped prerequisite profiles hold two recipe children during
+an optional include remake. The workers can run together, including through
+a shared prerequisite. An explicit `.WAIT` separates them. The checks cover
+a required read peer, reversed read order, unchanged files and a requested
+peer that was never read. They verify the normal and order-only prerequisite
+lists, the restart decision and the mode applied to the ordinary goal.
 
 Sixty named primary profiles check explicit `.WAIT` barriers with local
 files and with earlier required includes. Both jobserver transports cover

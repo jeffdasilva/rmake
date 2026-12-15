@@ -706,6 +706,11 @@ For plain relative paths, parallel remakes can update independent includes
 in a subdirectory even when the requested goal is in the same directory.
 The [held workers](../tests/remake-parallel/README.md) check overlap for
 required and optional sources under dry-run, question and touch modes.
+An optional grouped include can also build its prerequisites in parallel
+under these modes. The [grouped query case](../tests/cases/include-remake-grouped-query-wait-restart/Makefile)
+checks that a wait barrier orders the recipes and a changed include still
+triggers a reread before the query returns.
+
 Extend coverage of expanded source identities and combinations of load limits,
 grouped remakes, build modes and debug output. Tests now cover
 serial and parallel explicit grouped rules that restart after leaving a read peer
@@ -795,6 +800,13 @@ visited as a source, including after an intervening recipe retimes it.
 The [cached prerequisite fixture](../tests/cases/include-serial-cached-source-transitive-restore/)
 and the [inherited recipe fixture](../tests/cases/include-serial-implicit-source-restore/)
 exercise those boundaries.
+Dry-run, query and touch preserve this comparison when the sources are
+unnamed and a serial remake updates another include as a prerequisite.
+The [grouped owner](../tests/cases/include-cached-mode-group-restore/Makefile)
+retains its completion time after a later recipe restores the original
+timestamp. An [order-only implicit update](../tests/cases/include-cached-mode-implicit-query/Makefile)
+also triggers a reread before a query of a current goal returns zero.
+
 For a failed serial remake under keep-going, a settled real refresh also
 uses the earlier timestamp when the declared head succeeded or the failed
 source is required. The [failed inherited recipe fixtures](../tests/cases/include-serial-failed-implicit-source-required-retime/)

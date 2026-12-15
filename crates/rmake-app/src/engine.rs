@@ -5060,8 +5060,10 @@ impl Engine {
                         self.check_clock_skew(name, Some(time));
                         self.path_observations
                             .insert(name.to_vec(), Some((None, Some(time))));
+                        // A serial prerequisite can refresh an unnamed include
+                        // before its own visit, even under dry-run, query or touch.
                         if source_index != 0
-                            && !modes.active()
+                            && (!modes.active() || serial_ordinary_source_clocks)
                             && self.assumptions.is_none()
                             && !self.special(b".PHONY", name, false)
                         {
@@ -8068,9 +8070,9 @@ impl Engine {
     ) -> bool {
         use rmake_core::filenames::{archive_parts, without_dot_prefix};
 
-        // Use simple file identities and single-colon optional roots. A
-        // grouped root qualifies when its recipe has no prerequisites
-        // that could start another recipe before it.
+        // An unnamed grouped include runs its prerequisites in ordinary
+        // remake mode, even when a different output is a requested goal.
+        // The caller checks the mode of any source named on the command line.
         if self.options.check_symlink_times
             || self.assumptions.is_some()
             || !self.options.include_directories.is_empty()
@@ -8148,11 +8150,7 @@ impl Engine {
                                     } else {
                                         no_recipe_fallback
                                     })
-                                    && (rule.group.is_none()
-                                        || (self.options.load_limit.is_none()
-                                            && rule.dependencies.iter().all(|dependency| {
-                                                self.simple_remake_prerequisite(dependency, &[])
-                                            })))
+                                    && (rule.group.is_none() || self.options.load_limit.is_none())
                             })))
         })
     }
