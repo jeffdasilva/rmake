@@ -2152,8 +2152,9 @@ executable intact, then restores the lock file and verifies the rebuild
 and subsequent no-op under a FIFO jobserver.
 
 At `ff8b1cd25`, all 24 developer workflows matched two GNU runs in both
-default builds. Verification checked exit status, output streams, resource
-limits and child-process cleanup across 108 phases per build.
+default builds. Each build covered 36 phases, with three observations per
+phase. All 216 records agreed within each comparison on exit status and
+output streams, with no resource limit exceeded or child process left running.
 [Compared revision](https://github.com/jeffdasilva/rmake/pull/1430)
 
 At `6b77d3a7`, all 21 maintained developer flows matched two GNU runs in
