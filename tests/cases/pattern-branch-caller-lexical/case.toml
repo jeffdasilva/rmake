@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "pattern-branch-caller-lexical"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "A matching lexical binding can mask the command-line value without a file override."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=command", "caller", "future.next"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+chosen=[future.next|file|recursive|pattern]
+'''
+stderr = ""

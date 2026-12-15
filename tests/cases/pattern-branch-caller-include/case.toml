@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "pattern-branch-caller-include"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "A physical include from a later double-colon branch keeps the inherited override ahead of the command line."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=command", "owner", "future.next"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+chosen=[future.next|file|recursive|include-future.next]
+'''
+stderr = ""

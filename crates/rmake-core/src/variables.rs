@@ -2322,11 +2322,8 @@ impl VariableStore {
         Some(read)
     }
 
-    pub(crate) fn ordinary_file_locals_identity(&self) -> Option<usize> {
-        if self.double_colon_ordinal != 0 {
-            return None;
-        }
-        self.file_locals_identity()
+    pub(crate) fn is_later_double_colon_branch(&self) -> bool {
+        self.double_colon_ordinal != 0
     }
 
     pub(crate) fn file_locals_identity(&self) -> Option<usize> {

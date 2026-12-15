@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "pattern-branch-caller-immediate"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "A private override on the caller masks a command-line binding while preparing a simple declaration."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X:=command", "caller", "future.next"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+eager=[caller|local]
+chosen=[future.next|file|simple|from-caller]
+'''
+stderr = ""
