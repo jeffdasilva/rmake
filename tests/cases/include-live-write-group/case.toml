@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-live-write-group"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "result"]
+timeout_seconds = 5
+description = "A forced grouped write with one loaded member leaves the first read in place under a live dry run."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[original]
+printf 'MODE := generated\n' > settings.mk
+goal=[] mode=[original]
+'''
+stderr = ""

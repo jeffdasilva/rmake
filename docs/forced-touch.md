@@ -77,8 +77,16 @@ resolved the surprising cleanup observed under `-q`, `-qt`, and `-nqt`:
   target only when ordinary `.DELETE_ON_ERROR` conditions apply, including a
   changed target timestamp.
 - A successful or ignored-failing real child followed by an unforced command
-  stops during continuation. It deletes an existing regular target even when
-  bytes and mtime are unchanged, without `.DELETE_ON_ERROR`.
+  stops during continuation. For an ordinary single-output rule, this deletes
+  an existing regular target even when bytes and mtime are unchanged, without
+  `.DELETE_ON_ERROR`.
+- An [explicit grouped rule](../tests/cases/grouped-query-preserve-later/Makefile)
+  checks the files again before cleanup. The query preserves the recipe owner
+  and its peers. A peer that the recipe never created stays absent. For an
+  [implicit group](../tests/cases/grouped-query-preserve-pattern/Makefile),
+  the ordinary cleanup policy still applies to the owner. The peer files
+  remain available to later prerequisites. This also applies during a
+  [makefile remake](../tests/cases/grouped-query-preserve-remake/Makefile).
 - Initial dispatch and commandless lines do not establish that continuation.
   GNU also optimizes an exact `:` shell invocation without creating a child:
   `+@:` followed by an unforced command preserves a preexisting target, but a

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-live-write-restore"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "result"]
+timeout_seconds = 5
+description = "A later visit keeps the completion time even after another recipe restores the original timestamp."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[original]
+printf 'MODE := generated\n' > settings.mk
+read=[1] mode=[generated]
+goal=[1] mode=[generated]
+'''
+stderr = ""
