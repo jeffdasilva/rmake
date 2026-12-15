@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "gpath-group-owner-restart"
+requirement = "resolution.gpath"
+candidate = "required"
+description = "The generated makefile records the grouped owner name and preserves it through restart."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[actor]
+'''
+stderr = ""
