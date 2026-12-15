@@ -60,6 +60,18 @@ phase's file witness holds both executable identities and smoke results.
 Select the flow with `DEVELOPER_FLOW_CASE=build-profile-isolation`. The
 self-hosted report is `artifacts/developer-flows/selfhost-profiles.json`.
 
+The `build-stale-lock-retry` flow runs `build` with two FIFO job slots.
+After the initial build it changes the include path and makes the private
+`Cargo.lock` stale. The gate checks Cargo's exact `--locked` diagnostic,
+Make's exit status and the contents of the Cargo target directory. The
+original executable must still print its original include path. The flow
+restores the lock file and its timestamp, retries the changed build and
+verifies that a final warm build leaves the new executable untouched.
+The report records `initial_runs`, `rejected_runs`, `changed_runs` and
+`runs` alongside the file identities and smoke tests for all four phases.
+Select it with `DEVELOPER_FLOW_CASE=build-stale-lock-retry`. The self-hosted
+report is `artifacts/developer-flows/selfhost-lock-retry.json`.
+
 The fixture runs warm oracle bootstrap and retries it after a real advisory
 lock conflict in the same disposable workspace. It compares both transcripts
 and checks that the installed oracle and lock file are preserved. The integrity

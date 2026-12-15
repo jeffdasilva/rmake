@@ -175,7 +175,7 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
             status = developer_flows.main()
         return status, json.loads(report.read_bytes()), launches
 
-    def include_build(self, fault=None):
+    def include_build(self, fault=None, style="pipe"):
         calls = 0
 
         def build(work, env, args):
@@ -183,7 +183,7 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
             phase = calls % 3
             calls += 1
             prefix = "/opt/SDK one/include" if phase == 0 else "/opt/SDK two/include"
-            self.assertEqual(args, ["-j2", "--jobserver-style=pipe", f"RMAKE_INCLUDEDIR={prefix}", "build"])
+            self.assertEqual(args, ["-j2", f"--jobserver-style={style}", f"RMAKE_INCLUDEDIR={prefix}", "build"])
             program = Path(env["CARGO_TARGET_DIR"]) / "debug/rmake"
             if phase == 0:
                 self.assertFalse(program.parent.parent.exists())
@@ -212,6 +212,61 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
             return prefix + b"\n", b"", 0, None, False
 
         return build, smoke
+
+    def locked_build(self, fault=None):
+        regular, smoke = self.include_build(style="fifo")
+
+        def build(work, env, args):
+            lock = work / "Cargo.lock"
+            if b'version = "0.0.1"' not in lock.read_bytes():
+                return regular(work, env, args)
+            self.assertEqual(args, ["-j2", "--jobserver-style=fifo", "RMAKE_INCLUDEDIR=/opt/SDK two/include", "build"])
+            target = Path(env["CARGO_TARGET_DIR"])
+            if fault == "rewrite":
+                lock.write_bytes(b"rewritten")
+            elif fault == "extra":
+                (target / "partial").touch()
+            elif fault == "timestamp":
+                os.utime(target / "debug/rmake", ns=(0, 0))
+            line = (work / "Makefile").read_text().splitlines().index("\t+$(CARGO) build --workspace --locked") + 1
+            err = (f"error: the lock file {lock} needs to be updated but --locked was passed to prevent this\n"
+                   "If you want to try to generate the lock file without accessing the network, "
+                   "remove the --locked flag and use --offline instead.\n"
+                   f"make: *** [Makefile:{line}: build] Error 101\n")
+            return developer_flows.DEV_BUILD_LINE, err.encode(), 0 if fault == "success" else 2, None, False
+
+        return build, smoke
+
+    def test_locked_build_retries_with_the_restored_input_and_preserves_the_old_product(self):
+        build, smoke = self.locked_build()
+        with mock.patch.object(developer_flows.h, "capture", side_effect=smoke):
+            status, report, launches = self.mocked_campaign((developer_flows.LOCK_RETRY,), build)
+        self.assertEqual((status, report["passed"], len(launches)), (0, 1, 12))
+        row, = report["results"]
+        for stage in ("initial_runs", "rejected_runs", "changed_runs", "runs"):
+            self.assertEqual([r["status"] for r in row[stage]], [2 if stage == "rejected_runs" else 0] * 3)
+        for phases in row["file_witnesses"].values():
+            initial, rejected, retried, warm = (phases[k] for k in ("initial", "rejected", "changed", "unchanged"))
+            self.assertEqual(initial["executable"], rejected["executable"])
+            self.assertEqual(initial["smoke"], rejected["smoke"])
+            self.assertNotEqual(initial["executable"]["sha256"], retried["executable"]["sha256"])
+            self.assertEqual(retried["executable"], warm["executable"])
+            self.assertIn(b"--locked was passed", bytes.fromhex(rejected["stderr_hex"]))
+
+    def test_stale_lock_rejection_preserves_inputs_and_build_tree(self):
+        self.installed_tools(X86)
+        subject = self.subject(X86)
+        lock = subject.work / "Cargo.lock"
+        before = lock.read_bytes(), lock.stat().st_mtime_ns
+        for fault, error in (("rewrite", "stale lock or other protected"), ("extra", "changed the Cargo target"),
+                             ("timestamp", "modified the executable"), ("success", "stale lock rejection")):
+            build, smoke = self.locked_build(fault)
+            with (self.subTest(fault=fault), mock.patch.object(developer_flows.h, "capture", side_effect=smoke),
+                  mock.patch.object(developer_flows, "execute", side_effect=lambda _, *args: build(*args))):
+                with self.assertRaisesRegex(developer_flows.h.HarnessError, error):
+                    subject.observe(developer_flows.LOCK_RETRY, self.binary)
+                self.assertEqual((lock.read_bytes(), lock.stat().st_mtime_ns), before)
+                self.assertFalse(subject.explicit_target.exists())
 
     def test_incremental_build_checks_every_phase_and_reports_raw_cargo_times(self):
         for fault in (None, "digest"):
