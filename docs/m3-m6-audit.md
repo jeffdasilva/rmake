@@ -178,8 +178,9 @@ NUL boundaries, rebinding and cancellation.
   recipe-time `eval` in the active file scope, nested declarations and shell status.
   A named append to an existing file-local automatic in an ordinary ungrouped
   rule evaluates its simple suffix before origin precedence preserves the
-  automatic value. This also applies to explicit single-colon groups without
-  filename aliases when the named peer has its own automatic binding. The
+  automatic value. This also applies to explicit single-colon groups when
+  the named peer has its own automatic binding, including after a searched
+  [input was renamed](../tests/cases/searched-group-automatic-include/Makefile). The
   database models check suffix effects and lookup counts. An ordinary simple
   or recursive override of a retained automatic also checks the caller's origin
   after the automatic binding survives the assignment. A first named or
@@ -269,6 +270,9 @@ NUL boundaries, rebinding and cancellation.
   for the reader and recipe environments.
   An explicit single-colon group with an activated pattern binding can also
   receive a stronger caller command-line value during conditional eval.
+  After a `GPATH` rename or `VPATH` merge this applies to named,
+  inherited and activated pattern bindings. Equal values can still
+  [change origin and export behavior](../tests/cases/searched-group-origin-same/Makefile).
   An undefine probes the global definition table before checking origin.
   User-defined calls record the initial body lookup and the lookup in the
   argument frame when a literal callee has a body. An empty callee still

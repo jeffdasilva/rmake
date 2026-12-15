@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "searched-group-origin-same"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "The command binding replaces an equal simple pattern value and reaches the recipe environment before restart."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X:=pattern", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[pattern][command line][simple][pattern] restored=[pattern|command line]
+early=[pattern|file]
+late=[pattern|command line]
+'''
+stderr = ""

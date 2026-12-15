@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "searched-group-origin-local"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A renamed caller can transfer a command assignment into a pending named group member."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=cli", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[cli][command line][recursive][cli] restored=[cli|command line]
+early=[local|file]
+late=[cli|command line]
+'''
+stderr = ""

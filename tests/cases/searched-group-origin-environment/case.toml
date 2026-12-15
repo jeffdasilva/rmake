@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "searched-group-origin-environment"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "A promoted environment binding moves to the first selected pattern while the restarted reader imports the original value."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-e", "all"]
+timeout_seconds = 5
+
+[environment]
+X = "external"
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[external][environment override][recursive][external] restored=[external|environment]
+early=[pattern|file]
+late=[external|environment override]
+'''
+stderr = ""
