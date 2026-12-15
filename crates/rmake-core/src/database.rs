@@ -553,7 +553,7 @@ fn write_implicit_rules_with_presentation(
     presentation: Presentation<'_>,
 ) -> io::Result<()> {
     presentation.line(output, c"\n# Implicit Rules")?;
-    let rules = database.database_implicit_rules();
+    let rules = database.visible_implicit_rules();
     let recipe_prefix = Some(database.recipe_prefix());
     let mut groups = HashSet::new();
     let mut count = 0;
@@ -2092,6 +2092,23 @@ mod tests {
         output.clear();
         write_vpaths(&mut output, &database, &[b"search", b"fallback"]).unwrap();
         assert_eq!(output, b"\n# VPATH Search Paths\n\nvpath %.c search:fallback\nvpath %.h fallback\n\n# 2 'vpath' search paths.\n\n# General ('VPATH' variable) search path:\n# search:fallback\n");
+    }
+
+    #[test]
+    fn implicit_database_counts_only_surviving_rules_in_their_current_order() {
+        let mut database = Database::default();
+        database
+            .read(
+                b"%.x::\n%.o:: seed .WAIT alt ; @old\n%.middle: other\n%.x:\n%.o:: seed | alt\n",
+                b"Makefile",
+            )
+            .unwrap();
+        let mut output = Vec::new();
+        write_implicit_rules(&mut output, &database).unwrap();
+        assert_eq!(
+            output,
+            b"\n# Implicit Rules\n\n%.middle: other\n\n%.x:\n\n%.o:: seed | alt\n\n# 3 implicit rules, 1 (33.3%) terminal."
+        );
     }
 
     #[test]

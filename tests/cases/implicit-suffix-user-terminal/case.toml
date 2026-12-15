@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-suffix-user-terminal"
+requirement = "rules.implicit"
+candidate = "required"
+description = "Terminal patterns retain their recipe when conversion has the same prerequisite names."
+provenance = "Original suffix conversion fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "item.obj"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "selected-item.obj-item.src-\n"
+stderr = ""

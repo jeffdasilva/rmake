@@ -14280,7 +14280,6 @@ impl Engine {
                                 && names.insert(name)
                         })
                     };
-                let record_wait_sibling_history = record_sibling_history && ordered_vpath_wait;
                 let mut plan: Vec<ImplicitSelection> = Vec::new();
                 let mut explicit_names = Vec::new();
                 // Secondary expansion produces concrete prerequisite names
@@ -14395,11 +14394,7 @@ impl Engine {
                                 },
                             )?)
                         } else {
-                            self.implicit_prerequisite_filename(
-                                part,
-                                occurrence,
-                                record_wait_sibling_history,
-                            )?
+                            self.implicit_prerequisite_filename(part, occurrence)?
                         };
                         let (single, expanded) = match names {
                             ImplicitFilenames::Single(name) => (Some(name), Vec::new()),
@@ -14563,11 +14558,7 @@ impl Engine {
                                 None => self.database.rules.get(target),
                             };
                             let known_record =
-                                if record_wait_sibling_history && dependency.is_wait_barrier() {
-                                    self.database.file_records.contains(name)
-                                } else {
-                                    self.has_file_record(name)
-                                };
+                                !dependency.is_wait_barrier() && self.has_file_record(name);
                             let explicit = (known_record && self.record_is_target(name))
                                 || declaration.is_some_and(|rule| {
                                     rule.dependencies.iter().enumerate().any(|(index, dep)| {
@@ -14967,9 +14958,8 @@ impl Engine {
         &mut self,
         part: &[u8],
         occurrence: &Dependency,
-        record_wait_sibling_history: bool,
     ) -> Result<ImplicitFilenames, ExpandError> {
-        if record_wait_sibling_history && occurrence.is_wait_barrier() {
+        if occurrence.is_wait_barrier() {
             // The marker separates prerequisites without naming a file.
             return Ok(ImplicitFilenames::Single(occurrence.clone()));
         }
@@ -15081,6 +15071,17 @@ impl Engine {
             (order.unwrap_or_default(), true),
         ] {
             for name in rmake_core::filenames::sequence(text) {
+                if name == b".WAIT" {
+                    // A barrier belongs to this partition. It has no filename
+                    // to intern or directory prefix to restore.
+                    result.push(Dependency {
+                        name,
+                        order_only: role,
+                        hidden: false,
+                        literal_wait: false,
+                    });
+                    continue;
+                }
                 match self.implicit_filename(&name, role, directory)? {
                     ImplicitFilenames::Single(name) => result.push(name),
                     ImplicitFilenames::Expanded(names) => result.extend(names),

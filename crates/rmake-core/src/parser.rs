@@ -462,6 +462,12 @@ impl Rule {
         self.group.as_ref().map(|group| group.targets.as_slice())
     }
 
+    fn implicit_group_identity(&self) -> Option<usize> {
+        self.group
+            .as_ref()
+            .and_then(|group| group.implicit_identity)
+    }
+
     pub fn grouped_double_id(&self) -> Option<usize> {
         self.group.as_ref().and_then(|group| group.double_id)
     }
@@ -701,20 +707,32 @@ impl Iterator for ImplicitRuleIndices<'_> {
     }
 }
 
-// Replacement compares ordered prerequisite names independently of edge flags.
+// Replacement compares the unquoted target spelling and the ordered
+// prerequisite names. Order-only and wait markers are properties of edges.
 struct ImplicitRuleKey<'a> {
-    pattern: &'a Pattern,
+    pattern: &'a [u8],
     prerequisites: &'a [Dependency],
+}
+
+impl<'a> ImplicitRuleKey<'a> {
+    fn new(pattern: &'a Pattern, rule: &'a Rule) -> Self {
+        Self {
+            pattern: pattern.literal_bytes(),
+            prerequisites: &rule.dependencies,
+        }
+    }
+
+    fn names(&self) -> impl Iterator<Item = &[u8]> {
+        self.prerequisites
+            .iter()
+            .filter(|dep| !dep.is_wait_barrier())
+            .map(|dep| dep.name.as_slice())
+    }
 }
 
 impl PartialEq for ImplicitRuleKey<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.pattern == other.pattern
-            && self
-                .prerequisites
-                .iter()
-                .map(|dep| &dep.name)
-                .eq(other.prerequisites.iter().map(|dep| &dep.name))
+        self.pattern == other.pattern && self.names().eq(other.names())
     }
 }
 
@@ -723,9 +741,8 @@ impl Eq for ImplicitRuleKey<'_> {}
 impl Hash for ImplicitRuleKey<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.pattern.hash(state);
-        self.prerequisites.len().hash(state);
-        for dep in self.prerequisites {
-            dep.name.hash(state);
+        for name in self.names() {
+            name.hash(state);
         }
     }
 }
@@ -1413,23 +1430,121 @@ impl Database {
     fn compile_implicit_rule_shadow(&self) -> Option<Vec<bool>> {
         let count = self.implicit_rules.len();
         let mut shadowed = Vec::new();
-        let mut later = HashSet::new();
+        let mut single = HashMap::new();
         shadowed.try_reserve_exact(count).ok()?;
-        later.try_reserve(count).ok()?;
-        for (pattern, rule) in self.implicit_rules.iter().rev() {
-            let duplicate = !later.insert(ImplicitRuleKey {
-                pattern,
-                prerequisites: &rule.dependencies,
-            });
-            shadowed.push(
-                duplicate
-                    && rule.grouped_targets().is_none_or(|peers| {
-                        peers.iter().all(|peer| peer == pattern.literal_bytes())
-                    }),
-            );
+        shadowed.resize(count, false);
+        single.try_reserve(count).ok()?;
+        for (index, (pattern, rule)) in self.implicit_rules.iter().enumerate() {
+            // A multi-output declaration can replace only the first matching
+            // single-output rule. The group itself keeps its priority.
+            let replaced = if let Some(group) = &rule.group
+                && let Some(identity) = group.implicit_identity
+            {
+                if identity != index {
+                    continue;
+                }
+                let earliest = group
+                    .targets
+                    .iter()
+                    .filter_map(|target| {
+                        let key = ImplicitRuleKey {
+                            pattern: target,
+                            prerequisites: &rule.dependencies,
+                        };
+                        single.get(&key).map(|&old| (key, old))
+                    })
+                    .min_by_key(|&(_, old)| old);
+                earliest.and_then(|(key, _)| single.remove(&key))
+            } else {
+                single.insert(ImplicitRuleKey::new(pattern, rule), index)
+            };
+            if let Some(old) = replaced {
+                shadowed[old] = true;
+            }
         }
-        shadowed.reverse();
         Some(shadowed)
+    }
+
+    fn implicit_rule_replaced(&self, index: usize, indexed: bool) -> bool {
+        let shadow = || {
+            self.implicit_rule_shadow
+                .get_or_init(|| self.compile_implicit_rule_shadow())
+                .as_ref()
+        };
+        if indexed && let Some(shadowed) = shadow() {
+            return shadowed[index];
+        }
+        let (pattern, rule) = &self.implicit_rules[index];
+        if rule.implicit_group_identity().is_some() {
+            return false;
+        }
+        let key = ImplicitRuleKey::new(pattern, rule);
+        self.implicit_rules[index + 1..]
+            .iter()
+            .any(|(later, rule)| {
+                if key != ImplicitRuleKey::new(later, rule) {
+                    return false;
+                }
+                // Small tables normally need only the linear lookup. A group
+                // must compare all its eligible peers in declaration order.
+                if rule.implicit_group_identity().is_some() {
+                    return shadow().map_or_else(
+                        || self.replaced_without_index(index, &key),
+                        |shadowed| shadowed[index],
+                    );
+                }
+                true
+            })
+    }
+
+    // If the table-wide index could not be reserved, replay only the singles
+    // that can compete with this rule. Later singles cannot win a tie with it.
+    fn replaced_without_index(&self, index: usize, key: &ImplicitRuleKey<'_>) -> bool {
+        let mut live: Vec<&[u8]> = Vec::new();
+        for (i, (pattern, rule)) in self.implicit_rules.iter().enumerate() {
+            if !ImplicitRuleKey::new(pattern, rule).names().eq(key.names()) {
+                continue;
+            }
+            if let Some(identity) = rule.implicit_group_identity() {
+                if identity == i
+                    && let Some(peers) = rule.grouped_targets()
+                    && let Some(pos) = live
+                        .iter()
+                        .position(|name| peers.iter().any(|p| p.as_slice() == *name))
+                {
+                    live.remove(pos);
+                }
+            } else {
+                live.retain(|name| *name != pattern.literal_bytes());
+                if i <= index {
+                    live.push(pattern.literal_bytes());
+                }
+            }
+            if i > index && live.last() != Some(&key.pattern) {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) fn visible_implicit_rules(&self) -> impl Iterator<Item = &(Pattern, Rule)> {
+        self.implicit_rules
+            .iter()
+            .enumerate()
+            .filter_map(|(index, rule)| (!self.implicit_rule_replaced(index, true)).then_some(rule))
+    }
+
+    // A converted suffix rule or built-in pattern never overrides a user
+    // declaration. Only a surviving single-output rule can block insertion.
+    pub(crate) fn has_implicit_single(&self, pattern: &Pattern, rule: &Rule) -> bool {
+        let key = ImplicitRuleKey::new(pattern, rule);
+        self.implicit_rules
+            .iter()
+            .rposition(|(old, existing)| {
+                existing.implicit_group_identity().is_none()
+                    && ImplicitRuleKey::new(old, existing) == key
+            })
+            .is_some_and(|index| !self.implicit_rule_replaced(index, false))
     }
 
     fn implicit_candidates_in(
@@ -1446,13 +1561,8 @@ impl Database {
             crate::implicit::directory_prefix(target)
         };
         let use_indexes = self.use_implicit_rule_indexes();
-        let shadow_cache = use_indexes.then_some(&self.implicit_rule_shadow);
         let mut visit = |(index, (pattern, rule)): (usize, &(Pattern, Rule))| {
-            let identity = rule
-                .group
-                .as_ref()
-                .and_then(|group| group.implicit_identity)
-                .unwrap_or(index);
+            let identity = rule.implicit_group_identity().unwrap_or(index);
             if active.contains(&identity) {
                 return;
             }
@@ -1471,31 +1581,7 @@ impl Database {
             let Some(stem) = pattern.matches(word).filter(|stem| !stem.is_empty()) else {
                 return;
             };
-            let shadowed = shadow_cache.and_then(|cache| {
-                cache
-                    .get_or_init(|| self.compile_implicit_rule_shadow())
-                    .as_ref()
-            });
-            let replaced = shadowed.map_or_else(
-                || {
-                    self.implicit_rules[index + 1..]
-                        .iter()
-                        .any(|(later_pattern, later_rule)| {
-                            // Distinct-output groups retain their declaration priority.
-                            pattern == later_pattern
-                                && rule
-                                    .grouped_targets()
-                                    .is_none_or(|peers| peers.iter().all(|peer| peer == name))
-                                && rule
-                                    .dependencies
-                                    .iter()
-                                    .map(|dep| &dep.name)
-                                    .eq(later_rule.dependencies.iter().map(|dep| &dep.name))
-                        })
-                },
-                |shadowed| shadowed[index],
-            );
-            if replaced {
+            if self.implicit_rule_replaced(index, use_indexes) {
                 return;
             }
             specific |= name != b"%" && (rule.recipes.is_some() || rule.dependencies.is_empty());
@@ -9016,6 +9102,42 @@ mod tests {
         let mut quoted = Database::default();
         quoted.read(b"a\\ b:;\n", b"m").unwrap();
         assert!(quoted.rules.contains_key(b"a b".as_slice()));
+    }
+
+    #[test]
+    fn a_group_replaces_one_single_output_rule_per_declaration() {
+        for padding in [0, 128] {
+            let mut db = Database::default();
+            for index in 0..padding {
+                db.read(format!("unused{index}%.pad: ;\n").as_bytes(), b"padding")
+                    .unwrap();
+            }
+            db.read(
+                b"%.x: ; @extra\n%.o: ; @object\n%.o %.x: ; @group\n",
+                b"Makefile",
+            )
+            .unwrap();
+            let first = |database: &Database, target| {
+                database.implicit_candidates(target)[0]
+                    .rule
+                    .recipes
+                    .as_ref()
+                    .unwrap()[0]
+                    .bytes
+                    .clone()
+            };
+            assert_eq!(first(&db, b"item.x"), b" @group");
+            assert_eq!(first(&db, b"item.o"), b" @object");
+            db.implicit_rule_shadow.take();
+            db.implicit_rule_shadow.set(None).unwrap();
+            assert_eq!(first(&db, b"item.x"), b" @group");
+            assert_eq!(first(&db, b"item.o"), b" @object");
+            db.read(b"%.o %.x: ; @later\n", b"edit").unwrap();
+            assert_eq!(first(&db, b"item.o"), b" @group");
+            db.implicit_rule_shadow.take();
+            db.implicit_rule_shadow.set(None).unwrap();
+            assert_eq!(first(&db, b"item.o"), b" @group");
+        }
     }
 
     #[test]

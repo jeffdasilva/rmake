@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-suffix-user-order"
+requirement = "rules.implicit"
+candidate = "required"
+description = "An order-only prerequisite on a user pattern blocks the matching converted suffix recipe."
+provenance = "Original suffix conversion fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "item.obj"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "selected-item.obj--item.src\n"
+stderr = ""
