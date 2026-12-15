@@ -98,6 +98,12 @@ suffix, the same expansion uses the new text and flavor. This also applies
 to `call` and to eager assignments before the target has been visited.
 A newly added definition on another layer does not join the current chain.
 
+The same rule applies to a pending pattern append. A named conditional
+can replace that activated binding with a command value while the outer
+body expands. The replacement supplies the suffix immediately, so the
+old suffix's effects do not run. An inner append already selected on a
+different layer still contributes its own text.
+
 An empty inherited append can leave a trailing space. An ordinary
 global or local append of empty text leaves the spacing unchanged.
 

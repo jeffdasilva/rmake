@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "pattern-pending-append-secondary"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "Secondary expansion consumes a pending pattern replacement from the promoted environment binding."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-e", "work.out"]
+timeout_seconds = 5
+
+[environment]
+X = "external"
+
+[expected]
+exit_code = 0
+stdout = '''
+secondary=[base external|environment override]
+recipe=[external|environment override]
+'''
+stderr = ""

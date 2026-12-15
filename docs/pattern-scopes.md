@@ -16,7 +16,9 @@ original declaration order for equal specificity. Repeated pattern names do not
 collapse into a single declaration or change this ordering.
 A declaration keeps its position when its computed name or eager RHS registers
 a second pattern through `eval`. At equal specificity the later registration
-is applied after the outer declaration.
+is applied after the outer declaration. The pattern-variable section of
+`-p` uses the same order, including declarations that match no visited
+target. Printing a declaration does not activate its binding.
 
 Computed variable names use global read-time context. `:=` and `::=` expand
 their RHS while reading and retain the resulting literal dollar bytes.

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "pattern-pending-append-nearer"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "A new explicit definition takes precedence on the next lookup and leaves the pending pattern suffix intact."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=selected-$@", "work.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+selected=[work.out]
+first=[base old-work.out] next=[selected-work.out]
+'''
+stderr = ""

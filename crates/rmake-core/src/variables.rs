@@ -2190,12 +2190,13 @@ impl VariableStore {
             return (self.scoped && !self.file_locals).then_some(&self.variables);
         }
         let layer = self.layers.get(layer - 1)?;
-        layer.target.as_ref()?;
-        Some(&layer.variables)
+        // An activated pattern table can also receive a replacement from
+        // a named conditional while an outer append body is expanding.
+        (layer.target.is_some() || layer.pattern).then_some(&layer.variables)
     }
 
     // A pending append keeps its original place in the chain. An outer
-    // body may have replaced the declaration in that exact target table.
+    // body may have replaced the declaration in that exact table.
     fn refreshed_append_binding(
         &self,
         name: &[u8],

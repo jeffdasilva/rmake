@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "pattern-pending-append-masked"
+requirement = "scope.pattern-specific"
+candidate = "required"
+description = "A lexical shadow in the immediate caller prevents the command value from replacing a pending pattern suffix."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=selected-$@", "work.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+selected=[work.out]
+first=[base old-work.out|file]
+'''
+stderr = ""
