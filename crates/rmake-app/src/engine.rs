@@ -20279,27 +20279,21 @@ impl Engine {
         &self,
         target: &[u8],
         state: &RuleState,
-        dependency: &Dependency,
+        index: usize,
     ) -> bool {
-        let explicit_recipe = |rule: &Rule| {
-            rule.recipes
-                .as_ref()
-                .is_some_and(|commands| !commands.is_empty())
-                && rule.implicit_pattern.is_none()
-                && rule.stem.is_none()
-                && !rule.default_recipe
-                && rule.group.is_none()
-                && rule.double_colon.is_none()
-        };
+        let dependency = &state.rule.dependencies[index];
         !self.remaking
             && !self.parallel_graph()
             && !self.options.question
-            && !self.options.check_symlink_times
-            && self.vpath_dirs.is_empty()
-            && !self.database.has_vpaths()
-            && self.assumptions.is_none()
-            && !self.shuffle.enabled()
-            && state.group.is_none()
+            // Compare physical clocks even when other files have assumed
+            // ages. Shuffling changes visit order, not the occurrence index.
+            && self.assumed_time(target).is_none()
+            && self.assumed_time(&dependency.name).is_none()
+            // An explicit group revisits its owner as a peer. For an
+            // inferred group only the owner's own inputs contribute to $?.
+            && state.group.as_ref().is_none_or(|group| {
+                group.run.implicit && index < group.recipe_rule.dependencies.len()
+            })
             && state.branch.is_none()
             && state.comparison.is_some()
             && !state.phony
@@ -20307,13 +20301,14 @@ impl Engine {
             && !dependency.hidden
             && rmake_core::filenames::archive_parts(target).is_none()
             && rmake_core::filenames::archive_parts(&dependency.name).is_none()
-            && explicit_recipe(&state.rule)
+            && state.rule.recipes.as_ref().is_some_and(|commands| !commands.is_empty())
+            && !state.rule.default_recipe
+            && state.rule.double_colon.is_none()
             // Capture the initial clock before implicit search can select a
             // recipe. A grouped recipe can update this named input as well.
             && self.database.rules.get(&dependency.name).is_none_or(|rule| {
                 rule.double_colon.is_none()
                     && !rule.default_recipe
-                    && (rule.stem.is_none() || rule.implicit_pattern.is_some())
             })
     }
 
@@ -20526,8 +20521,8 @@ impl Engine {
             let observe_debug =
                 first_observation && self.output.debug_mask().has(crate::debug::Mask::BASIC);
             let serial_observation = observe_debug && !self.parallel_graph();
-            let observe_automatic = first_observation
-                && self.tracks_serial_prerequisite_change(target, state, occurrence);
+            let observe_automatic =
+                first_observation && self.tracks_serial_prerequisite_change(target, state, index);
             let mut initial_time = cached
                 .filter(|_| observe_recipe_less)
                 .map(|child| child.time);
@@ -20669,7 +20664,10 @@ impl Engine {
                 && initial_time.zip(child.time).is_some_and(|(before, after)| {
                     before != Some(after) && Some(after) <= state.comparison
                 })
-                && fs::symlink_metadata(os(dependency)).is_ok_and(|metadata| metadata.is_file());
+                // Follow the selected path just as the timestamp observation
+                // did. With -L the clock already accounts for the link itself.
+                && fs::metadata(os(self.resolved_name_ref(dependency)))
+                    .is_ok_and(|metadata| metadata.is_file());
             // A serial consumer decides whether it needs a rebuild as each
             // prerequisite finishes. An implicit group may subsequently run
             // for another member, even through an order-only dependency.
@@ -20979,8 +20977,18 @@ impl Engine {
             normal.iter().map(Vec::as_slice).collect()
         };
         let mut newer = Vec::new();
+        let mut declarations = canonical.iter().peekable();
         for (index, occurrence) in rule.dependencies.iter().enumerate() {
             let dependency = &occurrence.name;
+            // GNU takes the change bit from the first visible declaration,
+            // even if shuffle visited a later duplicate first. The canonical
+            // list already records those names in declaration order.
+            let first_visible = !self.shuffle.enabled()
+                || (!occurrence.hidden
+                    && !occurrence.is_wait_barrier()
+                    && declarations
+                        .next_if(|entry| entry.name == *dependency)
+                        .is_some());
             if occurrence.is_wait_barrier()
                 || dropped.contains(dependency)
                 || group
@@ -21081,7 +21089,7 @@ impl Engine {
                     .unwrap_or(timestamp_stale);
                 // An actual serial change belongs in $? when the parent runs,
                 // even when the final prerequisite timestamp is still older.
-                let changed = edge.is_some_and(|edge| edge.automatic);
+                let changed = first_visible && edge.is_some_and(|edge| edge.automatic);
                 if (timestamp_stale || changed)
                     && capture_automatic
                     && !occurrence.hidden

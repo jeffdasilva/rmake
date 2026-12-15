@@ -361,6 +361,164 @@ fn recursive_prerequisite_changes_count_on_the_first_serial_visit_in_simulation_
 }
 
 #[test]
+fn serial_pattern_rules_keep_the_change_seen_by_the_recipe_owner() {
+    for (parent, input, changed) in [
+        ("x.out: x.o stamp", "x.o: %.o: %.src", true),
+        ("x.out: %.out: %.o stamp", "%.o: %.src", true),
+        ("%.out: %.o stamp", "x.o: x.src", true),
+        ("%.out %.bin &: %.o stamp", "x.o: %.o: %.src", true),
+        ("x.out x.bin &: x.o stamp", "x.o: %.o: %.src", false),
+    ] {
+        let makefile = format!(
+            "{parent} ; @printf '%s' '$?' > x.out; printf peer > x.bin\n\
+             {input} ; @printf changed > x.o; touch -d @3 x.o\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        project.file("x.o", b"initial", 2, 0);
+        project.file("x.src", b"", 4, 0);
+        project.file("x.out", b"", 5, 0);
+        project.file("x.bin", b"", 5, 0);
+        project.file("stamp", b"", 7, 0);
+        let output = project
+            .command()
+            .args(["--trace", "x.out"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let expected = if changed { "x.o stamp" } else { "stamp" };
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("update target 'x.out' due to: {expected}\n")),
+            "{makefile}\n{stdout}"
+        );
+        assert_eq!(fs::read(project.0.join("x.o")).unwrap(), b"changed");
+        assert_eq!(
+            fs::read_to_string(project.0.join("x.out")).unwrap(),
+            expected,
+            "{makefile}"
+        );
+    }
+}
+
+#[test]
+fn serial_trace_uses_the_updated_prerequisite_name_and_observed_age() {
+    for (search, input, output, flags) in [
+        ("VPATH = src\n", "src/x.o", "x.o", &[][..]),
+        ("VPATH = src\nGPATH = src\n", "src/x.o", "src/x.o", &[]),
+        ("vpath %.c src\n", "x.o", "x.o", &[]),
+        ("", "x.o", "x.o", &["-L"][..]),
+        ("", "x.o", "x.o", &["-W", "stamp"][..]),
+        ("", "x.o", "x.o", &["--shuffle=reverse"][..]),
+    ] {
+        let makefile = format!(
+            "{search}app: x.o stamp ; @printf '%s|%s' '$?' '$<' > app\n\
+             x.o: seed ; @printf updated > $@; touch -d @3 $@\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file(input, b"original", 2, 0);
+        project.file("seed", b"", 4, 0);
+        project.file("app", b"", 5, 0);
+        project.file("stamp", b"", 7, 0);
+        let result = project
+            .command()
+            .args(flags)
+            .args(["--trace", "app"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("update target 'app' due to: {output} stamp\n")),
+            "{makefile}\n{stdout}"
+        );
+        assert_eq!(fs::read(project.0.join(output)).unwrap(), b"updated");
+        assert_eq!(
+            fs::read_to_string(project.0.join("app")).unwrap(),
+            format!("{output} stamp|{output}")
+        );
+        if output != input {
+            assert_eq!(fs::read(project.0.join(input)).unwrap(), b"original");
+        }
+    }
+}
+
+#[test]
+fn serial_trace_uses_the_first_declaration_when_visits_are_shuffled() {
+    for (option, changed) in [(None, "x.o stamp"), (Some("--shuffle=reverse"), "stamp")] {
+        let project = Project::new(
+            b"app: x.o stamp x.o ; @printf '%s|%s|%s' '$?' '$^' '$+' > app\n\
+              x.o: seed ; @printf updated > x.o; touch -d @3 x.o\n",
+        );
+        project.file("x.o", b"original", 2, 0);
+        project.file("seed", b"", 4, 0);
+        project.file("app", b"", 5, 0);
+        project.file("stamp", b"", 7, 0);
+        let result = project
+            .command()
+            .args(option)
+            .args(["--trace", "app"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("update target 'app' due to: {changed}\n")),
+            "{stdout}"
+        );
+        assert_eq!(
+            fs::read_to_string(project.0.join("app")).unwrap(),
+            format!("{changed}|x.o stamp|x.o stamp x.o")
+        );
+    }
+}
+
+#[test]
+fn serial_prerequisite_changes_follow_the_selected_link_timestamp() {
+    for (flags, link_time, changed) in [
+        (&[][..], 3, true),
+        (&["-L"][..], 1, true),
+        (&["-L"][..], 3, false),
+    ] {
+        let project = Project::new(
+            b"app: object stamp ; @printf '%s' '$?' > app\n\
+              object: seed ; @printf changed > object; touch -d @3 object\n",
+        );
+        project.file("body", b"old", 2, 0);
+        std::os::unix::fs::symlink("body", project.0.join("object")).unwrap();
+        assert!(
+            Command::new("touch")
+                .current_dir(&project.0)
+                .args(["-h", "-d", &format!("@{link_time}"), "object"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        project.file("seed", b"", 4, 0);
+        project.file("app", b"", 5, 0);
+        project.file("stamp", b"", 7, 0);
+        let result = project.command().args(flags).arg("app").output().unwrap();
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+        assert_eq!(fs::read(project.0.join("body")).unwrap(), b"changed");
+        assert!(project.0.join("object").is_symlink());
+        let expected = if changed { "object stamp" } else { "stamp" };
+        assert_eq!(fs::read_to_string(project.0.join("app")).unwrap(), expected);
+    }
+}
+
+#[test]
 fn built_in_rules_preserve_completed_implicit_input_visits_and_freshness() {
     let project = Project::new(
         b"all: x.a | x.b ; @printf rebuilt > all\n\
