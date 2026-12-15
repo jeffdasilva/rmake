@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "target-shell-lexical-local-automatic"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "An automatic binding in the active frame still has precedence over a shell write."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner", "other"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+reader=[outer|automatic|simple]
+global=[|undefined|undefined]
+child=[|undefined|undefined] value=[active|automatic|simple]
+owner=[|undefined|undefined] value=[active|automatic|simple]
+other=[|undefined|undefined] value=[]
+'''
+stderr = ""

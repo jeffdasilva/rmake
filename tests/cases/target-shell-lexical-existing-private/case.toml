@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "target-shell-lexical-existing-private"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "An existing private status keeps its privacy after a named shell assignment."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner", "other"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+reader=[outer|automatic|simple]
+global=[|undefined|undefined]
+child=[|undefined|undefined] value=[0|override|simple]
+owner=[0|override|simple] value=[0|override|simple]
+other=[|undefined|undefined] value=[]
+'''
+stderr = ""

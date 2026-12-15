@@ -1488,7 +1488,9 @@ impl VariableStore {
 
     pub(crate) fn define_shell_status(&mut self, status: &[u8]) -> Result<(), ExpandError> {
         let first = self.local_shell_status().is_none();
-        self.define_literal(b".SHELLSTATUS", status, Origin::Override)?;
+        // A target read can inherit an automatic .SHELLSTATUS from a
+        // suspended call or loop. Only this table can block its shell write.
+        self.define_local_literal(b".SHELLSTATUS", status, Origin::Override)?;
         if first
             && self.local_shell_status().is_some()
             && self.file_locals

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "target-shell-lexical-computed-name"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "The immediate value can see a command completed during expansion of the target variable name."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", ".SHELLSTATUS=command", "owner", "other"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+global=[command|command line|recursive]
+child=[0|override|simple] value=[0|override|simple]
+owner=[0|override|simple] value=[0|override|simple]
+other=[command|command line|recursive] value=[]
+'''
+stderr = ""
