@@ -316,6 +316,51 @@ fn a_serial_prerequisite_changed_during_its_own_visit_belongs_in_question_mark()
 }
 
 #[test]
+fn recursive_prerequisite_changes_count_on_the_first_serial_visit_in_simulation_modes() {
+    for mode in ["-n", "-t"] {
+        for (before, expected) in [
+            (None, "step stamp"),
+            (Some(2), "step stamp"),
+            (Some(3), "stamp"),
+        ] {
+            let project = Project::new(
+                b"first later: step stamp ; +@printf '%s' '$?' > $@\n\
+                  step: seed ; @$(MAKE) -f Child.mk update\n",
+            );
+            project.file(
+                "Child.mk",
+                b"update: ; +@printf changed > step; touch -d @3 step\n",
+                1,
+                0,
+            );
+            if let Some(time) = before {
+                project.file("step", b"original", time, 0);
+            }
+            project.file("seed", b"", 4, 0);
+            project.file("first", b"", 5, 0);
+            project.file("later", b"", 5, 0);
+            project.file("stamp", b"", 6, 0);
+            let output = project
+                .command()
+                .args([mode, "first", "later"])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success() && output.stderr.is_empty(),
+                "{output:?}"
+            );
+            assert_eq!(fs::read(project.0.join("step")).unwrap(), b"changed");
+            assert_eq!(
+                fs::read_to_string(project.0.join("first")).unwrap(),
+                expected,
+                "{mode} {before:?}"
+            );
+            assert_eq!(fs::read(project.0.join("later")).unwrap(), b"stamp");
+        }
+    }
+}
+
+#[test]
 fn built_in_rules_preserve_completed_implicit_input_visits_and_freshness() {
     let project = Project::new(
         b"all: x.a | x.b ; @printf rebuilt > all\n\
@@ -404,6 +449,91 @@ fn declared_stem_input_refreshes_the_directory_before_implicit_search_accepts_it
         "{stdout}"
     );
     assert!(stdout.contains("next x.src\n"), "{stdout}");
+}
+
+#[test]
+fn verbose_parallel_recipes_revisit_goals_after_the_last_line() {
+    for target in ["all", "middle"] {
+        let mut makefile = if target == "all" {
+            String::new()
+        } else {
+            "all: middle ; @:\n".to_owned()
+        };
+        makefile.push_str(&format!(
+            "{target}:\n\t@/bin/true\n\t@$(MAKE) -C src -f Build.mk compile\n\t@printf outer > result\n"
+        ));
+        let project = Project::new(makefile.as_bytes());
+        fs::create_dir(project.0.join("src")).unwrap();
+        fs::write(
+            project.0.join("src/Build.mk"),
+            b"compile:\n\t@/bin/true\n\t@printf compiled > object\n",
+        )
+        .unwrap();
+        let output = project
+            .command()
+            .args(["-j2", "--jobserver-style=pipe", "--debug=v", "all"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(!stdout.contains("Still updating file"), "{stdout}");
+        for name in [target, "compile"] {
+            assert_eq!(
+                stdout
+                    .matches(&format!("Considering target file '{name}'."))
+                    .count(),
+                2,
+                "{stdout}"
+            );
+            assert!(
+                stdout.contains(&format!("File '{name}' was considered already.")),
+                "{stdout}"
+            );
+        }
+        assert_eq!(fs::read(project.0.join("result")).unwrap(), b"outer");
+        assert_eq!(fs::read(project.0.join("src/object")).unwrap(), b"compiled");
+    }
+}
+
+#[test]
+fn verbose_parallel_forced_commands_revisit_the_goal_after_the_recipe_finishes() {
+    for mode in ["-n", "-t"] {
+        let project = Project::new(
+            b"all: step stamp ; +@printf '%s' '$?' > all\n\
+              step: seed\n\
+              \t+@printf forced > step; touch -d @3 step\n\
+              \t@printf skipped > skipped\n\
+              \t@$(MAKE) -f Child.mk update\n",
+        );
+        project.file("Child.mk", b"update: ; +@printf child > result\n", 1, 0);
+        project.file("step", b"initial", 2, 0);
+        project.file("seed", b"", 4, 0);
+        project.file("all", b"", 5, 0);
+        project.file("stamp", b"", 6, 0);
+        let output = project
+            .command()
+            .args(["-j2", "--jobserver-style=pipe", mode, "--debug=v", "all"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(!stdout.contains("Still updating file"), "{stdout}");
+        assert_eq!(
+            stdout.matches("Considering target file 'step'.").count(),
+            2,
+            "{stdout}"
+        );
+        assert_eq!(fs::read(project.0.join("step")).unwrap(), b"forced");
+        assert_eq!(fs::read(project.0.join("result")).unwrap(), b"child");
+        assert_eq!(fs::read(project.0.join("all")).unwrap(), b"step stamp");
+        assert!(!project.0.join("skipped").exists());
+    }
 }
 
 #[test]
@@ -1272,6 +1402,76 @@ between: ; @$(shell /bin/sh before-scan.sh && /bin/sh release.sh)$(info between)
 
 #[cfg(target_os = "linux")]
 const SECOND_BRANCH: &str = "sample.mid:: gate ; @$(info branch2):\n";
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_recipe_goals_report_in_the_pass_that_observes_completion() {
+    for mode in [None, Some("-n"), Some("-t")] {
+        for goals in [["all", "step"], ["step", "all"]] {
+            let project = Project::new(
+                b"all: step ; +@printf built > all\n\
+                  step: ; +@sh worker\n",
+            );
+            // Both command-line goals have been visited before the worker
+            // can finish. The parent then starts its own recipe.
+            project.file(
+                "worker",
+                br#"printf ready > ready
+i=0
+while test ! -f release; do
+  i=$((i + 1))
+  test "$i" -lt 500 || exit 1
+  sleep 0.01
+done
+printf done > step
+"#,
+                1,
+                0,
+            );
+            let child = project
+                .command()
+                .args(["-j2", "--jobserver-style=pipe", "--debug=v"])
+                .args(mode)
+                .args(goals)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let stat = format!("/proc/{}/stat", child.id());
+            let waiting = (0..250).any(|_| {
+                if project.0.join("ready").exists()
+                    && fs::read_to_string(&stat).is_ok_and(|line| {
+                        line.rsplit_once(") ")
+                            .is_some_and(|(_, state)| state.starts_with("S "))
+                    })
+                {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+                false
+            });
+            fs::write(project.0.join("release"), b"go").unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(
+                waiting,
+                "parent never waited for the shared recipe: {output:?}"
+            );
+            assert!(
+                output.status.success() && output.stderr.is_empty(),
+                "{output:?}"
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let expected = if goals[0] == "all" {
+                "Recipe of 'all' is being run.\nPruning file 'step'.\nrmake: 'step' is up to date.\nConsidering target file 'all'.\n"
+            } else {
+                "File 'step' was considered already.\nConsidering target file 'all'.\n File 'all' does not exist.\n Pruning file 'step'.\n"
+            };
+            assert!(stdout.contains(expected), "{mode:?} {goals:?}\n{stdout}");
+            assert_eq!(fs::read(project.0.join("step")).unwrap(), b"done");
+            assert_eq!(fs::read(project.0.join("all")).unwrap(), b"built");
+        }
+    }
+}
 
 #[cfg(target_os = "linux")]
 #[test]

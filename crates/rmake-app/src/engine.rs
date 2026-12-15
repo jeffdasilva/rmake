@@ -558,6 +558,12 @@ struct DeferredQueryTail {
     state: DoubleColonState,
 }
 
+enum SharedRecipe {
+    None,
+    Waiting,
+    Reported,
+}
+
 struct RequestedGoal {
     name: Vec<u8>,
     already_done: bool,
@@ -565,6 +571,7 @@ struct RequestedGoal {
     awaiting_recipe: bool,
     awaiting_group_peer: bool,
     awaiting_shared_rule: bool,
+    shared_recipe: SharedRecipe,
     started_command: bool,
 }
 
@@ -2037,6 +2044,7 @@ pub struct Engine {
     #[allow(clippy::box_collection)]
     debug_considered: Option<Box<HashSet<Vec<u8>>>>,
     recipe_reaps: u64,
+    continued_recipe_reaps: u64,
     commands_started: u64,
     debug_pass: u64,
     visiting: HashSet<Vec<u8>>,
@@ -2648,6 +2656,7 @@ impl Engine {
             command_replay,
             debug_considered: None,
             recipe_reaps: 0,
+            continued_recipe_reaps: 0,
             commands_started: 0,
             debug_pass: 0,
             visiting: HashSet::new(),
@@ -7294,13 +7303,31 @@ impl Engine {
             // The initial goal scan can reap a prerequisite just as it
             // reaches that file's own goal. Its earlier consumer gets the
             // next pass before this completed goal reports its status.
+            let shared_parent = if entered_running
+                && !started_command
+                && !self.options.question
+                && self
+                    .database
+                    .rules
+                    .get(&goal)
+                    .is_some_and(|rule| rule.double_colon.is_none())
+            {
+                self.shared_goal_parent(&goal, outcome)
+            } else {
+                None
+            };
             let shared_completion = !pending
                 && entered_running
                 && !started_command
                 && !requested.is_empty()
-                && self
-                    .settled_goal_parent(&goal, outcome)
+                && shared_parent
+                    .or_else(|| self.settled_goal_parent(&goal, outcome))
                     .is_some_and(|parent| self.graph_pending(parent));
+            let shared_recipe = if shared_parent.is_some() {
+                SharedRecipe::Waiting
+            } else {
+                SharedRecipe::None
+            };
             if completed_report.is_none()
                 && (deferred_query || (self.parallel_graph() && (pending || shared_completion)))
             {
@@ -7323,6 +7350,7 @@ impl Engine {
                     awaiting_recipe,
                     awaiting_group_peer,
                     awaiting_shared_rule,
+                    shared_recipe,
                     started_command,
                 });
             } else {
@@ -7427,6 +7455,20 @@ impl Engine {
                     if !goal.already_done && !goal.awaiting_recipe {
                         goal.awaiting_recipe = self.goal_recipe_waiting(&goal.name);
                     }
+                } else if self.debug_pass != last_goal_pass
+                    && matches!(goal.shared_recipe, SharedRecipe::Waiting)
+                    && let Some(&outcome) = self.file_traversals.outcome(&goal.name)
+                    && self.shared_goal_parent(&goal.name, outcome).is_some()
+                {
+                    // Visit the recipe started by an earlier goal at its own
+                    // position in this pass. Once the child finishes, report
+                    // it even if the parent just started another command.
+                    self.debug_cached_prerequisite_visit(&goal.name, 0, outcome);
+                    if !self.pending(&goal.name) {
+                        let outcome = self.observe_updated(&goal.name, outcome);
+                        self.report_goal(&goal.name, false, outcome, true);
+                        goal.shared_recipe = SharedRecipe::Reported;
+                    }
                 } else if goal.awaiting_recipe && !self.pending(&goal.name) {
                     first_goal = false;
                     self.debug_completed_goal_visit(&goal.name, false);
@@ -7449,6 +7491,9 @@ impl Engine {
                     // Progress can trigger a new visit while the goal or its group runs.
                     self.debug_cached_prerequisite_visit(&goal.name, 0, goal.initial);
                 }
+            }
+            if self.debug_pass != last_goal_pass {
+                requested.retain(|goal| !matches!(goal.shared_recipe, SharedRecipe::Reported));
             }
             last_goal_pass = self.debug_pass;
             // A completion or a file write can make more work observable in
@@ -8621,9 +8666,13 @@ impl Engine {
         if self.remaking {
             self.recipe_reaps.wrapping_add(filesystem.file_writes())
         } else {
-            // Ordinary goals also rescan after a shell expansion completes.
-            // Directory invalidation already records the same command boundary.
-            filesystem.generation()
+            // Directory invalidation counts each command. A blocking reap
+            // continues through subsequent lines of the same recipe before
+            // revisiting goals. A shell expansion or another completed
+            // recipe still advances the pass independently.
+            filesystem
+                .generation()
+                .wrapping_sub(self.continued_recipe_reaps)
         }
     }
 
@@ -8882,6 +8931,10 @@ impl Engine {
             self.debug_cached_prerequisite_visit(goal, 0, outcome);
             return;
         }
+        // A later consumer in this pass must see the goal as considered.
+        self.debug_considered
+            .get_or_insert_default()
+            .insert(name.to_vec());
         emit(&self.output, Event::Considering(name, 0));
         emit(
             &self.output,
@@ -8895,12 +8948,21 @@ impl Engine {
 
     fn settled_goal_parent(&self, name: &[u8], outcome: Outcome) -> Option<&[u8]> {
         if !outcome.ran_refresh()
-            || outcome.goal_verdict().is_some()
+            || self.output.debug_mask() != crate::debug::Mask::NONE
+            || MakefileModes::from_options(&self.options).active()
+        {
+            return None;
+        }
+        self.shared_goal_parent(name, outcome)
+    }
+
+    fn shared_goal_parent(&self, name: &[u8], outcome: Outcome) -> Option<&[u8]> {
+        if outcome.goal_verdict().is_some()
+            || outcome.fatal
             || outcome.search_after_update
             || self.graph_abort.is_some()
             || self.parallel_failed
-            || self.output.debug_mask() != crate::debug::Mask::NONE
-            || MakefileModes::from_options(&self.options).active()
+            || self.shutdown.get() != Shutdown::Running
             || self.assumptions.is_some()
             || !self.plain_implicit_basename(name)
             || self.resolved_names.contains_key(name)
@@ -10748,6 +10810,16 @@ impl Engine {
                 self.output.clear_buffer(&buffer);
                 buffer.dump();
             }
+        }
+        if continued
+            && launched
+            && !report_error
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
+            && !self.options.question
+            && self.options.load_limit.is_none()
+        {
+            self.continued_recipe_reaps = self.continued_recipe_reaps.wrapping_add(1);
         }
         let pending = self.parallel_jobs.contains_key(&target);
         let mode = self.options.dry_run || self.options.question || self.options.touch;
@@ -20221,7 +20293,7 @@ impl Engine {
         };
         !self.remaking
             && !self.parallel_graph()
-            && !MakefileModes::from_options(&self.options).active()
+            && !self.options.question
             && !self.options.check_symlink_times
             && self.vpath_dirs.is_empty()
             && !self.database.has_vpaths()
@@ -20586,6 +20658,9 @@ impl Engine {
                 && child.debug_time_changed
                 && (serial_observation
                     || (self.parallel_jobs.is_empty() && self.debug_has_logical_time(child)));
+            // Even under -n or -t, an entirely recursive recipe runs
+            // and refreshes the physical timestamp. Simulated completions
+            // already contribute their logical time in the freshness check.
             let automatic = !pending
                 && !child.failed
                 && child.ran_refresh()
