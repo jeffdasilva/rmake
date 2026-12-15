@@ -1001,6 +1001,14 @@ unvisited double-colon branches. A direct parallel goal waiting for a shared
 intermediate rechecks the assumed input after the intermediate completes.
 The goal still uses the intermediate's recorded timestamp for `$?`.
 
+When the shared intermediate is already visible while its recipe runs,
+the waiting goal rechecks the physical input as well. An input newer than
+the goal can force a rebuild even if the recipe left the intermediate at
+the same time as the goal. A grouped goal also checks its peer. If both
+outputs are current, the database retains the peer's earlier wait.
+The [parallel build tests](../crates/rmake/tests/build.rs) cover older,
+equal and newer inputs, missing peers and a following order-only prerequisite.
+
 When a shared intermediate is initially missing, the parent drops the
 provisional stale verdict once the completed intermediate and its existing
 input are current against the effective target clock. Both builds matched both

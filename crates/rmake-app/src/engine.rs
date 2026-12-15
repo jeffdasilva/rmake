@@ -13769,7 +13769,8 @@ impl Engine {
                                 && !self.database.has_vpaths();
                             let root_stem_search =
                                 root_local_search && single_stem_candidate && !deferred;
-                            let parallel_direct_stem_search = root_stem_search
+                            let parallel_direct_search = root_local_search
+                                && !deferred
                                 && self.parallel_graph()
                                 && self.ordinary_implicit_history_allowed()
                                 && self.has_requested_goal_name(target)
@@ -13778,7 +13779,8 @@ impl Engine {
                                 && ((ordinary_local_search
                                     && (relative_directory || fixed_nonterminal))
                                     || single_mode_basename
-                                    || (parallel_direct_stem_search
+                                    || (parallel_direct_search
+                                        && single_stem_candidate
                                         && self.plain_implicit_basename(name)
                                         && (self.plain_implicit_history_allowed()
                                             || self.single_global_vpath_route())))
@@ -13797,7 +13799,11 @@ impl Engine {
                                 && self
                                     .settled_assumed_new_intermediate_input_time(name)
                                     .is_some())
-                                || (parallel_direct_stem_search
+                                || (parallel_direct_search
+                                    && (single_stem_candidate
+                                        || (mixed_stem_index == Some(index)
+                                            && candidate.rule.secondary.is_none()
+                                            && !terminal))
                                     && self.plain_implicit_history_allowed()
                                     && self.known_plain_inferred_prerequisite(name));
                             if !dependency.is_wait_barrier()
@@ -18471,7 +18477,7 @@ impl Engine {
             let cached = self.database_times.borrow().get(peer).copied();
             group.peer_time_after_wait = Some(cached.unwrap_or_else(|| modified(peer)));
         }
-        let resumed_assumed_group_input = state.waited_for_prerequisites
+        let resumed_group_input = state.waited_for_prerequisites
             && self.observe_implicit_goal_peer(target, &mut state, replay_debug);
         self.visiting.insert(target.to_vec());
         let mut waiting = false;
@@ -18775,7 +18781,7 @@ impl Engine {
         if !waiting
             && shared_input_settled_in_pass
             && state.last_epoch != Some(self.graph_epoch)
-            && self.implicit_goal_has_new_input(target, &state)
+            && self.implicit_goal_rechecks_input(target, &state)
             && state
                 .group
                 .as_deref()
@@ -18786,7 +18792,7 @@ impl Engine {
             waiting = true;
         }
         if !waiting {
-            let recheck_group_input = resumed_assumed_group_input
+            let recheck_group_input = resumed_group_input
                 || (shared_input_settled_in_pass
                     && self.observe_implicit_goal_peer(target, &mut state, true));
             let recheck_implicit_goal_input = self.parallel_graph()
@@ -18813,6 +18819,15 @@ impl Engine {
                         || (recheck_implicit_goal_input
                             && self
                                 .settled_assumed_new_intermediate_input_time(name)
+                                .or_else(|| {
+                                    if state.waited_for_prerequisites
+                                        || shared_input_settled_in_pass
+                                    {
+                                        self.resumed_physical_input_time(target, &state, name)
+                                    } else {
+                                        None
+                                    }
+                                })
                                 .is_some_and(|time| Some(time) > state.comparison)))
             });
             self.apply_graph_abort(&mut state.outcome);
@@ -18938,7 +18953,7 @@ impl Engine {
         state: &mut RuleState,
         report_missing_peer: bool,
     ) -> bool {
-        if !self.implicit_goal_has_new_input(target, state) {
+        if !self.implicit_goal_rechecks_input(target, state) {
             return false;
         }
         let Some(peer) = state
@@ -18958,12 +18973,18 @@ impl Engine {
                 crate::debug::Event::GroupedPeerMissing(peer, target, state.depth + 1),
             );
         }
+        // When the owner stays current the peer retains its earlier wait.
+        if self.assumptions.is_none()
+            && let Some(group) = &mut state.group
+        {
+            group.peer_time_after_wait.get_or_insert(time);
+        }
         state.comparison = state.comparison.min(time);
         state.stale |= time.is_none();
         true
     }
 
-    fn implicit_goal_has_new_input(&self, target: &[u8], state: &RuleState) -> bool {
+    fn implicit_goal_rechecks_input(&self, target: &[u8], state: &RuleState) -> bool {
         if state.stopped
             || state.depth != 0
             || state.branch.is_some()
@@ -18974,7 +18995,6 @@ impl Engine {
                 .as_ref()
                 .is_some_and(|group| !group.peer_targets.is_empty())
             || state.before.is_none()
-            || !self.plain_parallel_assumed_new_history_allowed()
             || !self.plain_implicit_basename(target)
         {
             return false;
@@ -18986,12 +19006,48 @@ impl Engine {
         if inputs.next().is_some() || state.dropped.contains(input) {
             return false;
         }
+        // The shared intermediate may already exist while its recipe runs.
+        // On resumption even a current leaf requires a fresh peer comparison.
+        if self
+            .resumed_physical_input_time(target, state, input)
+            .is_some()
+        {
+            return true;
+        }
+        if !self.plain_parallel_assumed_new_history_allowed() {
+            return false;
+        }
         let input_time = if state.waited_for_prerequisites {
             self.assumed_new_intermediate_input_time(input)
         } else {
             self.settled_assumed_new_intermediate_input_time(input)
         };
         input_time > state.comparison
+    }
+
+    fn resumed_physical_input_time(
+        &self,
+        target: &[u8],
+        state: &RuleState,
+        input: &[u8],
+    ) -> Option<SystemTime> {
+        if self.assumptions.is_some()
+            || self.options.check_symlink_times
+            || self.always_make()
+            || !self.parallel_graph()
+            || !self.plain_implicit_history_allowed()
+            || state.before.is_none()
+            || !self.plain_implicit_basename(target)
+            || state.rule.normal_prerequisites().count() != 1
+        {
+            return None;
+        }
+        let child = self.file_traversals.outcome(input)?;
+        if !child.ran_refresh() || child.failed || child.search_after_update || child.time.is_none()
+        {
+            return None;
+        }
+        self.plain_inferred_leaf_time(input)
     }
 
     fn implicit_goal_peer<'a>(&self, target: &[u8], group: &'a GroupState) -> Option<&'a [u8]> {

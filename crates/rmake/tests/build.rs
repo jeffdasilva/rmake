@@ -836,7 +836,7 @@ fn parallel_direct_goal_rechecks_the_input_of_an_intermediate_it_waited_for() {
 }
 
 #[test]
-fn parallel_direct_goal_checks_assumed_input_age_after_order_only_prerequisites() {
+fn parallel_direct_goal_checks_input_age_after_order_only_prerequisites() {
     let makefile = br#".PRECIOUS: %.mid
 .SECONDEXPANSION:
 .PHONY: before-scan release
@@ -854,10 +854,15 @@ while test ! -f sample.mid; do
 done
 touch -d @1700000000 scan.ready
 "#;
-    for assumed_new in [false, true] {
+    for (assumed_new, input_time) in [
+        (false, 1_700_000_000),
+        (false, 1_700_000_001),
+        (false, 1_700_000_003),
+        (true, 1_700_000_000),
+    ] {
         let project = Project::new(makefile);
         project.file("before-scan.sh", before_scan, 1_700_000_000, 0);
-        project.file("sample.in", b"input\n", 1_700_000_000, 0);
+        project.file("sample.in", b"input\n", input_time, 0);
         project.file("sample.final", b"previous\n", 1_700_000_001, 0);
         let mut command = project.command();
         command.args(["-j2", "--jobserver-style=pipe"]);
@@ -872,7 +877,7 @@ touch -d @1700000000 scan.ready
         assert!(output.stderr.is_empty(), "{:?}", output.stderr);
         assert!(project.0.join("middle.release").exists());
         let target = project.0.join("sample.final");
-        let (contents, mtime): (&[u8], i64) = if assumed_new {
+        let (contents, mtime): (&[u8], i64) = if assumed_new || input_time > 1_700_000_001 {
             (b"|sample.mid|release\n", 1_700_000_004)
         } else {
             (b"previous\n", 1_700_000_001)
@@ -883,7 +888,7 @@ touch -d @1700000000 scan.ready
 }
 
 #[test]
-fn parallel_grouped_direct_goal_compares_the_peer_after_waiting_for_an_assumed_input() {
+fn parallel_grouped_direct_goal_compares_the_peer_after_waiting_for_a_shared_input() {
     let makefile = br#".PRECIOUS: %.mid
 .SECONDEXPANSION:
 .PHONY: before-scan release
@@ -901,41 +906,61 @@ while test ! -f sample.mid; do
 done
 touch -d @1700000000 scan.ready
 "#;
-    for (peer_time, expected) in [
-        (None, b"sample.mid|sample.mid|release\n".as_slice()),
-        (Some(1_700_000_000), b"sample.mid|sample.mid|release\n"),
-        (Some(1_700_000_001), b"|sample.mid|release\n"),
-        (Some(1_700_000_005), b"|sample.mid|release\n"),
+    for (assumed_new, input_time) in [
+        (false, 1_700_000_000),
+        (false, 1_700_000_003),
+        (true, 1_700_000_000),
     ] {
-        let project = Project::new(makefile);
-        project.file("before-scan.sh", before_scan, 1_700_000_000, 0);
-        project.file("sample.in", b"input\n", 1_700_000_000, 0);
-        project.file("sample.final", b"previous\n", 1_700_000_001, 0);
-        if let Some(time) = peer_time {
-            project.file("sample.twin", b"peer\n", time, 0);
-        }
-        let output = project
-            .command()
-            .args([
-                "-j2",
-                "--jobserver-style=pipe",
-                "-W",
-                "sample.in",
-                "sample.out",
-                "before-scan",
-                "sample.final",
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{:?}", output.stderr);
-        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
-        assert!(project.0.join("middle.release").exists());
-        assert_eq!(fs::read(project.0.join("sample.final")).unwrap(), expected);
-        for name in ["sample.final", "sample.twin"] {
-            assert_eq!(
-                fs::metadata(project.0.join(name)).unwrap().mtime(),
-                1_700_000_004
-            );
+        for (peer_time, expected) in [
+            (None, b"sample.mid|sample.mid|release\n".as_slice()),
+            (Some(1_700_000_000), b"sample.mid|sample.mid|release\n"),
+            (Some(1_700_000_001), b"|sample.mid|release\n"),
+            (Some(1_700_000_005), b"|sample.mid|release\n"),
+        ] {
+            let project = Project::new(makefile);
+            project.file("before-scan.sh", before_scan, 1_700_000_000, 0);
+            project.file("sample.in", b"input\n", input_time, 0);
+            project.file("sample.final", b"previous\n", 1_700_000_001, 0);
+            if let Some(time) = peer_time {
+                project.file("sample.twin", b"peer\n", time, 0);
+            }
+            let mut command = project.command();
+            command.args(["-j2", "--jobserver-style=pipe", "-p"]);
+            if assumed_new {
+                command.args(["-W", "sample.in"]);
+            }
+            let output = command
+                .args(["sample.out", "before-scan", "sample.final"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+            assert!(project.0.join("middle.release").exists());
+            if !assumed_new && input_time <= 1_700_000_001 && peer_time >= Some(1_700_000_001) {
+                assert_eq!(
+                    fs::read(project.0.join("sample.final")).unwrap(),
+                    b"previous\n"
+                );
+                assert_eq!(
+                    fs::metadata(project.0.join("sample.twin")).unwrap().mtime(),
+                    peer_time.unwrap() as i64
+                );
+                let stdout = String::from_utf8(output.stdout).unwrap();
+                let (_, entry) = stdout.split_once("\nsample.twin:\n").unwrap();
+                let (entry, _) = entry.split_once("\n\n").unwrap();
+                assert!(
+                    entry.contains("#  Dependencies recipe running (THIS IS A BUG)."),
+                    "{entry}"
+                );
+                continue;
+            }
+            assert_eq!(fs::read(project.0.join("sample.final")).unwrap(), expected);
+            for name in ["sample.final", "sample.twin"] {
+                assert_eq!(
+                    fs::metadata(project.0.join(name)).unwrap().mtime(),
+                    1_700_000_004
+                );
+            }
         }
     }
 }
