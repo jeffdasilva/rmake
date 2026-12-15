@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-live-write-touch"
+requirement = "includes.remake"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "result"]
+timeout_seconds = 5
+description = "A forced write that enables only touch mode still triggers a reread."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[original]
+read=[1] mode=[generated]
+goal=[1] mode=[generated]
+'''
+stderr = ""

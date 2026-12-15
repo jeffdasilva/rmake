@@ -5136,7 +5136,8 @@ impl Engine {
             let mut assumed_remake_blocked = false;
             let mut grouped_changes =
                 (!parallel_remakes && !ordinary_mode).then(SerialGroupedRemakeChanges::default);
-            let mut revisited_simulation = false;
+            let mut deferred_live_writes = HashSet::new();
+            let mut revisited_update = false;
             let mut ran_remake_recipe = false;
             let mut failed = false;
             let mut stopped = false;
@@ -5192,10 +5193,10 @@ impl Engine {
                 self.set_makefile_modes(visit_modes);
                 // A later ordinary visit can see a completed update from a
                 // named or live mode, including before a duplicate is pruned.
-                revisited_simulation |= !visit_modes.dry_run
-                    && !visit_modes.question
-                    && !makefile.missing
-                    && self.cached_simulated_remake(name);
+                if !visit_modes.dry_run && !visit_modes.question {
+                    revisited_update |= deferred_live_writes.remove(name)
+                        || (!makefile.missing && self.cached_simulated_remake(name));
+                }
                 let visit = match visited.entry(name) {
                     std::collections::hash_map::Entry::Vacant(visit) => visit,
                     std::collections::hash_map::Entry::Occupied(first) => {
@@ -6082,15 +6083,16 @@ impl Engine {
                         .remove(&makefile.name);
                     // A completed recipe can invalidate the makefile's time.
                     // Expansion effects alone leave its cached observation intact.
-                    // Expansion can enable touch or query after the visit
-                    // starts. Use the live mode for the resulting touch.
+                    // A forced recipe can write the file after expansion
+                    // enables dry-run or query. The live mode governs this
+                    // visit, but a later ordinary read can see the write.
+                    let live_modes = MakefileModes::from_options(&self.options);
                     let record_change =
-                        if self.options.touch && result.completion == CompletionTime::AssumeNew {
-                            !result.question_outdated
-                                && MakefileModes::from_options(&self.options).check_update(result)
-                        } else {
-                            visit_modes.check_update(result)
-                        };
+                        !result.question_outdated && live_modes.check_update(result);
+                    let deferred_write = !record_change
+                        && result.ran_refresh()
+                        && !result.question_outdated
+                        && visit_modes.check_update(result);
                     // A real group recipe can complete a named peer even
                     // while its own dry-run or query suppresses this restart.
                     if !parallel_remakes
@@ -6140,7 +6142,7 @@ impl Engine {
                         && let Some(changed) = cached_prerequisite_change
                     {
                         changed
-                    } else if record_change || check_optional_touch {
+                    } else if record_change || check_optional_touch || deferred_write {
                         let after = self.modified(&makefile.name);
                         let loaded_time = failed_source_time.or_else(|| {
                             loaded_source
@@ -6168,6 +6170,11 @@ impl Engine {
                     } else {
                         false
                     };
+                    if deferred_write && physically_changed {
+                        // Keep the completion sample even if a subsequent
+                        // recipe restores the original timestamp.
+                        deferred_live_writes.insert(name);
+                    }
                     if record_change
                         && inline_completion
                         && !visit_modes.active()
@@ -6691,7 +6698,7 @@ impl Engine {
                     }
                 }
             }
-            changed |= revisited_simulation && !unsuccessful_remake;
+            changed |= revisited_update && !unsuccessful_remake;
             changed |= assumed_remake_changed && !assumed_remake_blocked && !unsuccessful_remake;
             if !changed
                 && parallel_remakes
@@ -22861,10 +22868,17 @@ impl Engine {
             self.record_delete_on_error_lookup();
         }
 
+        let group = self.running_groups.get(target);
+        if cleanup == Cleanup::ExistingAfterContinuation {
+            // A query stop resamples grouped outputs before cleanup. Only
+            // an implicit group's owner keeps the simulated newest time.
+            return group.is_none_or(|group| group.implicit)
+                && self.cleanup_one(target, before, phony, cleanup, None);
+        }
         if self.cleanup_one(target, before, phony, cleanup, None) {
             return true;
         }
-        if let Some(group) = self.running_groups.get(target) {
+        if let Some(group) = group {
             for (peer, time, peer_phony) in group.members.iter().rev() {
                 if peer != target
                     && self.cleanup_one(peer, *time, *peer_phony, cleanup, Some(target))

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-query-preserve-touch"
+requirement = "rules.grouped"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-qt", "summary.txt"]
+timeout_seconds = 5
+description = "A combined touch and query preserves both outputs and skips the later ordinary line."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 1
+stdout = ""
+stderr = ""

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-query-preserve-pattern-protected"
+requirement = "rules.grouped"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-q", "-k", "driver"]
+timeout_seconds = 5
+description = "A precious implicit group owner and its ordinary peer both survive query cleanup."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 1
+stdout = '''
+owner=[owner-new] peer=[peer-old]
+'''
+stderr = ""

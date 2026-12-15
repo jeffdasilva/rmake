@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-query-preserve-singleton"
+requirement = "rules.grouped"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-q", "summary.txt"]
+timeout_seconds = 5
+description = "An explicit group with only one output still observes its owner at query completion."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 1
+stdout = ""
+stderr = ""

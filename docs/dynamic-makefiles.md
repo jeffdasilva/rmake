@@ -30,6 +30,13 @@ trigger a restart. A query that stops before the group runs leaves the
 peer free to run its recipe on its own visit. A successful peer update
 replaces the earlier optional query verdict.
 
+A forced or recursive command can still write a file under a live dry run
+or query. If the command completes in that mode, a
+[single visit](../tests/cases/include-live-write-dry/Makefile) keeps the
+definitions from the original read. A [later visit](../tests/cases/include-live-write-restore/Makefile)
+can instead trigger a restart based on the timestamp at completion, even
+if another recipe restored the old timestamp in the meantime.
+
 Safety limits bound include nesting and restarts. There is no persistent cache.
 Search directories (`-I`) are covered by the [include search slice](include-search.md).
 Startup [MAKEFILES preloading](startup-makefiles.md) is also implemented.

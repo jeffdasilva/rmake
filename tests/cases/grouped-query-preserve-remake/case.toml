@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-query-preserve-remake"
+requirement = "rules.grouped"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "result"]
+timeout_seconds = 5
+description = "A live query after a successful forced remake preserves the rewritten include and its untouched peer."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+loaded=[original] stored=[MODE := generated] peer=[SIDE := same]
+'''
+stderr = ""

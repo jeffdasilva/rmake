@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-query-preserve-present"
+requirement = "rules.grouped"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-q", "summary.txt"]
+timeout_seconds = 5
+description = "A query continuation preserves the rewritten owner and the untouched existing peer."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 1
+stdout = ""
+stderr = ""

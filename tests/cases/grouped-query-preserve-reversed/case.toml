@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-query-preserve-reversed"
+requirement = "rules.grouped"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-q", "-k", "index.txt", "sample"]
+timeout_seconds = 5
+description = "The second group member can own the recipe and leave the first output readable by a later goal."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 1
+stdout = '''
+owner=[owner-new] peer=[peer-new]
+'''
+stderr = ""
