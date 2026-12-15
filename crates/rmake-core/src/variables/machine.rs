@@ -139,6 +139,26 @@ impl Loop<'_> {
         self.name.capacity() + self.list.capacity() + self.output.capacity()
     }
 }
+struct PendingAppend {
+    name: Arc<[u8]>,
+    layer: usize,
+    revision: u64,
+}
+impl PendingAppend {
+    fn capture(store: &VariableStore, name: &[u8], layer: usize) -> Option<Self> {
+        // Share the declaration's key across continuations, without copying
+        // the expanded name for each inherited suffix.
+        let (key, _) = store
+            .append_declarations(layer)?
+            .values
+            .get_key_value(name)?;
+        Some(Self {
+            name: Arc::clone(key),
+            layer,
+            revision: store.target_scope_revision,
+        })
+    }
+}
 enum Kind<'a> {
     Read(Reader<'a>),
     Append(Reader<'a>),
@@ -148,7 +168,7 @@ enum Kind<'a> {
     Selected(Vec<u8>, Variable, Option<usize>),
     VariableEnd(usize, usize),
     Layer(Vec<u8>, Variable, Option<usize>, usize),
-    LayerOuter(Variable, usize),
+    LayerOuter(Variable, Option<PendingAppend>, usize),
     LayerBody(Variable, Vec<u8>),
     LayerJoin(Vec<u8>),
     BindingEnd(bool),
@@ -185,7 +205,7 @@ impl Kind<'_> {
             Self::Read(r) | Self::Append(r) => r.output.capacity(),
             Self::Variable(n) => n.capacity(),
             Self::Selected(n, v, _) | Self::Layer(n, v, _, _) => n.capacity() + v.value.capacity(),
-            Self::LayerOuter(v, _) => v.value.capacity(),
+            Self::LayerOuter(v, _, _) => v.value.capacity(),
             Self::LayerBody(v, out) => v.value.capacity() + out.capacity(),
             Self::LayerJoin(v) => v.capacity(),
             Self::VariableEnd(_, bytes) | Self::ScopeEnd(_, bytes) => *bytes,
@@ -245,7 +265,7 @@ impl<'a> Machine<'a> {
         // Keep legacy-depth acceptance unchanged. Additional heap continuations
         // reserve live metadata and payload storage, released as jobs complete.
         let append_depth = match &kind {
-            Kind::Layer(_, _, _, nesting) | Kind::LayerOuter(_, nesting) => *nesting,
+            Kind::Layer(_, _, _, nesting) | Kind::LayerOuter(_, _, nesting) => *nesting,
             _ => 0,
         };
         let lease = if depth.saturating_add(append_depth) >= MAX_DEPTH {
@@ -616,7 +636,13 @@ impl Expansion<'_, '_> {
                     outer_start.and_then(|start| self.store.database_append_outer(&name, start))
                 {
                     let outer = outer.clone();
-                    m.job(Kind::LayerOuter(variable, nesting), depth, nearest.clone())?;
+                    let pending =
+                        layer.and_then(|owner| PendingAppend::capture(&self.store, &name, owner));
+                    m.job(
+                        Kind::LayerOuter(variable, pending, nesting),
+                        depth,
+                        nearest.clone(),
+                    )?;
                     m.job(
                         Kind::Layer(name, outer, Some(outer_layer), nesting + 1),
                         depth,
@@ -626,7 +652,14 @@ impl Expansion<'_, '_> {
                     m.job(Kind::LayerBody(variable, Vec::new()), depth, nearest)?;
                 }
             }
-            Kind::LayerOuter(variable, _) => {
+            Kind::LayerOuter(variable, pending, _) => {
+                let variable = pending
+                    .and_then(|slot| {
+                        self.store
+                            .refreshed_append_binding(&slot.name, slot.layer, slot.revision)
+                    })
+                    .cloned()
+                    .unwrap_or(variable);
                 let mut outer = m.value();
                 if !outer.is_empty() {
                     push(&mut outer, b" ")?;

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "target-append-refresh-secondary"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A computed function call during secondary expansion uses the new suffix without reselecting the chain."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "build"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+result=[base-item next-item]
+stored=[next-$(1)]
+'''
+stderr = ""

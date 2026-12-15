@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "target-append-refresh-empty"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "Replacing a pending suffix with an empty simple value keeps the separator and skips the old effect."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "build"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+result=[base ] flavor=[simple]
+'''
+stderr = ""

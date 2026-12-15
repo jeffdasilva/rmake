@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "target-append-refresh-call"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A user function uses the replacement body of a pending target append during the same call."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "build"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+new=[item]
+result=[base-item new-item] raw=[$(info new=[$(1)])new-$(1)]
+'''
+stderr = ""
