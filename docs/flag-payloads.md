@@ -26,6 +26,14 @@ explicit reference to the command assignments. The decoder consumes that
 reference in the selected scope, including inside an eager target assignment
 evaluated by a running recipe.
 
+An override evaluated while expanding an exported variable, `SHELL` or
+`.SHELLFLAGS` uses the selected file's flag source. A later setter can
+read canonical flags published by an earlier setter in that file or in
+the same `call` or `let` frame. It decodes the selected suffix again
+at the new assignment's origin. The public alias can change between
+a shell capture and the recipe launch. In POSIX mode the canonical
+suffix still refers to the original command assignments.
+
 [Ordered warning events](live-warning-phases.md) now share that cursor and retain
 active diagnostic locations. Eager RHS effects still run before selecting which
 value survives stronger priority; conditional definitions retain their skips.

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "command-replay-preparation-shellflags"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "Shell flags expand against the pattern alias before a later goal reads the override."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "START=ready", "parent", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+env=[]
+later=[pattern|override]
+'''
+stderr = ""
