@@ -21,6 +21,10 @@ search. It does not complete M4 or the reader/CLI compatibility gates.
   words normalize whitespace during prefix reading, while whitespace supplied
   by a variable reference survives that phase. In particular, a raw quoted tab
   and a tab supplied through a reference can name different targets under GNU.
+- A static target pattern drops leading `./` components before matching,
+  just as its target names do. For example, `seed.out: ./%.out: %.src`
+  selects `seed.src`. The same stem is available to secondary expansion.
+  Interior dot components stay in the name.
 - Ordinary target/prerequisite globs reuse the invocation's directory observer
   and native matcher. Results use NUL separators, so space/tab/raw-byte names
   remain individual filenames. Sorting, escaped metacharacters and retention

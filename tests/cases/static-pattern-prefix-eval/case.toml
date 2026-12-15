@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "static-pattern-prefix-eval"
+requirement = "rules.filename-sequences"
+candidate = "required"
+description = "An evaluated static declaration shares the same prefix removal and preserves an earlier prerequisite."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "seed.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+expanding=[seed|seed|seed]
+chosen=[seed.out|seed|seed.src|seed.src seed|]
+'''
+stderr = ""

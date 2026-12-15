@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "static-pattern-prefix-empty"
+requirement = "rules.filename-sequences"
+candidate = "required"
+description = "A normalized static target pattern can yield the empty stem."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "stamp"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+chosen=[stamp||.src|.src|]
+'''
+stderr = ""
