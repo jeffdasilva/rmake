@@ -789,6 +789,13 @@ still report a current head when a later branch supplies the query verdict. The
 [named query fixtures](../tests/cases/named-remake-query-summary-double-head-control/Makefile)
 check the summary and exit status together.
 
+For an ordinary serial double-colon goal, the first declaration determines
+the success message even after another goal or a makefile remake visited
+the file. A [later recipe](../tests/cases/rule-double-cached-summary-active/Makefile)
+can run during the remake without changing that choice. The
+[restart case](../tests/cases/rule-double-cached-summary-restart/Makefile)
+checks the same message after a generated include causes a reread.
+
 [Serial remake diagnostics](debug-output.md) cover double-colon failure recovery,
 returned failures and cached visits to required and optional declarations.
 Existing includes changed or removed by a successful grouped recipe are reread

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "rule-double-cached-summary-source"
+requirement = "rules.explicit"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "config.mk"]
+timeout_seconds = 5
+description = "A current included file uses the first declaration when it also appears as an explicit goal."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] list=[Makefile config.mk] loaded=[green] version=[]
+make: Nothing to be done for 'config.mk'.
+'''
+stderr = ""

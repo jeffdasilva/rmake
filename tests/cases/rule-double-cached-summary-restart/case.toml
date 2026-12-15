@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "rule-double-cached-summary-restart"
+requirement = "rules.explicit"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "config.mk"]
+timeout_seconds = 5
+description = "A fresh invocation after a generated include still selects the cached source head."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] list=[Makefile config.mk] loaded=[green] version=[]
+read=[1] list=[Makefile config.mk version.mk] loaded=[green] version=[v2]
+make: Nothing to be done for 'config.mk'.
+'''
+stderr = ""
