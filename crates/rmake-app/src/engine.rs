@@ -7051,6 +7051,7 @@ impl Engine {
                 } else if goal.awaiting_recipe && !self.pending(&goal.name) {
                     first_goal = false;
                     self.debug_completed_goal_visit(&goal.name, false);
+                    self.observe_completed_goal_time(&goal.name);
                     goal.awaiting_recipe = false;
                     if self.options.question
                         && let Some(outcome) = self
@@ -7098,7 +7099,13 @@ impl Engine {
                 .outcome(self.aliases.resolve(&goal.name))
                 .copied()
                 .unwrap_or(goal.initial);
-            let outcome = self.observe_updated(&goal.name, outcome);
+            let outcome = if (self.parallel_failed || self.graph_abort.is_some())
+                && self.plain_completed_parallel_goal(&goal.name, outcome)
+            {
+                outcome
+            } else {
+                self.observe_updated(&goal.name, outcome)
+            };
             failed |= outcome.failed;
             fatal |= outcome.fatal;
             self.ordinary_queries.record(outcome.goal_verdict());
@@ -8155,11 +8162,17 @@ impl Engine {
     }
 
     fn debug_progress(&self) -> u64 {
-        self.recipe_reaps
-            .wrapping_add(self.filesystem.borrow().file_writes())
+        let filesystem = self.filesystem.borrow();
+        if self.remaking {
+            self.recipe_reaps.wrapping_add(filesystem.file_writes())
+        } else {
+            // Ordinary goals also rescan after a shell expansion completes.
+            // Directory invalidation already records the same command boundary.
+            filesystem.generation()
+        }
     }
 
-    /// A job completion or a make-function file write advances the goal diagnostics.
+    /// A completed command or a make-function file write advances the goal diagnostics.
     /// Speculative scheduler rescans leave this progress unchanged.
     fn advance_debug_pass(&mut self) {
         let progress = self.debug_progress();
@@ -12053,6 +12066,45 @@ impl Engine {
             destination,
             destination_unattempted,
         })
+    }
+
+    /// A completed goal consumes its local timestamp on its next goal visit.
+    /// A later failure must not undo that observation. A goal that only
+    /// finishes during the failure drain stays unchecked until a consumer
+    /// actually asks for its time.
+    fn observe_completed_goal_time(&mut self, target: &[u8]) {
+        if self.parallel_failed || self.graph_abort.is_some() {
+            return;
+        }
+        let Some(outcome) = self.file_traversals.outcome(target).copied() else {
+            return;
+        };
+        if !self.plain_completed_parallel_goal(target, outcome) {
+            return;
+        }
+        // Without -k, a failure already waiting to be reaped stops the scan.
+        // With -k the scan can still visit this goal before its failed sibling.
+        if !self.options.keep_going && !self.parallel_jobs.is_empty() {
+            self.poll_child_events(false);
+        }
+        if !self.parallel_failed && self.graph_abort.is_none() {
+            self.observe_updated(target, outcome);
+        }
+    }
+
+    fn plain_completed_parallel_goal(&self, target: &[u8], outcome: Outcome) -> bool {
+        outcome.ran_refresh()
+            && !outcome.failed
+            && !outcome.search_after_update
+            && self.plain_implicit_basename(target)
+            && self.plain_implicit_history_allowed()
+            && self.parallel_graph()
+            && !self.reopened_include_times.contains(target)
+            && self
+                .database
+                .rules
+                .get(target)
+                .is_some_and(|rule| rule.double_colon.is_none() && rule.group.is_none())
     }
 
     fn defer_goal_timestamp_after_failure(
@@ -18611,9 +18663,11 @@ impl Engine {
         if !waiting
             && shared_input_settled_in_pass
             && state.last_epoch != Some(self.graph_epoch)
-            && self
-                .implicit_goal_peer_for_new_input(target, &state)
-                .is_some()
+            && self.implicit_goal_has_new_input(target, &state)
+            && state
+                .group
+                .as_deref()
+                .is_none_or(|group| self.implicit_goal_peer(target, group).is_some())
         {
             // GNU returns to the goal chain after observing its running
             // prerequisite, even if a later visit reaps it during this scan.
@@ -18772,7 +18826,14 @@ impl Engine {
         state: &mut RuleState,
         report_missing_peer: bool,
     ) -> bool {
-        let Some(peer) = self.implicit_goal_peer_for_new_input(target, state) else {
+        if !self.implicit_goal_has_new_input(target, state) {
+            return false;
+        }
+        let Some(peer) = state
+            .group
+            .as_deref()
+            .and_then(|group| self.implicit_goal_peer(target, group))
+        else {
             return false;
         };
         // The first pass installs the implicit group. GNU checks its peer
@@ -18790,35 +18851,35 @@ impl Engine {
         true
     }
 
-    fn implicit_goal_peer_for_new_input<'a>(
-        &self,
-        target: &[u8],
-        state: &'a RuleState,
-    ) -> Option<&'a [u8]> {
+    fn implicit_goal_has_new_input(&self, target: &[u8], state: &RuleState) -> bool {
         if state.stopped
             || state.depth != 0
             || state.branch.is_some()
-            || !state.visited_group_prerequisites()
+            || state.rule.implicit_pattern.is_none()
+            || state.next != state.rule.dependencies.len()
+            || state
+                .group
+                .as_ref()
+                .is_some_and(|group| !group.peer_targets.is_empty())
             || state.before.is_none()
             || !self.plain_parallel_assumed_new_history_allowed()
             || !self.plain_implicit_basename(target)
         {
-            return None;
+            return false;
         }
         let mut inputs = state.rule.normal_prerequisites();
-        let input = inputs.next()?;
+        let Some(input) = inputs.next() else {
+            return false;
+        };
         if inputs.next().is_some() || state.dropped.contains(input) {
-            return None;
+            return false;
         }
         let input_time = if state.waited_for_prerequisites {
             self.assumed_new_intermediate_input_time(input)
         } else {
             self.settled_assumed_new_intermediate_input_time(input)
         };
-        if input_time <= state.comparison {
-            return None;
-        }
-        self.implicit_goal_peer(target, state.group.as_deref()?)
+        input_time > state.comparison
     }
 
     fn implicit_goal_peer<'a>(&self, target: &[u8], group: &'a GroupState) -> Option<&'a [u8]> {

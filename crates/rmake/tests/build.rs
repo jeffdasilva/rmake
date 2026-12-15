@@ -942,7 +942,7 @@ touch -d @1700000000 scan.ready
 
 #[cfg(target_os = "linux")]
 #[test]
-fn parallel_grouped_direct_goal_checks_peer_when_its_input_settles_in_the_same_pass() {
+fn parallel_direct_goals_keep_dispatch_order_when_an_input_settles_in_the_same_pass() {
     let makefile = br#".PRECIOUS: %.mid
 .SECONDEXPANSION:
 .PHONY: before-scan release
@@ -976,14 +976,31 @@ while test -r "/proc/$pid/stat"; do
 done
 touch -d @1700000000 worker.exited
 "#;
-    for (peer_time, expected) in [
+    let ordinary = String::from_utf8_lossy(makefile)
+        .replace("%.final %.twin &:", "%.final:")
+        .replace("$@ $*.twin", "$@");
+    for (grouped, peer_time, expected) in [
         (
+            false,
+            None,
+            b"|sample.mid|release after-release\n".as_slice(),
+        ),
+        (
+            true,
             None,
             b"sample.mid|sample.mid|release after-release\n".as_slice(),
         ),
-        (Some(1_700_000_005), b"|sample.mid|release after-release\n"),
+        (
+            true,
+            Some(1_700_000_005),
+            b"|sample.mid|release after-release\n",
+        ),
     ] {
-        let project = Project::new(makefile);
+        let project = Project::new(if grouped {
+            makefile
+        } else {
+            ordinary.as_bytes()
+        });
         project.file("before-scan.sh", before_scan, 1_700_000_000, 0);
         project.file("release.sh", release, 1_700_000_000, 0);
         project.file("sample.in", b"input\n", 1_700_000_000, 0);
@@ -1022,11 +1039,66 @@ touch -d @1700000000 worker.exited
         assert!(project.0.join("worker.exited").exists());
         assert_eq!(fs::read(project.0.join("sample.final")).unwrap(), expected);
         for name in ["sample.final", "sample.twin"] {
+            if name == "sample.twin" && !grouped {
+                assert!(!project.0.join(name).exists());
+                continue;
+            }
             assert_eq!(
                 fs::metadata(project.0.join(name)).unwrap().mtime(),
                 1_700_000_004
             );
         }
+    }
+}
+
+#[test]
+fn parallel_goal_finishing_after_failure_keeps_its_timestamp_unchecked() {
+    // Let the successful recipe finish only after make reported the failure.
+    // A dependent under -k can still consume the timestamp on its own visit.
+    let makefile = br#"good:
+	@touch ready; i=0; until grep -q 'Error 7' errors; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; touch -d @1700000002 $@
+fail:
+	@i=0; until test -f ready; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; exit 7
+consume: good ; @touch $@
+"#;
+    for (keep, consume) in [(false, false), (true, false), (true, true)] {
+        let project = Project::new(makefile);
+        let errors = project.0.join("errors");
+        let mut command = project.command();
+        command.env("TZ", "UTC").args(["-j2", "-p"]);
+        if keep {
+            command.arg("-k");
+        }
+        command.args(["good", "fail"]);
+        if consume {
+            command.arg("consume");
+        }
+        let output = command
+            .stderr(File::create(&errors).unwrap())
+            .output()
+            .unwrap();
+        let stderr = fs::read_to_string(errors).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("fail] Error 7"), "{stderr}");
+        assert_eq!(
+            stderr.contains("Waiting for unfinished jobs"),
+            !keep,
+            "{stderr}"
+        );
+        assert_eq!(
+            fs::metadata(project.0.join("good")).unwrap().mtime(),
+            1_700_000_002
+        );
+        assert_eq!(project.0.join("consume").exists(), consume);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, entry) = stdout.split_once("\ngood:\n").unwrap();
+        let (entry, _) = entry.split_once("\n\n").unwrap();
+        let expected = if consume {
+            "#  Last modified 2023-11-14 22:13:22"
+        } else {
+            "#  Modification time never checked."
+        };
+        assert!(entry.contains(expected), "{entry}");
     }
 }
 
