@@ -175,6 +175,168 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
             status = developer_flows.main()
         return status, json.loads(report.read_bytes()), launches
 
+    def include_build(self, fault=None):
+        calls = 0
+
+        def build(work, env, args):
+            nonlocal calls
+            phase = calls % 3
+            calls += 1
+            prefix = "/opt/SDK one/include" if phase == 0 else "/opt/SDK two/include"
+            self.assertEqual(args, ["-j2", "--jobserver-style=pipe", f"RMAKE_INCLUDEDIR={prefix}", "build"])
+            program = Path(env["CARGO_TARGET_DIR"]) / "debug/rmake"
+            if phase == 0:
+                self.assertFalse(program.parent.parent.exists())
+                program.parent.mkdir(parents=True)
+            if phase != 2 and not (fault == "stale" and phase == 1):
+                data = prefix.encode()
+                if fault == "digest" and calls > 6:
+                    data += b"!"
+                program.write_bytes(data)
+                program.chmod(0o755)
+            if phase == 2 and fault == "touch":
+                os.utime(program, ns=(0, 0))
+            header = f"   Compiling rmake v0.0.0 ({work})\n" if phase != 2 or fault == "rebuild" else ""
+            err = header + f"    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.{calls}s\n"
+            return developer_flows.DEV_BUILD_LINE, err.encode(), 0, None, False
+
+        def smoke(command, _work, env, timeout):
+            self.assertEqual(command[1:], ["--print-includedir"])
+            self.assertNotIn("RMAKE_INCLUDEDIR", env)
+            self.assertEqual(timeout, 5)
+            if calls == 2 and fault == "abort":
+                return b"partial", b"", 1, None, False
+            prefix = Path(command[0]).read_bytes().removesuffix(b"!")
+            if calls == 2 and fault == "wrong-prefix":
+                prefix = b"/opt/SDK one/include"
+            return prefix + b"\n", b"", 0, None, False
+
+        return build, smoke
+
+    def test_incremental_build_checks_every_phase_and_reports_raw_cargo_times(self):
+        for fault in (None, "digest"):
+            with self.subTest(fault=fault):
+                build, smoke = self.include_build(fault)
+                with mock.patch.object(developer_flows.h, "capture", side_effect=smoke) as capture:
+                    status, report, launches = self.mocked_campaign((developer_flows.INCLUDE_BUILD,), build)
+                self.assertEqual((len(launches), capture.call_count), (9, 9))
+                self.assertEqual((status, report["passed"]), (0, 1) if not fault else (1, 0))
+                row, = report["results"]
+                if fault:
+                    self.assertIn("executable hashes differ", row["errors"][0])
+                engines = ["gnu-first", "gnu-second", "candidate"]
+                for key in ("initial_runs", "changed_runs", "runs"):
+                    self.assertEqual([item["engine"] for item in row[key]], engines)
+                    errors = {bytes.fromhex(item["stderr_hex"]) for item in row[key]}
+                    self.assertEqual(len(errors), 1)
+                    self.assertIn(b"<cargo-elapsed>", errors.pop())
+                for index, engine in enumerate(engines):
+                    stages = row["file_witnesses"][engine]
+                    first, changed, warm = (stages[phase] for phase in ("initial", "changed", "unchanged"))
+                    self.assertNotEqual(first["executable"]["sha256"], changed["executable"]["sha256"])
+                    self.assertEqual(changed["executable"], warm["executable"])
+                    self.assertEqual(bytes.fromhex(warm["smoke"]["stdout_hex"]), b"/opt/SDK two/include\n")
+                    self.assertTrue(bytes.fromhex(warm["stderr_hex"]).endswith(f"0.{index * 3 + 3}s\n".encode()))
+
+    def test_incremental_build_rejects_stale_or_rebuilt_outputs_and_cleans_its_target(self):
+        self.installed_tools(X86)
+        subject = self.subject(X86)
+        for fault, diagnostic in (("stale", "kept the old executable"), ("wrong-prefix", "compiled include directory"),
+                                  ("rebuild", "unchanged Cargo compilation"), ("touch", "modified the executable")):
+            build, smoke = self.include_build(fault)
+            with (self.subTest(fault=fault), mock.patch.object(developer_flows.h, "capture", side_effect=smoke),
+                  mock.patch.object(developer_flows, "execute", side_effect=lambda _, *args: build(*args))):
+                with self.assertRaisesRegex(developer_flows.h.HarnessError, diagnostic):
+                    subject.observe(developer_flows.INCLUDE_BUILD, self.binary)
+                self.assertFalse(subject.explicit_target.exists())
+
+    def test_incremental_build_stops_on_an_unexpected_gnu_product_status(self):
+        build, smoke = self.include_build("abort")
+        with mock.patch.object(developer_flows.h, "capture", side_effect=smoke):
+            status, report, launches = self.mocked_campaign((developer_flows.INCLUDE_BUILD, "help"), build)
+        self.assertEqual((status, len(launches)), (1, 2))
+        observations = report["unexpected_gnu"]["observations"]
+        self.assertEqual([item["status"] for item in observations], [0, 0, 0, 1])
+        self.assertEqual(observations[-1]["argv"][1:], ["--print-includedir"])
+        self.assertEqual(observations[-1]["stdout_hex"], b"partial".hex())
+
+    def profile_build(self, fault=None):
+        calls = 0
+
+        def build(work, env, args):
+            nonlocal calls
+            phase = calls % 3
+            calls += 1
+            goals = (["build", "release"], ["release"], ["build"])[phase]
+            libdir = "/opt/SDK two/lib" if phase == 1 else "/opt/SDK one/lib"
+            self.assertEqual(args, ["-j1", f"RMAKE_LIBDIR={libdir}", *goals])
+            target = Path(env["CARGO_TARGET_DIR"])
+            if phase == 0:
+                self.assertFalse(target.exists())
+            out, err = b"", b""
+            for goal in goals:
+                dev = goal == "build"
+                program = target / ("debug" if dev else "release") / "rmake"
+                out += developer_flows.DEV_BUILD_LINE if dev else developer_flows.BUILD_LINE
+                if phase != 2:
+                    err += f"   Compiling rmake v0.0.0 ({work})\n".encode()
+                    program.parent.mkdir(exist_ok=True, parents=True)
+                    program.write_bytes(libdir.encode())
+                    program.chmod(0o755)
+                label = "`dev` profile [unoptimized + debuginfo]" if dev else "`release` profile [optimized]"
+                err += f"    Finished {label} target(s) in 0.{calls}s\n".encode()
+            if phase == 0 and fault == "extra":
+                err += b"unexpected Cargo output\n"
+            if phase == 1 and fault == "debug-changed":
+                os.utime(target / "debug/rmake", ns=(0, 0))
+            if phase == 2 and fault == "release-changed":
+                os.utime(target / "release/rmake", ns=(0, 0))
+            return out, err, 0, None, False
+
+        def smoke(command, _work, env, timeout):
+            self.assertEqual((command[1:], timeout), (["--print-profile"], 5))
+            self.assertNotIn("RMAKE_LIBDIR", env)
+            program = Path(command[0])
+            debug = program.parent.name == "debug"
+            path = program.read_text()
+            if not debug and fault == "wrong-profile":
+                debug = True
+            if calls == 2 and not debug and fault == "old-libdir":
+                path = "/opt/SDK one/lib"
+            return f"debug_assertions={str(debug).lower()} libdir={path}\n".encode(), b"", 0, None, False
+
+        return build, smoke
+
+    def test_both_products_are_checked_after_every_build_invocation(self):
+        build, smoke = self.profile_build()
+        with mock.patch.object(developer_flows.h, "capture", side_effect=smoke) as sample:
+            status, report, launches = self.mocked_campaign((developer_flows.PROFILE_BUILD,), build)
+        self.assertEqual((status, len(launches), sample.call_count), (0, 9, 18))
+        row, = report["results"]
+        for key, count in (("initial_runs", 2), ("changed_runs", 1), ("runs", 1)):
+            self.assertEqual(len(row[key]), 3)
+            for record in row[key]:
+                self.assertEqual(bytes.fromhex(record["stderr_hex"]).count(b"<cargo-elapsed>"), count)
+        for phases in row["file_witnesses"].values():
+            first, changed, warm = (phases[name]["products"] for name in ("initial", "changed", "unchanged"))
+            self.assertEqual(first["debug"], changed["debug"])
+            self.assertNotEqual(first["release"]["executable"]["sha256"], changed["release"]["executable"]["sha256"])
+            self.assertEqual(changed, warm)
+
+    def test_profile_isolation_rejects_changed_siblings_and_incorrect_products(self):
+        self.installed_tools(X86)
+        subject = self.subject(X86)
+        for fault, message in (("extra", "unexpected Cargo output"), ("wrong-profile", "compiled release configuration"),
+                               ("old-libdir", "compiled release configuration"),
+                               ("debug-changed", "modified the executable for debug"),
+                               ("release-changed", "modified the executable for release")):
+            build, smoke = self.profile_build(fault)
+            with (self.subTest(fault=fault), mock.patch.object(developer_flows.h, "capture", side_effect=smoke),
+                  mock.patch.object(developer_flows, "execute", side_effect=lambda _, *args: build(*args))):
+                with self.assertRaisesRegex(developer_flows.h.HarnessError, message):
+                    subject.observe(developer_flows.PROFILE_BUILD, self.binary)
+                self.assertFalse(subject.explicit_target.exists())
+
     def test_first_gnu_unexpected_process_stops_campaign(self):
         for status, limit, children in ((-9, "timeout", False), (2, None, False), (0, None, True)):
             with self.subTest(status=status, limit=limit, children=children):

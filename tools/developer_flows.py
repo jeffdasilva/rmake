@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Jeff DaSilva
-"""Exercise real top-level bootstrap, packaging, clean and benchmark flows."""
+"""Exercise real top-level bootstrap, build, packaging, clean and benchmark flows."""
 from __future__ import annotations
 
 import argparse
@@ -29,15 +29,24 @@ CATALOG_RETRY = 'catalog-install-validation-retry'
 CATALOG_DESTINATION_RETRY = 'catalog-install-destination-retry'
 CATALOG_PACKAGE_DIR = 'usr/share/rmake/locale'
 CLEAN_RETRY = 'clean-invalid-manifest-retry'
-FILE_WITNESS_CASES = {CATALOG_DESTINATION_RETRY, CLEAN_RETRY}
+INCLUDE_BUILD = 'build-includedir-change'
+PROFILE_BUILD = 'build-profile-isolation'
+BUILD_CASES = (INCLUDE_BUILD, PROFILE_BUILD)
+BUILD_PHASES = ('initial', 'changed', 'unchanged')
+BUILD_PREFIXES = {'initial': '/opt/SDK one/include', 'changed': '/opt/SDK two/include',
+                  'unchanged': '/opt/SDK two/include'}
+FILE_WITNESS_CASES = {CATALOG_DESTINATION_RETRY, CLEAN_RETRY, *BUILD_CASES}
 FAILED_PHASE_REPORTS = {
     BOOTSTRAP_RETRY: 'contended_runs', ORACLE_INTEGRITY_RETRY: 'rejected_runs',
     CATALOG_RETRY: 'rejected_runs', CATALOG_DESTINATION_RETRY: 'rejected_runs',
     CLEAN_RETRY: 'invalid_manifest_runs',
 }
+DEV_BUILD_LINE = b'python3 tools/rust.py cargo build --workspace --locked\n'
 BUILD_LINE = b'python3 tools/rust.py cargo build --workspace --release --locked\n'
 CLEAN_LINE = b'python3 tools/rust.py cargo clean\n'
 FINISHED = re.compile(rb'(?m)^    Finished `release` profile \[optimized\] target\(s\) in ([0-9]+(?:\.[0-9]+)?s)\n')
+DEV_FINISHED = re.compile(
+    rb'(?m)^    Finished `dev` profile \[unoptimized \+ debuginfo\] target\(s\) in ([0-9]+(?:\.[0-9]+)?s)\n')
 CLEANED = re.compile(rb'     Removed [1-9][0-9]* files?, [0-9.]+[A-Za-z]+ total\n')
 CLEAN_CASES = {
     'clean-ordinary': ((), False, False),
@@ -52,7 +61,7 @@ VALIDATION_CASES = {'bench-validation': 'oracle', 'bench-compare-validation': 'c
 CATALOG_CASES = ('catalog-check', 'catalog-install-staged', CATALOG_RETRY, CATALOG_DESTINATION_RETRY)
 READ_ONLY_CASES = ('help', 'doctor')
 CASE_IDS = ('warm-bootstrap-oracle', BOOTSTRAP_RETRY, ORACLE_INTEGRITY_RETRY, *READ_ONLY_CASES,
-            *CATALOG_CASES, *CLEAN_CASES,
+            *CATALOG_CASES, *BUILD_CASES, *CLEAN_CASES,
             'bench-invalid-repeat', 'bench-invalid-suite', 'bench-compare-missing-executable',
             *VALIDATION_CASES)
 
@@ -66,8 +75,8 @@ def execute(executable, work, env, args):
     return h.capture([str(executable), '--no-print-directory', *args], work, env, 40)
 
 
-def release_stderr(stderr):
-    hits = list(FINISHED.finditer(stderr))
+def cargo_stderr(stderr, pattern):
+    hits = list(pattern.finditer(stderr))
     require(len(hits) == 1, 'expected a single Cargo completion field')
     start, stop = hits[0].span(1)
     return stderr[:start] + b'<cargo-elapsed>' + stderr[stop:]
@@ -184,12 +193,15 @@ class Subject:
             env['CARGO_TARGET_DIR'] = str(target)
         self.engine.unlink(missing_ok=True)
         self.engine.symlink_to(binary)
+        return self.command([str(self.engine), '--no-print-directory', *args], expected_status,
+                            lambda: execute(self.engine, self.work, env, list(args)))
+
+    def command(self, argv, expected_status, invoke):
         if self.gnu_observations is None:
-            return execute(self.engine, self.work, env, list(args))
-        observation = {'argv': [str(self.engine), '--no-print-directory', *args],
-                       'expected_status': expected_status}
+            return invoke()
+        observation = {'argv': argv, 'expected_status': expected_status}
         try:
-            result = execute(self.engine, self.work, env, list(args))
+            result = invoke()
         except (h.HarnessError, subprocess.TimeoutExpired) as error:
             self.gnu_observations.append(observation | {'capture_error': str(error)})
             raise UnexpectedGnuProcess(f'GNU process capture failed: {error}') from error
@@ -268,7 +280,7 @@ class Subject:
         report.parent.parent.rmdir()
         require(FINISHED.fullmatch(err) if compare else not err,
                 f'benchmark validation stderr: {err!r}')
-        return out, release_stderr(err) if compare else err, status, limit, children
+        return out, cargo_stderr(err, FINISHED) if compare else err, status, limit, children
 
     def observe_read_only(self, case, binary):
         original = digest_tree(self.work)
@@ -512,6 +524,91 @@ class Subject:
                 'bootstrap retry changed the restored install or lock')
         return rejected, retried
 
+    def build_command(self, binary, phase, args, goals):
+        out, err, status, limit, children = self.run(binary, *args, *goals, target=self.explicit_target)
+        commands = b''.join(DEV_BUILD_LINE if goal == 'build' else BUILD_LINE for goal in goals)
+        require((out, status, limit, children) == (commands, 0, None, False),
+                f'{phase} build command: {out!r} {err!r}')
+        compiling = b'   Compiling rmake v0.0.0 (' + os.fsencode(self.work) + b')\n'
+        header = b'' if phase == 'unchanged' else compiling
+        # The paired build is serial. Require each compilation and completion
+        # in goal order, masking only that completion's elapsed field.
+        cursor = 0
+        normalized = err
+        for goal in goals:
+            pattern = DEV_FINISHED if goal == 'build' else FINISHED
+            match = pattern.match(err, cursor + len(header))
+            require(err.startswith(header, cursor) and match, f'{phase} Cargo compilation: {err!r}')
+            cursor = match.end()
+            normalized = cargo_stderr(normalized, pattern)
+        require(cursor == len(err), f'{phase} unexpected Cargo output: {err[cursor:]!r}')
+        return (out, normalized, status, limit, children), err
+
+    def check_product(self, phase, profile, previous, changed, option, expected):
+        program = self.explicit_target / profile / 'rmake'
+        require(program.is_file() and not program.is_symlink() and os.access(program, os.X_OK)
+                and program.resolve().is_relative_to(self.root.resolve()),
+                f'{phase} build did not produce the selected {profile} executable')
+        info = program.stat()
+        output = file_identity(info) | {'mode': info.st_mode, 'sha256': h.sha256_file(program)}
+        if changed:
+            require(output['sha256'] != previous['sha256'], 'changed prefix kept the old executable')
+        elif previous is not None:
+            require(output == previous, f'{phase} build modified the executable for {profile}')
+        # Smoke-test the embedded setting in a clean environment outside make.
+        command = [str(program), option]
+        smoke = self.command(command, 0, lambda: h.capture(command, self.work, self.environment, 5))
+        kind = 'include directory' if option == '--print-includedir' else f'{profile} configuration'
+        require(smoke == (expected.encode() + b'\n', b'', 0, None, False),
+                f'{phase} compiled {kind}: {smoke!r}')
+        return {'executable': output, 'smoke': process_record(smoke)}
+
+    def observe_build(self, case, binary, protected, file_witness):
+        target = self.explicit_target
+        require(not os.path.lexists(target) and not os.path.lexists(self.target),
+                'incremental build must start without a target directory')
+        samples = []
+        previous = {}
+        try:
+            for phase in BUILD_PHASES:
+                if case == INCLUDE_BUILD:
+                    prefix = BUILD_PREFIXES[phase]
+                    args = ['-j2', '--jobserver-style=pipe', f'RMAKE_INCLUDEDIR={prefix}']
+                    goals = ['build']
+                    option = '--print-includedir'
+                    expected = {'debug': prefix}
+                else:
+                    original, updated = '/opt/SDK one/lib', '/opt/SDK two/lib'
+                    prefix = updated if phase == 'changed' else original
+                    args = ['-j1', f'RMAKE_LIBDIR={prefix}']
+                    goals = {'initial': ['build', 'release'], 'changed': ['release'],
+                             'unchanged': ['build']}[phase]
+                    option = '--print-profile'
+                    release = original if phase == 'initial' else updated
+                    expected = {'debug': f'debug_assertions=true libdir={original}',
+                                'release': f'debug_assertions=false libdir={release}'}
+
+                process, err = self.build_command(binary, phase, args, goals)
+                products = {}
+                for profile, message in expected.items():
+                    changed = phase == 'changed' and profile == ('debug' if case == INCLUDE_BUILD else 'release')
+                    products[profile] = self.check_product(phase, profile, previous.get(profile),
+                                                           changed, option, message)
+                    previous[profile] = products[profile]['executable']
+                require(not os.path.lexists(self.target) and self.protected() == protected,
+                        f'{phase} build changed protected inputs or the default target directory')
+                if file_witness is not None:
+                    witness = products['debug'] if case == INCLUDE_BUILD else {'products': products}
+                    file_witness[phase] = {'args': args + goals, 'stderr_hex': err.hex(), **witness}
+                # Compare executable bytes across drivers, but compare inode and
+                # timestamp only between stages of the same build.
+                samples.append((process, {key: info['sha256'] for key, info in previous.items()}))
+        finally:
+            if target.exists():
+                shutil.rmtree(target)
+        require(not os.path.lexists(target), 'incremental build left its private Cargo target')
+        return samples
+
     def observe_clean_manifest_rejection(self, binary, target, other, file_witness):
         manifest = self.work / 'Cargo.toml'
         clock = manifest.stat()
@@ -589,6 +686,8 @@ class Subject:
             result = self.observe_catalog_destination_retry(binary, before, file_witness)
         elif case in CATALOG_CASES:
             result = self.observe_catalogs(case, binary)
+        elif case in BUILD_CASES:
+            result = self.observe_build(case, binary, before, file_witness)
         elif case in CLEAN_CASES:
             flags, preserved, default = CLEAN_CASES[case]
             target = self.target if default else self.explicit_target
@@ -650,7 +749,7 @@ class Subject:
                     'benchmark precondition produced an unexpected result file')
             if compare:
                 require(h.sha256_file(release_path) == release_sha, 'warm release executable changed')
-                err = release_stderr(err)
+                err = cargo_stderr(err, FINISHED)
             result = (out, err, status, limit, children)
         require(self.protected() == before, 'developer flow changed protected inputs')
         return result
@@ -691,8 +790,12 @@ def main(argv=None, *, profile_path=None, verify_reference=None):
                         if case in FILE_WITNESS_CASES:
                             file_witness = {}
                             output = subject.observe(case, executable, file_witness=file_witness)
-                            require(file_witness.keys() == {'before', 'rejected', 'retried'},
-                                    'developer retry file witness is incomplete')
+                            if case in BUILD_CASES:
+                                require(file_witness.keys() == set(BUILD_PHASES),
+                                        'developer build file witness is incomplete')
+                            else:
+                                require(file_witness.keys() == {'before', 'rejected', 'retried'},
+                                        'developer retry file witness is incomplete')
                             file_witnesses[name] = file_witness
                         else:
                             output = subject.observe(case, executable)
@@ -705,10 +808,15 @@ def main(argv=None, *, profile_path=None, verify_reference=None):
                     except h.HarnessError as error:
                         errors.append(f'{name}: {error}')
                 qualified = len(runs) == 3 and all(output == runs[0][1] for _, output in runs)
+                if case in BUILD_CASES and len(runs) == 3 and not qualified:
+                    errors.append('build transcripts or executable hashes differ across drivers')
                 row = {'id': case, 'pass': qualified, 'errors': errors}
                 if case in subject.benchmark_reports:
                     row['benchmark_report_sha256'] = subject.benchmark_reports[case]
-                if (failure := FAILED_PHASE_REPORTS.get(case)) is not None:
+                if case in BUILD_CASES:
+                    for index, key in enumerate(('initial_runs', 'changed_runs', 'runs')):
+                        row[key] = run_records((name, phases[index][0]) for name, phases in runs)
+                elif (failure := FAILED_PHASE_REPORTS.get(case)) is not None:
                     row[failure] = run_records((name, blocked) for name, (blocked, _) in runs)
                     row['runs'] = run_records((name, retried) for name, (_, retried) in runs)
                 else:
