@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "call-suspended-slots-positional-callee"
+requirement = "functions.control"
+candidate = "required"
+description = "The generated reference for a positional callee resolves inside the masked frame."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "build"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+saved=[before--after]
+'''
+stderr = ""
