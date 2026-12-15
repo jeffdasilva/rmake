@@ -987,6 +987,14 @@ matches were preserved. The first observation of a local ruleless input
 also preserves the visit-order distinction in its intermediate marker.
 [Mixed implicit prerequisites](https://github.com/jeffdasilva/rmake/pull/1356)
 
+For a local serial build, a consumer tests each prerequisite's age when it
+visits that prerequisite. A later order-only peer can rebuild the same file
+through an implicit group. The earlier rebuild decision still stands, while
+`$?` and verbose reporting can see the updated timestamp. A newly created
+file can also appear in `$?` when the recipe gives it an older timestamp.
+The [serial visit tests](../crates/rmake/tests/build.rs) cover these cases
+and the verbose visits to a shared source that becomes an intermediate.
+
 With ordinary serial `VPATH` or selective `vpath`, mixed implicit rules
 retain their children's lookup history and completed recipe timestamps.
 When two siblings share a searched input, the first visit checks its physical
