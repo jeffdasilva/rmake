@@ -505,6 +505,9 @@ struct Outcome {
     completion: CompletionTime,
     database_result: DatabaseResult,
     database_assumed_old_vpath_leaf: Option<AssumedOldVpathLeaf>,
+    // A missing (or not yet checked) grouped peer retains its initial
+    // intermediate marker even if the shared recipe creates it.
+    database_unobserved_group_peer: bool,
     debug_time_changed: bool,
     // A serial peer completed with its owner before its own diagnostic visit.
     debug_serial_group_peer: bool,
@@ -12979,6 +12982,27 @@ impl Engine {
                 || (self.gpath_dirs.len() == 1 && self.gpath_dirs.contains(directory)))
     }
 
+    fn new_double_colon_intermediate(&self, name: &[u8]) -> bool {
+        // A stem can infer an intermediate even when its recipe comes from
+        // an ordinary double-colon head. Limit this to a new local file.
+        self.database.unmentioned_double_colon(name)
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && self.plain_implicit_basename(name)
+            && !self.vpath_searchable(name)
+            && !self.has_requested_goal_name(name)
+            && !self.file_traversals.has_outcome(name)
+            && !self.special(b".PHONY", name, false)
+            && !self.special_for_rule(b".PRECIOUS", name)
+            && !self.special_for_rule(b".NOTINTERMEDIATE", name)
+            && !self.intermediate_policy.no_intermediates
+            && !self.special(b".SECONDARY", name, true)
+            && fs::symlink_metadata(os(name))
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    }
+
     fn named_intermediate_under_global_policy(&self, name: &[u8]) -> bool {
         self.intermediate_policy.no_intermediates
             && self.plain_implicit_history_allowed()
@@ -13157,7 +13181,6 @@ impl Engine {
             return true;
         }
         if child.time.is_none()
-            || state.rule.implicit_pattern.is_none()
             || state
                 .group
                 .as_ref()
@@ -13165,11 +13188,16 @@ impl Engine {
         {
             return false;
         }
-        self.local_inferred_intermediate(dependency)
+        // Explicit parents also observe a declared intermediate once its
+        // deferred recipe completes. Implicit chains additionally retain
+        // the clocks of files inferred solely by their selected rules.
+        (state.rule.implicit_pattern.is_some() && self.local_inferred_intermediate(dependency))
             || (state.group.is_none()
                 && self.local_implicit_history_allowed()
                 && (self.special(b".SECONDARY", dependency, true)
-                    || self.special(b".INTERMEDIATE", dependency, false)))
+                    || self.special(b".INTERMEDIATE", dependency, false)
+                    || (self.intermediates.contains(dependency)
+                        && self.database.unmentioned_double_colon(dependency))))
     }
 
     fn local_inferred_intermediate(&self, target: &[u8]) -> bool {
@@ -14138,7 +14166,8 @@ impl Engine {
                             if explicit_word {
                                 explicit_names.push(name.clone());
                             } else if self.database.file_records.contains(name)
-                                && !self.database.explicit_names.contains(name)
+                                && (!self.database.explicit_names.contains(name)
+                                    || self.new_double_colon_intermediate(name))
                             {
                                 intermediate_names.push(name.clone());
                             }
@@ -20981,6 +21010,8 @@ impl Engine {
             self.pending_rules.remove(&peer);
             let mut completed = cached;
             completed.database_result = database_result;
+            completed.database_unobserved_group_peer =
+                group.ordinary && !group.implicit && before.is_none();
             completed.debug_serial_group_peer = debug_serial_group_peer
                 || (((track_read_peers && !outcome.failed) || trace_failed_read_peers)
                     && self.makefile_names.contains(&peer));

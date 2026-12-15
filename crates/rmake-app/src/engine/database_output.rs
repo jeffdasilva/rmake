@@ -583,6 +583,7 @@ impl Engine {
                 .is_some_and(Option::is_none)
         } else {
             initial_presence == Some(false)
+                || outcome.is_some_and(|result| result.database_unobserved_group_peer)
         };
         if (named_secondary || globally_intermediate)
             && (intermediate_unvisited

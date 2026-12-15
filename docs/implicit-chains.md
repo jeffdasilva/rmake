@@ -15,13 +15,23 @@ Existing file and VPATH observations are invocation-local; no persistent graph
 or timestamp cache is introduced.
 
 Inferred intermediate files are removed after outstanding jobs complete, including
-on recipe failure, and before restarting after makefile remakes. Explicit names
-and requested goals retain their files. `.INTERMEDIATE`, `.SECONDARY`,
-`.NOTINTERMEDIATE` and `.PRECIOUS` control intermediate behavior; precious and
-not-intermediate patterns are recognized. Preexisting files are retained. Dry
-run, query, touch and silent modes have separate cleanup behavior. A missing
-intermediate file does not itself invalidate an existing parent: its real inputs
-are checked first, and the temporary chain is materialized only when required.
+on recipe failure, and before restarting after makefile remakes. Explicit
+prerequisites and requested goals retain their files. `.INTERMEDIATE`,
+`.SECONDARY`, `.NOTINTERMEDIATE` and `.PRECIOUS` control intermediate
+behavior. Both `.PRECIOUS` and `.NOTINTERMEDIATE` accept patterns.
+Preexisting files are retained.
+
+A double-colon recipe can supply a new local intermediate when an implicit
+rule names it through a stem. A target-specific variable alone leaves that
+file eligible for cleanup. A literal edge, an explicit prerequisite mention,
+or a direct request for the file keeps it. The normal protections for
+precious and secondary files still apply. This path requires an absent
+directory entry, so it also preserves dangling symbolic links.
+
+Dry-run, query, touch and silent modes have separate cleanup behavior.
+When an intermediate file is missing, rmake checks its inputs before
+deciding whether to rebuild an existing parent. It creates the temporary
+chain only when required.
 Optional missing includes can now select implicit rules too.
 
 Validation adds 39 original differential cases and six stateful scenarios with
