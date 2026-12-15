@@ -1579,6 +1579,8 @@ struct RecipeEnvironment {
 struct PrerequisiteChange {
     debug: bool,
     automatic: bool,
+    // An implicit peer can replace this file later in the same scan.
+    group_stale: Option<bool>,
 }
 
 /// A dependency traversal can yield without holding a recipe slot. Only the
@@ -1614,7 +1616,13 @@ struct RuleState {
     // suppressing the visited edge. Keep those two identities owned and separate.
     #[allow(clippy::box_collection)]
     presentation_drops: Option<Box<HashSet<usize>>>,
-    deferred_intermediates: Vec<Vec<u8>>,
+    deferred_intermediates: Vec<DeferredIntermediate>,
+}
+
+enum DeferredIntermediate {
+    Build(Vec<u8>),
+    // A completed input needs only the owner's verbose update visit.
+    Reconsider(usize),
 }
 
 impl RuleState {
@@ -1657,6 +1665,7 @@ enum BuildVisit {
     NamedRemakeWithoutPoll,
     GoalPassStart,
     RevisitPrerequisite,
+    InspectIntermediate,
     PrerequisiteAfterRecipe,
 }
 
@@ -9300,6 +9309,20 @@ impl Engine {
                 && self.has_requested_goal_name(target))
     }
 
+    /// A later implicit search can mark an already completed source
+    /// intermediate. A timestamp inspection of that source is silent.
+    fn debug_inspects_completed_leaf(&self, target: &[u8]) -> bool {
+        self.output.debug_mask().has(crate::debug::Mask::VERBOSE)
+            && self.intermediates.contains(target)
+            && !self.database.rules.contains_key(target)
+            && !self.parallel_graph()
+            && self.local_implicit_update()
+            && self.plain_implicit_search_leaf_name(target)
+            && self.file_traversals.outcome(target).is_some_and(|child| {
+                child.time.is_some() && !child.ran && !child.failed && !child.question_outdated
+            })
+    }
+
     /// Missing intermediate files do not by themselves make a parent stale.
     /// Update their real inputs first, and materialize the chain only if an
     /// input is newer than the parent (or another prerequisite requires it).
@@ -9354,7 +9377,13 @@ impl Engine {
             }
         };
         if direct || present {
-            let mut outcome = self.build(target, Some(parent), depth);
+            let visit = if parent.branch.is_none() && self.debug_inspects_completed_leaf(target) {
+                BuildVisit::InspectIntermediate
+            } else {
+                BuildVisit::Ordinary
+            };
+            let mut outcome =
+                self.build_recording_initial_time(target, Some(parent), depth, None, visit, None);
             if !self.pending(target) {
                 outcome = self.observe_updated(target, outcome);
             }
@@ -13268,8 +13297,11 @@ impl Engine {
     }
 
     fn ordinary_implicit_history_allowed(&self) -> bool {
-        self.options.no_rules
-            && !self.remaking
+        self.options.no_rules && self.ordinary_implicit_update()
+    }
+
+    fn ordinary_implicit_update(&self) -> bool {
+        !self.remaking
             && self.active_makefile_remake.is_none()
             && !MakefileModes::from_options(&self.options).active()
     }
@@ -13279,14 +13311,24 @@ impl Engine {
     }
 
     fn plain_implicit_history_allowed(&self) -> bool {
-        self.ordinary_implicit_history_allowed()
+        self.options.no_rules && self.plain_implicit_update()
+    }
+
+    fn plain_implicit_update(&self) -> bool {
+        self.ordinary_implicit_update()
             && !self.database.has_vpaths()
             && self.vpath_dirs.is_empty()
             && self.gpath_dirs.is_empty()
     }
 
     fn local_implicit_history_allowed(&self) -> bool {
-        self.plain_implicit_history_allowed()
+        self.options.no_rules && self.local_implicit_update()
+    }
+
+    // After rule selection, a completed input has the same freshness and
+    // visit semantics whether or not built-in rules took part in the search.
+    fn local_implicit_update(&self) -> bool {
+        self.plain_implicit_update()
             && self.assumptions.is_none()
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
@@ -14394,8 +14436,9 @@ impl Engine {
                             let stem_derived = candidate.stem_dependencies.contains(&index);
                             // A relative prerequisite with a directory component
                             // is observed even before the first filesystem change.
-                            // A fixed prerequisite in a nonterminal rule also
-                            // needs a directory observation, including the current directory.
+                            // A nonterminal rule also observes the current
+                            // directory for fixed inputs and local stem inputs
+                            // that can bypass the later membership lookup.
                             let relative_directory =
                                 !name.starts_with(b"/") && name.contains(&b'/');
                             let fixed_nonterminal = !terminal && !stem_derived;
@@ -14420,7 +14463,11 @@ impl Engine {
                                 && self.plain_implicit_basename(target);
                             let refresh_declared_directory = !deferred
                                 && ((ordinary_local_search
-                                    && (relative_directory || fixed_nonterminal))
+                                    && (relative_directory
+                                        || fixed_nonterminal
+                                        || (!terminal
+                                            && self.local_implicit_update()
+                                            && self.plain_implicit_basename(name))))
                                     || single_mode_basename
                                     || (parallel_direct_search
                                         && single_stem_candidate
@@ -16086,7 +16133,7 @@ impl Engine {
                     input,
                 );
             }
-            if !traced_optional_failure {
+            if !traced_optional_failure && visit != BuildVisit::InspectIntermediate {
                 if reentered {
                     self.debug_completed_double_colon_declarations(target, 0..1, debug_depth);
                 } else if self.debug_was_considered(target) {
@@ -19615,10 +19662,24 @@ impl Engine {
                 };
             // A shared intermediate can finish during this pass. Check its
             // inferred input's age once the goal's prerequisites have settled.
-            state.stale |= state.rule.normal_prerequisites().any(|name| {
-                !state.dropped.contains(name)
-                    && (self
-                        .file_traversals
+            state.stale |= state
+                .rule
+                .dependencies
+                .iter()
+                .enumerate()
+                .any(|(index, dep)| {
+                    let name = dep.name.as_slice();
+                    if dep.order_only || dep.is_wait_barrier() || state.dropped.contains(name) {
+                        return false;
+                    }
+                    if let Some(stale) = state
+                        .changed_edges
+                        .as_ref()
+                        .and_then(|edges| edges.get(&index)?.group_stale)
+                    {
+                        return stale;
+                    }
+                    self.file_traversals
                         .outcome(name)
                         .is_some_and(|child| self.prerequisite_stale(state.comparison, *child))
                         || (recheck_implicit_goal_input
@@ -19631,8 +19692,8 @@ impl Engine {
                                         None
                                     }
                                 })
-                                .is_some_and(|time| Some(time) > state.comparison)))
-            });
+                                .is_some_and(|time| Some(time) > state.comparison))
+                });
         }
         // A stale parent can launch its intermediate while a sibling
         // is running. A later request for that same file then shares
@@ -19650,7 +19711,21 @@ impl Engine {
                     && state.branch.is_none()
                     && self.ordinary_queries.first_verdict.is_none()
                     && !MakefileModes::from_options(&self.options).active();
-                for dependency in &state.deferred_intermediates {
+                for deferred in &state.deferred_intermediates {
+                    let dependency = match deferred {
+                        DeferredIntermediate::Build(name) => name,
+                        DeferredIntermediate::Reconsider(index) => {
+                            // GNU clears the considered mark before each forced
+                            // update, including repeated and order-only edges.
+                            let name = &state.rule.dependencies[*index].name;
+                            self.debug_consider(name, name, debug_depth + 1);
+                            crate::debug::emit(
+                                &self.output,
+                                crate::debug::Event::Already(name, debug_depth + 1),
+                            );
+                            continue;
+                        }
+                    };
                     // A resumed prefix already observed the completed head.
                     // Re-entering it here would add a second diagnostic visit.
                     if state.waited_for_prerequisites
@@ -19755,7 +19830,7 @@ impl Engine {
     }
 
     fn ready_intermediate_goal(&self, state: &RuleState) -> bool {
-        let [name] = state.deferred_intermediates.as_slice() else {
+        let [DeferredIntermediate::Build(name)] = state.deferred_intermediates.as_slice() else {
             return false;
         };
         state.stale
@@ -20015,11 +20090,13 @@ impl Engine {
             && rmake_core::filenames::archive_parts(target).is_none()
             && rmake_core::filenames::archive_parts(&dependency.name).is_none()
             && explicit_recipe(&state.rule)
-            && self
-                .database
-                .rules
-                .get(&dependency.name)
-                .is_some_and(explicit_recipe)
+            // Capture the initial clock before implicit search can select a
+            // recipe. A grouped recipe can update this named input as well.
+            && self.database.rules.get(&dependency.name).is_none_or(|rule| {
+                rule.double_colon.is_none()
+                    && !rule.default_recipe
+                    && (rule.stem.is_none() || rule.implicit_pattern.is_some())
+            })
     }
 
     // A later consumer in the same initial goal scan can use the
@@ -20213,7 +20290,9 @@ impl Engine {
             } else {
                 state.inspections.remove(&index);
                 if !self.file_traversals.has_outcome(dependency) {
-                    state.deferred_intermediates.push(dependency.clone());
+                    state
+                        .deferred_intermediates
+                        .push(DeferredIntermediate::Build(dependency.clone()));
                 }
                 if !occurrence.order_only && (child.time.is_none() || child.time > state.comparison)
                 {
@@ -20252,7 +20331,24 @@ impl Engine {
                 || unknown_archive
                 || self.cached_double_colon_input_due(dependency)
             {
-                let build_visit = if first && state.replay_cached_after_recipe {
+                let build_visit = if first
+                    && state.branch.is_none()
+                    && state.rule.implicit_pattern.is_some()
+                    && self.debug_inspects_completed_leaf(dependency)
+                {
+                    // Inspect copies contributed by grouped peers too, but
+                    // only the owner's edges enter the update pass.
+                    if state
+                        .group
+                        .as_ref()
+                        .is_none_or(|group| index < group.recipe_rule.dependencies.len())
+                    {
+                        state
+                            .deferred_intermediates
+                            .push(DeferredIntermediate::Reconsider(index));
+                    }
+                    BuildVisit::InspectIntermediate
+                } else if first && state.replay_cached_after_recipe {
                     BuildVisit::PrerequisiteAfterRecipe
                 } else if !first
                     && !unknown_archive
@@ -20347,18 +20443,40 @@ impl Engine {
             let automatic = !pending
                 && !child.failed
                 && child.ran_refresh()
-                && initial_time
-                    .flatten()
-                    .zip(child.time)
-                    .is_some_and(|(before, after)| {
-                        before != after && Some(after) <= state.comparison
-                    })
+                // A known absence is a real observation. A recipe that
+                // creates a file with an old clock still changed this edge.
+                && initial_time.zip(child.time).is_some_and(|(before, after)| {
+                    before != Some(after) && Some(after) <= state.comparison
+                })
                 && fs::symlink_metadata(os(dependency)).is_ok_and(|metadata| metadata.is_file());
-            if !pending && (debug || automatic) {
-                state
-                    .changed_edges
-                    .get_or_insert_default()
-                    .insert(index, PrerequisiteChange { debug, automatic });
+            // A serial consumer decides whether it needs a rebuild as each
+            // prerequisite finishes. An implicit group may subsequently run
+            // for another member, even through an order-only dependency.
+            let group_stale = (first
+                && !pending
+                && !child.failed
+                && !child.question_outdated
+                && child.time.is_some()
+                && state.comparison.is_some()
+                && state.branch.is_none()
+                && !self.parallel_graph()
+                && self
+                    .database
+                    .rules
+                    .get(dependency)
+                    .is_some_and(|rule| rule.implicit_pattern.is_some() && rule.group.is_some())
+                && self.local_implicit_update()
+                && self.plain_implicit_search_leaf_name(dependency))
+            .then(|| !occurrence.order_only && self.prerequisite_stale(state.comparison, child));
+            if !pending && (debug || automatic || group_stale.is_some()) {
+                state.changed_edges.get_or_insert_default().insert(
+                    index,
+                    PrerequisiteChange {
+                        debug,
+                        automatic,
+                        group_stale,
+                    },
+                );
             }
             if first
                 && child.completion == CompletionTime::ArchiveUnknown
@@ -20734,13 +20852,15 @@ impl Engine {
                 stale |= inspected_stale;
                 let timestamp_stale = self.prerequisite_stale(comparison, child)
                     || (inspected_stale && !self.parallel_graph());
-                stale |= timestamp_stale;
+                // The final clock is visible in $? and verbose output, but
+                // does not replace an earlier implicit group freshness check.
+                let edge = changed_edges.as_ref().and_then(|edges| edges.get(&index));
+                stale |= edge
+                    .and_then(|edge| edge.group_stale)
+                    .unwrap_or(timestamp_stale);
                 // An actual serial change belongs in $? when the parent runs,
                 // even when the final prerequisite timestamp is still older.
-                let changed = changed_edges
-                    .as_ref()
-                    .and_then(|edges| edges.get(&index))
-                    .is_some_and(|edge| edge.automatic);
+                let changed = edge.is_some_and(|edge| edge.automatic);
                 if (timestamp_stale || changed)
                     && capture_automatic
                     && !occurrence.hidden
@@ -20808,8 +20928,24 @@ impl Engine {
             // is current. Its inspection did not produce a completion record.
             let deferred: HashSet<_> = deferred_intermediates
                 .iter()
-                .map(|name| self.aliases.resolve(name))
+                .filter_map(|item| match item {
+                    DeferredIntermediate::Build(name) => Some(self.aliases.resolve(name)),
+                    DeferredIntermediate::Reconsider(_) => None,
+                })
                 .collect();
+            // An explicit group scans the owner's own list again as a
+            // peer. A completed file's second visit observes no new change,
+            // even when the first visit ran its recipe and changed its age.
+            let repeated_owner = group.as_ref().is_some_and(|group| {
+                group.ordinary_explicit()
+                    && group.run.double_colon.is_none()
+                    && group
+                        .peer_segments
+                        .iter()
+                        .skip(1)
+                        .any(|peer| peer.target == target)
+            }) && !self.parallel_graph()
+                && self.local_implicit_update();
             for (index, occurrence) in rule.dependencies.iter().enumerate() {
                 let dependency = &occurrence.name;
                 if occurrence.is_wait_barrier() || dropped.contains(dependency) {
@@ -20822,7 +20958,9 @@ impl Engine {
                 let changed = changed_edges
                     .as_ref()
                     .and_then(|edges| edges.get(&index))
-                    .is_some_and(|edge| edge.debug);
+                    .is_some_and(|edge| edge.debug)
+                    && !(repeated_owner
+                        && child.is_some_and(|child| child.ran_refresh() && child.time.is_some()));
                 let inspected_stale = intermediate_stale
                     .as_ref()
                     .is_some_and(|edges| edges.contains(&index));

@@ -199,6 +199,214 @@ fn equal_nanoseconds_are_current_and_one_nanosecond_newer_rebuilds() {
 }
 
 #[test]
+fn verbose_reconsiders_shared_implicit_inputs_only_during_the_owner_update() {
+    let revisit = "  Considering target file 'x.src'.\n  File 'x.src' was considered already.\n";
+    let seed = "  Considering target file 'seed'.\n  Finished prerequisites of target file 'seed'.\n  No need to remake target 'seed'.\n";
+    for (rules, current, expected) in [
+        ("%.a %.b &: %.src", true, String::new()),
+        ("%.a %.b &: %.src", false, revisit.to_owned()),
+        ("%.a: %.src ; @:\n%.b: %.src seed", true, seed.to_owned()),
+        (
+            "%.a: %.src ; @:\n%.b: %.src seed",
+            false,
+            format!("{seed}{revisit}"),
+        ),
+        (
+            "%.a: %.src ; @:\n%.b: %.src | %.src",
+            false,
+            revisit.repeat(2),
+        ),
+        (
+            "%.a: %.src ; @:\n%.b: x.src",
+            false,
+            "  Pruning file 'x.src'.\n".to_owned(),
+        ),
+    ] {
+        let makefile = format!("all: x.a x.b ; @:\n{rules} ; @printf a > x.a; printf b > x.b\n");
+        let project = Project::new(makefile.as_bytes());
+        project.file("x.src", b"source", 30, 0);
+        project.file("seed", b"seed", 10, 0);
+        project.file("x.a", b"current", 40, 0);
+        project.file("x.b", b"original", if current { 40 } else { 20 }, 0);
+        let output = project
+            .command()
+            .args(["--debug=v", "all"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, after) = stdout
+            .split_once(" Considering target file 'x.b'.\n")
+            .unwrap();
+        let (visits, _) = after
+            .split_once(" Finished prerequisites of target file 'x.b'.\n")
+            .unwrap();
+        assert_eq!(visits, expected, "{makefile}\n{stdout}");
+        assert_eq!(fs::read(project.0.join("x.src")).unwrap(), b"source");
+        assert_eq!(
+            fs::read(project.0.join("x.b")).unwrap(),
+            if current { &b"original"[..] } else { b"b" }
+        );
+    }
+}
+
+#[test]
+fn serial_consumer_keeps_the_age_seen_before_an_implicit_peer_rebuilt_its_input() {
+    for (parent, rewritten, dependencies, expected) in [
+        (5, 6, "x.a | x.b", "original"),
+        (5, 6, "x.a | x.b x.a", "original"),
+        (5, 6, "x.a x.b", "built x.a x.b"),
+        (2, 2, "x.a | x.b", "built "),
+        (2, 6, "x.a | x.b", "built x.a"),
+    ] {
+        let makefile = format!(
+            "all: {dependencies} ; @printf 'built %s' '$?' > all\n\
+             %.a %.b &: %.src ; @printf refreshed > x.a; printf peer > x.b; touch -d @{rewritten} x.a x.b\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        project.file("all", b"original", parent, 0);
+        project.file("x.a", b"first", 4, 0);
+        project.file("x.src", b"source", 3, 0);
+        let output = project.command().arg("all").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert_eq!(fs::read(project.0.join("x.a")).unwrap(), b"refreshed");
+        assert_eq!(fs::read(project.0.join("x.b")).unwrap(), b"peer");
+        assert_eq!(
+            fs::read_to_string(project.0.join("all")).unwrap(),
+            expected,
+            "{makefile}"
+        );
+    }
+}
+
+#[test]
+fn a_serial_prerequisite_changed_during_its_own_visit_belongs_in_question_mark() {
+    for (rule, existing, expected) in [
+        ("x.a: x.src", None, "x.a stamp"),
+        ("%.a: %.src", Some(2), "x.a stamp"),
+        ("x.a x.b &: x.src", Some(2), "x.a stamp"),
+        ("%.a %.b &: %.src", None, "x.a stamp"),
+        ("%.a %.b &: %.src", Some(3), "stamp"),
+    ] {
+        let makefile = format!(
+            "first later: x.a stamp ; @printf '%s' '$?' > $@\n\
+             {rule} ; @printf updated > x.a; printf peer > x.b; touch -d @3 x.a x.b\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        project.file("first", b"", 5, 0);
+        project.file("later", b"", 5, 0);
+        project.file("stamp", b"", 7, 0);
+        project.file("x.src", b"", 4, 0);
+        if let Some(before) = existing {
+            project.file("x.a", b"initial", before, 0);
+        }
+        let output = project.command().args(["first", "later"]).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert_eq!(fs::read(project.0.join("x.a")).unwrap(), b"updated");
+        assert_eq!(
+            fs::read_to_string(project.0.join("first")).unwrap(),
+            expected,
+            "{makefile}"
+        );
+        assert_eq!(fs::read(project.0.join("later")).unwrap(), b"stamp");
+    }
+}
+
+#[test]
+fn built_in_rules_preserve_completed_implicit_input_visits_and_freshness() {
+    let project = Project::new(
+        b"all: x.a | x.b ; @printf rebuilt > all\n\
+          %.a %.b &: %.src ; @printf peer > x.b; touch -d @6 x.a x.b\n",
+    );
+    project.file("x.src", b"source", 3, 0);
+    project.file("x.a", b"first", 4, 0);
+    project.file("all", b"current", 5, 0);
+    let output = Command::new(env!("CARGO_BIN_EXE_rmake"))
+        .current_dir(&project.0)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .env("HOME", &project.0)
+        .args(["--debug=v", "all"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout
+            .matches("File 'x.src' was considered already.")
+            .count(),
+        1,
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Pruning file 'x.src'."), "{stdout}");
+    assert_eq!(fs::read(project.0.join("x.b")).unwrap(), b"peer");
+    assert_eq!(fs::read(project.0.join("all")).unwrap(), b"current");
+}
+
+#[test]
+fn verbose_group_owner_reports_the_input_age_from_its_last_scan() {
+    for (targets, age) in [("all other &", "older"), ("all other", "newer")] {
+        let makefile = format!(
+            "{targets}: input stamp ; @printf all > all; printf peer > other\n\
+             input: source ; @printf updated > input; touch -d @3 input\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        project.file("input", b"original", 2, 0);
+        project.file("source", b"", 4, 0);
+        project.file("all", b"", 5, 0);
+        project.file("other", b"", 5, 0);
+        project.file("stamp", b"", 7, 0);
+        let output = project
+            .command()
+            .args(["--debug=v", "all"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!(
+                " Prerequisite 'input' is {age} than target 'all'.\n"
+            )),
+            "{stdout}"
+        );
+        assert_eq!(fs::read(project.0.join("input")).unwrap(), b"updated");
+    }
+}
+
+#[test]
+fn declared_stem_input_refreshes_the_directory_before_implicit_search_accepts_it() {
+    let project = Project::new(
+        b"all: marker x.b ; @:\n\
+          marker: ; @echo first\n\
+          x.src: ;\n\
+          %.b: %.src ; @echo next $<\n",
+    );
+    project.file("x.src", b"source", 3, 0);
+    let output = project
+        .command()
+        .args(["--debug=v,i", "-p", "all"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains(
+        "Directory . cache invalidated (count 1 != command 2)\n   Trying implicit prerequisite 'x.src'.\n   'x.src' ought to exist.\n"
+    ), "{stdout}");
+    assert!(
+        stdout.contains("# No files, no impossibilities in 1 directories.\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("next x.src\n"), "{stdout}");
+}
+
+#[test]
 fn order_only_prerequisite_does_not_invalidate_existing_target() {
     let project = Project::new(b"output: | directory\n\t@printf wrong > output\n");
     project.file("output", b"retained", 1000, 0);
