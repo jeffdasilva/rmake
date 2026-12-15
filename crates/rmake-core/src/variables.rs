@@ -4483,6 +4483,7 @@ pub(crate) struct ActiveContext {
     keys: Vec<InheritedActiveBinding>,
     parent: Option<Arc<ActiveContext>>,
     count: usize,
+    call_slots: usize,
 }
 
 struct Expansion<'a, 'b> {
@@ -4590,8 +4591,25 @@ impl Expansion<'_, '_> {
                 0
             }
     }
+    fn inherited_call_slots(&self) -> usize {
+        self.inherited_active
+            .as_ref()
+            .map_or(0, |active| active.call_slots)
+    }
+
+    fn active_call_slots(&self) -> usize {
+        // A named target read can suspend the caller's lexical frames.
+        // Its nested calls still mask the same positional slots.
+        self.bindings
+            .iter()
+            .rev()
+            .find_map(|frame| frame.call_arguments)
+            .unwrap_or_else(|| self.inherited_call_slots())
+    }
+
     fn snapshot_active(&self) -> Option<Arc<ActiveContext>> {
-        if self.active.is_empty() {
+        let call_slots = self.active_call_slots();
+        if self.active.is_empty() && call_slots == self.inherited_call_slots() {
             self.inherited_active.clone()
         } else {
             Some(Arc::new(ActiveContext {
@@ -4608,6 +4626,7 @@ impl Expansion<'_, '_> {
                     .collect(),
                 parent: self.inherited_active.clone(),
                 count: self.regular_active_count(),
+                call_slots,
             }))
         }
     }

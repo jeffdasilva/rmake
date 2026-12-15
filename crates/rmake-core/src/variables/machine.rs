@@ -1083,12 +1083,7 @@ impl Expansion<'_, '_> {
         };
         // The nearest call frame already masks every older parameter. Insert
         // explicit arguments first, followed by any missing inherited slots.
-        let slots = self
-            .bindings
-            .iter()
-            .rev()
-            .find_map(|frame| frame.call_arguments)
-            .map_or(expanded.len(), |older| older.max(expanded.len()));
+        let slots = self.active_call_slots().max(expanded.len());
         let mut frame = LocalFrame::new(Some(slots));
         let end = expanded[0].len() - name_text.len() + name.len();
         for (index, value) in expanded.iter().enumerate() {

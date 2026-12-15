@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "call-suspended-slots-completed-control"
+requirement = "functions.control"
+candidate = "required"
+description = "A template call completed before eval leaves no active positional mask."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "build"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+saved=[in|local|file]
+'''
+stderr = ""

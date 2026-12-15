@@ -147,6 +147,12 @@ unvisited destination. The caller's live locals remain available for the nested
 read, and shell writes return to the same caller. Four fixtures cover reads,
 writeback, and multi-file nesting.
 
+A `call` inside an eager assignment can run while the caller's lexical
+bindings are suspended. The inner call still masks omitted arguments up to
+the outer call's highest position with empty automatic variables. Names
+beyond that position follow the usual target lookup. A call that finishes
+before `eval` reads its result leaves no mask behind.
+
 A target-specific `?=` read during evaluation uses the file's active or
 retained variable context. An existing inherited or activated pattern
 binding suppresses the right-hand side. That binding receives the privacy

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "call-suspended-slots-computed"
+requirement = "functions.control"
+candidate = "required"
+description = "An omitted argument selects the correct computed variable name on a completed target."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "done", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+fields=[saved|]
+'''
+stderr = ""
