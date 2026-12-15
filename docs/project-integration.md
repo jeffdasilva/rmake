@@ -71,7 +71,9 @@ before it creates a raw record directory or starts a project build.
 ## Choose a profile
 
 Parallel rows specify the jobserver transport and output synchronization mode.
-All profiles use the C locale and the manifest's compiler and environment inputs.
+All profiles use the C locale and the manifest's environment inputs. The
+manifest also sets the default compiler. See [Run a profile](#run-a-profile)
+for the profiles that accept `--cc`.
 
 | Exact profile ID | Target and execution | Main behavior |
 | --- | --- | --- |

@@ -623,6 +623,10 @@ covers mixed required and optional failure policies.
   record changes the name visible through every edge.
   [Order-only sibling](../tests/cases/vpath-unvisited-prerequisite-sibling/Makefile) ·
   [Permanent merge](../tests/cases/vpath-unvisited-prerequisite-permanent/Makefile)
+  At `ff8b1cd25`, the prerequisite lines matched GNU Make in 384 additional
+  sibling cases. Ten full reports still differed. When secondary expansion
+  reintroduced a previously merged name, rmake retained an extra file record.
+  Resolving this requires checking how a later lookup selects its input.
 - Late GPATH cases cover queued summaries for raw and canonical operands,
   named and unnamed visited destinations with prerequisite ancestry, and a
   separate row for a recreated raw spelling. Unvisited canonical rows preserve
@@ -1857,13 +1861,32 @@ interfaces retain their separate compatibility and correctness requirements.
 
 **Evidence**
 
-The [pinned project corpus](project-integration.md) includes serial leaf builds,
-recursive builds and shared jobservers. It covers xxHash, zlib, Lua, GNU gzip,
-GNU Patch and GNU Make itself, with exact comparisons across build, no-op and
-header-rebuild phases and independent executable checks. All 19 pinned profiles
-matched two GNU runs in each default build at `8f75a838b`. The comparison
-restored and hash-checked 640 raw records, including the Zstandard pipe
-fallback with an innermost `-j1` build.
+The [pinned project corpus](project-integration.md) defines 20 profiles across
+ten projects, including serial builds and recursive builds with shared
+jobservers. Build profiles compare exact outputs across fresh builds,
+no-ops and incremental rebuilds, with independent executable checks.
+The runner accepts `--cc` for explicitly selected xxHash, bzip2 and Lua
+profiles. The separate Lua link retry checks use the pinned compiler.
+
+At `ff8b1cd25`, the default debug and release builds each matched two GNU
+Make 4.4.1 runs across all 20 profiles and both Lua link retries. Verification
+restored and hash-checked 750 records. All 684 process observations agreed
+on status, output and filesystem contents within each comparison, including
+the 12 expected link failures. No process exceeded a limit or left children
+running.
+[Compared revision](https://github.com/jeffdasilva/rmake/pull/1430)
+
+Both default builds matched two GNU runs with GCC 13.3 and Clang 19.1.1.
+At `a381cd0e4`, verification restored 192 records for xxHash and the serial
+and FIFO bzip2 profiles, including 180 process observations. At `5b1ce2468`,
+the Lua pipe and FIFO profiles contributed 152 records, including 144
+process observations.
+[xxHash and bzip2](https://github.com/jeffdasilva/rmake/pull/1413) ·
+[Recursive Lua](https://github.com/jeffdasilva/rmake/pull/1420)
+
+At `8f75a838b`, all 19 profiles in that revision matched two GNU runs in
+each default build. The comparison restored and hash-checked 640 raw
+records, including the Zstandard pipe fallback with an innermost `-j1` build.
 [Exact project comparison](https://github.com/jeffdasilva/rmake/pull/1007)
 
 The [parallel static zlib profile](project-integration.md#xxhash-and-zlib)
@@ -2111,17 +2134,28 @@ the unchanged no-op filesystem and timestamps, and both compression round
 trips before and after the header rebuild.
 [Native dynamic musl Zstandard pipe-fallback job](https://github.com/jeffdasilva/rmake/actions/runs/47497002747/job/145602241596)
 
-The [developer-flow gate](../tests/developer-flows/README.md) exercises the actual
-top-level flows under GNU Make and rmake. It covers warm oracle bootstrap,
-cleanup modes, benchmark failures and positive untimed reports. Cold/warm
-bootstrap checks use verified inputs and disposable installation prefixes.
+The [developer-flow gate](../tests/developer-flows/README.md) defines 24
+top-level workflows under GNU Make and rmake. `make test-selfhost` selects
+seven of them, including all three Cargo build flows. Other cases cover
+warm oracle bootstrap, catalog installation, cleanup modes, benchmark
+failures and positive untimed reports. Separate cold and warm bootstrap
+checks use verified inputs and disposable installation prefixes.
+
 The incremental build flow changes the packager's `RMAKE_INCLUDEDIR`
 setting through the top-level Makefile. It checks the compiled path, a real
-rebuild, and a repeated build that preserves the executable. The focused
-self-hosted target exercises the same flow through rmake. A second flow
+rebuild, and a repeated build that preserves the executable. A second flow
 builds both development and release executables in one Cargo target tree.
 It changes `RMAKE_LIBDIR` for the release product alone and runs both
 executables after each make invocation to check profile isolation.
+The third flow checks that a stale `Cargo.lock` leaves the existing
+executable intact, then restores the lock file and verifies the rebuild
+and subsequent no-op under a FIFO jobserver.
+
+At `ff8b1cd25`, all 24 developer workflows matched two GNU runs in both
+default builds. Each build covered 36 phases, with three observations per
+phase. All 216 records agreed within each comparison on exit status and
+output streams, with no resource limit exceeded or child process left running.
+[Compared revision](https://github.com/jeffdasilva/rmake/pull/1430)
 
 At `6b77d3a7`, all 21 maintained developer flows matched two GNU runs in
 each default build. Verification checked 156 phase records, including the
