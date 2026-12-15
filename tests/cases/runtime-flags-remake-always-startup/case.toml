@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-remake-always-startup"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-B", "result"]
+timeout_seconds = 5
+description = "Command-line -B at initial startup still forces current includes and the ordinary goal."
+provenance = "Original phase and restart case checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+read=[] flags=[BrR]
+adjust=[BrR]
+refresh=[current.mk] newer=[input]
+goal=[result] newer=[input] flags=[BrR]
+'''

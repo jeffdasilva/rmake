@@ -1911,7 +1911,7 @@ struct FailedOwner {
 
 pub struct Engine {
     options: Options,
-    ordinary_always_make: Option<bool>,
+    phase_always_make: Option<bool>,
     requested_goal_names: Option<HashSet<Vec<u8>>>,
     requested_goal_aliases: HashSet<Vec<u8>>,
     clock_skew: Cell<ClockSkew>,
@@ -2517,7 +2517,7 @@ impl Engine {
         let requested_goal_names =
             (options.goals.len() >= 32).then(|| options.goals.iter().cloned().collect());
         let mut engine = Self {
-            ordinary_always_make: None,
+            phase_always_make: None,
             requested_goal_names,
             requested_goal_aliases: HashSet::new(),
             initial_plan,
@@ -4527,11 +4527,11 @@ impl Engine {
             // A makefile named on the command line uses the requested build mode.
             // All other makefile visits can run recipes even under -n/-q/-t.
             let modes = MakefileModes::from_options(&self.options);
-            let always = self.options.always;
+            // Remakes use the request at phase entry, suppressed after a
+            // restart. A live -B remains publishable and applies to ordinary
+            // goals without forcing later makefiles in this same pass.
+            self.phase_always_make = Some(self.options.always && restarts == 0);
             self.set_makefile_modes(MakefileModes::default());
-            if restarts > 0 {
-                self.options.always = false;
-            }
             let debug_before_remake = self.output.debug_mask();
             if !debug_before_remake.has(crate::debug::Mask::MAKEFILES) {
                 self.output.set_debug_mask(crate::debug::Mask::NONE);
@@ -4570,7 +4570,7 @@ impl Engine {
                 && (debug_before_remake == Mask::ALL
                     || debug_before_remake.bits() == remake_debug_bits | Mask::VERBOSE.bits())
                 && self.jobserver.is_some()
-                && !always
+                && !self.options.always
                 && self.options.output_sync.is_none()
                 && self.options.inherited_output_sync.is_none()
             {
@@ -6581,7 +6581,6 @@ impl Engine {
             }
             let settled_in_ordinary_mode = !MakefileModes::from_options(&self.options).active();
             self.set_makefile_modes(modes);
-            self.options.always = always;
             self.output.set_debug_mask(debug_before_remake);
             self.remaking = false;
             self.parallel_makefile_remakes = false;
@@ -6858,7 +6857,7 @@ impl Engine {
             return 2;
         }
         // Later flag decodes can publish -B without changing the goal policy.
-        self.ordinary_always_make = Some(self.options.always);
+        self.phase_always_make = Some(self.options.always);
         if restarts != 0 {
             self.publish_restarted_assumptions();
         }
@@ -7361,7 +7360,7 @@ impl Engine {
             && self.no_remake_recipe_fallback();
         let named_double_colon_dry_run = direct_required_dry_run && self.assumptions.is_none();
         let named_assumed_dry_run = direct_required_dry_run
-            && !self.options.always
+            && !self.always_make()
             && self.options.old_files.is_empty()
             && self.options.new_files.len() == 1;
         let mut named = HashMap::new();
@@ -7431,7 +7430,7 @@ impl Engine {
         };
         let name = name.as_slice();
         if !modes.only_dry_run()
-            || self.options.always
+            || self.always_make()
             || !self.options.no_rules
             || self.options.check_symlink_times
             || self.options.load_limit.is_some()
@@ -7820,7 +7819,7 @@ impl Engine {
         let terminal_name = without_dot_prefix(&terminal.name);
         if goal.as_slice() != terminal_name
             || !self.options.old_files.is_empty()
-            || self.options.always
+            || self.always_make()
             || self.options.check_symlink_times
             || self.options.load_limit.is_some()
             || !self.options.include_directories.is_empty()
@@ -16735,7 +16734,7 @@ impl Engine {
             return None;
         };
         if !self.parallel_makefile_remakes
-            || self.options.always
+            || self.always_make()
             || self.assumptions.is_some()
             || self.parallel_jobs.len() != requests.len()
             || !self.unruled_remake_source(&primary.name)
@@ -19657,7 +19656,7 @@ impl Engine {
     }
 
     fn always_make(&self) -> bool {
-        self.ordinary_always_make.unwrap_or(self.options.always)
+        self.phase_always_make.unwrap_or(self.options.always)
     }
 
     fn prerequisite_stale(&self, before: Option<SystemTime>, child: Outcome) -> bool {

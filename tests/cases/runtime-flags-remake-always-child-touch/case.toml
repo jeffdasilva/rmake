@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-remake-always-child-touch"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-t", "result"]
+timeout_seconds = 5
+description = "Send the live flag to a recursive child, then touch the current ordinary goal."
+provenance = "Original phase and restart case checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+read=[] flags=[rRt]
+child=[BrR]
+touch result
+'''

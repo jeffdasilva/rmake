@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-remake-always-group-query"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-q", "result"]
+timeout_seconds = 5
+description = "A repeated optional grouped include publishes a live request before a parallel query of a current goal."
+provenance = "Original phase and restart case checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 1
+stderr = ""
+stdout = '''
+read=[] flags=[qrR]
+group=[adjust.mk] flags=[BrR]
+goal=[result] newer=[input] flags=[BqrR]
+'''

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-remake-always-imported"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-B", "-j2", "--jobserver-style=pipe", "result"]
+timeout_seconds = 5
+description = "An imported restart count protects later current includes when a remake recipe appends -B."
+provenance = "Original phase and restart case checked against two pinned GNU Make 4.4.1 observations."
+
+[environment]
+MAKE_RESTARTS = "2"
+
+[expected]
+exit_code = 0
+stderr = ""
+stdout = '''
+read=[2] flags=[BrR]
+adjust=[BrR]
+goal=[result] newer=[input] flags=[BrR]
+'''
