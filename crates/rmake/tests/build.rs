@@ -1836,6 +1836,134 @@ fn implicit_rules_reenter_a_searched_leaf_before_reusing_its_timestamp() {
 }
 
 #[test]
+fn later_implicit_edges_keep_distinct_vpath_inputs_when_search_order_changes() {
+    for route in ["VPATH := alt:source", "vpath %.in alt:source"] {
+        let source = format!(
+            "{route}\nall: x.a x.b x.c x.d\n\t@$(eval MAKEFLAGS += -p):\n\
+             %.a: %.in ; @printf '%s' '$<' > $@\n\
+             %.b: %.in ; @printf '%s' '$<' > $@; printf earlier > alt/x.in\n\
+             %.c: %.in ; @printf '%s' '$<' > $@; printf local > x.in\n\
+             %.d: %.in ; @printf '%s' '$<' > $@\n"
+        );
+        let project = Project::new(source.as_bytes());
+        fs::create_dir(project.0.join("source")).unwrap();
+        fs::create_dir(project.0.join("alt")).unwrap();
+        project.file("source/x.in", b"original", 1_600_000_000, 0);
+        let result = project.command().args(["-s", "all"]).output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        for (target, input) in [
+            ("x.a", "source/x.in"),
+            ("x.b", "source/x.in"),
+            ("x.c", "alt/x.in"),
+            ("x.d", "x.in"),
+        ] {
+            assert_eq!(fs::read(project.0.join(target)).unwrap(), input.as_bytes());
+            assert!(
+                stdout.contains(&format!("\n{target}: {input}\n")),
+                "{stdout}"
+            );
+        }
+        for (leaf, content) in [
+            ("source/x.in", "original"),
+            ("alt/x.in", "earlier"),
+            ("x.in", "local"),
+        ] {
+            assert_eq!(fs::read(project.0.join(leaf)).unwrap(), content.as_bytes());
+            assert_eq!(
+                stdout.matches(&format!("\n{leaf}:\n")).count(),
+                1,
+                "{stdout}"
+            );
+        }
+    }
+}
+
+#[test]
+fn reentered_implicit_rules_bind_each_normal_and_order_only_input() {
+    let source = b"VPATH := alt:source\n\
+                   all: x.a x.b x.c ; @$(eval MAKEFLAGS += -p):\n\
+                   %.a: %.in %.in | %.aux\n\
+                   \t@printf earlier > alt/x.in; printf '%s' '$<|$^|$+|$|' > $@\n\
+                   %.b: %.aux %.in %.in | %.gate\n\
+                   \t@printf local > x.in; printf '%s' '$<|$^|$+|$|' > $@\n\
+                   %.c: %.aux | %.in %.in %.gate\n\
+                   \t@printf '%s' '$<|$^|$+|$|' > $@\n";
+    let project = Project::new(source);
+    fs::create_dir(project.0.join("source")).unwrap();
+    fs::create_dir(project.0.join("alt")).unwrap();
+    for name in ["source/x.in", "source/x.aux", "source/x.gate"] {
+        project.file(name, b"original", 1_600_000_000, 0);
+    }
+    let result = project.command().args(["-s", "all"]).output().unwrap();
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    for (target, prerequisites, automatic) in [
+        (
+            "x.a",
+            "source/x.in source/x.in | source/x.aux",
+            "source/x.in|source/x.in|source/x.in source/x.in|source/x.aux",
+        ),
+        (
+            "x.b",
+            "source/x.aux alt/x.in alt/x.in | source/x.gate",
+            "source/x.aux|source/x.aux alt/x.in|source/x.aux alt/x.in alt/x.in|source/x.gate",
+        ),
+        (
+            "x.c",
+            "source/x.aux | x.in x.in source/x.gate",
+            "source/x.aux|source/x.aux|source/x.aux|x.in source/x.gate",
+        ),
+    ] {
+        assert_eq!(
+            fs::read(project.0.join(target)).unwrap(),
+            automatic.as_bytes()
+        );
+        assert!(
+            stdout.contains(&format!("\n{target}: {prerequisites}\n")),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
+fn accepted_implicit_rule_collects_bindings_from_different_previous_owners() {
+    let project = Project::new(
+        b"VPATH := source\n\
+          all: x.a x.b x.c ; @$(eval MAKEFLAGS += -p):\n\
+          %.a: %.in %.aux ; @printf local > x.in; printf '%s' '$^' > $@\n\
+          %.b: %.in %.absent ; @printf unused > $@\n\
+          %.b: %.gate ; @printf '%s' '$<' > $@\n\
+          %.c: %.in %.aux | %.gate ; @printf '%s' '$^|$|' > $@\n",
+    );
+    fs::create_dir(project.0.join("source")).unwrap();
+    for name in ["source/x.in", "source/x.aux", "source/x.gate"] {
+        project.file(name, b"original", 1_600_000_000, 0);
+    }
+    let result = project.command().args(["-s", "all"]).output().unwrap();
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    for (name, automatic) in [
+        ("x.a", "source/x.in source/x.aux"),
+        ("x.b", "source/x.gate"),
+        ("x.c", "x.in source/x.aux|source/x.gate"),
+    ] {
+        assert_eq!(
+            fs::read(project.0.join(name)).unwrap(),
+            automatic.as_bytes()
+        );
+        let prerequisites = automatic.replace('|', " | ");
+        assert!(
+            stdout.contains(&format!("\n{name}: {prerequisites}\n")),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\
