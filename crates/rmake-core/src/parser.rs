@@ -397,6 +397,14 @@ pub struct SecondaryPrerequisite {
 }
 
 impl Rule {
+    // The members of an explicit single-colon group share a recipe,
+    // but each has its own declaration table and runtime bindings.
+    fn has_single_file_scope(&self) -> bool {
+        self.double_colon.is_none()
+            && self.grouped_double_id().is_none()
+            && self.implicit_group_identity().is_none()
+    }
+
     fn insert_targeted_waits(&mut self) {
         if self.dependencies.len() < 2 {
             return;
@@ -1231,7 +1239,7 @@ impl Database {
             variables.declared_file_status_name().filter(|target| {
                 self.rules
                     .get(*target)
-                    .is_some_and(|rule| rule.double_colon.is_none() && rule.group.is_none())
+                    .is_some_and(Rule::has_single_file_scope)
                     && crate::filenames::archive_parts(target).is_none()
             })
         });
@@ -1886,6 +1894,42 @@ mod include_tests {
             let (owner_after, global_after) = lookups(origin, edit);
             assert_eq!(owner_after - owner_before, expected);
             assert_eq!(global_after - global_before, expected);
+        }
+    }
+
+    #[test]
+    fn named_conditional_probes_a_shared_global_command_binding() {
+        for origin in [Origin::CommandLine, Origin::EnvironmentOverride] {
+            let mut database = Database::default();
+            database.enable_database_history().unwrap();
+            database
+                .variables
+                .define_literal(b"TOKEN", b"selected", origin)
+                .unwrap();
+            database
+                .read(b"caller: ;\nother: ;\n", b"Makefile")
+                .unwrap();
+            let globals = database.variables.clone();
+            let mut caller = database
+                .variables_for_target_with(b"caller", &globals, ExpansionContext::pure())
+                .unwrap();
+            let before = database.variables.database_stats().unwrap().lookups;
+            database
+                .expand_in(
+                    &mut caller,
+                    b"$(eval other: TOKEN ?= fallback)",
+                    ExpansionContext::pure(),
+                )
+                .unwrap();
+            let after = database.variables.database_stats().unwrap().lookups;
+            assert_eq!(after - before, 2);
+            let other = &database.target_scopes[b"other".as_slice()];
+            assert_eq!(other.database_stats().unwrap().lookups, 1);
+            assert!(other.get(b"TOKEN").is_none());
+            assert_eq!(
+                database.variables.get(b"TOKEN").unwrap().raw_value(),
+                b"selected"
+            );
         }
     }
 
@@ -4118,59 +4162,32 @@ impl Database {
             };
             let rhs = assignment.spec.value;
             let kind = assignment.spec.kind;
-            let single_colon = || {
+            let file_rule = || {
                 self.rules
                     .get(target)
-                    .filter(|rule| rule.double_colon.is_none())
+                    .filter(|rule| rule.has_single_file_scope())
             };
             let writes_file_binding = match name.as_slice() {
                 b".SHELLSTATUS" => {
                     scope.get(&name).is_none()
-                        && (declaration.head.is_some()
-                            || single_colon().is_some_and(|rule| rule.group.is_none()))
+                        && (declaration.head.is_some() || file_rule().is_some())
                 }
                 b"@" | b"%" | b"*" | b"<" | b"^" | b"+" | b"?" | b"|" => {
-                    // An override assignment can still select the retained
-                    // automatic binding in the named file's runtime table.
-                    let override_retained = assignment.origin == Origin::Override
-                        && matches!(
-                            kind,
-                            Assignment::Simple
-                                | Assignment::Recursive
-                                | Assignment::ImmediateRecursive
-                        )
-                        && !assignment.private
-                        && assignment.export.is_none()
-                        && scope.get(&name).is_none()
-                        && self
-                            .evaluation_scope
-                            .as_ref()
-                            .is_some_and(|caller| !caller.is_file_read_context(target))
-                        && single_colon().is_some_and(|rule| {
-                            rule.group.is_none()
-                                && rule.implicit_pattern.is_none()
-                                && !rule.default_recipe
-                        })
-                        && context
-                            .target_reads
-                            .as_deref()
-                            .is_some_and(|reads| !reads.has_file_aliases());
-                    (kind == Assignment::Append || override_retained)
-                        && declaration.head.is_none()
-                        && self
-                            .evaluation_scope
-                            .as_ref()
-                            .and_then(|caller| caller.get(&name))
-                            .is_some_and(|binding| binding.origin() == Origin::Automatic)
-                        && single_colon().is_some_and(|rule| {
-                            rule.group.as_ref().is_none_or(|group| {
-                                group.double_id.is_none()
-                                    && group.implicit_identity.is_none()
-                                    && context
-                                        .target_reads
-                                        .as_deref()
-                                        .is_some_and(|reads| !reads.has_file_aliases())
-                            })
+                    // An eager caller can lack automatic variables. Select the
+                    // destination file first and let its runtime binding decide
+                    // the assignment's flavor and priority.
+                    declaration.head.is_none()
+                        && self.evaluation_scope.is_some()
+                        && file_rule().is_some_and(|rule| {
+                            if rule.group.is_some() {
+                                context
+                                    .target_reads
+                                    .as_deref()
+                                    .is_some_and(|reads| !reads.has_file_aliases())
+                            } else {
+                                kind == Assignment::Append
+                                    || (rule.implicit_pattern.is_none() && !rule.default_recipe)
+                            }
                         })
                         && crate::filenames::archive_parts(target).is_none()
                 }
@@ -4191,19 +4208,28 @@ impl Database {
                 let scope = declaration
                     .scope_mut(&mut self.target_scopes, &mut self.detached_heads)
                     .expect("target declaration");
-                if assigned {
+                if let Some(selected) = assigned {
                     scope.retain_read_bindings(&declarations);
                     self.publish_target_scope(declaration, &name);
-                    if name != b".SHELLSTATUS"
-                        && !self
-                            .evaluation_bindings
-                            .iter()
-                            .any(|frame| frame.contains_key(&name))
+                    if selected != Origin::Override
+                        && name != b".SHELLSTATUS"
+                        && self.evaluation_lexical_binding(&name).is_none()
                         && let Some(caller) = &self.evaluation_scope
+                        && let Some(value) =
+                            caller.target_command_value(&name).map_err(parse_error)?
                     {
-                        // The caller's equally named automatic binding also
-                        // participates in the origin lookup after assignment.
-                        caller.record_database_lookup(&name);
+                        // A command value from the resumed caller replaces the
+                        // selected slot in place, retaining the file's qualifiers.
+                        self.with_target_read(
+                            target,
+                            &mut declarations,
+                            context.at(Some(location)),
+                            |_, read, _| {
+                                read.transfer_local_command_value(&name, value);
+                                Ok(())
+                            },
+                        )
+                        .map_err(parse_error)?;
                     }
                     continue;
                 }
@@ -4298,13 +4324,13 @@ impl Database {
                 let target_destination = declarations
                     .local_binding_slot(&name)
                     .map(|(_, value)| value);
-                let global_destination = caller
-                    .and_then(|caller| caller.local_binding(&name))
-                    .and_then(|_| {
-                        self.variables
-                            .local_binding_slot(&name)
-                            .map(|(_, value)| value)
-                    });
+                // Both scopes can resolve the same global command binding.
+                // Identical values still require the destination lookup and
+                // the caller's origin check after applying qualifiers.
+                let global_destination = self
+                    .variables
+                    .local_binding_slot(&name)
+                    .map(|(_, value)| value);
                 let record_other = caller.is_some_and(|caller| {
                     target_destination.is_some()
                         || caller.is_file_read_context(target)
@@ -4325,10 +4351,12 @@ impl Database {
                     })
                 };
                 let record_active = declaration.head.is_none()
-                    && !matches!(
-                        name.as_slice(),
-                        b"MAKEFLAGS" | b".SHELLSTATUS" | b".VARIABLES"
-                    )
+                    && !matches!(name.as_slice(), b"MAKEFLAGS" | b".VARIABLES")
+                    // A local shell result was handled above. Otherwise the
+                    // existing declaration, ancestor or global wins the lookup.
+                    && (name != b".SHELLSTATUS"
+                        || (self.rules.get(target).is_some_and(Rule::has_single_file_scope)
+                            && crate::filenames::archive_parts(target).is_none()))
                     && caller.is_some_and(|caller| {
                         // A nested eval can be expanding an unvisited declaration's
                         // own table before a runtime file scope exists.
@@ -4520,7 +4548,7 @@ impl Database {
                     transfer_command,
                     Some(ConditionalCommandDestination::Global)
                 ) {
-                    self.variables.transfer_global_command_value(&name, value);
+                    self.variables.transfer_local_command_value(&name, value);
                 } else {
                     let scope = declaration
                         .scope_mut(&mut self.target_scopes, &mut self.detached_heads)
@@ -4935,23 +4963,21 @@ impl Database {
         assignment: &TargetAssignment<'_>,
         location: &Location,
         context: ExpansionContext<'_>,
-    ) -> Result<bool, ExpandError> {
+    ) -> Result<Option<Origin>, ExpandError> {
         self.with_target_read(
             declaration.name,
             declarations,
             context,
             |database, read, context| {
+                // A previous declaration may have changed the origin of an
+                // automatic variable without moving it out of this file table.
                 let owns_binding = read.local_binding_slot(name).is_some_and(|(_, binding)| {
-                    if name == b".SHELLSTATUS" {
-                        binding.origin() >= Origin::Override
-                    } else {
-                        binding.origin() == Origin::Automatic && binding.flavor() == Flavor::Simple
-                    }
+                    name != b".SHELLSTATUS" || binding.origin() >= Origin::Override
                 });
                 if (declaration.head.is_none() && !read.is_file_read_context(declaration.name))
                     || !owns_binding
                 {
-                    return Ok(false);
+                    return Ok(None);
                 }
                 // The runtime binding already occupies a slot in the file's
                 // logical table. Resolve the assignment against its flavor and origin.
@@ -4981,7 +5007,9 @@ impl Database {
                         read.local_binding_slot(name),
                     );
                 }
-                Ok(true)
+                Ok(read
+                    .local_binding_slot(name)
+                    .map(|(_, binding)| binding.origin()))
             },
         )
     }

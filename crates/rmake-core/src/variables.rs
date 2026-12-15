@@ -1006,7 +1006,7 @@ impl VariableStore {
             .cloned())
     }
 
-    pub(crate) fn transfer_global_command_value(&mut self, name: &[u8], value: Variable) {
+    pub(crate) fn transfer_local_command_value(&mut self, name: &[u8], value: Variable) {
         Bindings::transfer_command_value(&mut self.variables, name, value);
     }
 

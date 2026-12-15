@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "automatic-named-nested"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "Two suspended eager declarations still select the completed file for the append suffix."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner", "caller", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+effect=[owner|seed]
+final=[owner|automatic|simple]
+'''
+stderr = ""

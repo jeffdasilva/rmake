@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "automatic-named-active"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "An eager declaration revisits the suspended recipe and runs an empty append suffix before returning."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+resumed=[owner|seen-owner]
+'''
+stderr = ""

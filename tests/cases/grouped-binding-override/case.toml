@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "grouped-binding-override"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A later override updates the retained shell result of the member named second in the group."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "owner", "caller", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+status=[owner|new|override|simple]
+status=[||undefined|undefined]
+'''
+stderr = ""
