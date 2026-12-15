@@ -1208,19 +1208,28 @@ while test ! -f middle.ready; do
 done
 test ! -e sample.mid && touch -d @1700000000 scan.ready
 "#;
-    for (grouped, leaf_age, middle_age, peer_age, rebuilt) in [
-        (false, 0, 1, None, false),
-        (false, 3, 1, None, true),
-        (false, 0, 3, None, true),
-        (true, 0, 1, Some(1), false),
-        (true, 0, 1, Some(0), true),
-        (true, 0, 1, None, true),
+    for (leaf_age, middle_age, peer_ages, rebuilt) in [
+        (0, 1, &[][..], false),
+        (3, 1, &[], true),
+        (0, 3, &[], true),
+        (0, 1, &[Some(1)], false),
+        (0, 1, &[Some(0)], true),
+        (0, 1, &[None], true),
+        (0, 1, &[Some(1), Some(5)], false),
+        (0, 1, &[Some(0), Some(5)], true),
+        (0, 1, &[Some(5), None], true),
+        (0, 1, &[Some(5), Some(1), Some(5)], false),
+        (0, 1, &[Some(5), Some(0), Some(5)], true),
+        (0, 1, &[None, Some(5), None], true),
     ] {
-        let (rule, peer) = if grouped {
-            ("%.final %.twin &:", " $*.twin")
-        } else {
-            ("%.final:", "")
-        };
+        let suffixes = &["twin", "third", "fourth"][..peer_ages.len()];
+        let mut rule = "%.final".to_string();
+        let mut peers = String::new();
+        for suffix in suffixes {
+            rule.push_str(&format!(" %.{suffix}"));
+            peers.push_str(&format!(" $*.{suffix}"));
+        }
+        rule.push_str(if suffixes.is_empty() { ":" } else { " &:" });
         let middle_time = BASE + middle_age;
         let makefile = format!(
             r#".PRECIOUS: %.mid
@@ -1230,18 +1239,21 @@ before-scan: $$(shell /bin/sh before-scan.sh)
 release: $$(shell test -f scan.ready && touch -d @1700000000 middle.release)
 %.out: %.mid ; @touch -d @1700000002 $@
 %.mid: %.in ; @touch -d @1700000000 middle.ready; i=0; while test ! -f middle.release; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; touch -d @{middle_time} $@
-{rule} %.mid | release ; @touch -d @1700000004 $@{peer}
+{rule} %.mid | release ; @touch -d @1700000004 $@{peers}
 "#,
         );
         let project = Project::new(makefile.as_bytes());
         project.file("before-scan.sh", before_scan, BASE, 0);
         project.file("sample.in", b"input\n", BASE + leaf_age, 0);
         project.file("sample.final", b"previous\n", BASE + 1, 0);
-        if let Some(age) = peer_age {
-            project.file("sample.twin", b"peer\n", BASE + age, 0);
+        for (suffix, age) in suffixes.iter().zip(peer_ages) {
+            if let Some(age) = age {
+                project.file(&format!("sample.{suffix}"), b"peer\n", BASE + age, 0);
+            }
         }
         let output = project
             .command()
+            .env("TZ", "UTC")
             .args([
                 "-j2",
                 "--jobserver-style=pipe",
@@ -1262,13 +1274,27 @@ release: $$(shell test -f scan.ready && touch -d @1700000000 middle.release)
                 .mtime(),
             expected
         );
-        if grouped && !rebuilt {
-            let stdout = String::from_utf8(output.stdout).unwrap();
-            let mut peer = stdout
-                .lines()
-                .skip_while(|line| !line.starts_with("sample.twin:"))
-                .take_while(|line| !line.is_empty());
-            assert!(peer.any(|line| line == "#  Dependencies recipe running (THIS IS A BUG)."));
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        for (suffix, &age) in suffixes.iter().zip(peer_ages) {
+            let name = format!("sample.{suffix}");
+            let expected_age = if rebuilt { 4 } else { age.unwrap() };
+            assert_eq!(
+                fs::metadata(project.0.join(&name)).unwrap().mtime(),
+                (BASE + expected_age) as i64
+            );
+            if !rebuilt {
+                let (_, peer) = stdout.split_once(&format!("\n{name}:")).unwrap();
+                let (peer, _) = peer.split_once("\n\n").unwrap();
+                assert!(
+                    peer.contains("#  Dependencies recipe running (THIS IS A BUG)."),
+                    "{peer}"
+                );
+                let seconds = 20 + expected_age;
+                assert!(
+                    peer.contains(&format!("#  Last modified 2023-11-14 22:13:{seconds}")),
+                    "{peer}"
+                );
+            }
         }
     }
 }

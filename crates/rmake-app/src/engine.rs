@@ -1669,7 +1669,7 @@ struct GroupState {
     // Dependency-order ranges skipped at blocked peer barriers.
     wait_frontiers: Vec<std::ops::Range<usize>>,
     frontiers_enabled: bool,
-    peer_time_after_wait: Option<Option<SystemTime>>,
+    peer_times_after_wait: Vec<Option<SystemTime>>,
     run: GroupRun,
 }
 
@@ -18380,7 +18380,7 @@ impl Engine {
                         .dependencies
                         .iter()
                         .any(|dependency| dependency.is_wait_barrier()),
-                peer_time_after_wait: None,
+                peer_times_after_wait: Vec::new(),
                 run: GroupRun {
                     double_colon: rule
                         .grouped_double_id()
@@ -18557,18 +18557,24 @@ impl Engine {
                 .values()
                 .any(|inspection| inspection.provisional_stale)
             && let Some(group) = &mut state.group
-            && group.peer_time_after_wait.is_none()
-            && let Some(peer) = self.implicit_goal_peer(target, group)
-            && !self.pending(peer)
+            && group.peer_times_after_wait.is_empty()
+            && let Some(peers) = self.implicit_goal_peers(target, &group.run)
+            && !peers.clone().any(|peer| self.pending(peer))
         {
-            // Like GNU's resumed group pass, sample the peer before checking
-            // the remaining prerequisites. Keep this observation local until
-            // we know the owner will skip its recipe.
-            let cached = self.database_times.borrow().get(peer).copied();
-            group.peer_time_after_wait = Some(cached.unwrap_or_else(|| modified(peer)));
+            // Sample the peers before checking remaining prerequisites.
+            // Keep these observations local until we know the owner skips
+            // its recipe. A missing peer makes the whole group stale.
+            for peer in peers {
+                let cached = self.database_times.borrow().get(peer).copied();
+                let time = cached.unwrap_or_else(|| modified(peer));
+                group.peer_times_after_wait.push(time);
+                if time.is_none() {
+                    break;
+                }
+            }
         }
         let resumed_group_input = state.waited_for_prerequisites
-            && self.observe_implicit_goal_peer(target, &mut state, replay_debug);
+            && self.observe_implicit_goal_peers(target, &mut state, replay_debug);
         self.visiting.insert(target.to_vec());
         let mut waiting = false;
         let mut normal_prerequisite_was_pending = false;
@@ -18872,7 +18878,7 @@ impl Engine {
             && state
                 .group
                 .as_deref()
-                .is_none_or(|group| self.implicit_goal_peer(target, group).is_some())
+                .is_none_or(|group| self.implicit_goal_peers(target, &group.run).is_some())
         {
             // GNU returns to the goal chain after observing its running
             // prerequisite, even if a later visit reaps it during this scan.
@@ -18881,7 +18887,7 @@ impl Engine {
         if !waiting {
             let recheck_group_input = resumed_group_input
                 || (shared_input_settled_in_pass
-                    && self.observe_implicit_goal_peer(target, &mut state, true));
+                    && self.observe_implicit_goal_peers(target, &mut state, true));
             let parallel_implicit_goal = self.parallel_graph()
                 && state.depth == 0
                 && state.branch.is_none()
@@ -19042,7 +19048,7 @@ impl Engine {
         self.finish_rule(target, state)
     }
 
-    fn observe_implicit_goal_peer(
+    fn observe_implicit_goal_peers(
         &self,
         target: &[u8],
         state: &mut RuleState,
@@ -19051,31 +19057,33 @@ impl Engine {
         if !self.implicit_goal_rechecks_input(target, state) {
             return false;
         }
-        let Some(peer) = state
-            .group
-            .as_deref()
-            .and_then(|group| self.implicit_goal_peer(target, group))
-        else {
+        let Some(group) = &mut state.group else {
             return false;
         };
-        // The first pass installs the implicit group. GNU checks its peer
-        // on the next comparison after observing a running prerequisite.
-        let cached = self.database_times.borrow().get(peer).copied();
-        let time = cached.unwrap_or_else(|| self.name_time(peer));
-        if time.is_none() && report_missing_peer {
-            crate::debug::emit(
-                &self.output,
-                crate::debug::Event::GroupedPeerMissing(peer, target, state.depth + 1),
-            );
+        let Some(peers) = self.implicit_goal_peers(target, &group.run) else {
+            return false;
+        };
+        // GNU installs the implicit group on the first pass. A subsequent
+        // comparison checks peers in reverse order up to the first absence.
+        let remember = self.assumptions.is_none() && group.peer_times_after_wait.is_empty();
+        for peer in peers {
+            let cached = self.database_times.borrow().get(peer).copied();
+            let time = cached.unwrap_or_else(|| self.name_time(peer));
+            if remember {
+                group.peer_times_after_wait.push(time);
+            }
+            state.comparison = state.comparison.min(time);
+            if time.is_none() {
+                if report_missing_peer {
+                    crate::debug::emit(
+                        &self.output,
+                        crate::debug::Event::GroupedPeerMissing(peer, target, state.depth + 1),
+                    );
+                }
+                state.stale = true;
+                break;
+            }
         }
-        // When the owner stays current the peer retains its earlier wait.
-        if self.assumptions.is_none()
-            && let Some(group) = &mut state.group
-        {
-            group.peer_time_after_wait.get_or_insert(time);
-        }
-        state.comparison = state.comparison.min(time);
-        state.stale |= time.is_none();
         true
     }
 
@@ -19160,19 +19168,25 @@ impl Engine {
         self.plain_inferred_leaf_time(input)
     }
 
-    fn implicit_goal_peer<'a>(&self, target: &[u8], group: &'a GroupState) -> Option<&'a [u8]> {
-        if !group.run.implicit || group.run.members.len() != 2 {
+    fn implicit_goal_peers<'a>(
+        &self,
+        target: &'a [u8],
+        run: &'a GroupRun,
+    ) -> Option<impl Iterator<Item = &'a [u8]> + Clone + use<'a>> {
+        if !run.implicit || run.members.len() < 2 {
             return None;
         }
-        let (peer, _, false) = group
-            .run
+        let peers = run
             .members
             .iter()
-            .find(|(name, _, _)| name != target)?
-        else {
+            .rev()
+            .filter(move |(name, _, _)| name.as_slice() != target);
+        if peers.clone().any(|(name, _, phony)| {
+            *phony || !self.plain_implicit_basename(name) || self.has_requested_goal_name(name)
+        }) {
             return None;
-        };
-        (self.plain_implicit_basename(peer) && !self.has_requested_goal_name(peer)).then_some(peer)
+        }
+        Some(peers.map(|(name, _, _)| name.as_slice()))
     }
 
     fn plain_inferred_leaf_time(&self, intermediate: &[u8]) -> Option<SystemTime> {
@@ -19197,16 +19211,16 @@ impl Engine {
         child: Outcome,
     ) -> bool {
         let comparison = if let Some(group) = &state.group {
-            let Some(peer) = self.implicit_goal_peer(target, group) else {
+            let Some(mut peers) = self.implicit_goal_peers(target, &group.run) else {
                 return false;
             };
-            if self.pending(peer) || self.file_traversals.has_outcome(peer) {
+            if peers.any(|peer| self.pending(peer) || self.file_traversals.has_outcome(peer)) {
                 return false;
             }
-            match group.peer_time_after_wait {
+            match group.peer_times_after_wait.iter().copied().min() {
                 Some(time) => state.comparison.min(time),
                 // A later prerequisite reaped the worker during this scan.
-                // The goal rescan will compare the peer for the first time.
+                // The goal rescan will compare the peers for the first time.
                 None if !state.waited_for_prerequisites
                     && self.implicit_goal_rechecks_input(target, state) =>
                 {
@@ -19384,7 +19398,7 @@ impl Engine {
                 && state
                     .group
                     .as_deref()
-                    .is_none_or(|group| self.implicit_goal_peer(target, group).is_some())
+                    .is_none_or(|group| self.implicit_goal_peers(target, &group.run).is_some())
                 && self.parallel_graph()
                 && self.plain_implicit_history_allowed()
                 && self.assumptions.is_none()
@@ -20064,13 +20078,14 @@ impl Engine {
             && !prerequisite_question
             && !outcome.failed
             && let Some(group) = group.as_deref()
-            && let Some(time) = group.peer_time_after_wait.flatten()
-            && let Some(peer) = self.implicit_goal_peer(target, group)
+            && !group.peer_times_after_wait.is_empty()
+            && let Some(peers) = self.implicit_goal_peers(target, &group.run)
         {
-            // The current owner skips its recipe. Its peer still records the
-            // earlier dependency wait in the file database.
-            self.retain_database_time(peer, Some(time));
-            self.database_waiting_group_peers.insert(peer.to_vec());
+            // Each peer retains its own timestamp and earlier dependency wait.
+            for (peer, &time) in peers.zip(&group.peer_times_after_wait) {
+                self.retain_database_time(peer, time);
+                self.database_waiting_group_peers.insert(peer.to_vec());
+            }
         }
         let debug_remake = stale && !outcome.failed && !prerequisite_question;
         let mut recipe_invalidated_time = false;

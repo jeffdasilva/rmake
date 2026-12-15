@@ -1027,8 +1027,10 @@ The goal still uses the intermediate's recorded timestamp for `$?`.
 When the shared intermediate is already visible while its recipe runs,
 the waiting goal rechecks the physical input as well. An input newer than
 the goal can force a rebuild even if the recipe left the intermediate at
-the same time as the goal. A grouped goal also checks its peer. If both
-outputs are current, the database retains the peer's earlier wait.
+the same time as the goal. A grouped goal checks the other outputs in
+reverse declaration order until it finds a missing file. The oldest
+observed output sets the comparison time. When the group stays current,
+each peer keeps its own timestamp and earlier wait in the database.
 The [parallel build tests](../crates/rmake/tests/build.rs) cover older,
 equal and newer inputs, missing peers and a following order-only prerequisite.
 The same comparison applies to one shared intermediate among plain literal
