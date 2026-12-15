@@ -94,6 +94,31 @@ class RuntimeSignalTests(unittest.TestCase):
         (self.root / 'work/out').touch()
         self.assertIn('target deletion policy', campaign.anchors(cell, double, events, self.root))
 
+    def test_parallel_double_wait_is_limited_to_the_known_gnu_delivery(self):
+        cell = campaign.Cell(signal.SIGPIPE, 'parent', jobs=2, second=signal.SIGXCPU)
+        self.assertEqual(cell.id, campaign.PARALLEL_WAIT_CASE)
+        events = ['ready', 'sent', 'acknowledged', 'second-sent']
+        wait = b'make: *** Waiting for unfinished jobs....\n'
+        delete = b"make: *** Deleting file 'out'\n"
+        once = conformance.Observation(b'', wait + delete, -signal.SIGXCPU, None, {})
+        twice = dataclasses.replace(once, stderr=wait * 2 + delete)
+        self.assertEqual(campaign.anchors(cell, twice, events, self.root, gnu=True), [])
+        self.assertEqual(campaign.compare_observations(cell, once, twice, self_test=True), [])
+        self.assertEqual(campaign.compare_observations(cell, twice, once), [])
+        self.assertIn('stderr', campaign.compare_observations(cell, once, twice))
+        self.assertTrue(campaign.anchors(cell, twice, events, self.root))
+        self.assertTrue(campaign.anchors(cell, twice, events[:-1], self.root, gnu=True))
+        for other in (dataclasses.replace(cell, style='fifo'), dataclasses.replace(cell, jobs=3)):
+            self.assertTrue(campaign.anchors(other, twice, events, self.root, gnu=True))
+        for changes in [dict(stderr=wait * 3 + delete), dict(stderr=delete + wait * 2),
+                        dict(stderr=wait * 2), dict(stdout=b'extra'), dict(returncode=2)]:
+            with self.subTest(changes=changes):
+                wrong = dataclasses.replace(twice, **changes)
+                self.assertTrue(campaign.anchors(cell, wrong, events, self.root, gnu=True))
+                self.assertIn('stderr', campaign.compare_observations(cell, once, wrong, self_test=True))
+        lost = dataclasses.replace(twice, filesystem={'work/unexpected': {'type': 'file'}})
+        self.assertEqual(campaign.compare_observations(cell, once, lost, self_test=True), ['filesystem'])
+
     def test_external_pool_retains_distinctive_bytes_and_borrowed_identity(self):
         for style in ('fifo', 'pipe'):
             pool = campaign.ExternalPool(self.root, style)

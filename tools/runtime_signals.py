@@ -28,6 +28,7 @@ NAMES = {signal.SIGHUP: b'Hangup', signal.SIGINT: b'Interrupt',
 PROTECTED = b'Original signal campaign protected bytes.\n'
 WAITING_FOR_JOBS = b'make: *** Waiting for unfinished jobs....\n'
 REENTRANT_WAIT_CASE = 'sigpipe-parent-j1-pipe-changed-then-sigxcpu'
+PARALLEL_WAIT_CASE = 'sigpipe-parent-j2-pipe-changed-then-sigxcpu'
 HELPER = b'''import ctypes
 import os
 from pathlib import Path
@@ -405,33 +406,37 @@ def capture(cell, root, authentication=None, descriptors=(), pool_reader=None):
     return observation, events
 
 
-def exact_streams(cell, observation):
+def exact_streams(cell, observation, *, gnu=False):
     stdout, stderr, status = cell.expected
     if (observation.stdout, observation.returncode) != (stdout, status):
         return False
     # GNU 4.4.1 job.c sets its waiting-message flag after printing. The
     # intentional second signal can reenter that handler before the flag is set.
-    return (observation.stderr == stderr
-            or (cell.id == REENTRANT_WAIT_CASE and observation.stderr == WAITING_FOR_JOBS + stderr))
+    # The j2 variant was observed in a GNU self-test. Keep the candidate's
+    # single waiting line mandatory for that profile.
+    reentrant = cell.id == REENTRANT_WAIT_CASE or (gnu and cell.id == PARALLEL_WAIT_CASE)
+    return observation.stderr == stderr or (reentrant and observation.stderr == WAITING_FOR_JOBS + stderr)
 
 
-def compare_observations(cell, reference, candidate):
+def compare_observations(cell, reference, candidate, *, self_test=False):
     errors = harness.differences(reference, candidate)
-    if (cell.id == REENTRANT_WAIT_CASE and 'stderr' in errors
-            and exact_streams(cell, reference) and exact_streams(cell, candidate)):
+    if ('stderr' in errors and cell.id in (REENTRANT_WAIT_CASE, PARALLEL_WAIT_CASE)
+            and exact_streams(cell, reference, gnu=True)
+            and exact_streams(cell, candidate, gnu=self_test)):
         errors.remove('stderr')
     return errors
 
 
-def anchors(cell, observation, events, root):
+def anchors(cell, observation, events, root, *, gnu=False):
     errors = []
-    if not exact_streams(cell, observation):
+    if not exact_streams(cell, observation, gnu=gnu):
         errors.append('independent exact stream/status anchors')
     if observation.limit or observation.leftover_processes: errors.append('process containment')
     if events[:2] != ['ready', 'sent']: errors.append('ready before controlled delivery')
     if cell.delivery == 'parent' and cell.number != 15 and 'acknowledged' not in events:
         errors.append('shutdown acknowledged before releasing child')
-    if cell.id == REENTRANT_WAIT_CASE and events != ['ready', 'sent', 'acknowledged', 'second-sent']:
+    if (cell.id in (REENTRANT_WAIT_CASE, PARALLEL_WAIT_CASE)
+            and events != ['ready', 'sent', 'acknowledged', 'second-sent']):
         errors.append('exact staged delivery order')
     work = root / 'work'
     if cell.kind == 'pair':
@@ -454,11 +459,11 @@ def anchors(cell, observation, events, root):
     return errors
 
 
-def execute(cell, root, fixture, executable, authentication=None, descriptors=(), pool_reader=None):
+def execute(cell, root, fixture, executable, authentication=None, descriptors=(), pool_reader=None, *, gnu=False):
     case = harness.Case(fixture, cell.id, 'runtime.signals', 'required', (), 6, {}, {})
     harness.reset_workspace(case, root, executable)
     observation, events = capture(cell, root, authentication, descriptors, pool_reader)
-    return observation, events, anchors(cell, observation, events, root)
+    return observation, events, anchors(cell, observation, events, root, gnu=gnu)
 
 
 def available(descriptor):
@@ -564,9 +569,9 @@ def main():
         for repeat in range(args.repeat):
             root = destination / 'run'
             root.mkdir(exist_ok=True)
-            expected, expected_events, expected_errors = execute(cell, root, fixture, args.oracle.resolve())
-            observed, events, errors = execute(cell, root, fixture, candidate)
-            errors += expected_errors + compare_observations(cell, expected, observed)
+            expected, expected_events, expected_errors = execute(cell, root, fixture, args.oracle.resolve(), gnu=True)
+            observed, events, errors = execute(cell, root, fixture, candidate, gnu=args.self_test)
+            errors += expected_errors + compare_observations(cell, expected, observed, self_test=args.self_test)
             row = dict(case=cell.id, repeat=repeat, errors=errors,
                        oracle=dataclasses.asdict(expected), candidate=dataclasses.asdict(observed),
                        oracle_events=expected_events, candidate_events=events)
