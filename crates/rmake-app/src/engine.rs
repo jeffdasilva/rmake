@@ -1750,10 +1750,19 @@ struct ReenteredLeaves {
 struct PreboundLeaves {
     occurrences: HashMap<Vec<u8>, Vec<BoundOccurrence>>,
     indexed: bool,
+    pending: HashMap<Vec<u8>, PendingLeaf>,
     active: HashMap<Vec<u8>, ActiveBindings>,
 }
 
 type ActiveBindings = HashMap<Option<usize>, Vec<(usize, Vec<u8>)>>;
+
+// An expanded name creates its record now but observes a location
+// only when reached. Occurrences before the boundary own the old record.
+// Immediate words on this same rule have already taken its searched name.
+struct PendingLeaf {
+    first_new: usize,
+    immediate: Vec<BoundOccurrence>,
+}
 
 struct BoundOccurrence {
     owner: Arc<[u8]>,
@@ -1762,6 +1771,15 @@ struct BoundOccurrence {
 }
 
 impl PreboundLeaves {
+    fn index(&mut self, database: &Database) {
+        if !self.indexed {
+            for (name, rule) in &database.rules {
+                self.remember(database, name, rule);
+            }
+            self.indexed = true;
+        }
+    }
+
     fn remember(&mut self, database: &Database, name: &[u8], rule: &Rule) {
         let branches = rule
             .double_colon
@@ -1789,6 +1807,15 @@ impl PreboundLeaves {
                 }
             }
         }
+    }
+
+    fn on_resume(&mut self, owner: &[u8], branch: Option<usize>, index: usize, name: &[u8]) {
+        self.active
+            .entry(owner.to_vec())
+            .or_default()
+            .entry(branch)
+            .or_default()
+            .push((index, name.to_vec()));
     }
 
     fn update_active(
@@ -10690,7 +10717,39 @@ impl Engine {
         {
             return Ok(None);
         }
-        if let Some(mut outcome) = self.file_traversals.outcome(target).copied() {
+        if self
+            .prebound_leaves
+            .as_ref()
+            .is_some_and(|leaves| leaves.pending.contains_key(target))
+            && let Some(searched) = self.resolved_names.get(target).cloned()
+        {
+            let observed = self
+                .find_vpath(target, true)
+                .map_err(|error| self.expansion_error(None, &error))?;
+            if let Some((Some(name), time)) = &observed
+                && *name == searched
+            {
+                if let Some(leaves) = &mut self.prebound_leaves
+                    && let Some(pending) = leaves.pending.remove(target)
+                {
+                    // Matching names collapse to a single record. Restore
+                    // the logical spelling in the ready recipe occurrences.
+                    for occurrence in pending.immediate {
+                        leaves.on_resume(
+                            &occurrence.owner,
+                            occurrence.branch,
+                            occurrence.index,
+                            target,
+                        );
+                    }
+                }
+                self.merge_searched_leaf(target, name, *time);
+                return Ok(None);
+            }
+            self.finish_searched_leaf_rename(target);
+            return self.prepare_file_observation(target, observed, false);
+        }
+        if self.file_traversals.has_outcome(target) {
             // A later implicit rule can bind the local spelling again after
             // its first leaf moved to a tentative VPATH key. The new record
             // gets its own lookup before rejoining the completed leaf.
@@ -10706,9 +10765,7 @@ impl Engine {
                     .map_err(|error| self.expansion_error(None, &error))?
                 && &name == searched
             {
-                self.database.file_records.rename(target, &name);
-                outcome.time = time;
-                self.file_traversals.set_outcome(target, outcome);
+                self.merge_searched_leaf(target, &name, time);
             }
             return Ok(None);
         }
@@ -10833,10 +10890,19 @@ impl Engine {
             }
             return Ok(None);
         }
-        let observation = match self
+        let observation = self
             .find_vpath(target, true)
-            .map_err(|error| self.expansion_error(None, &error))?
-        {
+            .map_err(|error| self.expansion_error(None, &error))?;
+        self.prepare_file_observation(target, observation, reopened_phony)
+    }
+
+    fn prepare_file_observation(
+        &mut self,
+        target: &[u8],
+        observed: PathObservation,
+        reopened_phony: bool,
+    ) -> Result<Option<Vec<u8>>, ()> {
+        let observation = match observed {
             Some((Some(name), time)) => {
                 let permanent = self.gpath_match(target, &name);
                 if permanent || self.other_file_record(&name, target) {
@@ -12621,6 +12687,12 @@ impl Engine {
                 if path != searched && !self.database.file_records.contains(path) => {}
             _ => return,
         }
+        if self.reentered_vpath_leaf(input, searched) {
+            leaves.tentative.insert(input.to_vec());
+        }
+    }
+
+    fn reentered_vpath_leaf(&self, input: &[u8], searched: &[u8]) -> bool {
         let prebound = self.database.explicit_names.contains(input);
         if self.database.file_records.contains(input)
             || self.database.file_records.logical_name(searched) != Some(input)
@@ -12636,17 +12708,17 @@ impl Engine {
             || self.has_requested_goal_name(input)
             || !self.plain_implicit_search_leaf_name(input)
         {
-            return;
+            return false;
         }
         let Some(owner) = self
             .retained_scope_parents
             .get(input)
             .or_else(|| self.file_traversals.visit(input)?.parent.as_ref())
         else {
-            return;
+            return false;
         };
         let Some(head) = self.database.rules.get(&owner.target) else {
-            return;
+            return false;
         };
         let rule = match owner.branch() {
             Some(ordinal) if prebound => {
@@ -12655,12 +12727,12 @@ impl Engine {
                     .as_ref()
                     .and_then(|branches| branches.get(ordinal))
                 else {
-                    return;
+                    return false;
                 };
                 branch
             }
             None => head,
-            Some(_) => return,
+            Some(_) => return false,
         };
         // A completed or active single-colon rule can also own inputs
         // spliced into a deferred clause after the read phase.
@@ -12669,9 +12741,9 @@ impl Engine {
             || rule.double_colon.is_some()
             || (owner.branch().is_some() && rule.secondary.is_some())
         {
-            return;
+            return false;
         }
-        leaves.tentative.insert(input.to_vec());
+        true
     }
 
     fn retain_implicit_leaf_bindings(&mut self, leaves: ReenteredLeaves) {
@@ -12683,26 +12755,28 @@ impl Engine {
             }
         }
         for input in leaves.tentative {
-            self.finish_implicit_leaf_rename(&input);
+            self.finish_searched_leaf_rename(&input);
         }
     }
 
     fn retain_prebound_leaves(&mut self, input: &[u8], searched: &[u8]) {
         let mut leaves = self.prebound_leaves.take().unwrap_or_default();
-        if !leaves.indexed {
-            for (name, rule) in &self.database.rules {
-                leaves.remember(&self.database, name, rule);
-            }
-            leaves.indexed = true;
-        }
+        leaves.index(&self.database);
         if self.database.explicit_names.remove(input) {
             self.database.explicit_names.insert(searched.to_vec());
+        }
+        let mut occurrences = leaves.occurrences.remove(input).unwrap_or_default();
+        if let Some(pending) = leaves.pending.remove(input)
+            && pending.first_new < occurrences.len()
+        {
+            let new = occurrences.split_off(pending.first_new);
+            leaves.occurrences.insert(input.to_vec(), new);
         }
         for BoundOccurrence {
             owner,
             branch,
             index,
-        } in leaves.occurrences.remove(input).unwrap_or_default()
+        } in occurrences
         {
             let Some(head) = self.database.rules.get_mut(owner.as_ref()) else {
                 continue;
@@ -12737,28 +12811,30 @@ impl Engine {
             // Serial traversal may already have cloned the active recipe,
             // its group, or subsequent double-colon declarations.
             if self.visiting.contains(owner.as_ref()) {
-                leaves
-                    .active
-                    .entry(owner.to_vec())
-                    .or_default()
-                    .entry(branch)
-                    .or_default()
-                    .push((index, searched.to_vec()));
+                leaves.on_resume(&owner, branch, index, searched);
             }
         }
         self.prebound_leaves = Some(leaves);
     }
 
-    fn finish_implicit_leaf_rename(&mut self, input: &[u8]) {
-        // A local file or an earlier VPATH entry now wins. Complete the
-        // prior rename before entering the new key so the two visits keep
-        // independent observations, outcomes and lookup identities.
+    fn merge_searched_leaf(&mut self, input: &[u8], searched: &[u8], time: Option<SystemTime>) {
+        self.database.file_records.rename(input, searched);
+        if let Some(mut outcome) = self.file_traversals.outcome(input).copied() {
+            outcome.time = time;
+            self.file_traversals.set_outcome(input, outcome);
+        }
+    }
+
+    fn finish_searched_leaf_rename(&mut self, input: &[u8]) {
+        // A local file or an earlier VPATH entry now wins. Promote the
+        // old searched key in place, even if expansion has already entered
+        // a fresh record under its original spelling.
         let searched = self.resolved_names.remove(input).expect("searched leaf");
         self.retain_prebound_leaves(input, &searched);
         if self.intermediates.remove(input) {
             self.intermediates.insert(searched.clone());
         }
-        self.database.file_records.rename(input, &searched);
+        self.database.file_records.adopt_rehashed_name(&searched);
         self.file_traversals.rename_visit(input, &searched);
         if let Some(outcome) = self.file_traversals.remove_outcome(input) {
             self.file_traversals.set_outcome(&searched, outcome);
@@ -14765,16 +14841,20 @@ impl Engine {
             ready[clause.index] = false;
         }
         let track_bindings = branch.is_none() && self.ordinary_implicit_leaf_reentry();
-        if track_bindings && !self.aliases.is_empty() {
+        let mut tentative = HashMap::new();
+        if track_bindings && (!self.aliases.is_empty() || !self.resolved_names.is_empty()) {
             // Immediate occurrences belong to the old file, even when a
             // deferred clause later emits the same spelling again.
             for (dependency, &ready) in rule.dependencies.iter_mut().zip(&ready) {
-                if ready
-                    && !dependency.hidden
-                    && !dependency.is_wait_barrier()
-                    && self.reentered_gpath_leaf(&dependency.name)
-                {
-                    dependency.name = self.aliases.resolve(&dependency.name).to_vec();
+                if ready && !dependency.hidden && !dependency.is_wait_barrier() {
+                    if self.reentered_gpath_leaf(&dependency.name) {
+                        dependency.name = self.aliases.resolve(&dependency.name).to_vec();
+                    } else if let Some(searched) = self.resolved_names.get(&dependency.name)
+                        && self.reentered_vpath_leaf(&dependency.name, searched)
+                    {
+                        let raw = std::mem::replace(&mut dependency.name, searched.clone());
+                        tentative.insert(searched.clone(), raw);
+                    }
                 }
             }
         }
@@ -14871,6 +14951,22 @@ impl Engine {
                     && let Some(searched) = self.aliases.detach_leaf(&dependency.name)
                 {
                     self.retain_prebound_leaves(&dependency.name, &searched);
+                } else if track_bindings
+                    && let Some(searched) = self.resolved_names.get(&dependency.name)
+                    && self.reentered_vpath_leaf(&dependency.name, searched)
+                {
+                    // Expansion enters a fresh key, but its first visit may
+                    // come after other prerequisites have run recipes.
+                    let leaves = self.prebound_leaves.get_or_insert_with(Box::default);
+                    leaves.index(&self.database);
+                    let first_new = leaves.occurrences.get(&dependency.name).map_or(0, Vec::len);
+                    leaves.pending.insert(
+                        dependency.name.clone(),
+                        PendingLeaf {
+                            first_new,
+                            immediate: Vec::new(),
+                        },
+                    );
                 }
                 self.database
                     .file_records
@@ -14883,6 +14979,28 @@ impl Engine {
             ready_count = ready_count - removed_wait + expanded.len();
             ready.splice(replaced.clone(), std::iter::repeat_n(true, expanded.len()));
             rule.dependencies.splice(replaced, expanded);
+        }
+        // The previous names were visible to secondary automatics.
+        // Keep each old spelling for a split, or restore its runtime key
+        // if no clause generated a distinct occurrence of that input.
+        if !tentative.is_empty() {
+            for (index, dependency) in rule.dependencies.iter_mut().enumerate() {
+                if let Some(raw) = tentative.get(&dependency.name) {
+                    if let Some(pending) = self
+                        .prebound_leaves
+                        .as_mut()
+                        .and_then(|leaves| leaves.pending.get_mut(raw))
+                    {
+                        pending.immediate.push(BoundOccurrence {
+                            owner: Arc::from(target),
+                            branch,
+                            index,
+                        });
+                    } else {
+                        dependency.name.clone_from(raw);
+                    }
+                }
+            }
         }
         if let Some(context) = self.target_contexts.get_mut(target) {
             let retain_shell_status = !grouped_double && branch.is_none_or(|ordinal| ordinal == 0);
