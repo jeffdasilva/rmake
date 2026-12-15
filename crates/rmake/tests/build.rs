@@ -2036,6 +2036,92 @@ fn accepted_implicit_rule_collects_bindings_from_different_previous_owners() {
 }
 
 #[test]
+fn declared_prerequisites_follow_the_record_bound_before_a_later_implicit_search() {
+    for route in [
+        "VPATH := alt:source",
+        "vpath %.in alt:source\nvpath %.aux source",
+    ] {
+        let source = format!(
+            "{route}\n\
+             all: x.in x.a x.b x.c x.d x.e x.in | x.aux\n\
+             \t@$(eval MAKEFLAGS += -p)printf '%s' '$+|$|' > $@\n\
+             x.a: x.in ; @printf earlier > alt/x.in; printf '%s' '$<' > $@\n\
+             %.b: %.in %.aux ; @printf local > x.aux; printf '%s' '$^' > $@\n\
+             x.c: x.aux ; @printf '%s' '$<' > $@\n\
+             %.d: %.aux %.in ; @printf '%s' '$^' > $@\n\
+             x.e: x.in x.aux ; @printf '%s' '$^' > $@\n\
+             unused: x.in | x.aux\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for dir in ["alt", "source"] {
+            fs::create_dir(project.0.join(dir)).unwrap();
+        }
+        for name in ["source/x.in", "source/x.aux"] {
+            project.file(name, b"original", 1_600_000_000, 0);
+        }
+        let result = project.command().args(["-s", "all"]).output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        for (target, inputs) in [
+            ("x.a", "source/x.in"),
+            ("x.b", "alt/x.in source/x.aux"),
+            ("x.c", "source/x.aux"),
+            ("x.d", "x.aux alt/x.in"),
+            ("x.e", "source/x.in source/x.aux"),
+            (
+                "all",
+                "source/x.in x.a x.b x.c x.d x.e source/x.in|source/x.aux",
+            ),
+        ] {
+            assert_eq!(fs::read(project.0.join(target)).unwrap(), inputs.as_bytes());
+            let names = inputs.replace('|', " | ");
+            assert!(
+                stdout.contains(&format!("\n{target}: {names}\n")),
+                "{stdout}"
+            );
+        }
+        assert!(
+            stdout.contains("\nunused: source/x.in | source/x.aux\n"),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
+fn implicit_rules_search_literal_inputs_when_the_rule_is_selected() {
+    let project = Project::new(
+        b"vpath %.in alt:source\n\
+          all: x.a x.b x.c x.d\n\
+          x.a: x.in ; @printf earlier > alt/x.in; printf '%s' '$<' > $@\n\
+          %.b: x.in ; @printf local > x.in; printf '%s' '$<' > $@\n\
+          %.c: x.in x.in ; @printf '%s' '$+' > $@\n\
+          x.d: x.in ; @printf unexpected > $@\n",
+    );
+    fs::create_dir(project.0.join("source")).unwrap();
+    fs::create_dir(project.0.join("alt")).unwrap();
+    project.file("source/x.in", b"original", 1_600_000_000, 0);
+    for target in ["x.b", "x.c", "x.d"] {
+        project.file(target, b"existing", 1_600_000_001, 0);
+    }
+    let result = project.command().args(["-s", "all"]).output().unwrap();
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(result.stdout.is_empty(), "{:?}", result.stdout);
+    assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+    for (target, contents) in [
+        ("x.a", "source/x.in"),
+        ("x.b", "alt/x.in"),
+        ("x.c", "x.in x.in"),
+        ("x.d", "existing"),
+    ] {
+        assert_eq!(
+            fs::read(project.0.join(target)).unwrap(),
+            contents.as_bytes()
+        );
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\

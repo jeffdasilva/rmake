@@ -1741,6 +1741,44 @@ struct LeafBinding {
     retained: bool,
 }
 
+// The file table can re-enter a name after its old record moved to
+// VPATH. Ordinary declared occurrences still refer to that old record.
+// Build this reverse index only when one of those names actually splits.
+#[derive(Default)]
+struct PreboundLeaves {
+    occurrences: HashMap<Vec<u8>, Vec<BoundOccurrence>>,
+    active: HashMap<Vec<u8>, Vec<(usize, Vec<u8>)>>,
+}
+
+struct BoundOccurrence {
+    owner: Arc<[u8]>,
+    index: usize,
+}
+
+impl PreboundLeaves {
+    fn remember(&mut self, database: &Database, name: &[u8], rule: &Rule) {
+        if rule.secondary.is_some() || rule.group.is_some() || rule.double_colon.is_some() {
+            return;
+        }
+        let mut owner = None;
+        for (index, input) in rule.dependencies.iter().enumerate() {
+            if !input.hidden
+                && !input.is_wait_barrier()
+                && database.explicit_names.contains(&input.name)
+                && !database.rules.contains_key(&input.name)
+            {
+                self.occurrences
+                    .entry(input.name.clone())
+                    .or_default()
+                    .push(BoundOccurrence {
+                        owner: Arc::clone(owner.get_or_insert_with(|| Arc::from(name))),
+                        index,
+                    });
+            }
+        }
+    }
+}
+
 struct ImplicitSelection {
     name: Vec<u8>,
     rule: Rule,
@@ -1941,6 +1979,7 @@ pub struct Engine {
     reopened_include_times: HashSet<Vec<u8>>,
     running_phony_include_observations: HashMap<Vec<u8>, Result<PathObservation, ExpandError>>,
     resolved_names: HashMap<Vec<u8>, Vec<u8>>,
+    prebound_leaves: Option<Box<PreboundLeaves>>,
     ignored_vpath: HashSet<Vec<u8>>,
     archive_reads: RefCell<Option<Box<ArchiveReads>>>,
     archive_completion_times: HashMap<Vec<u8>, ArchiveCompletion>,
@@ -2536,6 +2575,7 @@ impl Engine {
             reopened_include_times: HashSet::new(),
             running_phony_include_observations: HashMap::new(),
             resolved_names: HashMap::new(),
+            prebound_leaves: None,
             ignored_vpath: HashSet::new(),
             archive_reads: RefCell::new(None),
             archive_completion_times: HashMap::new(),
@@ -12405,13 +12445,13 @@ impl Engine {
             ImplicitPresence::Search(path) if !self.database.file_records.contains(path) => true,
             _ => return,
         };
-        // An earlier implicit rule consumed this leaf before its original
-        // lookup key was entered again. Only that completed edge follows the
-        // old record if the new rule found a different file.
-        if self.database.file_records.contains(input)
+        // A declared occurrence was bound at read time. It only needs a
+        // new spelling if the implicit search found a different file.
+        let prebound = self.database.explicit_names.contains(input);
+        if (prebound && !shadowed)
+            || self.database.file_records.contains(input)
             || self.database.file_records.logical_name(searched) != Some(input)
             || self.database.rules.contains_key(input)
-            || self.database.explicit_names.contains(input)
             || self.intermediates.contains(input)
             || self.database.target_scopes.contains_key(input)
             || self.database_contexts.contains_key(input)
@@ -12432,8 +12472,10 @@ impl Engine {
             return;
         };
         if owner.branch().is_some()
-            || !self.file_traversals.has_outcome(&owner.target)
-            || rule.implicit_pattern.is_none()
+            || (rule.implicit_pattern.is_none() && !prebound)
+            || !(self.file_traversals.has_outcome(&owner.target)
+                || (prebound && self.visiting.contains(&owner.target)))
+            || rule.double_colon.is_some()
             || rule.group.is_some()
             || rule.secondary.is_some()
         {
@@ -12458,7 +12500,10 @@ impl Engine {
                 if let Some(binding) = inputs.get_mut(&prior.name)
                     && let Some(searched) = self.resolved_names.get(&prior.name)
                 {
-                    prior.name.clone_from(searched);
+                    // A prebound name must move with all its other owners.
+                    if !self.database.explicit_names.contains(&prior.name) {
+                        prior.name.clone_from(searched);
+                    }
                     binding.retained = true;
                 }
             }
@@ -12472,11 +12517,47 @@ impl Engine {
         }
     }
 
+    fn retain_prebound_leaves(&mut self, input: &[u8], searched: &[u8]) {
+        let leaves = self.prebound_leaves.get_or_insert_with(|| {
+            let mut leaves = Box::<PreboundLeaves>::default();
+            for (name, rule) in &self.database.rules {
+                leaves.remember(&self.database, name, rule);
+            }
+            leaves
+        });
+        self.database.explicit_names.remove(input);
+        self.database.explicit_names.insert(searched.to_vec());
+        for BoundOccurrence { owner, index } in leaves.occurrences.remove(input).unwrap_or_default()
+        {
+            let Some(prior) = self
+                .database
+                .rules
+                .get_mut(owner.as_ref())
+                .and_then(|rule| rule.dependencies.get_mut(index))
+                .filter(|prior| prior.name == input)
+            else {
+                continue;
+            };
+            prior.name = searched.to_vec();
+            // Serial traversal may already have cloned a calling rule.
+            if self.visiting.contains(owner.as_ref()) {
+                leaves
+                    .active
+                    .entry(owner.to_vec())
+                    .or_default()
+                    .push((index, searched.to_vec()));
+            }
+        }
+    }
+
     fn finish_implicit_leaf_rename(&mut self, input: &[u8]) {
         // A local file or an earlier VPATH entry now wins. Complete the
         // prior rename before entering the new key so the two visits keep
         // independent observations, outcomes and lookup identities.
         let searched = self.resolved_names.remove(input).expect("searched leaf");
+        if self.database.explicit_names.contains(input) {
+            self.retain_prebound_leaves(input, &searched);
+        }
         self.database.file_records.rename(input, &searched);
         self.file_traversals.rename_visit(input, &searched);
         if let Some(outcome) = self.file_traversals.remove_outcome(input) {
@@ -13221,6 +13302,9 @@ impl Engine {
             Some(rule)
         } else {
             self.invalidate_phony_names(&name);
+            if let Some(leaves) = &mut self.prebound_leaves {
+                leaves.remember(&self.database, &name, &rule);
+            }
             self.database.rules.insert(name, rule);
             None
         }
@@ -13809,7 +13893,7 @@ impl Engine {
                                     && self.reverse_assumed_new_vpath_history_allowed();
                                 let presence =
                                     self.implicit_presence(name, attempt, compatible_assumed_new)?;
-                                if track_reentry && stem_derived && !dependency.hidden {
+                                if track_reentry && !dependency.hidden {
                                     self.record_implicit_leaf_binding(
                                         &mut session.root_leaves,
                                         name,
@@ -18410,6 +18494,17 @@ impl Engine {
             PrerequisiteVisit::Resume
         };
         while !state.stopped && self.graph_abort.is_none() && !self.remake_stopped() {
+            if let Some(updates) = self
+                .prebound_leaves
+                .as_mut()
+                .and_then(|leaves| leaves.active.remove(target))
+            {
+                for (index, name) in updates {
+                    if let Some(occurrence) = state.rule.dependencies.get_mut(index) {
+                        occurrence.name = name;
+                    }
+                }
+            }
             if state.next == state.rule.dependencies.len() {
                 let Some((peer, ordinal)) = state
                     .group
