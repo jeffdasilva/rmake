@@ -237,8 +237,13 @@ class DebugOutputTests(unittest.TestCase):
 
     def test_static_inventory_and_retained_history_hashes(self):
         models = d.models()
-        self.assertEqual(len(models), 993)
-        self.assertEqual(len({model.id for model in models}), 993)
+        self.assertEqual(len(models), 999)
+        self.assertEqual(len({model.id for model in models}), 999)
+        shared = [m for m in models if m.id.startswith('debug-shared-goal-order-')]
+        self.assertEqual(len(shared), 6)
+        self.assertTrue(all(m.wait_after_first_reap for m in shared))
+        self.assertEqual({tuple(n for n, _ in m.release_sequence) for m in shared},
+                         {('gate', 'mid'), ('mid', 'gate')})
         self.assertEqual(sum(model.id.startswith('debug-shell-pass-') for model in models), 5)
         self.assertEqual(sum(model.id.startswith('debug-held-dispatch-') for model in models), 9)
         self.assertEqual(sum(model.id.startswith('debug-child-') for model in models),10)
