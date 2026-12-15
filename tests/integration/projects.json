@@ -408,6 +408,41 @@
       "expected_build_stdout_hex": "4d616b696e6720616c6c20696e206c69620a4d616b696e6720616c6c20696e202e0a"
     },
     {
+      "id": "zlib-1.3.2-parallel-relink",
+      "project": "zlib-1.3.2",
+      "args": [
+        "-j3",
+        "--jobserver-style=fifo",
+        "--output-sync=target",
+        "--no-print-directory",
+        "-s",
+        "CC=/usr/bin/cc",
+        "CFLAGS=-O0 -g0 -fPIC",
+        "LDFLAGS=-Wl,--build-id=none",
+        "ARFLAGS=rcsD"
+      ],
+      "watched": [
+        "adler32.o",
+        "libz.a",
+        "example",
+        "minigzip"
+      ],
+      "missing_output_recovery": {
+        "output": "libz.a",
+        "relink": [
+          "example",
+          "minigzip"
+        ],
+        "preserve": [
+          "adler32.o",
+          "example.o",
+          "minigzip.o"
+        ]
+      },
+      "expected_build_stdout_hex": "",
+      "expected_build_stderr_hex": ""
+    },
+    {
       "id": "zlib-1.3.2-staged-shared",
       "project": "zlib-1.3.2",
       "configure": [

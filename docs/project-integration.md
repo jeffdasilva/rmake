@@ -1,6 +1,6 @@
 # Test real-project builds
 
-The integration suite compares GNU Make 4.4.1 and rmake on **19 pinned profiles
+The integration suite compares GNU Make 4.4.1 and rmake on **20 pinned profiles
 across ten projects**. Each profile uses the project's own Makefiles and
 checks a specific build configuration. The
 [manifest](../tests/integration/projects.json) is the authority for source
@@ -64,6 +64,7 @@ All profiles use the C locale and the manifest's compiler and environment inputs
 | --- | --- | --- |
 | `xxhash-0.8.3` | `xxhsum`, serial | Object/executable rebuild and known empty-input hash. |
 | `zlib-1.3.2` | `static`, serial | Static library and executable rebuild with compression round trip. |
+| `zlib-1.3.2-parallel-relink` | `static`, three FIFO slots, target synchronization | Recover a missing archive and relink both consumers without recompiling objects. |
 | `zlib-1.3.2-staged-shared` | `all`, two pipe slots, target synchronization | Static/PIC builds, staged installation, uninstall and reinstall with shared-library checks. |
 | `lua-5.4.9` | `linux`, two pipe slots, recursive synchronization | Recursive build, version-header rebuild and executable results. |
 | `lua-5.4.9-parallel-fifo` | `linux`, four FIFO slots, recursive synchronization | The Lua build and rebuild through a shared FIFO jobserver. |
@@ -96,6 +97,16 @@ again. The set of compiler objects can vary with the host architecture.
 The serial [zlib 1.3.2](https://zlib.net/) profile watches `adler32.o`, `libz.a`
 and `minigzip`, then checks a compression/decompression round trip. Both serial
 profiles append an original comment to their watched header to trigger a rebuild.
+
+The parallel static zlib profile builds position-independent objects with
+`-O0 -g0 -fPIC`. After the header rebuild and compression check, the runner
+removes only `libz.a` from the disposable build. The next `static` invocation
+must recreate the archive and update both `example` and `minigzip`. Their
+timestamps must advance and be at least as recent as the restored archive.
+The full tree must regain its original contents and modes. All object files
+must keep their device, inode and timestamps. Another build must leave these
+files, the archive and both programs untouched. The recovered program then
+repeats the compression round trip.
 
 The shared zlib profile prepares a common `--shared --prefix=/usr` configuration.
 It watches `adler32.lo`, `libz.a`, `libz.so.1.3.2` and `minigzipsh`. All installs

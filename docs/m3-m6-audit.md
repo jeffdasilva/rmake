@@ -1842,6 +1842,11 @@ restored and hash-checked 640 raw records, including the Zstandard pipe
 fallback with an innermost `-j1` build.
 [Exact project comparison](https://github.com/jeffdasilva/rmake/pull/1007)
 
+The [parallel static zlib profile](project-integration.md#xxhash-and-zlib)
+adds a missing-archive check. Both programs must relink against the restored
+library while every object file keeps its identity and timestamps. The next
+build checks that all those products stay current.
+
 The signed AArch64 glibc job for PR #1321 and the signed x86-64 dynamic musl
 job for PR #1326 each matched both GNU runs for all ten stages of the shared
 zlib profile. Verification restored 32 records per job, including the common
