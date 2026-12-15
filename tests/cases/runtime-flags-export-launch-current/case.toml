@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-export-launch-current"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "build.out", "later", "verify"]
+timeout_seconds = 5
+description = "Always-make selected after the ordinary phase starts leaves a later current target alone."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+make: 'later' is up to date.
+ran=[enabled] targets=[later] effects=[] value=[existing] restarts=[]
+'''
+stderr = ""

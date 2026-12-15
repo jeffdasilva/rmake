@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "forced-touch-live-prefix-body"
+requirement = "serial.forced-touch"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "build.out", "later", "verify"]
+timeout_seconds = 5
+description = "An expanded plus runs the command and still permits a completion touch when expansion enables touch mode."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+touch build.out
+touch later
+files=[build.out launched later] restarts=[] loaded=[]
+'''
+stderr = ""

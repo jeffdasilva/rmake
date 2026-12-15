@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-export-launch-noop"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "build.out", "later", "verify"]
+timeout_seconds = 5
+description = "An optimized no-op needs no environment and leaves ordinary execution active."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+ran=[] targets=[later] effects=[expanded] value=[final] restarts=[]
+'''
+stderr = ""

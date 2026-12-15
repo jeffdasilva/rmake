@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-export-launch-child"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "build.out", "later", "verify"]
+timeout_seconds = 5
+description = "A recursive child still runs and the following ordinary target skips expansion."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+touch later
+ran=[] targets=[later] effects=[child] value=[] restarts=[]
+'''
+stderr = ""

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-flags-export-launch-dry"
+requirement = "runtime.flags"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "later", "verify"]
+timeout_seconds = 5
+description = "A dry run enabled by an export lets the makefile command write but suppresses the reread."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] loaded=[]
+ran=[] targets=[generated.mk later] effects=[expanded] value=[final] restarts=[]
+'''
+stderr = ""
