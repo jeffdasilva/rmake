@@ -8,6 +8,12 @@ their shell/file/eval/message effects. Effects in the current word finish before
 its resulting filenames are checked. Rejected candidates never install build
 rules or intermediate flags; their expansion effects remain observable.
 
+An `eval` in a deferred implicit prerequisite has no rule location of its
+own. The database reports definitions from that buffer at the outermost
+expanding variable's [source line](../tests/cases/implicit-eval-location-outer/Makefile).
+A direct `eval` without a binding remains anonymous. In explicit secondary
+expansion the rule location takes precedence.
+
 ## Stems and automatic variables
 
 Keep deferred bytes intact during pure candidate construction. Replace the first

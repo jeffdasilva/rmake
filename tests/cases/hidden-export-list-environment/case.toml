@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "hidden-export-list-environment"
+requirement = "variables.export-bindings"
+candidate = "required"
+description = "A recursive export can unexport a hidden name while preparing a recipe environment."
+provenance = "Original scoped evaluation fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "caller", "future.next"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+trigger=[ready]
+snapshot=[]
+'''
+stderr = ""

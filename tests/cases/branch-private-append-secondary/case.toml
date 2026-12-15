@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "branch-private-append-secondary"
+requirement = "variables.rhs-effects"
+candidate = "required"
+description = "A computed override append in secondary expansion of the third branch defers its suffix."
+provenance = "Original scoped evaluation fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "caller", "future.next"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+snapshot=[tail]
+caller
+suffix at []
+'''
+stderr = ""

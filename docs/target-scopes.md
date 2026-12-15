@@ -326,6 +326,12 @@ stop while reading the second target. The first target completes the canonical
 flag reset. GNU reports a malformed target-specific definition when the
 expanded flags reach the original assignment name.
 
+An evaluated append in a later double-colon branch uses that branch's
+visible bindings. A hidden private global cannot supply a simple append
+base. Its [suffix](../tests/cases/branch-private-append-recipe/Makefile)
+runs when the new recursive value is read. A visible simple global or
+lexical binding still causes immediate expansion.
+
 Hidden private global bindings do not supply export/unexport policy to an
 independent local binding. Explicit local policy and export-all mode still apply.
 An unspecified child policy can inherit an ancestor policy even when a child

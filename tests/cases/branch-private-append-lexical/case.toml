@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "branch-private-append-lexical"
+requirement = "variables.rhs-effects"
+candidate = "required"
+description = "A visible simple lexical binding still supplies the append base and expands the suffix immediately."
+provenance = "Original scoped evaluation fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "caller", "future.next"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+snapshot=[local tail]
+suffix at [caller]
+caller
+'''
+stderr = ""

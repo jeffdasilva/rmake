@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-eval-location-export"
+requirement = "functions.eval"
+candidate = "required"
+description = "A computed export in an implicitly expanded call records the caller binding location."
+provenance = "Original scoped evaluation fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "scan"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+# makefile (from 'Makefile', line 4)
+[X := ]
+'''
+stderr = ""

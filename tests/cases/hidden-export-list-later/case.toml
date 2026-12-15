@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "hidden-export-list-later"
+requirement = "variables.export-bindings"
+candidate = "required"
+description = "A computed unexport in a later double-colon branch treats an inherited private value as missing."
+provenance = "Original scoped evaluation fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "caller", "future.next"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+snapshot=[]
+'''
+stderr = ""
