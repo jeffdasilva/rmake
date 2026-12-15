@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-search-merge-recursive"
+requirement = "includes.search"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-I-", "-Iinc", "result"]
+timeout_seconds = 5
+description = "A startup restart leaves the parent value in place while the recursive writer updates the searched include and a fresh reader sees the new value."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[local] files=[Makefile inc/config.mk]
+read=[1] mode=[local] files=[Makefile inc/config.mk startup.mk]
+build=[inc/config.mk] first=[inputs/config.in] changed=[inputs/config.in]
+write=[inc/config.mk] from=[inputs/config.in]
+result=[inc/config.mk] changed=[inc/config.mk] mode=[local] disk=[MODE := updated] restarts=[1]
+child=[updated] files=[Child.mk inc/config.mk]
+'''
+stderr = ""

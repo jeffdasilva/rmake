@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-search-touch-tail"
+requirement = "includes.search"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-I-", "-Iinc", "-t", "config.mk", "check"]
+timeout_seconds = 5
+description = "When two declarations belong to the loaded filename, only the head inherits the previous completion."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+touch inc/config.mk
+rebuild=[inc/config.mk] changed=[inc/config.mk]
+newer=[yes] disk=[MODE := original] result=[rebuilt]
+'''
+stderr = ""

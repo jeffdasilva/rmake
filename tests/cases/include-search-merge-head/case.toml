@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-search-merge-head"
+requirement = "includes.search"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-I-", "-Iinc", "config.mk", "result"]
+timeout_seconds = 5
+description = "A GPATH merge with a loaded optional include transfers just the first double-colon rule even when its command leaves the file unchanged."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[local] files=[Makefile inc/config.mk]
+build=[inc/config.mk] first=[inputs/config.in] changed=[inputs/config.in]
+result=[inc/config.mk] changed=[inc/config.mk] mode=[local] disk=[MODE := local] restarts=[]
+'''
+stderr = ""

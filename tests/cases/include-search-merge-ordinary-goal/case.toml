@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-search-merge-ordinary-goal"
+requirement = "includes.search"
+candidate = "required"
+args = ["-rR", "--no-print-directory", "-j1", "-I-", "-Iinc", "config.mk", "result"]
+timeout_seconds = 5
+description = "A newly merged direct goal is evaluated even when the included destination was already checked."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+
+[expected]
+exit_code = 0
+stdout = '''
+read=[] mode=[local] files=[Makefile inc/config.mk]
+build=[inc/config.mk] first=[inputs/config.in] changed=[inputs/config.in]
+result=[inc/config.mk] changed=[inc/config.mk] mode=[local] disk=[MODE := updated] restarts=[]
+'''
+stderr = ""

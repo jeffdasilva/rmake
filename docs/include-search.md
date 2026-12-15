@@ -25,6 +25,22 @@ recipe-time observations retain the selected record along with the open result.
 Each read opens the file again: no negative result or file content is cached
 across effects.
 
+In a serial build, `include config.mk` can read `inc/config.mk` through
+`-Iinc` before a goal looks up `config.mk` through `VPATH` or `vpath`.
+The search merges into the file record created by the read. A single-colon
+prerequisite keeps that record's completed status. A [double-colon
+rule](../tests/cases/include-search-merge-head/Makefile) brings its first
+declaration to the record for a fresh check. If the rule updates the file,
+the parent keeps its parsed value and a [recursive reader](../tests/cases/include-search-merge-recursive/Makefile)
+sees the new contents. The update happens after makefile remaking.
+
+With `-t`, the merged head inherits the read's completed state. Rechecking
+a [current head](../tests/cases/include-search-touch-current/Makefile)
+with a recipe can touch the resolved file without expanding the recipe.
+Its new timestamp can make a dependent stale. With [`-nt`](../tests/cases/include-search-touch-simulated/Makefile)
+the touch is printed and the dependent keeps its original contents.
+A later double-colon declaration has its own completion state.
+
 The configured default include directory is selected at compilation by
 `RMAKE_INCLUDEDIR`, followed by `/usr/gnu/include`, `/usr/local/include` and
 `/usr/include` when those directories exist. Plain Cargo builds use
