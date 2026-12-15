@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "static-pattern-prefix-nested"
+requirement = "rules.filename-sequences"
+candidate = "required"
+description = "Repeated dot components and extra slashes precede a fixed directory and a stem with its own slash."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "assets/d/seed.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+chosen=[assets/d/seed.out|d/seed|assets/d/seed.src|assets/d/seed.src|assets/d/seed.h]
+'''
+stderr = ""

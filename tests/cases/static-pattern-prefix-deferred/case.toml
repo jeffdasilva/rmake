@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "static-pattern-prefix-deferred"
+requirement = "rules.filename-sequences"
+candidate = "required"
+description = "A variable supplies a dot-prefixed static pattern for two deferred per-target expansions."
+provenance = "Original prerequisite fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "seed.out", "tail.out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+expanding=[seed.out|seed]
+chosen=[seed.out|seed|seed.src|seed.src|seed.h]
+expanding=[tail.out|tail]
+chosen=[tail.out|tail|tail.src|tail.src|tail.h]
+'''
+stderr = ""

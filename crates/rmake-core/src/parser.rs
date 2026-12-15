@@ -7320,9 +7320,12 @@ impl Database {
                     self.retain_native_reader_error(&location, context);
                     return Err(ParseError::system(location, message, context));
                 }
-                let pattern = Pattern::new(&patterns[0]);
+                // Match the spelling registered for the pattern, with the
+                // same leading dot components removed as on the targets.
+                let name = crate::filenames::without_dot_prefix(&patterns[0]);
+                let pattern = Pattern::new(name);
                 if let Some(history) = &self.database_history {
-                    history.intern(crate::filenames::without_dot_prefix(&patterns[0]));
+                    history.intern(name);
                 }
                 prereqs = &prereqs[second + 1..];
                 Some(pattern)
@@ -8849,6 +8852,26 @@ mod tests {
                 .collect::<Vec<_>>(),
             [b".a.x".as_slice(), b".z", b".x", b".a.x", b".y"]
         );
+    }
+
+    #[test]
+    fn static_patterns_strip_only_leading_dot_components_before_stem_selection() {
+        let mut database = Database::default();
+        database
+            .read(
+                b".SECONDEXPANSION:\n\
+                  ./obj/one.out: .//./obj/%.out: %.src\n\
+                  obj/./two.out: ./obj/%.out: %.src $$(EXTRA)\n",
+                b"rules",
+            )
+            .unwrap();
+        assert!(database.warnings.is_empty());
+        let first = &database.rules[b"obj/one.out".as_slice()];
+        assert_eq!(first.stem.as_deref(), Some(b"one".as_slice()));
+        assert_eq!(normals(first), [b"one.src"]);
+        let second = &database.rules[b"obj/./two.out".as_slice()];
+        let clause = &second.secondary.as_ref().unwrap()[0];
+        assert_eq!(clause.stem.as_deref(), Some(b"./two".as_slice()));
     }
 
     #[test]
