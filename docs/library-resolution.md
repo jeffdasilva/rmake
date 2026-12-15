@@ -38,6 +38,19 @@ There is no new unsafe code, persistent cache, runtime dependency or synthesized
 mtime. Ordinary filename lookup retains its fast path. Pattern, file and directory
 observations are not cached across invocations or suppressed when effectful.
 
+## File assumptions and verbose output
+
+In serial builds, a fresh library goal is announced before functions in
+`.LIBPATTERNS` run. A matching declared VPATH file can supply a time set
+by `-o` or `-W`. A local pattern match uses its physical timestamp.
+
+For example, suppose `VPATH = src` and `src/leaf` has a rule with a newer
+prerequisite. With `-o src/leaf`, asking for `src/leaf` directly visits an
+already updated file. Asking for `leaf` starts a fresh search. If that
+search merges the request into the declared destination, make can still
+visit its prerequisites and rebuild it. An intermediate that depends on
+this result compares the rebuilt file's actual time with its parent.
+
 ## Independently authored coverage
 
 Add 160 required Makefiles under `rules.libraries`, with exact stream/status

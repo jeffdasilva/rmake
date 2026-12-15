@@ -9039,6 +9039,18 @@ impl Engine {
         }
     }
 
+    fn ordinary_search_merge(&self, request: &[u8], selected: &[u8]) -> bool {
+        self.ordinary_implicit_update()
+            && !self.parallel_graph()
+            && (request.starts_with(b"-l")
+                || (self.vpath_searchable(request)
+                    && !self.file_traversals.has_outcome(request)
+                    && rmake_core::filenames::archive_parts(request).is_none()
+                    && self.database.rules.get(selected).is_none_or(|rule| {
+                        rule.double_colon.is_none() && rule.grouped_targets().is_none()
+                    })))
+    }
+
     fn report_goal(&self, goal: &[u8], started_command: bool, outcome: Outcome, cached: bool) {
         if outcome.fatal || (outcome.failed && cached) {
             return;
@@ -11960,7 +11972,11 @@ impl Engine {
         };
         let kind = if disjoint_file_head {
             AliasKind::DetachedHead
-        } else if merged {
+        } else if merged
+            || (self.assumed_time(to).is_some() && self.ordinary_search_merge(from, to))
+        {
+            // Keep a merge into a file entered by -W even if a recipe
+            // later replaces that file's logical age.
             AliasKind::Merge
         } else {
             AliasKind::Rename
@@ -12592,7 +12608,7 @@ impl Engine {
     fn library_search(&mut self, library: &[u8]) -> Result<PathObservation, ExpandError> {
         let patterns = self.expand_global(b"$(.LIBPATTERNS)", None)?;
         let history = self.database.database_history();
-        let mut selected: Option<((usize, usize), Vec<u8>)> = None;
+        let mut selected = None;
         for text in c_whitespace_words(&patterns) {
             let pattern = Pattern::new(text);
             if !pattern.has_wildcard() {
@@ -12606,7 +12622,7 @@ impl Engine {
                 if let Some(history) = history {
                     history.intern(&name);
                 }
-                selected = Some(((0, 0), name));
+                selected = Some(((0, 0), name, None));
                 break;
             }
             let paths = self.database.ranked_vpath_directories(&name).chain(
@@ -12630,12 +12646,20 @@ impl Engine {
                 let (lookup, membership) = search_probe_names(directory, &name, &path);
                 let declared = self.search_record_matches(&name, &lookup);
                 if declared || (self.directory_member(&membership)? && modified(&path).is_some()) {
+                    // Only a matching VPATH record supplies a logical
+                    // age. A local or standard-library hit uses stat.
+                    let assumed =
+                        if declared && self.ordinary_implicit_update() && !self.parallel_graph() {
+                            self.assumed_time(rmake_core::filenames::without_dot_prefix(&lookup))
+                        } else {
+                            None
+                        };
                     self.record_vpath_result(directory, &name, &mut path)?;
                     if selected
                         .as_ref()
-                        .is_none_or(|(previous, _)| rank < *previous)
+                        .is_none_or(|(previous, _, _)| rank < *previous)
                     {
-                        selected = Some((rank, path));
+                        selected = Some((rank, path, assumed));
                     }
                     break;
                 }
@@ -12657,17 +12681,17 @@ impl Engine {
                 if self.name_time(&path).is_some()
                     && selected
                         .as_ref()
-                        .is_none_or(|(previous, _)| rank < *previous)
+                        .is_none_or(|(previous, _, _)| rank < *previous)
                 {
                     if let Some(history) = history {
                         history.intern(&path);
                     }
-                    selected = Some((rank, path));
+                    selected = Some((rank, path, None));
                 }
             }
         }
-        Ok(selected.map(|(_, name)| {
-            let time = self.name_time(&name);
+        Ok(selected.map(|(_, name, assumed)| {
+            let time = assumed.or_else(|| self.name_time(&name));
             (Some(name), time)
         }))
     }
@@ -16115,12 +16139,28 @@ impl Engine {
         // already looked up its prerequisite before visiting it.
         let defer_search = (goal_clock || visit == BuildVisit::IntermediateInput)
             && !known_alias
-            && (self.database.has_vpaths() || !self.vpath_dirs.is_empty())
+            && (self.database.has_vpaths()
+                || !self.vpath_dirs.is_empty()
+                || target.starts_with(b"-l"))
             && !self.parallel_graph()
             && self.ordinary_implicit_update()
             && self.output.debug_mask().has(crate::debug::Mask::VERBOSE)
             && !self.file_traversals.has_outcome(target);
-        let _search_diagnostics = defer_search.then(|| self.output.defer_search_diagnostics());
+        // .LIBPATTERNS can run make functions between directory probes.
+        // Announce a fresh library request before those effects, then mark
+        // the selected file only after any permanent rename has settled.
+        let announced = defer_search
+            && target.starts_with(b"-l")
+            && self.assumed_time(target).is_none()
+            && !self.pending(target);
+        if announced {
+            crate::debug::emit(
+                &self.output,
+                crate::debug::Event::Considering(target, depth),
+            );
+        }
+        let _search_diagnostics =
+            (defer_search && !announced).then(|| self.output.defer_search_diagnostics());
         self.delay_clock_checks = goal_clock;
         let prepared = self.prepare_search_name(target);
         self.delay_clock_checks = false;
@@ -16218,6 +16258,7 @@ impl Engine {
             self.build_inner(
                 target,
                 original_name.unwrap_or(target),
+                announced,
                 parent,
                 depth,
                 initial_time,
@@ -16267,6 +16308,7 @@ impl Engine {
         &mut self,
         target: &[u8],
         considering_name: &[u8],
+        announced: bool,
         parent: Option<ScopeParent<&[u8]>>,
         depth: usize,
         initial_time: Option<&mut Option<Option<SystemTime>>>,
@@ -16566,7 +16608,13 @@ impl Engine {
             self.apply_graph_abort(&mut outcome);
             return outcome;
         }
-        if self.ignores_file_rules(target) {
+        // GNU checks the requested name's updated bit before searching a
+        // goal or a missing intermediate's input. A merge during that search
+        // still visits the destination's prerequisites even under -o.
+        let merged_search = considering_name != target
+            && self.aliases.merged(considering_name)
+            && self.ordinary_search_merge(considering_name, target);
+        if self.ignores_file_rules(target) && !merged_search {
             // An old alias still suppresses recipes after the search has
             // retained a physical timestamp for dependents.
             let observed_time = self
@@ -16616,6 +16664,14 @@ impl Engine {
                 database_assumed_old_vpath_leaf,
                 ..Outcome::default()
             };
+            // -o marks the file updated before the first goal pass, but
+            // not considered. A later visit in the same pass can prune it.
+            if considering_name == target
+                && self.ordinary_implicit_update()
+                && !self.parallel_graph()
+            {
+                self.debug_cached_prerequisite_visit(target, depth, outcome);
+            }
             self.file_traversals.set_outcome(target, outcome);
             return outcome;
         }
@@ -16628,8 +16684,21 @@ impl Engine {
             };
         }
         let debug_depth = depth + usize::from(self.remaking);
+        // Merging into a pre-entered destination does not transfer the
+        // request's considered bit to a later visit of that file.
+        let considered = if merged_search {
+            considering_name
+        } else {
+            target
+        };
+        if announced {
+            self.debug_considered
+                .get_or_insert_default()
+                .insert(considered.to_vec());
+        } else if parent.is_none() {
+            self.debug_consider(considered, considering_name, debug_depth);
+        }
         if parent.is_none() {
-            self.debug_consider(target, considering_name, debug_depth);
             self.check_considered_goal_clock();
         }
         // Record first ownership before implicit secondary expansion can ask
@@ -16682,8 +16751,8 @@ impl Engine {
             }
         };
         // The parent reads a prerequisite's mtime before considering it.
-        if parent.is_some() {
-            self.debug_consider(target, considering_name, debug_depth);
+        if parent.is_some() && !announced {
+            self.debug_consider(considered, considering_name, debug_depth);
         }
         let mut before = resolved.as_ref().and_then(|(_, time)| *time);
         if let Some(initial_time) = initial_time {
@@ -21521,17 +21590,17 @@ impl Engine {
                 crate::debug::Event::Finished(file, debug_depth),
             );
         }
-        // A phony target normally has no timestamp. An explicit newest
-        // assumption survives a recipe-less update.
-        let assumed_phony = phony
+        // -W supplies a comparison time even for a phony target with
+        // a recipe. Only a recipe-less update retains that assumption.
+        let newest_phony = phony
             && !self.remaking
             && branch.is_none()
             && group.is_none()
-            && rule.recipes.is_none()
             && self
                 .assumptions
                 .as_ref()
                 .is_some_and(|files| files.is_new_time(before));
+        let assumed_phony = newest_phony && rule.recipes.is_none();
         let mask = self.output.debug_mask();
         let always_make = self.always_make();
         let show_prerequisites = mask.has(crate::debug::Mask::BASIC);
@@ -21549,7 +21618,10 @@ impl Engine {
         let mut dependencies_changed = false;
         if (show_prerequisites || forced_recipe_less)
             && before.is_some()
-            && (!phony || assumed_phony || reopened_phony)
+            && (!phony
+                || assumed_phony
+                || reopened_phony
+                || (newest_phony && self.ordinary_implicit_update() && !self.parallel_graph()))
             && !outcome.failed
             && !outcome.question_outdated
         {
@@ -22007,7 +22079,22 @@ impl Engine {
                     && !self.parallel_graph()
                     && !self.options.check_symlink_times
                     && !MakefileModes::from_options(&self.options).active();
-                self.observed_modified(file, true, refresh_regular_recipe)
+                if self.ignores_file_rules(target)
+                    && self.ordinary_implicit_update()
+                    && !self.parallel_graph()
+                    && outcome.ran
+                    && !outcome.failed
+                    && outcome.completion == CompletionTime::Refresh
+                    && self.aliases.contains_source_or_destination(target)
+                    && let Some(time) = self.observe_name_time(file, refresh_regular_recipe)
+                {
+                    // A fresh search can run the recipe of a destination
+                    // entered by -o. Consumers see its new physical clock.
+                    outcome.search_after_update = false;
+                    Some(time)
+                } else {
+                    self.observed_modified(file, true, refresh_regular_recipe)
+                }
             } else {
                 before
             };
@@ -24845,6 +24932,7 @@ mod tests {
             let outcome = engine.build_inner(
                 target,
                 target,
+                false,
                 None,
                 0,
                 None,
