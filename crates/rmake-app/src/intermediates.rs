@@ -94,16 +94,12 @@ impl Policy {
 
     /// Capture the file records present when special targets are processed.
     fn capture_files(&mut self, database: &Database) {
-        if self.no_intermediates {
+        // A static pattern rule enters the substituted prerequisites as
+        // file records even when they have no explicit rule of their own.
+        if self.no_intermediates || self.all_secondary {
             self.read_time_files = Some(Box::new(
                 database.file_records.names().map(Vec::from).collect(),
             ));
-        } else if self.all_secondary {
-            let mut names = database.explicit_names.clone();
-            names.extend(database.rules.keys().cloned());
-            names.extend(database.target_scopes.keys().cloned());
-            names.extend(database.makefiles.iter().map(|file| file.name.clone()));
-            self.read_time_files = Some(Box::new(names));
         }
     }
 

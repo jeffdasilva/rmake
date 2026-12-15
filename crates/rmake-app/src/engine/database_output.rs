@@ -37,6 +37,19 @@ pub(super) struct ExpandedPrerequisites {
 }
 
 impl ExpandedPrerequisites {
+    pub(super) fn dependencies_mut(
+        &mut self,
+        target: &[u8],
+        branch: Option<usize>,
+    ) -> Option<&mut Vec<Dependency>> {
+        let record = if let Some(ordinal) = branch {
+            self.branches.get_mut(target)?.get_mut(&ordinal)
+        } else {
+            self.targets.get_mut(target)
+        }?;
+        record.dependencies.as_mut()
+    }
+
     fn get(&self, target: &[u8], branch: Option<usize>) -> Option<&ExpandedPrerequisiteRecord> {
         if let Some(ordinal) = branch {
             self.branches.get(target)?.get(&ordinal)
@@ -86,13 +99,9 @@ impl Engine {
         target: &[u8],
         branch: Option<usize>,
     ) -> Option<&mut Vec<Dependency>> {
-        let captured = self.database_expanded_prerequisites.as_mut()?;
-        let record = if let Some(ordinal) = branch {
-            captured.branches.get_mut(target)?.get_mut(&ordinal)
-        } else {
-            captured.targets.get_mut(target)
-        }?;
-        record.dependencies.as_mut()
+        self.database_expanded_prerequisites
+            .as_mut()?
+            .dependencies_mut(target, branch)
     }
 
     pub(super) fn database_stem_prepared(&self, target: &[u8], branch: Option<usize>) -> bool {

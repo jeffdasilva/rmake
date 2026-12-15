@@ -519,6 +519,206 @@ fn serial_prerequisite_changes_follow_the_selected_link_timestamp() {
 }
 
 #[test]
+fn serial_change_follows_an_order_only_prerequisite_promoted_by_a_duplicate() {
+    for (also, original, shuffle, expected) in [
+        ("x.o", "x.o", None, "stamp x.o|stamp x.o|stamp x.o|"),
+        (
+            "x.o",
+            "x.o",
+            Some("--shuffle=reverse"),
+            "stamp|stamp x.o|stamp x.o|",
+        ),
+        (
+            "src/x.o",
+            "src/x.o",
+            None,
+            "stamp src/x.o|stamp src/x.o|stamp src/x.o|",
+        ),
+        ("", "x.o", None, "stamp|stamp|stamp|x.o"),
+    ] {
+        let makefile = format!(
+            "VPATH = src\n\
+             app: {also}\n\
+             app: stamp | x.o ; @printf '%s|%s|%s|%s' '$?' '$^' '$+' '$|' > app\n\
+             x.o: seed ; @printf changed > $@; touch -d @3 $@\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file(original, b"old", 2, 0);
+        project.file("seed", b"", 4, 0);
+        project.file("app", b"", 5, 0);
+        project.file("stamp", b"", 7, 0);
+        let result = project
+            .command()
+            .args(shuffle)
+            .args(["--trace", "app"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let changed = expected.split('|').next().unwrap();
+        assert!(
+            stdout.contains(&format!("update target 'app' due to: {changed}\n")),
+            "{stdout}"
+        );
+        assert_eq!(fs::read(project.0.join(original)).unwrap(), b"changed");
+        assert_eq!(fs::read_to_string(project.0.join("app")).unwrap(), expected);
+    }
+}
+
+#[test]
+fn deferred_input_change_belongs_to_the_first_serial_update() {
+    for (deps, shuffle, expected) in [
+        ("x.o stamp", None, "x.o stamp"),
+        ("x.o x.o stamp", None, "x.o stamp"),
+        ("x.o stamp x.o", Some("--shuffle=reverse"), "stamp"),
+        ("stamp | x.o", None, "stamp"),
+    ] {
+        let makefile = format!(
+            ".SECONDARY: x.o\n\
+             all: app .WAIT later\napp: {deps} ; @printf '%s' '$?' > app\n\
+             later: x.o stamp ; @printf '%s' '$?' > later\n\
+             x.o: seed ; @printf changed > x.o; touch -d @3 x.o\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        project.file("seed", b"", 4, 0);
+        project.file("app", b"", 5, 0);
+        project.file("later", b"", 5, 0);
+        project.file("stamp", b"", 7, 0);
+        let result = project
+            .command()
+            .args(shuffle)
+            .args(["--trace", "all"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("update target 'app' due to: {expected}\n")),
+            "{stdout}"
+        );
+        assert_eq!(fs::read(project.0.join("x.o")).unwrap(), b"changed");
+        assert_eq!(fs::read_to_string(project.0.join("app")).unwrap(), expected);
+        assert_eq!(fs::read(project.0.join("later")).unwrap(), b"stamp");
+    }
+}
+
+#[test]
+fn global_secondary_includes_static_pattern_inputs_at_read_time() {
+    for seed in [4, 8] {
+        let project = Project::new(
+            b".SECONDARY:\n\
+              x.out: %.out: %.o ; @printf '%s' '$?' > $@\n\
+              %.o: %.src ; @printf built > $@; touch -d @3 $@\n",
+        );
+        project.file("x.src", b"source", seed, 0);
+        project.file("x.out", b"current", 5, 0);
+        let output = project
+            .command()
+            .args(["--trace", "x.out"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        if seed < 5 {
+            assert!(stdout.contains("'x.out' is up to date."), "{stdout}");
+            assert!(!project.0.join("x.o").exists());
+            assert_eq!(fs::read(project.0.join("x.out")).unwrap(), b"current");
+        } else {
+            assert!(
+                stdout.contains("update target 'x.out' due to: x.o\n"),
+                "{stdout}"
+            );
+            assert_eq!(fs::read(project.0.join("x.o")).unwrap(), b"built");
+            assert_eq!(fs::read(project.0.join("x.out")).unwrap(), b"x.o");
+        }
+    }
+}
+
+#[test]
+fn database_promotes_duplicates_after_directory_search() {
+    for (kind, declarations) in [
+        ("explicit", "app: x.o\napp: stamp | .WAIT x.o"),
+        (
+            "expanded",
+            ".SECONDEXPANSION:\nobj = x.o\napp: $$(obj)\napp: stamp | .WAIT x.o",
+        ),
+        ("direct", "app: src/x.o\napp: stamp | .WAIT x.o"),
+    ] {
+        let source = format!(
+            "VPATH = src\nGPATH = src\n\
+             {declarations} ; @printf '%s|%s|%s' '$^' '$+' '$|' > app\n"
+        );
+        let project = Project::new(source.as_bytes());
+        fs::create_dir(project.0.join("src")).unwrap();
+        project.file("src/x.o", b"input", 2, 0);
+        project.file("stamp", b"", 7, 0);
+        let result = project.command().args(["-p", "app"]).output().unwrap();
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{result:?}"
+        );
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains("\napp: stamp .WAIT src/x.o src/x.o\n"),
+            "{kind}: {stdout}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("app")).unwrap(),
+            b"stamp src/x.o|stamp src/x.o|"
+        );
+    }
+}
+
+#[test]
+fn a_repeated_secondary_input_keeps_the_change_on_its_updating_occurrence() {
+    for (shuffle, changed, first, second) in [
+        (None, "x.o", "newer", "older"),
+        (Some("--shuffle=reverse"), "", "older", "newer"),
+    ] {
+        let project = Project::new(
+            b".SECONDARY: x.o\n\
+              app: x.o x.o ; @printf '%s|%s' '$?' '$+' > app\n\
+              x.o: seed ; @printf changed > x.o; touch -d @3 x.o\n",
+        );
+        project.file("seed", b"", 8, 0);
+        project.file("app", b"current", 5, 0);
+        let output = project
+            .command()
+            .args(shuffle)
+            .args(["--debug=v", "--trace", "app"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && output.stderr.is_empty(),
+            "{output:?}"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.contains("File 'x.o' was considered already."),
+            "{stdout}"
+        );
+        assert!(stdout.contains(&format!(
+            " Prerequisite 'x.o' is {first} than target 'app'.\n Prerequisite 'x.o' is {second} than target 'app'.\n"
+        )), "{stdout}");
+        assert_eq!(fs::read(project.0.join("x.o")).unwrap(), b"changed");
+        assert_eq!(
+            fs::read_to_string(project.0.join("app")).unwrap(),
+            format!("{changed}|x.o x.o")
+        );
+    }
+}
+
+#[test]
 fn built_in_rules_preserve_completed_implicit_input_visits_and_freshness() {
     let project = Project::new(
         b"all: x.a | x.b ; @printf rebuilt > all\n\
