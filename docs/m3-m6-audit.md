@@ -957,8 +957,10 @@ query paths and repeated grouped owners.
 
 In a grouped double-colon chain, a named assignment reads the head of the
 named member in both serial and [parallel builds](../tests/cases/parallel-double-head-sibling/Makefile).
-Each prerequisite inherits the branch that drives its
-recipe. A [later branch](../tests/cases/grouped-double-head-prepared-write/Makefile)
+During makefile remakes, this also covers a named read from a
+[physical include](../tests/cases/remake-double-head-include/Makefile)
+or a [child export](../tests/cases/remake-double-head-environment/Makefile).
+Each prerequisite inherits the branch that drives its recipe. A [later branch](../tests/cases/grouped-double-head-prepared-write/Makefile)
 can therefore pick up a change to the head made during its own prerequisite
 visit. The database shows the updated declaration alongside each branch's
 own automatic values. Recipe expansion and both forms of secondary expansion
