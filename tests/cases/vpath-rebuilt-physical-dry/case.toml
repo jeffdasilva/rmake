@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-rebuilt-physical-dry"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A printed local recipe owns the searched key when the deferred clause later names it."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-n", "first", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+echo rebuilding=scan
+:
+echo next=[scan][scan][scan scan][]
+echo later=[scan][scan]
+'''
+stderr = ""

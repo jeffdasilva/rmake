@@ -15873,7 +15873,7 @@ impl Engine {
                     .append_to_partition(&mut expanded, &mut pending_wait);
                 }
             }
-            for dependency in expanded.iter().filter(|dep| !dep.is_wait_barrier()) {
+            for dependency in expanded.iter_mut().filter(|dep| !dep.is_wait_barrier()) {
                 if track_bindings
                     && !self.aliases.is_empty()
                     && self.reentered_search_alias(&dependency.name).is_some()
@@ -15902,6 +15902,26 @@ impl Engine {
                 self.database
                     .file_records
                     .enter_prerequisite(&dependency.name);
+                // A local rebuild can discard a tentative VPATH spelling
+                // while its record is still indexed by the physical key.
+                // A deferred use of that key visits the completed file.
+                if track_bindings
+                    && let Some(raw) = self.database.file_records.logical_name(&dependency.name)
+                    && raw != dependency.name
+                    && !self.resolved_names.contains_key(raw)
+                    && self
+                        .file_traversals
+                        .outcome(raw)
+                        .is_some_and(|outcome| outcome.ran && !outcome.failed)
+                    && self
+                        .database
+                        .rules
+                        .get(raw)
+                        .is_some_and(|rule| rule.group.is_none() && rule.double_colon.is_none())
+                    && rmake_core::filenames::archive_parts(raw).is_none()
+                {
+                    dependency.name = raw.to_vec();
+                }
             }
             let removed_wait = usize::from(clause.discard_targeted_wait);
             let replaced = index - removed_wait..=index;

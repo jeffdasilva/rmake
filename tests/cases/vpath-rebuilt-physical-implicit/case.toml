@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-rebuilt-physical-implicit"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A completed local update prevents an extra implicit recipe under the discarded search key."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "first", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+rebuilding=scan
+next=[scan][scan][scan][]
+later=[scan][scan]
+'''
+stderr = ""

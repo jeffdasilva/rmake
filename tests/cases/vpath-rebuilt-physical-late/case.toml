@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-rebuilt-physical-late"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A recipe that leaves its result in a search directory owns the tentative key it acquired on completion."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "first", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+next=[scan][scan][scan scan][]
+later=[scan][scan]
+'''
+stderr = ""
