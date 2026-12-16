@@ -2964,6 +2964,58 @@ consume: good ; @touch $@
 }
 
 #[test]
+fn stopped_parent_does_not_consume_a_drained_prerequisites_timestamp() {
+    // Wait for the actual diagnostic so the worker cannot finish before the
+    // missing sibling stops this scan. A recursive line also runs under -q.
+    for (worker, flag, checked) in [
+        ("active:", "", false),
+        ("active:", "-q", false),
+        ("active:", "-k", true),
+        ("active other &:", "", true),
+    ] {
+        let makefile = format!(
+            r#"all: active missing ; @touch wrong
+{worker}
+	+@i=0; until grep -q 'No rule' errors; do i=$$((i+1)); test "$$i" -lt 250 || exit 1; sleep 0.01; done; touch -d @1700000002 active
+"#
+        );
+        let project = Project::new(makefile.as_bytes());
+        let errors = project.0.join("errors");
+        let mut command = project.command();
+        command.env("TZ", "UTC").args(["-j2", "-p"]);
+        if !flag.is_empty() {
+            command.arg(flag);
+        }
+        let output = command
+            .arg("all")
+            .stderr(File::create(&errors).unwrap())
+            .output()
+            .unwrap();
+        let stderr = fs::read_to_string(errors).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(
+            stderr.contains("No rule to make target 'missing'"),
+            "{stderr}"
+        );
+        assert!(!project.0.join("wrong").exists());
+        assert_eq!(
+            fs::metadata(project.0.join("active")).unwrap().mtime(),
+            1_700_000_002
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, entry) = stdout.split_once("\nactive:\n").unwrap();
+        let (entry, _) = entry.split_once("\n\n").unwrap();
+        assert!(entry.contains("#  Successfully updated."), "{entry}");
+        let expected = if checked {
+            "#  Last modified 2023-11-14 22:13:22"
+        } else {
+            "#  Modification time never checked."
+        };
+        assert!(entry.contains(expected), "{worker} {flag}: {entry}");
+    }
+}
+
+#[test]
 fn parallel_direct_goal_keeps_literal_and_repeated_inputs_around_a_shared_intermediate() {
     const BASE: u64 = 1_700_000_000;
     let before_scan = br#"i=0

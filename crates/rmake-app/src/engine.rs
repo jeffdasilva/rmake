@@ -21874,7 +21874,21 @@ impl Engine {
             let pending = shared_head.is_none() && self.pending(dependency);
             let search_missing =
                 child.ran_refresh() && child.search_after_update && child.time.is_none();
-            let child = if pending {
+            // A suspended frame can settle its workers during an abort without
+            // consuming their new timestamps. Grouped recipes have a separate
+            // completion-time observation for the files they also make.
+            let draining = !first
+                && !self.remaking
+                && self.graph_abort.is_some()
+                && child.ran_refresh()
+                && !child.failed
+                && !child.search_after_update
+                && self
+                    .database
+                    .rules
+                    .get(dependency)
+                    .is_some_and(|rule| rule.group.is_none());
+            let child = if pending || draining {
                 child
             } else if (matches!(
                 child.database_result,
