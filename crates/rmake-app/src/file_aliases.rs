@@ -57,9 +57,16 @@ impl Aliases {
     }
 
     pub fn merged(&self, name: &[u8]) -> bool {
-        self.names
-            .get(name)
-            .is_some_and(|(_, kind)| matches!(kind, AliasKind::Merge | AliasKind::DetachedHead))
+        self.merge_destination(name).is_some()
+    }
+
+    /// Return the destination of the first merge, before later searches.
+    pub fn merge_destination(&self, name: &[u8]) -> Option<&[u8]> {
+        let (destination, AliasKind::Merge | AliasKind::DetachedHead) = self.names.get(name)?
+        else {
+            return None;
+        };
+        Some(destination)
     }
 
     /// The original head retains its completed goal status after a merge.

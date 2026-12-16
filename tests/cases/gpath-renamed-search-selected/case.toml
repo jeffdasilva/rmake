@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "gpath-renamed-search-selected"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "An absent declaration promoted by GPATH searches its new spelling before its recipe can run."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+found=[inputs/inputs/scan][inputs/inputs/scan]
+'''
+stderr = ""

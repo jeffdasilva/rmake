@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "gpath-renamed-search-present"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A real file at the first declaration ends the search."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+found=[inputs/scan][inputs/scan]
+'''
+stderr = ""

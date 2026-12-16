@@ -68,12 +68,17 @@ impl database::FileNames for Engine {
         // A tentative VPATH merge leaves the old record's name intact.
         // Only a visited edge follows the merge. A permanent GPATH rename
         // instead changes the name visible through every reference.
-        if self.aliases.merged(name)
-            && !self.gpath_match(name, self.aliases.resolve(name))
+        if let Some(destination) = self.aliases.merge_destination(name)
             && self.file_traversals.visit(parent).is_none()
             && !self.file_traversals.has_outcome(parent)
         {
-            name
+            // This edge still points to the original record. Its GPATH
+            // name was set by the first merge, before any later search.
+            if self.gpath_match(name, destination) {
+                destination
+            } else {
+                name
+            }
         } else {
             self.resolved_name_ref(name)
         }
@@ -643,11 +648,11 @@ impl Engine {
             } else if !view.updated {
                 FileStatus::Unattempted
             } else if detached_head
-                || outcome.database_result == DatabaseResult::MergedArchiveContainer
+                || outcome.database_result == DatabaseResult::MergedUnvisitedFile
             {
                 // Rehash copies the updated flag onto the unvisited physical
                 // destination and leaves its update result untouched.
-                if outcome.database_result == DatabaseResult::MergedArchiveContainer {
+                if outcome.database_result == DatabaseResult::MergedUnvisitedFile {
                     // Its file stem is separate from the source's recipe locals.
                     view.stem = None;
                 }

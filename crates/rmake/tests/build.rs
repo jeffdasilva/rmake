@@ -645,6 +645,59 @@ fn global_secondary_includes_static_pattern_inputs_at_read_time() {
 }
 
 #[test]
+fn unvisited_prerequisite_keeps_the_first_permanent_search_name() {
+    let project = Project::new(
+        b"VPATH := inputs\nGPATH := inputs\ninputs/scan:\n\
+          inputs/inputs/scan: ; @echo rebuilt\nall: scan ; @echo got=$<\nlater: scan\n",
+    );
+    fs::create_dir_all(project.0.join("inputs/inputs/inputs")).unwrap();
+    project.file("inputs/inputs/inputs/scan", b"present", 2, 0);
+    let result = project.command().args(["-p", "all"]).output().unwrap();
+    assert!(
+        result.status.success() && result.stderr.is_empty(),
+        "{result:?}"
+    );
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        stdout.starts_with("got=inputs/inputs/inputs/scan\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("\nall: inputs/inputs/inputs/scan\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("\nlater: inputs/scan\n"), "{stdout}");
+}
+
+#[test]
+fn a_late_vpath_merge_marks_the_unvisited_destination_without_a_recipe_result() {
+    let project = Project::new(
+        b"VPATH := inputs\nspare: inputs/scan\nscan: ; @$(file >inputs/scan,created):\nall: scan\n",
+    );
+    fs::create_dir(project.0.join("inputs")).unwrap();
+    let result = project.command().args(["-p", "all"]).output().unwrap();
+    assert!(
+        result.status.success() && result.stderr.is_empty(),
+        "{result:?}"
+    );
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    let record = stdout
+        .split_once("\ninputs/scan:\n")
+        .unwrap()
+        .1
+        .split("\n\n")
+        .next()
+        .unwrap();
+    assert!(record.contains("#  File has been updated."), "{record}");
+    assert!(!record.contains("#  Successfully updated."), "{record}");
+    assert!(
+        !record.contains("Implicit/static pattern stem:"),
+        "{record}"
+    );
+    assert!(stdout.contains("\nall: inputs/scan\n"), "{stdout}");
+}
+
+#[test]
 fn missing_searched_prerequisite_keeps_its_original_database_name() {
     let project = Project::new(b"VPATH := inputs\ninputs/dir/scan: ; @:\nall: dir//scan\n");
     fs::create_dir(project.0.join("inputs")).unwrap();
