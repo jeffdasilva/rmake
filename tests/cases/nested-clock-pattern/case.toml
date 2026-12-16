@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "nested-clock-pattern"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A selected pattern can mark the existing nested prerequisite intermediate again."
+provenance = "Original fixed-clock nested intermediate scenario checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = ""
+stderr = ""

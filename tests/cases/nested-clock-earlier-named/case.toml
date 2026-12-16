@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "nested-clock-earlier-named"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "An implicit input already visited as a goal keeps its completed age under a later consumer."
+provenance = "Original fixed-clock nested intermediate scenario checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "leaf", "out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "update=leaf-GLOBAL-seed\nmake: 'out' is up to date.\n"
+stderr = ""

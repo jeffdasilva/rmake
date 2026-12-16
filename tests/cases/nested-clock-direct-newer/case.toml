@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "nested-clock-direct-newer"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A second direct edge keeps the first implicit search scope and prerequisite."
+provenance = "Original fixed-clock nested intermediate scenario checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "update=leaf-X-X\nmiddle=x\nout\n"
+stderr = ""

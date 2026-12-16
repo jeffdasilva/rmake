@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "nested-clock-shared"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Only the second parent needs an actual update of the existing shared input."
+provenance = "Original fixed-clock nested intermediate scenario checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = ""
+stderr = ""

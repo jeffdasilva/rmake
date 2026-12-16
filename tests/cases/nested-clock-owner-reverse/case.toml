@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "nested-clock-owner-reverse"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A previously built shared header keeps the first active scope."
+provenance = "Original fixed-clock shared header scenario checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "second", "first"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "configure=config.h-two\ngenerate=common.h-two\ncompile=second-two\ncompile=first-one\n"
+stderr = ""

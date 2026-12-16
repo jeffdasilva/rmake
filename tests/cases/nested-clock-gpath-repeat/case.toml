@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "nested-clock-gpath-repeat"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A second consumer sees the retained age of the named permanent input."
+provenance = "Original fixed-clock nested intermediate scenario checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "out", "next", "leaf"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = "expanded=src/leaf-X\n"
+stderr = ""

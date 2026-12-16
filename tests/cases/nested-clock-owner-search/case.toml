@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "nested-clock-owner-search"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A repeated search keeps the earlier owner of a shared nested input."
+provenance = "Original fixed-clock shared header scenario checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "first", "second"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = "leaf=leaf-LEFT\n"
+stderr = ""

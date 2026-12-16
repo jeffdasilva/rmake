@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "nested-clock-touch"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Leave the intermediate unmodified when a touch would be unnecessary."
+provenance = "Original fixed-clock nested intermediate scenario checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-t", "out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "make: 'out' is up to date.\n"
+stderr = ""
