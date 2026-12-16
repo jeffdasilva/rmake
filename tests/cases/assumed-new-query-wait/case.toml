@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "assumed-new-query-wait"
+requirement = "options.assumed-new-intermediate-queries"
+candidate = "required"
+description = "A stopped query cannot cross a wait barrier and run a recursive line."
+provenance = "Original query and submake fixture with fixed input clocks and an observable child marker."
+args = ["-rR", "--no-print-directory", "-q", "-B", "-j2", "--jobserver-style=pipe", "-W", "config.h", "main.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = "header\n"
+stderr = ""

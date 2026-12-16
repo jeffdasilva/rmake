@@ -50,6 +50,22 @@ can settle on the cached result of a phony secondary. A later recursive
 line then stays unexecuted. [Keep-going](../tests/cases/assumed-phony-update-query-keep/Makefile)
 allows the deferred pass to continue.
 
+## Query a newer what-if intermediate
+
+Suppose `main.o` depends on two secondary files, `config.h` and `audit`.
+The header has a forced prerequisite and the audit recipe starts a submake.
+In [`make -q -W config.h main.o`](../tests/cases/assumed-new-query-stop/Makefile),
+the logical header clock is already newer than the object's. Make can
+finish checking the ordinary inputs before it visits the header recipe.
+If that visit answers the query, the later submake stays unstarted.
+[Adding `-k`](../tests/cases/assumed-new-query-keep/Makefile) allows the
+submake to run, so a query can still have visible side effects.
+
+This check applies to a regular intermediate with a strictly newer clock.
+An [order-only header](../tests/cases/assumed-new-query-order-only/Makefile)
+cannot force an otherwise current object to update. A separate `-o` for
+the same file keeps its own recipe suppressed.
+
 ## Inspect an assumed-old intermediate
 
 Consider a build where an object uses a generated header and the header

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "assumed-new-query-pipe"
+requirement = "options.assumed-new-intermediate-queries"
+candidate = "required"
+description = "The pipe jobserver does not start a later submake after a settled query."
+provenance = "Original query and submake fixture with fixed input clocks and an observable child marker."
+args = ["-rR", "--no-print-directory", "-q", "-j2", "--jobserver-style=pipe", "-W", "config.h", "main.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = "header\n"
+stderr = ""

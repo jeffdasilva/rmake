@@ -20,6 +20,11 @@ inputs even when the command line also names the intermediate as a goal.
 The intermediate's own recipe remains suppressed. A missing consumer can
 proceed directly to its own recipe.
 
+When a [what-if intermediate](assumed-files.md#query-a-newer-what-if-intermediate)
+is newer than its consumer, a query defers the intermediate's recipe.
+A verdict on that pass can stop later recursive lines, including a
+[submake beyond a wait barrier](../tests/cases/assumed-new-query-wait/Makefile).
+
 An implicit pattern recipe can update several targets. Its completed peers remain
 eligible for cleanup if a later search marks them intermediate. Cleanup applies
 the final file roles in database order, including secondary status learned

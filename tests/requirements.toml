@@ -2334,6 +2334,29 @@ cases = [
 ]
 
 [[requirements]]
+id = "options.assumed-new-intermediate-queries"
+title = "Deferred queries about newer what-if intermediates"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+candidate_required = 12
+fixture_count = 12
+reference = "docs/assumed-files.md"
+cases = [
+  "assumed-new-query-current-control",
+  "assumed-new-query-forced",
+  "assumed-new-query-global",
+  "assumed-new-query-global-keep",
+  "assumed-new-query-keep",
+  "assumed-new-query-named",
+  "assumed-new-query-old-control",
+  "assumed-new-query-order-only",
+  "assumed-new-query-ordinary-first",
+  "assumed-new-query-pipe",
+  "assumed-new-query-stop",
+  "assumed-new-query-wait",
+]
+
+[[requirements]]
 id = "options.assumed-phony-updates"
 title = "What-if clocks and deferred query results for forced phony updates"
 status = "fixture-ready"
