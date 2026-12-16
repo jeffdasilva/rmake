@@ -14326,8 +14326,9 @@ impl Engine {
         // A successful child search enters its peers as targets immediately.
         // Those records survive even if a later input rejects the parent.
         self.retain_implicit_selection_history(child, ImplicitPlacement::Descendant);
-        for (peer, _) in &group.implicit_peer_patterns {
+        for (peer, pattern) in &group.implicit_peer_patterns {
             if peer != &child.name {
+                self.record_implicit_peer_policy(peer, pattern);
                 self.database
                     .rules
                     .entry(peer.clone())
@@ -14338,6 +14339,14 @@ impl Engine {
         if self.database.file_records.contains(&child.name) {
             self.mark_implicit_intermediate(&child.name);
         }
+    }
+
+    fn record_implicit_peer_policy(&mut self, peer: &[u8], pattern: &[u8]) {
+        let precious = self.special(b".PRECIOUS", pattern, false);
+        let notintermediate = self.special(b".NOTINTERMEDIATE", pattern, false);
+        let flags = self.inferred_peer_flags.entry(peer.to_vec()).or_default();
+        flags.0 |= precious;
+        flags.1 |= notintermediate;
     }
 
     fn mark_implicit_intermediate(&mut self, name: &[u8]) {
@@ -14438,11 +14447,7 @@ impl Engine {
         }
         if let Some(group) = &rule.group {
             for (peer, pattern) in &group.implicit_peer_patterns {
-                let precious = self.special(b".PRECIOUS", pattern, false);
-                let notintermediate = self.special(b".NOTINTERMEDIATE", pattern, false);
-                let flags = self.inferred_peer_flags.entry(peer.clone()).or_default();
-                flags.0 |= precious;
-                flags.1 |= notintermediate;
+                self.record_implicit_peer_policy(peer, pattern);
             }
         }
         if !detached {
@@ -14733,8 +14738,10 @@ impl Engine {
                     } else {
                         b""
                     };
+                // Local inspection of an intermediate can select a grouped
+                // child before a later prerequisite rejects this candidate.
                 let record_sibling_history = chain
-                    && session.graph_root
+                    && (session.graph_root || self.local_implicit_history_allowed())
                     && !intermediate
                     && !archive_search
                     && search.branch.is_none()
@@ -22740,8 +22747,7 @@ impl Engine {
             self.pending_rules.remove(&peer);
             let mut completed = cached;
             completed.database_result = database_result;
-            completed.database_unobserved_group_peer =
-                group.ordinary && !group.implicit && before.is_none();
+            completed.database_unobserved_group_peer = group.ordinary && before.is_none();
             completed.debug_serial_group_peer = debug_serial_group_peer
                 || (((track_read_peers && !outcome.failed) || trace_failed_read_peers)
                     && self.makefile_names.contains(&peer));
