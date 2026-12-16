@@ -1844,8 +1844,18 @@ struct PreboundLeaves {
     indexed: bool,
     pending: HashMap<Vec<u8>, PendingLeaf>,
     active: HashMap<Vec<u8>, ActiveBindings>,
+    // Command goals and immediate prerequisites were bound before a
+    // deferred clause could reintroduce the original spelling.
+    original: HashMap<Vec<u8>, SearchBinding>,
+    unvisited: HashMap<Arc<[u8]>, BranchPrerequisites>,
 }
 
+struct SearchBinding {
+    name: Vec<u8>,
+    merged: bool,
+}
+
+type BranchPrerequisites = HashMap<Option<usize>, Vec<Dependency>>;
 type ActiveBindings = HashMap<Option<usize>, Vec<(usize, Vec<u8>)>>;
 
 // An expanded name creates its record now but observes a location
@@ -7285,6 +7295,12 @@ impl Engine {
         let goal_count = goals.len();
         self.database.file_records.begin_lookup_snapshot();
         for (index, goal) in goals.into_iter().enumerate() {
+            let binding = self
+                .prebound_leaves
+                .as_ref()
+                .and_then(|leaves| leaves.original.get(&goal));
+            let merged_goal = binding.is_some_and(|binding| binding.merged);
+            let goal = binding.map_or(goal, |binding| binding.name.clone());
             let goal = if self.moved_archives.is_empty() {
                 goal
             } else {
@@ -7401,12 +7417,14 @@ impl Engine {
                 let first_question = self.ordinary_queries.first_verdict.is_none()
                     && verdict == Some(Status::Question);
                 self.ordinary_queries.record(verdict);
-                self.report_goal(
-                    &goal,
-                    started_command,
-                    completed_report.unwrap_or(outcome),
-                    already_done,
-                );
+                if !merged_goal {
+                    self.report_goal(
+                        &goal,
+                        started_command,
+                        completed_report.unwrap_or(outcome),
+                        already_done,
+                    );
+                }
                 if first_question
                     && !self.options.keep_going
                     && self.parallel_graph()
@@ -11273,6 +11291,16 @@ impl Engine {
                     // Matching names collapse to a single record. Restore
                     // the logical spelling in the ready recipe occurrences.
                     for occurrence in pending.immediate {
+                        if let Some(input) = self
+                            .database_expanded_prerequisites
+                            .as_mut()
+                            .and_then(|captured| {
+                                captured.dependencies_mut(&occurrence.owner, occurrence.branch)
+                            })
+                            .and_then(|dependencies| dependencies.get_mut(occurrence.index))
+                        {
+                            input.name = target.to_vec();
+                        }
                         leaves.on_resume(
                             &occurrence.owner,
                             occurrence.branch,
@@ -11286,6 +11314,26 @@ impl Engine {
             }
             self.finish_searched_leaf_rename(target);
             return self.prepare_file_observation(target, observed, false);
+        }
+        // A physical word can precede the new local word in this rule.
+        // It still refers to the completed file while the split is pending.
+        if let Some(leaves) = &self.prebound_leaves
+            && !leaves.pending.is_empty()
+            && let Some(raw) = self.database.file_records.logical_name(target)
+            && leaves.pending.contains_key(raw)
+            && self
+                .resolved_names
+                .get(raw)
+                .is_some_and(|name| name == target)
+            && let Some(outcome) = self.file_traversals.outcome(raw).copied()
+        {
+            if self.debug_was_considered(raw) {
+                self.debug_considered
+                    .get_or_insert_default()
+                    .insert(target.to_vec());
+            }
+            self.file_traversals.set_outcome(target, outcome);
+            return Ok(None);
         }
         if self.file_traversals.has_outcome(target) {
             // A later implicit rule can bind the local spelling again after
@@ -13260,22 +13308,17 @@ impl Engine {
         None
     }
 
-    fn reentered_gpath_leaf(&self, input: &[u8]) -> bool {
-        let Some(searched) = self.aliases.leaf_destination(input) else {
-            return false;
-        };
-        // A shared prerequisite can have a provisional intermediate
-        // mark. An observed file without a rule or a build still owns
-        // the old binding, even when that mark followed a GPATH rename.
-        self.gpath_match(input, searched)
-            && !input.starts_with(b"-l")
+    fn reentered_search_alias(&self, input: &[u8]) -> Option<&[u8]> {
+        let searched = self.aliases.leaf_destination(input)?;
+        (!input.starts_with(b"-l")
             && !self.database.file_records.contains(input)
-            && !self.database.rules.contains_key(searched)
-            && !self.database.target_scopes.contains_key(searched)
-            && !self.database_contexts.contains_key(searched)
-            && !self.target_contexts.contains_key(searched)
-            && !self.has_requested_goal_name(input)
-            && !self.has_requested_goal_name(searched)
+            && self.database.file_records.contains(searched)
+            && !self.special(b".PHONY", searched, false)
+            && self
+                .database
+                .rules
+                .get(searched)
+                .is_none_or(|rule| rule.group.is_none() && rule.double_colon.is_none())
             && self
                 .file_traversals
                 .outcome(searched)
@@ -13285,7 +13328,31 @@ impl Engine {
                     && part
                         .iter()
                         .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(byte))
-            })
+            }))
+        .then_some(searched)
+    }
+
+    fn release_secondary_alias(&mut self, input: &[u8]) {
+        let merged = self.aliases.merged(input);
+        let name = self
+            .aliases
+            .detach_leaf(input)
+            .expect("standalone search alias");
+        self.retain_prebound_leaves(input, &name, merged);
+    }
+
+    fn reentered_gpath_leaf(&self, input: &[u8]) -> bool {
+        // Implicit selection carries its own provisional intermediate
+        // marks. Only a previously unowned GPATH leaf can move here.
+        self.reentered_search_alias(input).is_some_and(|searched| {
+            self.gpath_match(input, searched)
+                && !self.database.rules.contains_key(searched)
+                && !self.database.target_scopes.contains_key(searched)
+                && !self.database_contexts.contains_key(searched)
+                && !self.target_contexts.contains_key(searched)
+                && !self.has_requested_goal_name(input)
+                && !self.has_requested_goal_name(searched)
+        })
     }
 
     fn record_implicit_leaf_binding(
@@ -13306,12 +13373,12 @@ impl Engine {
                 if path != searched && !self.database.file_records.contains(path) => {}
             _ => return,
         }
-        if self.reentered_vpath_leaf(input, searched) {
+        if self.reentered_vpath_leaf(input, searched, false) {
             leaves.tentative.insert(input.to_vec());
         }
     }
 
-    fn reentered_vpath_leaf(&self, input: &[u8], searched: &[u8]) -> bool {
+    fn reentered_vpath_leaf(&self, input: &[u8], searched: &[u8], secondary: bool) -> bool {
         let prebound = self.database.explicit_names.contains(input);
         if self.database.file_records.contains(input)
             || self.database.file_records.logical_name(searched) != Some(input)
@@ -13324,10 +13391,15 @@ impl Engine {
             || self.database.target_scopes.contains_key(input)
             || self.database_contexts.contains_key(input)
             || self.target_contexts.contains_key(input)
-            || self.has_requested_goal_name(input)
             || !self.plain_implicit_search_leaf_name(input)
         {
             return false;
+        }
+        if self.has_requested_goal_name(input) {
+            return secondary
+                && self.file_traversals.outcome(input).is_some_and(|outcome| {
+                    !outcome.failed && !outcome.ran && outcome.time.is_some()
+                });
         }
         let Some(owner) = self
             .retained_scope_parents
@@ -13370,7 +13442,7 @@ impl Engine {
         // existing edges on that file before entering a fresh local key.
         for input in leaves.permanent {
             if let Some(searched) = self.aliases.detach_leaf(&input) {
-                self.retain_prebound_leaves(&input, &searched);
+                self.retain_prebound_leaves(&input, &searched, false);
             }
         }
         for input in leaves.tentative {
@@ -13378,9 +13450,18 @@ impl Engine {
         }
     }
 
-    fn retain_prebound_leaves(&mut self, input: &[u8], searched: &[u8]) {
+    fn retain_prebound_leaves(&mut self, input: &[u8], searched: &[u8], merged: bool) {
+        let retain_spelling =
+            self.output.database_requested() && merged && !self.gpath_match(input, searched);
         let mut leaves = self.prebound_leaves.take().unwrap_or_default();
         leaves.index(&self.database);
+        leaves
+            .original
+            .entry(input.to_vec())
+            .or_insert_with(|| SearchBinding {
+                name: searched.to_vec(),
+                merged,
+            });
         if self.database.explicit_names.remove(input) {
             self.database.explicit_names.insert(searched.to_vec());
         }
@@ -13411,7 +13492,21 @@ impl Engine {
             // Other expanded rules preserve the original declaration
             // and keep the concrete occurrences in a separate list.
             let dependencies = match declaration {
-                Some(rule) if rule.secondary.is_none() => &mut rule.dependencies,
+                Some(rule) if rule.secondary.is_none() => {
+                    if retain_spelling
+                        && !self.visiting.contains(owner.as_ref())
+                        && self.file_traversals.visit(owner.as_ref()).is_none()
+                        && !self.file_traversals.has_outcome(owner.as_ref())
+                    {
+                        leaves
+                            .unvisited
+                            .entry(owner.clone())
+                            .or_default()
+                            .entry(branch)
+                            .or_insert_with(|| rule.dependencies.clone());
+                    }
+                    &mut rule.dependencies
+                }
                 Some(_) => {
                     let Some(expanded) = self.expanded_prerequisites_mut(&owner, branch) else {
                         continue;
@@ -13449,12 +13544,17 @@ impl Engine {
         // old searched key in place, even if expansion has already entered
         // a fresh record under its original spelling.
         let searched = self.resolved_names.remove(input).expect("searched leaf");
-        self.retain_prebound_leaves(input, &searched);
+        self.retain_prebound_leaves(input, &searched, false);
         if self.intermediates.remove(input) {
             self.intermediates.insert(searched.clone());
         }
         self.database.file_records.adopt_rehashed_name(&searched);
         self.file_traversals.rename_visit(input, &searched);
+        if let Some(considered) = &mut self.debug_considered
+            && considered.remove(input)
+        {
+            considered.insert(searched.clone());
+        }
         if let Some(outcome) = self.file_traversals.remove_outcome(input) {
             self.file_traversals.set_outcome(&searched, outcome);
         }
@@ -15501,15 +15601,40 @@ impl Engine {
         }
         let track_bindings = branch.is_none() && self.ordinary_implicit_leaf_reentry();
         let mut tentative = HashMap::new();
-        if track_bindings && (!self.aliases.is_empty() || !self.resolved_names.is_empty()) {
+        let mut merged_inputs = Vec::new();
+        if track_bindings
+            && (!self.aliases.is_empty()
+                || !self.resolved_names.is_empty()
+                || self
+                    .prebound_leaves
+                    .as_ref()
+                    .is_some_and(|leaves| !leaves.original.is_empty()))
+        {
             // Immediate occurrences belong to the old file, even when a
             // deferred clause later emits the same spelling again.
-            for (dependency, &ready) in rule.dependencies.iter_mut().zip(&ready) {
+            for (index, (dependency, &ready)) in
+                rule.dependencies.iter_mut().zip(&ready).enumerate()
+            {
                 if ready && !dependency.hidden && !dependency.is_wait_barrier() {
-                    if self.reentered_gpath_leaf(&dependency.name) {
-                        dependency.name = self.aliases.resolve(&dependency.name).to_vec();
+                    let previous = self
+                        .prebound_leaves
+                        .as_ref()
+                        .and_then(|leaves| leaves.original.get(&dependency.name))
+                        .map(|binding| (binding.name.as_slice(), binding.merged))
+                        .or_else(|| {
+                            self.reentered_search_alias(&dependency.name)
+                                .map(|name| (name, self.aliases.merged(&dependency.name)))
+                        });
+                    if let Some((name, merged)) = previous {
+                        if !merged || self.gpath_match(&dependency.name, name) {
+                            dependency.name = name.to_vec();
+                        } else {
+                            // A tentative merge keeps the original spelling
+                            // in secondary automatics until this edge is used.
+                            merged_inputs.push((index, name.to_vec()));
+                        }
                     } else if let Some(searched) = self.resolved_names.get(&dependency.name)
-                        && self.reentered_vpath_leaf(&dependency.name, searched)
+                        && self.reentered_vpath_leaf(&dependency.name, searched, true)
                     {
                         let raw = std::mem::replace(&mut dependency.name, searched.clone());
                         tentative.insert(searched.clone(), raw);
@@ -15616,18 +15741,20 @@ impl Engine {
             for dependency in expanded.iter().filter(|dep| !dep.is_wait_barrier()) {
                 if track_bindings
                     && !self.aliases.is_empty()
-                    && self.reentered_gpath_leaf(&dependency.name)
-                    && let Some(searched) = self.aliases.detach_leaf(&dependency.name)
+                    && self.reentered_search_alias(&dependency.name).is_some()
                 {
-                    self.retain_prebound_leaves(&dependency.name, &searched);
+                    self.release_secondary_alias(&dependency.name);
                 } else if track_bindings
                     && let Some(searched) = self.resolved_names.get(&dependency.name)
-                    && self.reentered_vpath_leaf(&dependency.name, searched)
+                    && self.reentered_vpath_leaf(&dependency.name, searched, true)
                 {
                     // Expansion enters a fresh key, but its first visit may
                     // come after other prerequisites have run recipes.
                     let leaves = self.prebound_leaves.get_or_insert_with(Box::default);
                     leaves.index(&self.database);
+                    // A deferred word may name the existing physical key
+                    // directly in the same clause as its re-entered spelling.
+                    tentative.insert(searched.clone(), dependency.name.clone());
                     let first_new = leaves.occurrences.get(&dependency.name).map_or(0, Vec::len);
                     leaves.pending.insert(
                         dependency.name.clone(),
@@ -15645,9 +15772,17 @@ impl Engine {
             let replaced = index - removed_wait..=index;
             original_next = clause.index + 1;
             expanded_next = index - removed_wait + expanded.len();
+            for (position, _) in &mut merged_inputs {
+                if *position > index {
+                    *position = expanded_next + (*position - index - 1);
+                }
+            }
             ready_count = ready_count - removed_wait + expanded.len();
             ready.splice(replaced.clone(), std::iter::repeat_n(true, expanded.len()));
             rule.dependencies.splice(replaced, expanded);
+        }
+        for (index, name) in merged_inputs {
+            rule.dependencies[index].name = name;
         }
         // The previous names were visible to secondary automatics.
         // Keep each old spelling for a split, or restore its runtime key

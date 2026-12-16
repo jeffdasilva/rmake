@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-secondary-reentry-queued"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A queued goal keeps the file selected before secondary expansion created a local binding."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "first", "next", "later", "scan"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+new=[scan] [scan] [scan] []
+old=[inputs/scan] [inputs/scan] [inputs/scan] []
+'''
+stderr = ""

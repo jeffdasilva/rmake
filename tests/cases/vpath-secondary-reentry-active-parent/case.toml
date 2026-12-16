@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-secondary-reentry-active-parent"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A parent visiting both bindings keeps the original file in its own recipe."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "parent"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+new=[scan] [scan] [scan] []
+parent=[first next inputs/scan]
+'''
+stderr = ""
