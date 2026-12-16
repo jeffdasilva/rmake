@@ -659,12 +659,46 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
 LUA_LINK_ERROR = (b'make[2]: *** [Makefile:64: lua] Error 1\n'
                   b'make[1]: *** [Makefile:126: linux-noreadline] Error 2\n'
                   b'make: *** [Makefile:55: linux] Error 2\n')
+LUA_SUBMAKE = MANIFEST.parent / 'lua-submake.py'
+LUA_TEST = b'Lua 5.4.9  Copyright (C) 1994-2026 Lua.org, PUC-Rio\n'
 
 
-def link_retry_campaign(project, fixture, runtime, binaries, plan, parts):
+def check_lua_submakes(runtime, command, drivers, calls):
+    expected = []
+    if command[0] == str(runtime / 'bin/make'):
+        expected.append([command[-1]])
+        if command[-1] == 'linux':
+            expected.append(['all', 'SYSCFLAGS=-DLUA_USE_LINUX', 'SYSLIBS=-Wl,-E -ldl'])
+    if len(calls) != len(expected):
+        raise h.HarnessError('unexpected number of Lua submakes')
+    # Lua's command-line assignments contain only spaces that require escaping.
+    # GNU exports them in reverse order, so the second layer reverses them again.
+    assignments = [arg.replace(' ', r'\ ') for arg in command[1:] if '=' in arg and not arg.startswith('-')]
+    for level, (call, argv) in enumerate(zip(calls, expected), 1):
+        if (call['level'] != str(level) or call['argv'] != argv
+                or call['binary'] != str(drivers[level - 1].resolve())):
+            raise h.HarnessError('unexpected recursive Lua driver, level or arguments')
+        if 'error' in call:
+            raise h.HarnessError('Lua jobserver: ' + call['error'])
+        if call['jobserver'] != calls[0]['jobserver'] or call['group'] != calls[0]['group']:
+            raise h.HarnessError('Lua jobserver changed during recursion')
+        # The harness closes all nonstandard descriptors before starting Make.
+        auth = '3,4'
+        if '--jobserver-style=fifo' in command:
+            auth = 'fifo:' + str(runtime / 'tmp' / f"GMfifo{call['group']}")
+        assignments.reverse()
+        flags = (f's {command[1]} -Orecurse --jobserver-auth={auth} --no-print-directory -- '
+                 + ' '.join(assignments))
+        if call['jobserver']['auth'] != auth or call['flags'] != flags:
+            raise h.HarnessError('unexpected Lua submake flags')
+
+
+def link_retry_campaign(project, fixture, runtime, binaries, plan, parts, *, mixed=False):
     """Exercise a failed recursive link separately from successful project builds."""
     name = project['id']
     command = [str(runtime / 'bin/make'), *project['args'], project['target']]
+    if mixed:
+        command.insert(-1, 'MAKE=/usr/bin/python3 ../../bin/lua-submake.py')
     assignments = [i for i, arg in enumerate(command) if arg.startswith('CC=')]
     if name not in LUA_PROFILES or len(assignments) != 1:
         raise h.HarnessError('link retry requires a reviewed Lua compiler assignment')
@@ -674,19 +708,44 @@ def link_retry_campaign(project, fixture, runtime, binaries, plan, parts):
     row = {'id': name, 'runs': [], 'passed': False, 'command': command, 'failed_link_command': rejected,
            'input': persist_part(parts, name + '-input', h.snapshot({'work': fixture}))}
     reference = {}
-    for index, binary in enumerate(binaries):
+    drivers = [(binary, ()) for binary in binaries]
+    if mixed:
+        gnu = binaries[0]
+        drivers = [(gnu, (gnu, gnu)), (gnu, (gnu, gnu))]
+        if len(binaries) == 3:
+            candidate = binaries[2]
+            drivers.extend([(gnu, (candidate, gnu)), (candidate, (gnu, candidate))])
+        row['submake_probe_sha256'] = h.sha256_file(LUA_SUBMAKE)
+    for index, (binary, children) in enumerate(drivers):
         h.reset_workspace(case, runtime, binary)
         environment = h.clean_environment(runtime, plan['environment'])
         work = runtime / 'work'
         run = {'binary': str(binary), 'parts': [], 'errors': []}
         row['runs'].append(run)
         phase = 'fresh'
+        if mixed:
+            pristine = h.snapshot({name: runtime / name for name in ('work', 'home', 'tmp')})
+            run['submake_binaries'] = [str(child) for child in children]
+            run['submakes'] = {}
+            trace = runtime / 'submakes.jsonl'
+            (runtime / 'bin/lua-submake.py').write_bytes(LUA_SUBMAKE.read_bytes())
+            for level, child in enumerate(children, 1):
+                alias = runtime / 'bin' / str(level) / 'make'
+                alias.parent.mkdir(exist_ok=True)
+                alias.unlink(missing_ok=True)
+                alias.symlink_to(child)
 
         def step(label, args, *, status=0, out=b'', err=b''):
             nonlocal phase
             phase = label
+            if mixed:
+                trace.unlink(missing_ok=True)
             result = observe(args, runtime, environment)
             run['parts'].append(persist_part(parts, f'{name}-{index}-{label}', raw_observation(result)))
+            if mixed:
+                calls = [json.loads(line) for line in trace.read_bytes().splitlines()] if trace.exists() else []
+                run['submakes'][label] = calls
+                check_lua_submakes(runtime, args, children, calls)
             if (result.returncode, result.limit, result.leftover_processes) != (status, None, False):
                 raise h.HarnessError(label + ': status/process bounds')
             if (result.stdout, result.stderr) != (out, err):
@@ -728,10 +787,24 @@ def link_retry_campaign(project, fixture, runtime, binaries, plan, parts):
             run['noop'] = retained_file_metadata(work, retained | {'src/lua'})
             if noop != files or run['noop'] != recovered:
                 raise h.HarnessError('no-op changed the recovered build')
-            smoke = step('smoke', project['smoke'],
-                         out=bytes.fromhex(project['header_rebuild']['fresh_smoke_stdout_hex']))
+            smoke_output = bytes.fromhex(project['header_rebuild']['fresh_smoke_stdout_hex'])
+            smoke = step('smoke', project['smoke'], out=smoke_output)
             if smoke != files:
                 raise h.HarnessError('executable check changed the recovered build')
+            if mixed:
+                if step('test', [*command[:-1], 'test'], out=LUA_TEST) != files:
+                    raise h.HarnessError('upstream test changed the recovered build')
+                if step('clean', [*command[:-1], 'clean']) != pristine:
+                    raise h.HarnessError('Lua clean did not restore the complete source tree')
+                if step('clean-rebuild', command) != files:
+                    raise h.HarnessError('Lua clean rebuild did not reproduce the original build')
+                run['clean_rebuilt'] = retained_file_metadata(work, recovered)
+                warm = step('clean-noop', command)
+                run['clean_noop'] = retained_file_metadata(work, recovered)
+                if warm != files or run['clean_noop'] != run['clean_rebuilt']:
+                    raise h.HarnessError('no-op modified the clean Lua rebuild')
+                if step('clean-smoke', project['smoke'], out=smoke_output) != files:
+                    raise h.HarnessError('executable check changed the clean Lua rebuild')
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if index < 2:
@@ -800,6 +873,8 @@ def main(argv=None, *, verify_reference=None):
     retry = parser.add_mutually_exclusive_group()
     retry.add_argument('--link-retry', action='store_true',
                        help='test recursive Lua link failure and retry in a separate campaign')
+    retry.add_argument('--mixed-lua', action='store_true',
+                       help='alternate GNU and rmake at both Lua recursion levels through retry, test and clean')
     retry.add_argument('--install-retry', action='store_true',
                        help='test a blocked zlib header installation and retry in the same stage')
     parser.add_argument('--cc', type=Path,
@@ -813,14 +888,17 @@ def main(argv=None, *, verify_reference=None):
             filename = 'retry.json'
         elif args.install_retry:
             filename = 'install-retry.json'
+        elif args.mixed_lua:
+            filename = 'mixed-lua.json'
         args.report = ROOT / 'artifacts/integration' / filename
     plan = json.loads(MANIFEST.read_text())
     if plan.get('schema_version') != 1:
         raise h.HarnessError('unknown integration manifest schema')
     cases = project_profiles(plan)
-    if args.link_retry:
+    if args.link_retry or args.mixed_lua:
         if args.bootstrap_only or args.cc is not None:
-            parser.error('--link-retry requires the pinned Lua build tools and inputs')
+            option = '--mixed-lua' if args.mixed_lua else '--link-retry'
+            parser.error(f'{option} requires the pinned Lua build tools and inputs')
         cases = {name: cases[name] for name in LUA_PROFILES}
     if args.install_retry:
         if args.bootstrap_only:
@@ -881,8 +959,9 @@ def main(argv=None, *, verify_reference=None):
               'binaries': identities, 'compiler': compiler_identity, 'projects': []}
     report['host'] = {'python': sys.version, 'kernel': platform.uname()._asdict(),
                       'libc': platform.libc_ver(), 'locale': 'C'}
-    if args.link_retry:
-        report['classification'] = 'recursive Lua link failure and retry'
+    if args.link_retry or args.mixed_lua:
+        report['classification'] = ('mixed recursive Lua retry, test and clean rebuild' if args.mixed_lua
+                                    else 'recursive Lua link failure and retry')
         report['expected_link_failure'] = {'returncode': 2, 'stdout_hex': '', 'stderr_hex': LUA_LINK_ERROR.hex()}
         report['failure_command'] = {'path': '/usr/bin/false', 'sha256': h.sha256_file(Path('/usr/bin/false'))}
     if args.install_retry:
@@ -928,8 +1007,8 @@ def main(argv=None, *, verify_reference=None):
                     for path in fixture.rglob('*'):
                         if path.is_file() and not path.is_symlink(): os.utime(path, ns=(SOURCE_TIME, SOURCE_TIME))
                     h.validate_fixture(fixture)
-                if args.link_retry:
-                    row = link_retry_campaign(project, fixture, runtime, binaries, plan, parts)
+                if args.link_retry or args.mixed_lua:
+                    row = link_retry_campaign(project, fixture, runtime, binaries, plan, parts, mixed=args.mixed_lua)
                 elif configuration is not None and 'build' not in configuration:
                     row = configuration_campaign(project, fixture, runtime, binaries, parts,
                                                  stop_on_unexpected_gnu=args.stop_on_unexpected_gnu)

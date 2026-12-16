@@ -57,8 +57,8 @@ python3 tools/integration.py --case xxhash-0.8.3 --cc /usr/bin/clang-19 \
 
 The runner replaces the compiler in the single `CC` operand for each selected
 profile. Lua keeps its `-std=gnu99` flag through the recursive build under
-both pipe and FIFO jobservers. The separate `--link-retry` campaign still
-requires the pinned compiler. The runner records the chosen executable's
+both pipe and FIFO jobservers. The separate `--link-retry` and `--mixed-lua`
+campaigns require the pinned compiler. The runner records the chosen executable's
 identity alongside the host tools and preserves the original manifest in
 the report. Each comparison uses the same compiler for both GNU runs and
 rmake. The xxHash profile retains its recursive clean and checksum checks.
@@ -217,6 +217,46 @@ library and `luac` must keep their identities and timestamps through both
 attempts. A no-op and a Lua sorting and version check follow. Each phase
 records the full filesystem and process result. An unexpected GNU result
 stops the comparison before another engine runs.
+
+### Mixed recursive Lua builds
+
+Run `make test-integration-mixed-lua` to alternate Make engines inside the
+upstream Lua build. The target writes
+`artifacts/integration/mixed-lua-development.json`. Override
+`INTEGRATION_MIXED_LUA_REPORT` to select another report. To exercise just the
+FIFO profile with an existing optimized candidate, run
+
+```sh
+python3 tools/integration.py --mixed-lua --case lua-5.4.9-parallel-fifo \
+  --candidate target/release/rmake --report artifacts/integration/mixed-lua-fifo.json
+```
+
+Both the two-slot pipe profile and four-slot FIFO profile run by default
+in this separate campaign. The runner compares two all-GNU runs, a GNU
+parent calling rmake and then GNU, and an rmake parent calling GNU and
+then rmake. Omitting `--candidate` runs only the two all-GNU controls.
+The same pinned compiler and the original upstream Makefiles are used
+throughout.
+
+The `MAKE` command-line assignment selects a
+[probe](../tests/integration/lua-submake.py) in the disposable workspace.
+At each recursive call it records the selected executable, `MAKELEVEL`,
+arguments, `MAKEFLAGS` and live jobserver identity, then executes the
+selected engine in place. The gate checks assignment order, job count,
+recursive output synchronization and the same jobserver across both levels.
+It checks the access modes of descriptors 3 and 4 for the pipe. For the
+FIFO it checks the owning process group's path, file type and mode 0600.
+The report retains the actual paths, device and inode numbers under
+`submakes` for each phase. The probe never reads a token.
+
+Each run performs the link failure, retry, no-op and smoke checks above.
+It then invokes Lua's own `test` and `clean` targets. The first must report
+the pinned version. The second must restore the complete pre-build tree.
+A fresh recursive build must reproduce the original files and modes.
+Another no-op must preserve the object files, archive and both executables,
+including their identities and timestamps. The rebuilt interpreter must
+pass the version and sorting check again. An unexpected GNU observation
+stops the campaign before another engine starts.
 
 ### GNU gzip, Patch and Make
 
