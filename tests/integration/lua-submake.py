@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shlex
 import stat
 import sys
 
@@ -12,7 +13,13 @@ import sys
 def inspect_jobserver(runtime, flags):
     # The harness starts the outer Make in a new session with standard streams
     # only. Neither inspection path opens the FIFO or reads a job token.
-    auth, = [arg.split('=', 1)[1] for arg in flags.split(' ') if arg.startswith('--jobserver-auth=')]
+    # Exported MAKEFLAGS escapes blanks and backslashes. Quotes and hash
+    # characters in the temporary directory are ordinary filename bytes.
+    words = shlex.shlex(flags, posix=True)
+    words.whitespace = ' \t'
+    words.whitespace_split = True
+    words.quotes = words.commenters = ''
+    auth, = [arg.split('=', 1)[1] for arg in words if arg.startswith('--jobserver-auth=')]
     if auth.startswith('fifo:'):
         fifo = runtime / 'tmp' / f'GMfifo{os.getpgrp()}'
         if auth != f'fifo:{fifo}':

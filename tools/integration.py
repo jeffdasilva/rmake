@@ -754,9 +754,13 @@ def check_lua_submakes(runtime, command, drivers, calls):
             expected.append(['all', 'SYSCFLAGS=-DLUA_USE_LINUX', 'SYSLIBS=-Wl,-E -ldl'])
     if len(calls) != len(expected):
         raise h.HarnessError('unexpected number of Lua submakes')
-    # Lua's command-line assignments contain only spaces that require escaping.
-    # GNU exports them in reverse order, so the second layer reverses them again.
-    assignments = [arg.replace(' ', r'\ ') for arg in command[1:] if '=' in arg and not arg.startswith('-')]
+
+    def flag_word(value):
+        # MAKEFLAGS has already been expanded for export.
+        return ''.join('\\' + char if char in ' \t\\' else char for char in value)
+
+    # GNU exports assignments in reverse order. The second layer reverses them again.
+    assignments = [flag_word(arg) for arg in command[1:] if '=' in arg and not arg.startswith('-')]
     for level, (call, argv) in enumerate(zip(calls, expected), 1):
         if (call['level'] != str(level) or call['argv'] != argv
                 or call['binary'] != str(drivers[level - 1].resolve())):
@@ -770,7 +774,7 @@ def check_lua_submakes(runtime, command, drivers, calls):
         if '--jobserver-style=fifo' in command:
             auth = 'fifo:' + str(runtime / 'tmp' / f"GMfifo{call['group']}")
         assignments.reverse()
-        flags = (f's {command[1]} -Orecurse --jobserver-auth={auth} --no-print-directory -- '
+        flags = (f's {command[1]} -Orecurse --jobserver-auth={flag_word(auth)} --no-print-directory -- '
                  + ' '.join(assignments))
         if call['jobserver']['auth'] != auth or call['flags'] != flags:
             raise h.HarnessError('unexpected Lua submake flags')

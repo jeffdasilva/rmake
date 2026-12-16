@@ -35,13 +35,25 @@ class MixedLuaTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'pipe endpoints'):
                     inspect(root, '--jobserver-auth=%d,%d' % pair)
 
-            (root / 'tmp').mkdir()
+            root = root / "Lua's #build\twith\\slash"
+            (root / 'tmp').mkdir(parents=True)
             fifo = root / 'tmp' / f'GMfifo{os.getpgrp()}'
             os.mkfifo(fifo, 0o600)
-            flags = f'--jobserver-auth=fifo:{fifo}'
+            auth = f'fifo:{fifo}'
+            quoted = auth.replace('\\', '\\\\').replace(' ', r'\ ').replace('\t', '\\\t')
+            flags = f'--jobserver-auth={quoted}'
             self.assertEqual(inspect(root, flags)['inode'], fifo.stat().st_ino)
             with self.assertRaisesRegex(ValueError, 'FIFO owner'):
                 inspect(root, flags + '0')
+            driver = root / 'bin/1/make'
+            command = [str(root / 'bin/make'), '-j4', '--jobserver-style=fifo', 'CC=cc', 'test']
+            exported = f's -j4 -Orecurse {flags} --no-print-directory -- CC=cc'
+            call = {'binary': str(driver.resolve()), 'level': '1', 'argv': ['test'],
+                    'group': os.getpgrp(), 'flags': exported, 'jobserver': inspect(root, exported)}
+            self.assertEqual(call['jobserver']['auth'], auth)
+            i.check_lua_submakes(root, command, [driver], [call])
+            with self.assertRaisesRegex(h.HarnessError, 'submake flags'):
+                i.check_lua_submakes(root, command, [driver], [dict(call, flags=exported.replace(quoted, auth))])
             fifo.chmod(0o644)
             with self.assertRaisesRegex(ValueError, 'private jobserver FIFO'):
                 inspect(root, flags)
