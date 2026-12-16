@@ -787,6 +787,10 @@ running worker without announcing another prerequisite wait.
 Cached prerequisite failures already reported by a required remake now retain
 their reporting state through an optional visit, as checked by the
 [shared-failure regression](../tests/cases/optional-cached-failure-required-two/Makefile).
+An optional include that revisits a [named stale source](../tests/cases/named-cached-query-required/Makefile)
+also preserves its earlier query verdict. A blocked optional goal can replay
+the [last prerequisite edge](../tests/cases/named-cached-query-last-edge/Makefile)
+even when the queried leaf itself has no deferred diagnostic.
 Retained missing-rule messages now follow the latest actual prerequisite edge,
 including a [later ordinary-goal visit](../tests/cases/retained-failure-parent-later-new-parent/Makefile),
 while variable inheritance keeps its first owner. An explicit visit to a

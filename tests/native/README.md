@@ -40,6 +40,12 @@ and admitted modules. Order-only prerequisites serialize the optional recipe
 marker behind the module remake. A query on `all` expands the goal witness
 and returns 1. Touch skips that witness. Dry-run prints the expanded command.
 
+Four `native-named-remake-query-` models also name the stale module as a
+`-q` goal. An optional include visits the module again as a prerequisite.
+The module closes once and stays closed. The source recipes do not run,
+and the ordinary goal still expands its file witness. The tests check
+serial, FIFO and pipe runs with and without keep-going across the group.
+
 Every expected stream, status and ordered `seen` witness is explicit. Repeated
 GNU differences, wrong independent models, candidate differences, resource bounds,
 and leftover children always fail. `--oracle-only` checks both GNU observations

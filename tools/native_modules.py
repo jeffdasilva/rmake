@@ -440,6 +440,23 @@ def remake_mode_models() -> list[Model]:
                 expected={'exit_code': status, 'stdout_hex': stdout.hex(), 'stderr_hex': ''},
                 seen=seen,
             ))
+
+    # Naming the stale module moves the query into the remake pass. The
+    # optional include revisits the queried module as a prerequisite. Neither
+    # source recipe runs, and the ordinary goal still expands its witness.
+    for profile, flags, recipe in (
+        ('serial', ('-j1',), 'failed'),
+        ('serial-keep', ('-j1', '-k'), 'successful'),
+        ('fifo', fifo, 'successful'),
+        ('pipe-keep', (*pipe, '-k'), 'failed'),
+    ):
+        source = examples[f'native-optional-remake-reload-{recipe}-recipe']
+        result.append(replace(
+            source, id='native-named-remake-query-' + profile,
+            args=('-rR', '--no-print-directory', '-s', *flags, '-q', 'module_a.so', 'all'),
+            expected={'exit_code': 1, 'stdout_hex': b'reader=[module_a.so]\n'.hex(), 'stderr_hex': ''},
+            seen=b'anchor\na:open\na:setup\nreader\na:close\ngoal\n',
+        ))
     return result
 
 
