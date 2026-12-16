@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-query-error-status"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "The first missing input ends a query before a recursive line can replace the hard error with exit status one."
+provenance = "Original intermediate query fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = '''
+'''
+stderr = "make: *** No rule to make target 'absent', needed by 'bad'.  Stop.\n"

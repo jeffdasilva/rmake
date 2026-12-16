@@ -1064,6 +1064,15 @@ With a verdict already pending, the pass stops at the first settled
 intermediate. The [build checks](../crates/rmake/tests/build.rs) cover
 current parents, existing intermediates, query status and peer markers.
 
+With `-qk`, a missing prerequisite can leave independent deferred work
+for a stale parent. The later intermediate can run a
+[recursive line](../tests/cases/intermediate-query-error-recursive/Makefile)
+or report [another missing input](../tests/cases/intermediate-query-error-diagnostics/Makefile).
+Without keep-going, the first failed deferred update ends the pass.
+This preserves [exit status 2](../tests/cases/intermediate-query-error-status/Makefile)
+when a later recursive line would have returned 1. A fatal expansion
+stops the pass in either mode.
+
 For a local serial build, a consumer tests each prerequisite's age when it
 visits that prerequisite. A later order-only peer can rebuild the same file
 through an implicit group. The earlier rebuild decision still stands, while

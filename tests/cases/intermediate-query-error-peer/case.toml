@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-query-error-peer"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A query with keep-going still expands a grouped peer after the owner encounters a missing input."
+provenance = "Original intermediate query fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "-k", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = '''
+secondary=[topic.mid]
+extra
+secondary=[topic.peer]
+'''
+stderr = "make: *** No rule to make target 'topic.in', needed by 'topic.mid'.\n"
