@@ -110,6 +110,20 @@ and finishes the merged declaration under the searched name. A
 [permanent GPATH move](../tests/cases/debug-vpath-permanent-head/Makefile)
 uses the searched name from the first visit.
 
+## Trace a header skipped with `-o`
+
+To check why a changed header did not trigger a rebuild, run
+`make --debug=v -n -o 'generated header.h' main.o`. The first ordinary visit
+reports `Considering target file` and `was considered already`. Make treats
+the header as already updated and skips its recipe. A repeated dependency
+in the same pass reports `Pruning file`. With `--debug=m,v` you can also see
+the separate visit while make checks an included dependency file.
+
+The [old-file cases](../tests/debug-output/README.md) exercise header names
+containing spaces and non-UTF-8 bytes. They also check a `.SECONDARY` input.
+An initial freshness check can inspect that input silently. If the object
+needs rebuilding, make reports the visit when it requests the update.
+
 ## Enable verbose output during a build
 
 A Makefile can append `--debug=v` to `MAKEFLAGS` while expanding a recipe or

@@ -1571,7 +1571,9 @@ resource failures and musl NLS remain open. See the
   [verbose decisions](../tests/debug-verbose/README.md) and the
   [child-reap regression](../tests/debug-reap-race/README.md). These include
   `.DEFAULT` selection, grouped freshness, question mode and cached visits after
-  a child is reaped.
+  a child is reaped. The [old-file comparisons](debug-output.md#trace-a-header-skipped-with--o)
+  check verbose visits to a non-UTF-8 dependency in an included compiler
+  dependency file, including a parallel build and live flag changes.
 - [Actual-child JOBS output](job-debug.md) validates live identity, ordering and
   token relationships. Broader scope, transport and lifecycle combinations remain
   part of the open work above.
