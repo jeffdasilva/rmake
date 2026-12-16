@@ -5591,6 +5591,59 @@ fn a_failed_query_input_controls_later_expansion_and_recursive_execution() {
 }
 
 #[test]
+fn missing_rule_stops_leave_the_interrupted_query_chain_unfinished() {
+    let project = Project::new(
+        b".SECONDARY: middle\n\
+          all peer &: middle ; @:\n\
+          middle: absent ; @:\n",
+    );
+    for jobs in ["-j1", "-j2"] {
+        for mode in ["-q", "-kq"] {
+            let output = project
+                .command()
+                .args(["-p", "--jobserver-style=pipe", jobs, mode, "all"])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(2), "{:?}", output.stderr);
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let status = if mode == "-q" {
+                "#  File has not been updated."
+            } else {
+                "#  File has been updated.\n#  Failed to be updated."
+            };
+            for header in ["all: middle", "middle: absent", "absent:"] {
+                let (_, record) = stdout.split_once(&format!("\n{header}\n")).unwrap();
+                let record = record.split_once("\n\n").unwrap().0;
+                assert!(record.contains(status), "{jobs} {mode} {header}\n{record}");
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_rule_stop_preserves_completed_hidden_input_records() {
+    let project = Project::new(
+        b"absent: .EXTRA_PREREQS = existing\n\
+          all: absent ; @:\n",
+    );
+    project.file("existing", b"prior", 1_600_000_010, 0);
+    let output = project.command().args(["-p", "all"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{:?}", output.stderr);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let (_, existing) = stdout.split_once("\nexisting:\n").unwrap();
+    let existing = existing.split_once("\n\n").unwrap().0;
+    assert!(existing.contains("#  Successfully updated."), "{existing}");
+    for header in ["all: absent", "absent: existing"] {
+        let (_, record) = stdout.split_once(&format!("\n{header}\n")).unwrap();
+        let record = record.split_once("\n\n").unwrap().0;
+        assert!(
+            record.contains("#  File has not been updated."),
+            "{header}\n{record}"
+        );
+    }
+}
+
+#[test]
 fn secondary_markers_follow_the_initial_file_observation() {
     for policy in [".SECONDARY: item.mid", ".SECONDARY:"] {
         for rule in ["item.mid:", "item.mid::", "%.mid:", "item.mid peer.mid &:"] {

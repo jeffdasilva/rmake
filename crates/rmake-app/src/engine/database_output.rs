@@ -640,6 +640,7 @@ impl Engine {
             view.updated = !matches!(
                 outcome.database_result,
                 DatabaseResult::UnfinishedUpdate
+                    | DatabaseResult::MissingRuleStop
                     | DatabaseResult::UnfinishedRecipeExpansion
                     | DatabaseResult::UnfinishedHeldRecipeInclude
             ) && !waiting_on_failed_recipe;
