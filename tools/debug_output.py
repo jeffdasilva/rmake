@@ -152,9 +152,57 @@ def models() -> list[Model]:
               + _model_file('ordinary-grouped-peer.toml') + _model_file('shared-goal-order.toml')
               + _model_file('recursive-question.toml')
               + _model_file('held-dispatch-failure.toml')
-              + _model_file('remake-cache-phase.toml') + stem_limit_models() + assumed_old_models())
+              + _model_file('remake-cache-phase.toml') + stem_limit_models() + assumed_old_models()
+              + phony_assumption_models())
     if len({model.id for model in result}) != len(result):
         raise h.HarnessError('duplicate debug profile ID across model files')
+    return result
+
+
+def phony_assumption_models() -> list[Model]:
+    """The direct phony visit and each forced intermediate visit are distinct."""
+    start = GNU_HEADER + b"Reading makefiles...\nReading makefile 'Makefile'...\n"
+    goals = b"Updating makefiles....\nUpdating goal targets....\n"
+    parent = b"Considering target file 'out'.\n"
+    header = (b"Considering target file 'hdr'.\n Considering target file 'src'.\n"
+              b" Finished prerequisites of target file 'src'.\n No need to remake target 'src'.\n"
+              b"Finished prerequisites of target file 'hdr'.\n Prerequisite 'src' is older than target 'hdr'.\n"
+              b"No need to remake target 'hdr'.\n")
+    nested = b''.join(b' ' + line for line in header.splitlines(keepends=True))
+    cached = b" Considering target file 'hdr'.\n File 'hdr' was considered already.\n"
+    prune = b" Pruning file 'hdr'.\n"
+    finished = b"Finished prerequisites of target file 'out'.\n"
+    newer = b" Prerequisite 'hdr' is newer than target 'out'.\n"
+    query = b"Must remake target 'out'.\nTarget file 'out' needs to be remade under -q.\n"
+    build = b"Must remake target 'out'.\nbuild\nSuccessfully remade target file 'out'.\n"
+    old, new = ('-o', 'hdr'), ('-W', 'hdr')
+    rows = (
+        ('current', ('-q', *old), 0, parent + cached + finished
+         + b" Prerequisite 'hdr' is older than target 'out'.\nNo need to remake target 'out'.\n"),
+        ('missing', ('-q', *old), 1, parent + b" File 'out' does not exist.\n" + cached * 2 + finished + query),
+        ('both', (*old, *new), 0, parent + cached * 2 + finished + newer + build),
+        ('ordinary', ('-q', *new), 1, parent + nested + finished + newer + query),
+        ('real', new, 0, parent + nested + cached + finished + newer + build),
+        ('repeat', ('-q', *new), 1, parent + nested + prune + cached * 2 + finished + newer * 2 + query),
+        ('named', ('-q', *new, 'hdr'), 1, header + parent + prune + cached + finished + newer + query),
+        ('pipe', ('-q', '-j2', '--jobserver-style=pipe', *new), 1,
+         parent + nested + cached + finished + newer + query),
+    )
+    result = []
+    for suffix, options, status, body in rows:
+        secondary = b'' if suffix == 'ordinary' else b'.SECONDARY: hdr\n'
+        inputs = b'hdr hdr' if suffix == 'repeat' else b'hdr'
+        makefile = b'.PHONY: hdr\n' + secondary + b'out: ' + inputs + b'\n\t@echo build\nhdr: src\n\t@echo header\n'
+        files = {'Makefile': makefile, 'src': b'source\n', 'hdr': b'header\n', 'seen': b'anchor\n'}
+        if suffix != 'missing':
+            files['out'] = b'object\n'
+        clocks = {key: 1_600_000_000_000_000_000 + i * 1_000_000_000 for i, key in enumerate(files)}
+        controller = b'Using jobserver controller 3,4\n' if suffix == 'pipe' else b''
+        stdout = start + controller + goals + body
+        result.append(Model('debug-phony-assumed-' + suffix, files,
+                            ('-rR', '--no-print-directory', '--debug=v', *options, 'out'), {},
+                            {'exit_code': status, 'stdout_template_hex': stdout.hex(), 'stderr_template_hex': ''},
+                            files['seen'], mtimes_ns=clocks, expected_mtimes_ns=clocks))
     return result
 
 

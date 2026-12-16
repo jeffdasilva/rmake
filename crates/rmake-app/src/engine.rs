@@ -21556,12 +21556,15 @@ impl Engine {
                 || unknown_archive
                 || self.cached_double_colon_input_due(dependency)
             {
-                // -o pre-completes the update even with -W. An intermediate
-                // inspection stays silent until a stale parent requests it.
-                let assumed_old = first_intermediate_visit
-                    && self.ignores_file_rules(dependency)
-                    && !self.special(b".PHONY", dependency, false);
-                let build_visit = if assumed_old
+                // A phony intermediate still gets a direct visit under -o
+                // or -W, then a cached visit if its parent needs updating.
+                // An ordinary -o inspection stays silent until that update.
+                let assumed_phony = first
+                    && self.assumed_time(dependency).is_some()
+                    && self.special(b".PHONY", dependency, false)
+                    && self.marked_intermediate(self.aliases.resolve(dependency));
+                let build_visit = if assumed_phony
+                    || (first_intermediate_visit && self.ignores_file_rules(dependency))
                     || (first
                         && state.branch.is_none()
                         && state.rule.implicit_pattern.is_some()
@@ -21578,7 +21581,11 @@ impl Engine {
                             .deferred_intermediates
                             .push(DeferredIntermediate::Reconsider(index));
                     }
-                    BuildVisit::InspectIntermediate
+                    if assumed_phony {
+                        BuildVisit::Ordinary
+                    } else {
+                        BuildVisit::InspectIntermediate
+                    }
                 } else if first && state.replay_cached_after_recipe {
                     BuildVisit::PrerequisiteAfterRecipe
                 } else if !first
@@ -22191,11 +22198,7 @@ impl Engine {
         let mut dependencies_changed = false;
         if (show_prerequisites || forced_recipe_less)
             && before.is_some()
-            && (!phony
-                || assumed_phony
-                || reopened_phony
-                || searched_phony
-                || (newest_phony && self.ordinary_implicit_update() && !self.parallel_graph()))
+            && (!phony || newest_phony || reopened_phony || searched_phony)
             && !outcome.failed
             && !outcome.question_outdated
         {

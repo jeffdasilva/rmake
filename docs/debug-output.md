@@ -124,6 +124,12 @@ containing spaces and non-UTF-8 bytes. They also check a `.SECONDARY` input.
 An initial freshness check can inspect that input silently. If the object
 needs rebuilding, make reports the visit when it requests the update.
 
+A header listed in both `.PHONY` and `.SECONDARY` gets a direct visit
+under `-o` or `-W`. If the object needs rebuilding, expect another
+`was considered already` message for each occurrence of the header.
+That extra visit does not rerun the header recipe. With `-W`, verbose
+output can also explain how old the header's own inputs are.
+
 ## Enable verbose output during a build
 
 A Makefile can append `--debug=v` to `MAKEFLAGS` while expanding a recipe or

@@ -1576,8 +1576,10 @@ resource failures and musl NLS remain open. See the
   dependency file, including a parallel build and live flag changes.
   [Assumed-old intermediates](assumed-files.md#inspect-an-assumed-old-intermediate)
   have separate checks for stale objects, resumed source updates and query
-  status. This leaves preexisting intermediate cleanup and combinations
-  of phony files and assumed ages open.
+  status. The [phony input cases](../tests/debug-output/README.md) also
+  check direct and repeated visits under `-o` and `-W`, including a
+  secondary named as a goal. Preexisting intermediate cleanup and the
+  age reported for a phony input under `-B -W` remain open.
 - [Actual-child JOBS output](job-debug.md) validates live identity, ordering and
   token relationships. Broader scope, transport and lifecycle combinations remain
   part of the open work above.
