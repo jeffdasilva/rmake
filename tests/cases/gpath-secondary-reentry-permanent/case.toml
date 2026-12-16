@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "gpath-secondary-reentry-permanent"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A permanent move into a declared file leaves the new spelling available during expansion."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "first", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+before=[inputs/scan] [inputs/scan] [inputs/scan]
+after=[scan] [scan inputs/scan] [scan inputs/scan]
+old=[inputs/scan] [inputs/scan] [inputs/scan] []
+'''
+stderr = ""

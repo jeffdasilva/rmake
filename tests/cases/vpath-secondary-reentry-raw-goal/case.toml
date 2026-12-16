@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-secondary-reentry-raw-goal"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "The initial command goal remains bound when a later input takes the local name."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "scan", "writer", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+make: Nothing to be done for 'inputs/scan'.
+new=[scan] [scan] [scan] []
+old=[inputs/scan] [inputs/scan] [inputs/scan] []
+'''
+stderr = ""

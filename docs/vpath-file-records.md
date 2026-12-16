@@ -47,6 +47,20 @@ GPATH additionally retains new searched identities. Archive containers use the
 same declared-record eligibility before member lookup; implicit viability still
 probes the full literal archive-member prerequisite separately.
 
+In an ordinary serial build, secondary expansion can introduce a new `scan`
+after search has already selected `inputs/scan`. An earlier prerequisite
+or queued goal retains its original binding. The [deferred prerequisite](../tests/cases/vpath-secondary-reentry-payload/Makefile)
+can read a new local file, even one created by a
+[preceding prerequisite](../tests/cases/vpath-secondary-reentry-producer/Makefile)
+after expansion. When both searches still find the same file, the two
+occurrences share the completed record.
+
+For a merge into an existing VPATH record, [secondary automatic variables](../tests/cases/vpath-secondary-reentry-automatics/Makefile)
+still show the original spelling on an immediate prerequisite. With
+[GPATH](../tests/cases/gpath-secondary-reentry-permanent/Makefile) that
+prerequisite already has the permanent name. In both cases the recipe
+can distinguish the old file from a new local input.
+
 An [unused prerequisite](../tests/cases/vpath-merged-head-mentioned/Makefile),
 a named scope or a command-line goal can enter a searched filename before
 a rule exists for it. In a serial build the merge brings only the source's

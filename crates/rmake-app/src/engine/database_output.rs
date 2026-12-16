@@ -379,6 +379,16 @@ impl Engine {
             view.expanded_prerequisites = captured
                 .get(name, branch)
                 .and_then(|record| record.dependencies.as_deref());
+        } else if let Some(leaves) = &self.prebound_leaves
+            && !leaves.unvisited.is_empty()
+            && self.file_traversals.visit(name).is_none()
+            && !self.file_traversals.has_outcome(name)
+        {
+            view.expanded_prerequisites = leaves
+                .unvisited
+                .get(name)
+                .and_then(|branches| branches.get(&branch))
+                .map(Vec::as_slice);
         }
         view.double_colon |= branch.is_some();
         // Post-read policy classifies each phony prerequisite as a target.
@@ -387,11 +397,14 @@ impl Engine {
         view.precious =
             self.database_file_policy_prepared && self.special_for_rule(b".PRECIOUS", name);
         view.command_line = is_head
-            && self
-                .options
-                .goals
-                .iter()
-                .any(|goal| self.resolved_name_ref(goal) == self.resolved_name_ref(name));
+            && self.options.goals.iter().any(|goal| {
+                let original = self
+                    .prebound_leaves
+                    .as_ref()
+                    .and_then(|leaves| leaves.original.get(goal))
+                    .map_or(goal.as_slice(), |binding| binding.name.as_slice());
+                self.resolved_name_ref(original) == self.resolved_name_ref(name)
+            });
         view.dont_care = self
             .database_fatal_optional_visits
             .borrow()

@@ -624,9 +624,12 @@ covers mixed required and optional failure policies.
   [Order-only sibling](../tests/cases/vpath-unvisited-prerequisite-sibling/Makefile) ·
   [Permanent merge](../tests/cases/vpath-unvisited-prerequisite-permanent/Makefile)
   At `ff8b1cd25`, the prerequisite lines matched GNU Make in 384 additional
-  sibling cases. Ten full reports still differed. When secondary expansion
-  reintroduced a previously merged name, rmake retained an extra file record.
-  Resolving this requires checking how a later lookup selects its input.
+  sibling cases, but ten full reports differed. Repeating the comparison
+  after separating the old binding from the deferred lookup matched all
+  384 reports in both builds. A [file copy](../tests/cases/vpath-secondary-reentry-payload/Makefile)
+  checks which input each recipe actually reads. The
+  [unchanged search](../tests/cases/vpath-secondary-reentry-report/Makefile)
+  checks that the reintroduced name leaves no extra file record.
 - Late GPATH cases cover queued summaries for raw and canonical operands,
   named and unnamed visited destinations with prerequisite ancestry, and a
   separate row for a recreated raw spelling. Unvisited canonical rows preserve

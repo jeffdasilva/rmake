@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-secondary-reentry-physical-first"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "The previously selected path is already considered even when it precedes the reintroduced local key."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "--debug=v", "first", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+GNU Make 4.4.1
+Built for x86_64-pc-linux-gnu
+Copyright (C) 1988-2023 Free Software Foundation, Inc.
+License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>
+This is free software: you are free to change and redistribute it.
+There is NO WARRANTY, to the extent permitted by law.
+Reading makefiles...
+Reading makefile 'Makefile'...
+Updating makefiles....
+Updating goal targets....
+Considering target file 'first'.
+ File 'first' does not exist.
+ Considering target file 'scan'.
+ Finished prerequisites of target file 'scan'.
+ No need to remake target 'scan'; using VPATH name 'inputs/scan'.
+Finished prerequisites of target file 'first'.
+Must remake target 'first'.
+Successfully remade target file 'first'.
+Directory inputs cache invalidated (count 1 != command 2)
+Considering target file 'next'.
+ File 'next' does not exist.
+ Pruning file 'inputs/scan'.
+ Considering target file 'scan'.
+ Finished prerequisites of target file 'scan'.
+ No need to remake target 'scan'.
+Finished prerequisites of target file 'next'.
+Must remake target 'next'.
+new=[inputs/scan scan]
+Successfully remade target file 'next'.
+Directory inputs cache invalidated (count 2 != command 3)
+Considering target file 'later'.
+ File 'later' does not exist.
+ Pruning file 'inputs/scan'.
+Finished prerequisites of target file 'later'.
+Must remake target 'later'.
+old=[inputs/scan] [inputs/scan] [inputs/scan] []
+Successfully remade target file 'later'.
+Directory inputs cache invalidated (count 3 != command 4)
+'''
+stderr = ""
