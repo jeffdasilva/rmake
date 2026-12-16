@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-query-tail-required"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A later intermediate with a missing input upgrades a query verdict to a hard error."
+provenance = "Original intermediate query fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = '''
+trigger
+'''
+stderr = "make: *** No rule to make target 'absent', needed by 'topic.mid'.  Stop.\n"

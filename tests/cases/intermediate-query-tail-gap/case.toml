@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-query-tail-gap"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "The deferred pass skips an ordinary sibling and reaches a later order-only intermediate beyond a wait barrier."
+provenance = "Original intermediate query fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = '''
+visit=[trigger]
+visit=[topic.in]
+'''
+stderr = ""

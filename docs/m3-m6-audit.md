@@ -1054,10 +1054,15 @@ timestamp before cleanup, including grouped rules and rules with multiple
 inputs. A query records the selected group and revisits deferred
 intermediates when their parent is stale. This lets a grouped peer
 [expand its own prerequisites](../tests/cases/intermediate-query-peer/Makefile)
-even after an input answers the query. Inspection and deferred updates
-stop at the first such input unless [keep-going](../tests/cases/intermediate-query-keep/Makefile)
-is in effect. The [database checks](../crates/rmake/tests/build.rs) cover
-the reported time, query status and peer target marker.
+even after an input answers the query. Unless [keep-going](../tests/cases/intermediate-query-keep/Makefile)
+is in effect, the first such input ends inspection of that member.
+The second pass still reaches a later intermediate, skipping
+[ordinary siblings and barriers](../tests/cases/intermediate-query-tail-gap/Makefile).
+A missing input on that intermediate can turn an earlier query verdict
+into a [hard error](../tests/cases/intermediate-query-tail-required/Makefile).
+With a verdict already pending, the pass stops at the first settled
+intermediate. The [build checks](../crates/rmake/tests/build.rs) cover
+current parents, existing intermediates, query status and peer markers.
 
 For a local serial build, a consumer tests each prerequisite's age when it
 visits that prerequisite. A later order-only peer can rebuild the same file
