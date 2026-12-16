@@ -31,7 +31,9 @@ MANIFEST = ROOT / 'tests/integration/projects.json'
 SOURCE_TIME = 1600000000000000000
 IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9._-]*')
 LUA_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
-ALTERNATE_CC_PROFILES = ('xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo', *LUA_PROFILES)
+ZLIB_PROFILES = ('zlib-1.3.2', 'zlib-1.3.2-parallel-relink', 'zlib-1.3.2-staged-shared')
+ALTERNATE_CC_PROFILES = ('xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo',
+                         *LUA_PROFILES, *ZLIB_PROFILES)
 STAGED_INSTALL_ARGS = ('DESTDIR=stage', 'LDCONFIG=:', 'install')
 
 
@@ -142,9 +144,24 @@ def with_compiler(project, plan, compiler):
     expected = 'CC=/usr/bin/cc' + suffix
     if len(operands) != 1 or command_args[operands[0]] != expected:
         raise h.HarnessError(f"{project['id']} requires one {expected} assignment")
+    # zlib's configure splits CC as shell words and interpolates it into sed
+    # replacements for both CC and the independent shared-library link command.
+    if project['id'] in ZLIB_PROFILES and not re.fullmatch(r'[A-Za-z0-9_./+-]+', str(compiler)):
+        raise h.HarnessError('zlib configure requires a compiler path containing only A-Z, a-z, 0-9, _./+-')
     # The assignment becomes a shell command after Make expands its value.
     command_args[operands[0]] = 'CC=' + shlex.quote(str(compiler)).replace('$', '$$') + suffix
     return dict(project, args=command_args)
+
+
+def zlib_compiler_matches(makefile, compiler, *, shared):
+    # A successful configure can still have fallen back to a static build.
+    if makefile.is_symlink() or not makefile.is_file():
+        return False
+    cc = os.fsencode(compiler)
+    link = cc + (b' -shared -Wl,-soname,libz.so.1,--version-script,zlib.map' if shared else b'')
+    definitions = [line for line in makefile.read_bytes().splitlines()
+                   if line.startswith((b'CC=', b'LDSHARED='))]
+    return definitions == [b'CC=' + cc, b'LDSHARED=' + link]
 
 
 def raw_observation(value, *, filesystem_complete=True):
@@ -811,7 +828,7 @@ def main(argv=None, *, verify_reference=None):
                 fixture = extract(source, archives[source['id']], root / (project['id'] + '-source'))
                 prepare = root / (project['id'] + '-prepare'); prepare.mkdir()
                 for name in ('home', 'tmp'): (prepare / name).mkdir()
-                configure_env = {**plan['environment'], 'CC': '/usr/bin/cc', 'CFLAGS': '-O1 -g0'}
+                configure_env = {**plan['environment'], 'CC': str(compiler), 'CFLAGS': '-O1 -g0'}
                 if 'staged_install' in project:
                     configure_env['LDCONFIG'] = ':'
                 environment = h.clean_environment(prepare, configure_env)
@@ -821,10 +838,16 @@ def main(argv=None, *, verify_reference=None):
                     preparation = persist_part(parts, project['id'] + '-prepare',
                                                {'stdout_hex': out.hex(), 'stderr_hex': err.hex(), 'status': status,
                                                 'limit': limit, 'leftovers': leftovers})
+                    error = None
                     if (status, limit, leftovers) != (0, None, False):
+                        error = 'common configure preparation failed'
+                    elif args.cc is not None and project['id'] in ZLIB_PROFILES and not zlib_compiler_matches(
+                            fixture / 'Makefile', compiler, shared='staged_install' in project):
+                        error = 'zlib configure did not select the requested compiler and link command'
+                    if error:
                         report['projects'].append({'id': project['id'], 'preparation': preparation,
                                                    'runs': [], 'differences': [], 'passed': False})
-                        raise h.HarnessError('common configure preparation failed')
+                        raise h.HarnessError(error)
                 configuration = project.get('configuration')
                 if configuration is None:
                     (fixture / 'empty.input').write_bytes(b'')

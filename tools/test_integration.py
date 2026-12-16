@@ -854,6 +854,105 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(saved['compiler'], {'path': str(compiler)})
             self.assertEqual([project['id'] for project in saved['projects']], names)
 
+    def test_zlib_configure_and_make_arguments_use_the_same_compiler(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        names = ['zlib-1.3.2', 'zlib-1.3.2-parallel-relink', 'zlib-1.3.2-staged-shared']
+        options = [arg for name in names for arg in ('--case', name)]
+        for alternate in (True, False):
+            with self.subTest(alternate=alternate), tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+                root = Path(tmp)
+                compiler = root / 'my-cc+1' if alternate else Path('/usr/bin/cc')
+                if alternate:
+                    compiler.touch(mode=0o755)
+                report = root / 'report.json'
+
+                def extract(_source, _archive, destination):
+                    destination.mkdir()
+                    return destination
+
+                def configure(command, cwd, env, _timeout):
+                    self.assertEqual(env['CC'], str(compiler))
+                    self.assertEqual(env['CFLAGS'], '-O1 -g0')
+                    shared = '--shared' in command
+                    self.assertEqual(env.get('LDCONFIG'), ':' if shared else None)
+                    flags = ' -shared -Wl,-soname,libz.so.1,--version-script,zlib.map' if shared else ''
+                    (cwd / 'Makefile').write_text(f'CC={compiler}\nLDSHARED={compiler}{flags}\n')
+                    return b'configured\n', b'', 0, None, False
+
+                with (
+                    patch.object(i, 'archive_for', return_value=root / 'source.tar.gz') as archive,
+                    patch.object(i, 'extract', side_effect=extract),
+                    patch.object(h, 'capture', side_effect=configure) as prepare,
+                    patch.object(i, 'campaign', side_effect=lambda p, *a, **kw: {'id': p['id'], 'passed': True}) as run,
+                    patch.object(h, 'executable_identity', side_effect=lambda path: {'path': str(path)}),
+                ):
+                    extra = ['--cc', str(compiler)] if alternate else []
+                    status = i.main([*options, *extra, '--report', str(report)],
+                                    verify_reference=lambda _path: {'profile_id': 'test'})
+
+                self.assertEqual(status, 0)
+                archive.assert_called_once_with(cases[names[0]][1], i.ROOT / '.tools/integration')
+                for name, setup, call in zip(names, prepare.call_args_list, run.call_args_list, strict=True):
+                    original = cases[name][0]
+                    self.assertEqual(setup.args[0], original['configure'])
+                    args = [arg.replace('CC=/usr/bin/cc', f'CC={compiler}')
+                            for arg in original.get('args', plan['args'])]
+                    self.assertEqual(call.args[0], dict(original, args=args) if alternate else original)
+                saved = json.loads(report.read_bytes())
+                self.assertEqual(saved['compiler'], {'path': str(compiler)})
+                self.assertEqual(saved['manifest'], plan)
+
+    def test_zlib_compiler_rejects_unrepresentable_resolved_path_before_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = root / 'report.json'
+            for token in (' ', '$', '#', '&', '*', ';', '\\', '\n'):
+                with self.subTest(token=token):
+                    compiler = root / f'unsafe{token}cc'
+                    compiler.touch(mode=0o755)
+                    alias = root / 'cc'
+                    alias.symlink_to(compiler)
+                    report.write_text('{"passed":true}')
+                    with patch.object(i, 'archive_for') as archive, patch.object(h, 'capture') as execute:
+                        with self.assertRaisesRegex(h.HarnessError, 'zlib configure requires'):
+                            i.main(['--cc', str(alias), '--case', 'xxhash-0.8.3', '--case', 'zlib-1.3.2',
+                                    '--report', str(report)])
+                    archive.assert_not_called()
+                    execute.assert_not_called()
+                    self.assertFalse(json.loads(report.read_bytes())['passed'])
+                    alias.unlink()
+
+    def test_zlib_shared_compiler_rejects_a_static_fallback_or_different_link_driver(self):
+        with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+            root = Path(tmp)
+            compiler = root / 'cc'
+            compiler.touch(mode=0o755)
+            report = root / 'report.json'
+            fixture = root / 'fixture'
+            fixture.mkdir()
+            for link in (str(compiler), '/usr/bin/cc -shared -Wl,-soname,libz.so.1,--version-script,zlib.map'):
+                with self.subTest(link=link):
+                    (fixture / 'Makefile').write_text(f'CC={compiler}\nLDSHARED={link}\n')
+                    with (
+                        patch.object(i, 'archive_for'),
+                        patch.object(i, 'extract', return_value=fixture),
+                        patch.object(h, 'executable_identity', return_value={}),
+                        patch.object(h, 'capture', return_value=(b'configured\n', b'', 0, None, False)),
+                        patch.object(i, 'campaign') as run,
+                    ):
+                        status = i.main(['--cc', str(compiler), '--case', 'zlib-1.3.2-staged-shared',
+                                         '--report', str(report)], verify_reference=lambda _path: {'profile_id': 'test'})
+                    self.assertEqual(status, 1)
+                    run.assert_not_called()
+                    saved = json.loads(report.read_bytes())
+                    self.assertIn('compiler and link command', saved['error'])
+                    [row] = saved['projects']
+                    self.assertFalse(row['passed'])
+                    self.assertEqual(row['runs'], [])
+                    preparation = json.loads(records.restore(row['preparation'], base=root))
+                    self.assertEqual(bytes.fromhex(preparation['stdout_hex']), b'configured\n')
+
     def test_compiler_override_rejects_missing_duplicate_or_flagged_assignments(self):
         for args in ([], ['CC=/usr/bin/cc'] * 2, ['CC=/usr/bin/cc -std=gnu99']):
             with self.subTest(args=args), self.assertRaises(h.HarnessError):
@@ -872,7 +971,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_explicit_cc_rejects_unqualified_selections_before_archive_or_execution(self):
         for selection in ([], ['--case', 'sed-4.10'], ['--case', 'xxhash-0.8.3', '--bootstrap-only'],
-                          ['--case', 'bzip2-1.0.8', '--case', 'zlib-1.3.2']):
+                          ['--case', 'zlib-1.3.2', '--case', 'gzip-1.14']):
             with self.subTest(selection=selection):
                 with patch.object(i, 'archive_for') as archive, patch.object(h, 'executable_identity') as execute:
                     with self.assertRaises(SystemExit) as error:
