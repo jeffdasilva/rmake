@@ -153,9 +153,63 @@ def models() -> list[Model]:
               + _model_file('recursive-question.toml')
               + _model_file('held-dispatch-failure.toml')
               + _model_file('remake-cache-phase.toml') + stem_limit_models() + assumed_old_models()
-              + phony_assumption_models())
+              + phony_assumption_models() + newer_query_models())
     if len({model.id for model in result}) != len(result):
         raise h.HarnessError('duplicate debug profile ID across model files')
+    return result
+
+
+def newer_query_models() -> list[Model]:
+    """A serial query can settle a regular secondary before its next occurrence."""
+    start = GNU_HEADER + b"Reading makefiles...\n"
+    goals = b"Updating makefiles....\nUpdating goal targets....\n"
+    force = b"  Must remake target 'FORCE'.\n  Successfully remade target file 'FORCE'.\n"
+    missing = b"   File 'FORCE' does not exist.\n"
+    update = (b"  Prerequisite 'FORCE' of target 'hdr' does not exist.\n"
+              b" Must remake target 'hdr'.\n")
+    basic = start + goals + missing + force + update
+    verbose = (start + b"Reading makefile 'Makefile'...\n" + goals
+               + b"Considering target file 'out'.\n Considering target file 'hdr'.\n"
+               b"  Considering target file 'FORCE'.\n" + missing
+               + b"  Finished prerequisites of target file 'FORCE'.\n" + force
+               + b" Finished prerequisites of target file 'hdr'.\n" + update)
+    # Global .SECONDARY also revisits the forced input.
+    global_verbose = verbose.replace(force, force + b"  Considering target file 'FORCE'.\n"
+                                     b"  File 'FORCE' was considered already.\n")
+    checked = b" Considering target file 'hdr'.\n"
+    needs = b" Target file 'hdr' needs to be remade under -q.\n"
+    failed = checked + b" Recently tried and failed to update file 'hdr'.\n"
+    success = b" Successfully remade target file 'hdr'.\n"
+    already = checked + b" File 'hdr' was considered already.\n"
+    finished = b"Finished prerequisites of target file 'out'.\n"
+    blocked = b"Giving up on target file 'out'.\n"
+    newer = b" Prerequisite 'hdr' is newer than target 'out'.\n"
+    older = b" Prerequisite 'hdr' is older than target 'out'.\n"
+    query = b"Must remake target 'out'.\nTarget file 'out' needs to be remade under -q.\n"
+    rows = (
+        ('stop', (), False, 2, verbose + needs + finished + blocked),
+        ('keep', ('-k',), False, 2, global_verbose + needs + failed + finished + blocked),
+        ('keep-forced', ('-k', '-B'), False, 3, global_verbose + needs + failed * 2 + finished + blocked),
+        ('recursive', (), True, 1, verbose + success + finished + newer + query),
+        ('forced', ('-B',), True, 1, verbose + success + finished + newer + query),
+        ('repeat', (), True, 2, verbose + success + already + finished + newer + older + query),
+        ('repeat-forced', ('-k', '-B'), True, 2,
+         global_verbose + success + already + finished + newer + older + query),
+        ('basic', ('-B',), True, 2, basic + success + newer + query),
+    )
+    result = []
+    for suffix, flags, recursive, count, stdout in rows:
+        secondary = b'.SECONDARY:\n' if '-k' in flags else b'.SECONDARY: hdr\n'
+        recipe = b'+@:' if recursive else b'@echo header'
+        makefile = (b'.PHONY: FORCE\n' + secondary + b'out:' + b' hdr' * count
+                    + b'\n\t@echo build\nhdr: FORCE\n\t' + recipe + b'\n')
+        files = {'Makefile': makefile, 'hdr': b'header\n', 'out': b'object\n', 'seen': b'anchor\n'}
+        clocks = {key: 1_600_000_000_000_000_000 + i * 1_000_000_000 for i, key in enumerate(files)}
+        debug = '--debug=b' if suffix == 'basic' else '--debug=v'
+        result.append(Model('debug-newer-query-' + suffix, files,
+                            ('-rR', '--no-print-directory', debug, '-q', *flags, '-W', 'hdr', 'out'), {},
+                            {'exit_code': 1, 'stdout_template_hex': stdout.hex(), 'stderr_template_hex': ''},
+                            files['seen'], mtimes_ns=clocks, expected_mtimes_ns=clocks))
     return result
 
 

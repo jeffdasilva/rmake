@@ -1639,6 +1639,9 @@ struct RecipeEnvironment {
 
 struct PrerequisiteChange {
     debug: bool,
+    // A later forced visit compares the completed file, even when
+    // inspection originally saw a newer logical time.
+    rechecked: bool,
     automatic: bool,
     // An implicit peer can replace this file later in the same scan.
     group_stale: Option<bool>,
@@ -1682,7 +1685,11 @@ struct RuleState {
 
 enum DeferredIntermediate {
     // Preserve the inspected name and the declaration that owns its change.
-    Build { name: Vec<u8>, index: usize },
+    Build {
+        name: Vec<u8>,
+        index: usize,
+        visit: BuildVisit,
+    },
     // A completed input needs only the owner's verbose update visit.
     Reconsider(usize),
 }
@@ -1735,6 +1742,7 @@ enum BuildVisit {
     NamedRemakeWithoutPoll,
     GoalPassStart,
     RevisitPrerequisite,
+    DeferredQuery,
     InspectIntermediate,
     IntermediateInput,
     PrerequisiteAfterRecipe,
@@ -8852,6 +8860,23 @@ impl Engine {
             Event::Considering(source.as_deref().unwrap_or(name), depth),
         );
         self.output.finish_search_diagnostics();
+    }
+
+    // GNU clears the considered mark before each forced intermediate
+    // visit. An earlier occurrence may have just completed the same file.
+    fn debug_reconsider_intermediate(&mut self, name: &[u8], depth: usize) {
+        use crate::debug::{Event, Mask, emit};
+
+        self.debug_consider(name, name, depth);
+        if self.output.debug_mask().has(Mask::VERBOSE) {
+            let result = self.file_traversals.outcome(name);
+            let event = if result.is_some_and(|child| child.failed || child.question_outdated) {
+                Event::RecentlyFailed(name, depth)
+            } else {
+                Event::Already(name, depth)
+            };
+            emit(&self.output, event);
+        }
     }
 
     fn debug_was_considered(&self, target: &[u8]) -> bool {
@@ -17034,6 +17059,10 @@ impl Engine {
             if !traced_optional_failure && visit != BuildVisit::InspectIntermediate {
                 if reentered {
                     self.debug_completed_double_colon_declarations(target, 0..1, debug_depth);
+                } else if visit == BuildVisit::DeferredQuery
+                    && self.output.debug_mask().has(crate::debug::Mask::VERBOSE)
+                {
+                    self.debug_reconsider_intermediate(target, debug_depth);
                 } else if self.debug_was_considered(target) {
                     // A successful search retained the chosen spelling for
                     // subsequent visits, including a repeated prerequisite.
@@ -20868,9 +20897,11 @@ impl Engine {
                     if deferred_barrier.is_some_and(|barrier| deferred.index() > barrier) {
                         break;
                     }
-                    let (dependency, index) = match deferred {
+                    let (dependency, index, visit) = match deferred {
                         DeferredIntermediate::Build { .. } if !can_build => continue,
-                        DeferredIntermediate::Build { name, index } => (name, *index),
+                        DeferredIntermediate::Build { name, index, visit } => {
+                            (name, *index, *visit)
+                        }
                         DeferredIntermediate::Reconsider(index) => {
                             // An old file has already completed. Its diagnostic
                             // visit survives a query or a kept input failure.
@@ -20879,23 +20910,8 @@ impl Engine {
                             {
                                 continue;
                             }
-                            // GNU clears the considered mark before each forced
-                            // update, including repeated and order-only edges.
                             let name = &state.rule.dependencies[*index].name;
-                            self.debug_consider(name, name, debug_depth + 1);
-                            if self.output.debug_mask().has(crate::debug::Mask::VERBOSE) {
-                                use crate::debug::Event;
-                                let depth = debug_depth + 1;
-                                let result = self.file_traversals.outcome(name);
-                                let event = if result
-                                    .is_some_and(|child| child.failed || child.question_outdated)
-                                {
-                                    Event::RecentlyFailed(name, depth)
-                                } else {
-                                    Event::Already(name, depth)
-                                };
-                                crate::debug::emit(&self.output, event);
-                            }
+                            self.debug_reconsider_intermediate(name, debug_depth + 1);
                             // A cached visit can settle a stopping query just
                             // like a newly built intermediate. A later recursive
                             // line must not run after that verdict.
@@ -20924,10 +20940,11 @@ impl Engine {
                     let observe = self.tracks_serial_prerequisite_change(target, &state, index);
                     // A forced update can change a prerequisite of a recipe-less
                     // target too. Only its first occurrence observes that change.
-                    let observe_debug = observe_intermediate
-                        && self.always_make()
-                        && self.output.debug_mask().has(crate::debug::Mask::BASIC)
-                        && !self.file_traversals.has_outcome(dependency);
+                    let trace_query = visit == BuildVisit::DeferredQuery;
+                    let observe_debug = (trace_query
+                        || (observe_intermediate && self.always_make()))
+                        && self.output.debug_mask().has(crate::debug::Mask::BASIC);
+                    let cached = observe_debug && self.file_traversals.has_outcome(dependency);
                     if observe && let Some(considered) = &mut self.debug_considered {
                         // A forced update reconsiders each occurrence, even
                         // when another one has already completed the recipe.
@@ -20939,7 +20956,7 @@ impl Engine {
                         Some(state.scope_parent(target)),
                         state.depth + 1,
                         observe.then_some(&mut initial_time),
-                        BuildVisit::Ordinary,
+                        visit,
                         None,
                     );
                     let pending = self.pending(dependency);
@@ -21038,11 +21055,16 @@ impl Engine {
                             child,
                             search_missing,
                         );
-                    if automatic || (!pending && observe_debug && child.debug_time_changed) {
+                    // A recursive line under -q can replace the -W clock with
+                    // an older physical one. Report that change only once.
+                    let rechecked = trace_query && cached;
+                    let changed = observe_debug && !cached && child.debug_time_changed;
+                    if automatic || (!pending && (rechecked || changed)) {
                         state.changed_edges.get_or_insert_default().insert(
                             index,
                             PrerequisiteChange {
-                                debug: true,
+                                debug: automatic || changed,
+                                rechecked,
                                 automatic,
                                 group_stale: None,
                             },
@@ -21122,6 +21144,7 @@ impl Engine {
                     .push(DeferredIntermediate::Build {
                         name: dep.name.clone(),
                         index,
+                        visit: BuildVisit::Ordinary,
                     });
             }
         }
@@ -21586,6 +21609,13 @@ impl Engine {
                 DeferredIntermediate::Build {
                     name: dependency.clone(),
                     index,
+                    // A serial visit settles the file before the next
+                    // occurrence. Parallel visits can still be running.
+                    visit: if self.parallel_graph() {
+                        BuildVisit::Ordinary
+                    } else {
+                        BuildVisit::DeferredQuery
+                    },
                 }
             });
             return (
@@ -21715,6 +21745,7 @@ impl Engine {
                         .push(DeferredIntermediate::Build {
                             name: dependency.clone(),
                             index,
+                            visit: BuildVisit::Ordinary,
                         });
                 }
                 if !occurrence.order_only && (child.time.is_none() || child.time > state.comparison)
@@ -21916,6 +21947,7 @@ impl Engine {
                     index,
                     PrerequisiteChange {
                         debug,
+                        rechecked: false,
                         automatic,
                         group_stale,
                     },
@@ -22433,10 +22465,8 @@ impl Engine {
                 if child.is_none() && !deferred.contains(dependency.as_slice()) {
                     continue;
                 }
-                let changed = changed_edges
-                    .as_ref()
-                    .and_then(|edges| edges.get(&index))
-                    .is_some_and(|edge| edge.debug)
+                let edge = changed_edges.as_ref().and_then(|edges| edges.get(&index));
+                let changed = edge.is_some_and(|edge| edge.debug)
                     && !(repeated_owner
                         && child.is_some_and(|child| child.ran_refresh() && child.time.is_some()));
                 let inspected_stale = intermediate_stale
@@ -22472,7 +22502,9 @@ impl Engine {
                                     || self.prerequisite_timestamp_stale(
                                         dependency, comparison, child,
                                     )))
-                            || (inspected_stale && !always_make)
+                            || (inspected_stale
+                                && !always_make
+                                && !edge.is_some_and(|edge| edge.rechecked))
                         {
                             Prerequisite::Newer
                         } else {

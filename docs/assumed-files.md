@@ -66,6 +66,13 @@ An [order-only header](../tests/cases/assumed-new-query-order-only/Makefile)
 cannot force an otherwise current object to update. A separate `-o` for
 the same file keeps its own recipe suppressed.
 
+If a dependency file lists the header twice, a serial query can report
+two visits even though the recipe runs at most once. With `-k --debug=v`
+the second visit reports the first verdict. A successful recursive line
+can leave the physical header older than the object. The first occurrence
+reports the change from its what-if time as newer, even under `-B`. The
+second compares the final file time and reports older.
+
 ## Inspect an assumed-old intermediate
 
 Consider a build where an object uses a generated header and the header
