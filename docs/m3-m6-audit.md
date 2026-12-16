@@ -1035,6 +1035,13 @@ matches were preserved. The first observation of a local ruleless input
 also preserves the visit-order distinction in its intermediate marker.
 [Mixed implicit prerequisites](https://github.com/jeffdasilva/rmake/pull/1356)
 
+A local grouped intermediate records the resolved inputs once, including
+order-only prerequisites and nested children. Its peer records account for
+the selected stem and patterns. If a later input rejects the parent rule,
+the database can still show those peers as targets and a previously named
+child as intermediate. A [subsequent peer goal](../crates/rmake/tests/build.rs)
+can run its recipe after the fallback parent finishes.
+
 For a local serial build, a consumer tests each prerequisite's age when it
 visits that prerequisite. A later order-only peer can rebuild the same file
 through an implicit group. The earlier rebuild decision still stands, while

@@ -13628,7 +13628,9 @@ impl Engine {
             if vpath_sibling_history && child.sibling_history_prepared {
                 self.deferred_implicit_vpath.insert(child.name.clone());
             }
-            self.retain_implicit_selection_history(child, ImplicitPlacement::Descendant);
+            if !child.sibling_history_prepared {
+                self.retain_implicit_selection_history(child, ImplicitPlacement::Descendant);
+            }
         }
         // Process candidate inputs in reverse order when their owner accepts.
         for dependency in parent.rule.dependencies.iter().rev() {
@@ -13647,7 +13649,11 @@ impl Engine {
                         single_child_input
                     };
                     inputs.map(|input @ (_, _, pattern)| {
-                        Self::prepare_implicit_child_history(history, input);
+                        Self::prepare_implicit_child_history(
+                            history,
+                            input,
+                            child.rule.group.is_some(),
+                        );
                         (history, pattern)
                     })
                 });
@@ -14188,9 +14194,8 @@ impl Engine {
         // from a variable declaration or a different prerequisite list.
         let local = self.local_implicit_history_allowed();
         let existing_child = local && !self.record_is_target(&child.name);
-        if child.rule.group.is_some()
-            || child.rule.terminal
-            || (!local && !child.single_immediate_input)
+        if child.rule.terminal
+            || (!local && (child.rule.group.is_some() || !child.single_immediate_input))
             || (self.database.file_records.contains(&child.name)
                 && !existing_child
                 && !self.named_intermediate_under_global_policy(&child.name)
@@ -14300,14 +14305,49 @@ impl Engine {
     fn prepare_implicit_child_history(
         history: &History,
         (inputs, stem, pattern): (&[Dependency], &[u8], &[u8]),
+        grouped: bool,
     ) {
-        // Selection binds prerequisites in reverse declaration order, then
-        // retains the stem and checks the chosen target pattern.
+        // Selection binds prerequisites in reverse declaration order.
+        // Grouped children record the stem and selected pattern with their
+        // peers in retain_implicit_selection_history.
         for input in inputs.iter().rev() {
             history.intern(&input.name);
         }
-        history.intern(stem);
-        history.record_file_lookup(pattern);
+        if !grouped {
+            history.intern(stem);
+            history.record_file_lookup(pattern);
+        }
+    }
+
+    fn retain_grouped_sibling(&mut self, child: &ImplicitSelection) {
+        let Some(group) = &child.rule.group else {
+            return;
+        };
+        // A successful child search enters its peers as targets immediately.
+        // Those records survive even if a later input rejects the parent.
+        self.retain_implicit_selection_history(child, ImplicitPlacement::Descendant);
+        for (peer, _) in &group.implicit_peer_patterns {
+            if peer != &child.name {
+                self.database
+                    .rules
+                    .entry(peer.clone())
+                    .or_default()
+                    .record_only = false;
+            }
+        }
+        if self.database.file_records.contains(&child.name) {
+            self.mark_implicit_intermediate(&child.name);
+        }
+    }
+
+    fn mark_implicit_intermediate(&mut self, name: &[u8]) {
+        // The named policy retains the child's intermediate identity even
+        // when the global policy or a requested goal suppresses cleanup.
+        if (!self.database.explicit_names.contains(name) && !self.has_requested_goal_name(name))
+            || self.named_intermediate_under_global_policy(name)
+        {
+            self.intermediates.insert(name.to_vec());
+        }
     }
 
     fn retain_implicit_selection_history(
@@ -14414,14 +14454,8 @@ impl Engine {
                 rule.append_prerequisites(declaration);
             }
         }
-        // The named policy retains the child's intermediate identity even
-        // when the global policy or a requested goal suppresses cleanup.
-        if descendant
-            && ((!self.database.explicit_names.contains(&name)
-                && !self.has_requested_goal_name(&name))
-                || self.named_intermediate_under_global_policy(&name))
-        {
-            self.intermediates.insert(name.clone());
+        if descendant {
+            self.mark_implicit_intermediate(&name);
         }
         self.intermediates.extend(intermediate_names);
         if self.shuffle.enabled() && (implicit_prefix != 0 || !self.shuffle.has_plan(&name)) {
@@ -15207,7 +15241,12 @@ impl Engine {
                                                 sibling_history_prefix,
                                             )
                                         {
-                                            Self::prepare_implicit_child_history(history, input);
+                                            Self::prepare_implicit_child_history(
+                                                history,
+                                                input,
+                                                child.rule.group.is_some(),
+                                            );
+                                            self.retain_grouped_sibling(&child);
                                             child.sibling_history_prepared = true;
                                         }
                                         plan.push(child);
