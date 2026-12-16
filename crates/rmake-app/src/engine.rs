@@ -22811,7 +22811,16 @@ impl Engine {
                 if let Some(child) = child
                     && !occurrence.order_only
                 {
-                    dependencies_changed |= changed;
+                    // A phony prerequisite has no timestamp. Its first missing
+                    // observation counts as a change even if it is still missing
+                    // after the update. A second intermediate pass compares only
+                    // the two timestamps.
+                    dependencies_changed |= changed
+                        || (rule.recipes.is_none()
+                            && !always_make
+                            && child.time.is_none()
+                            && self.special(b".PHONY", dependency, false)
+                            && !self.marked_intermediate(self.aliases.resolve(dependency)));
                     if always_make {
                         // The decision to build a missing intermediate precedes
                         // its recipe. Its final clock only affects $? and the

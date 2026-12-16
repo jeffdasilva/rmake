@@ -186,26 +186,36 @@ def newer_query_models() -> list[Model]:
     newer = b" Prerequisite 'hdr' is newer than target 'out'.\n"
     older = b" Prerequisite 'hdr' is older than target 'out'.\n"
     query = b"Must remake target 'out'.\nTarget file 'out' needs to be remade under -q.\n"
+    # Under global .SECONDARY the phony input is itself an intermediate.
+    # Its repeat visit compares two missing timestamps.
+    current = global_verbose.replace(
+        b" Must remake target 'hdr'.\n",
+        b" No recipe for 'hdr' and no prerequisites actually changed.\n"
+        b" No need to remake target 'hdr'.\n")
+    skip = b'\t@echo header\n'
+    recurse = b'\t+@:\n'
     rows = (
-        ('stop', (), False, 2, verbose + needs + finished + blocked),
-        ('keep', ('-k',), False, 2, global_verbose + needs + failed + finished + blocked),
-        ('keep-forced', ('-k', '-B'), False, 3, global_verbose + needs + failed * 2 + finished + blocked),
-        ('recursive', (), True, 1, verbose + success + finished + newer + query),
-        ('forced', ('-B',), True, 1, verbose + success + finished + newer + query),
-        ('repeat', (), True, 2, verbose + success + already + finished + newer + older + query),
-        ('repeat-forced', ('-k', '-B'), True, 2,
+        ('stop', (), skip, 2, verbose + needs + finished + blocked),
+        ('keep', ('-k',), skip, 2, global_verbose + needs + failed + finished + blocked),
+        ('keep-forced', ('-k', '-B'), skip, 3, global_verbose + needs + failed * 2 + finished + blocked),
+        ('recursive', (), recurse, 1, verbose + success + finished + newer + query),
+        ('forced', ('-B',), recurse, 1, verbose + success + finished + newer + query),
+        ('repeat', (), recurse, 2, verbose + success + already + finished + newer + older + query),
+        ('repeat-forced', ('-k', '-B'), recurse, 2,
          global_verbose + success + already + finished + newer + older + query),
-        ('basic', ('-B',), True, 2, basic + success + newer + query),
+        ('basic', ('-B',), recurse, 2, basic + success + newer + query),
+        ('no-recipe', (), b'', 2, verbose + success + already + finished + newer * 2 + query),
+        ('no-recipe-basic', (), b'', 2, basic + success + newer * 2 + query),
+        ('no-recipe-global', ('-k',), b'', 2, current + already + finished + newer * 2 + query),
     )
     result = []
-    for suffix, flags, recursive, count, stdout in rows:
+    for suffix, flags, recipe, count, stdout in rows:
         secondary = b'.SECONDARY:\n' if '-k' in flags else b'.SECONDARY: hdr\n'
-        recipe = b'+@:' if recursive else b'@echo header'
         makefile = (b'.PHONY: FORCE\n' + secondary + b'out:' + b' hdr' * count
-                    + b'\n\t@echo build\nhdr: FORCE\n\t' + recipe + b'\n')
+                    + b'\n\t@echo build\nhdr: FORCE\n' + recipe)
         files = {'Makefile': makefile, 'hdr': b'header\n', 'out': b'object\n', 'seen': b'anchor\n'}
         clocks = {key: 1_600_000_000_000_000_000 + i * 1_000_000_000 for i, key in enumerate(files)}
-        debug = '--debug=b' if suffix == 'basic' else '--debug=v'
+        debug = '--debug=b' if suffix.endswith('basic') else '--debug=v'
         result.append(Model('debug-newer-query-' + suffix, files,
                             ('-rR', '--no-print-directory', debug, '-q', *flags, '-W', 'hdr', 'out'), {},
                             {'exit_code': 1, 'stdout_template_hex': stdout.hex(), 'stderr_template_hex': ''},

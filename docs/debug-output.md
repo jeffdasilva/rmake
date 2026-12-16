@@ -143,6 +143,12 @@ If a recursive command leaves an older file in place, only the first
 occurrence reports the timestamp change. The next reports the file as
 older. With `--debug=b`, only the newer comparison appears.
 
+When the header has no recipe, a normal phony prerequisite still counts
+as a change. Make reports `Must remake target 'hdr'.` and a successful
+update. With a global `.SECONDARY:`, the phony prerequisite is itself an
+intermediate. Its second visit compares two missing timestamps, so verbose
+output reports that no prerequisites actually changed.
+
 ## Enable verbose output during a build
 
 A Makefile can append `--debug=v` to `MAKEFLAGS` while expanding a recipe or
