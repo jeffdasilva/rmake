@@ -1,0 +1,508 @@
+{
+  "classification": "Original archive scan and touch diagnostics with raw names, live catalog templates and read-only archive effects.",
+  "reference_catalog_sha256": "dd9f6c8d75cf94c0f4a01e4ad3ee2b833b4b552f13d0adf461b83a1356ed17a4",
+  "fixture_sha256": {},
+  "rows": [
+    {
+      "id": "nls-archive-touch-missing-c",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "-B",
+        "-t",
+        "lib.a(member)"
+      ],
+      "environment": {
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a6c69622e61286d656d626572293a0a0940242866696c65203e3e7365656e2c657870616e64297072696e746620666f7262696464656e203e207265636970652d72616e0a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "touch lib.a(member)\n",
+        "stderr": "make: touch: Archive 'lib.a' does not exist\n",
+        "seen": "anchor\nread\n"
+      }
+    },
+    {
+      "id": "nls-archive-touch-missing-private-fr",
+      "args_hex": [
+        "2d7252",
+        "2d2d6e6f2d7072696e742d6469726563746f7279",
+        "2d6a31",
+        "2d42",
+        "2d74",
+        "6c6962ff2e61286d656dfe29"
+      ],
+      "environment": {
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a6c6f6164202e2f6e6c735f636f6e74726f6c2e736f0a24286e6c735f707269766174655f667220290a6c6962ff2e61286d656dfe293a0a0940242866696c65203e3e7365656e2c657870616e64297072696e746620666f7262696464656e203e207265636970652d72616e0a"
+      },
+      "modules": [
+        {
+          "source": "nls_control.c",
+          "filename": "nls_control.so",
+          "defines": []
+        }
+      ],
+      "expected": {
+        "exit_code": 2,
+        "stdout_hex": "746f756368206c6962ff2e61286d656dfe290a",
+        "stderr_hex": "6d616b653a20746f756368c2a03a206c276172636869766520c2abc2a06c6962ff2e61c2a0c2bb206e27657869737465207061730a",
+        "seen": "anchor\nread\n"
+      }
+    },
+    {
+      "id": "nls-archive-touch-invalid-fr",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j2",
+        "--jobserver-style=pipe",
+        "-Otarget",
+        "-B",
+        "-t",
+        "lib.a(member)"
+      ],
+      "environment": {
+        "LANG": "fr_FR.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANGUAGE": "fr"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "lib.a": "676172626167650a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a6c69622e61286d656d626572293a0a0940242866696c65203e3e7365656e2c657870616e64297072696e746620666f7262696464656e203e207265636970652d72616e0a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "touch lib.a(member)\n",
+        "stderr": "make: touch\u00a0: \u00ab\u00a0lib.a\u00a0\u00bb n'est pas une archive valide\n",
+        "seen": "anchor\nread\n"
+      }
+    },
+    {
+      "id": "nls-archive-touch-invalid-zz-de-fr",
+      "args_hex": [
+        "2d7252",
+        "2d2d6e6f2d7072696e742d6469726563746f7279",
+        "2d6a31",
+        "2d42",
+        "2d74",
+        "6c6962ff2e61286d656dfe29"
+      ],
+      "environment": {
+        "LANG": "fr_FR.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANGUAGE": "zz:de:fr"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "lib\udcff.a": "676172626167650a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a6c6962ff2e61286d656dfe293a0a0940242866696c65203e3e7365656e2c657870616e64297072696e746620666f7262696464656e203e207265636970652d72616e0a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout_hex": "746f756368206c6962ff2e61286d656dfe290a",
+        "stderr_hex": "6d616b653a20746f7563683a20e2809e6c6962ff2e61e2809c20697374206b65696e2067c3bc6c7469676573204172636869760a",
+        "seen": "anchor\nread\n"
+      }
+    },
+    {
+      "id": "nls-archive-touch-absent-fr",
+      "args_hex": [
+        "2d7252",
+        "2d2d6e6f2d7072696e742d6469726563746f7279",
+        "2d6a32",
+        "2d2d6a6f627365727665722d7374796c653d6669666f",
+        "2d4f6c696e65",
+        "2d42",
+        "2d74",
+        "6c6962ff2e61286d656dfe29"
+      ],
+      "environment": {
+        "LANG": "fr_FR.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANGUAGE": "fr"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "lib\udcff.a": "213c617263683e0a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a6c6962ff2e61286d656dfe293a0a0940242866696c65203e3e7365656e2c657870616e64297072696e746620666f7262696464656e203e207265636970652d72616e0a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout_hex": "746f756368206c6962ff2e61286d656dfe290a",
+        "stderr_hex": "6d616b653a20746f756368c2a03a206c65206d656d62726520c2abc2a06d656dfec2a0c2bb206e27657869737465207061732064616e7320c2abc2a06c6962ff2e61c2a0c2bb0a",
+        "seen": "anchor\nread\n"
+      }
+    },
+    {
+      "id": "nls-archive-touch-absent-custom",
+      "args_hex": [
+        "2d7252",
+        "2d2d6e6f2d7072696e742d6469726563746f7279",
+        "2d6a31",
+        "2d42",
+        "2d74",
+        "6c6962ff2e61286d656dfe29"
+      ],
+      "environment": {
+        "LANG": "fr_FR.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANGUAGE": "fr"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "custom/fr/LC_MESSAGES/rmake-nls-fixture.mo": "de12049500000000020000001c0000002c0000000000000000000000000000003c000000290000003d0000002800000067000000190000009000000000746f7563683a204d656d626572202725732720646f6573206e6f7420657869737420696e202725732700436f6e74656e742d547970653a20746578742f706c61696e3b20636861727365743d5554462d380a00617263686976653d25322473206d697373696e673d2531247300",
+        "lib\udcff.a": "213c617263683e0a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a6c6f6164202e2f6e6c735f636f6e74726f6c2e736f0a6c6962ff2e61286d656dfe293a0a092b4024286e6c735f637573746f6d2029242866696c65203e3e7365656e2c666f72636564293a0a0940242866696c65203e3e7365656e2c657870616e64297072696e746620666f7262696464656e203e207265636970652d72616e0a"
+      },
+      "modules": [
+        {
+          "source": "nls_control.c",
+          "filename": "nls_control.so",
+          "defines": []
+        }
+      ],
+      "expected": {
+        "exit_code": 2,
+        "stdout_hex": "746f756368206c6962ff2e61286d656dfe290a",
+        "stderr_hex": "6d616b653a20617263686976653d6c6962ff2e61206d697373696e673d6d656dfe0a",
+        "seen": "anchor\nread\nforced\nexpand\n"
+      }
+    },
+    {
+      "id": "nls-archive-reader-mode-de",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LANG": "fr_FR.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANGUAGE": "de"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "lib\udcff.a": "213c617263683e0a6d656dfe2f2020202020202020202020313030313430303130302020313220202020343520202020782020202020202032202020202020202020600a780a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a242866696c65203e3e7365656e2c7363616e29242877696c6463617264206c6962ff2e61282a29290a242866696c65203e3e7365656e2c666f7262696464656e290a616c6c3a203b20403a0a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "stderr_hex": "6d616b653a202a2a2a20556e67c3bc6c74696765732046656c6420e2809e6d6f6465e2809c2066c3bc722041726368697620e2809e6c6962ff2e61e2809c2c2045696e7472616720e2809e6d656dfee2809c2e20205363686c7573732e0a",
+        "seen": "anchor\nread\nscan\n"
+      }
+    },
+    {
+      "id": "nls-archive-secondary-date-de",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j2",
+        "--jobserver-style=pipe",
+        "-Otarget"
+      ],
+      "environment": {
+        "LANG": "fr_FR.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANGUAGE": "de"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "lib.a": "213c617263683e0a6d656d6265722f202020202020202020782020202020202020202020313220202020343520202020363434202020202032202020202020202020600a780a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a2e5345434f4e44455850414e53494f4e3a0a616c6c3a2024242866696c65203e3e7365656e2c7363616e2924242877696c6463617264206c69622e61282a29290a0940242866696c65203e3e7365656e2c666f7262696464656e293a0a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "stderr": "make: *** Ung\u00fcltiges Feld \u201edate\u201c f\u00fcr Archiv \u201elib.a\u201c, Eintrag \u201emember\u201c.  Schluss.\n",
+        "seen": "anchor\nread\nscan\n"
+      }
+    },
+    {
+      "id": "nls-archive-recipe-uid-fr-de",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j2",
+        "--jobserver-style=fifo",
+        "-Oline"
+      ],
+      "environment": {
+        "LANG": "fr_FR.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANGUAGE": "fr:de"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "lib\udcff.a": "213c617263683e0a6d656dfe2f2020202020202020202020313030313430303130302020782020202020343520202020363434202020202032202020202020202020600a780a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a616c6c3a203b2040242866696c65203e3e7365656e2c7363616e29242877696c6463617264206c6962ff2e61282a2929242866696c65203e3e7365656e2c666f7262696464656e293a0a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "stderr_hex": "6d616b653a202a2a2a20556e67c3bc6c74696765732046656c6420e2809e756964e2809c2066c3bc722041726368697620e2809e6c6962ff2e61e2809c2c2045696e7472616720e2809e6d656dfee2809c2e20417272c3aa742e0a",
+        "seen": "anchor\nread\nscan\n"
+      }
+    },
+    {
+      "id": "nls-archive-goal-gid-de",
+      "args_hex": [
+        "2d7252",
+        "2d2d6e6f2d7072696e742d6469726563746f7279",
+        "2d6a31",
+        "6c6962ff2e61286d656dfe29"
+      ],
+      "environment": {
+        "LANG": "fr_FR.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANGUAGE": "de"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "lib\udcff.a": "213c617263683e0a6d656dfe2f2020202020202020202020313030313430303130302020313220202020782020202020363434202020202032202020202020202020600a780a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a242866696c65203e3e7365656e2c7363616e290a6c6962ff2e61286d656dfe293a203b2040242866696c65203e3e7365656e2c666f7262696464656e293a0a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "stderr_hex": "6d616b653a202a2a2a20556e67c3bc6c74696765732046656c6420e2809e676964e2809c2066c3bc722041726368697620e2809e6c6962ff2e61e2809c2c2045696e7472616720e2809e6d656dfee2809c2e20205363686c7573732e0a",
+        "seen": "anchor\nread\nscan\n"
+      }
+    },
+    {
+      "id": "nls-archive-submake-size-de",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LANG": "fr_FR.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANGUAGE": "de"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "lib.a": "213c617263683e0a6d656d6265722f202020202020202020313030313430303130302020313220202020343520202020363434202020202078202020202020202020600a780a",
+        "child.mk": "6e65737465643a203b2040242866696c65203e3e7365656e2c7363616e29242877696c6463617264206c69622e61282a2929242866696c65203e3e7365656e2c666f7262696464656e293a0a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a616c6c3a203b204024284d414b4529202d66206368696c642e6d6b206e65737465640a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "stderr": "make[1]: *** Ung\u00fcltiges Feld \u201esize\u201c f\u00fcr Archiv \u201elib.a\u201c, Eintrag \u201emember\u201c.  Schluss.\nmake: *** [Makefile:2: all] Fehler 2\n",
+        "seen": "anchor\nread\nscan\n"
+      }
+    },
+    {
+      "id": "nls-archive-recipe-mode-custom",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LANG": "fr_FR.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANGUAGE": "fr"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "custom/fr/LC_MESSAGES/rmake-nls-fixture.mo": "de12049500000000020000001c0000002c0000000000000000000000000000003c000000230000003d00000028000000610000001f0000008a00000000496e76616c696420257320666f722061726368697665202573206d656d62657220257300436f6e74656e742d547970653a20746578742f706c61696e3b20636861727365743d5554462d380a00656e7472793d25332473206669656c643d253124732066696c653d2532247300",
+        "lib\udcff.a": "213c617263683e0a6d656dfe2f2020202020202020202020313030313430303130302020313220202020343520202020782020202020202032202020202020202020600a780a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a6c6f6164202e2f6e6c735f636f6e74726f6c2e736f0a616c6c3a203b204024286e6c735f637573746f6d2029242866696c65203e3e7365656e2c7363616e29242877696c6463617264206c6962ff2e61282a2929242866696c65203e3e7365656e2c666f7262696464656e293a0a"
+      },
+      "modules": [
+        {
+          "source": "nls_control.c",
+          "filename": "nls_control.so",
+          "defines": []
+        }
+      ],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "stderr_hex": "6d616b653a202a2a2a20656e7472793d6d656dfe206669656c643d6d6f64652066696c653d6c6962ff2e612e202053746f702e0a",
+        "seen": "anchor\nread\nscan\n"
+      }
+    },
+    {
+      "id": "nls-archive-reader-size-c",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "lib.a": "213c617263683e0a6d656d6265722f202020202020202020313030313430303130302020313220202020343520202020363434202020202078202020202020202020600a780a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a242866696c65203e3e7365656e2c7363616e29242877696c6463617264206c69622e61282a29290a242866696c65203e3e7365656e2c666f7262696464656e290a616c6c3a203b20403a0a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "stderr": "make: *** Invalid size for archive lib.a member member.  Stop.\n",
+        "seen": "anchor\nread\nscan\n"
+      }
+    },
+    {
+      "id": "nls-archive-touch-denied-c",
+      "touch_access": {
+        "mode": 292,
+        "updates_mtime": false
+      },
+      "mtimes_ns": {
+        "target": 1600000000000000000
+      },
+      "expected_mtimes_ns": {
+        "target": 1600000000000000000
+      },
+      "errno_fact": [
+        "EACCES",
+        "C.UTF-8"
+      ],
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "-B",
+        "-t",
+        "target(member)"
+      ],
+      "environment": {
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "target": "213c617263683e0a6d656d6265722f202020202020202020313030313430303130302020313220202020343520202020363434202020202032202020202020202020600a780a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a746172676574286d656d626572293a0a0940242866696c65203e3e7365656e2c657870616e64297072696e746620666f7262696464656e203e207265636970652d72616e0a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "touch target(member)\n",
+        "stderr": "make: touch: target: @OS_DETAIL@\n",
+        "seen": "anchor\nread\n"
+      }
+    },
+    {
+      "id": "nls-archive-touch-denied-fr",
+      "touch_access": {
+        "mode": 292,
+        "updates_mtime": false
+      },
+      "mtimes_ns": {
+        "target": 1600000000000000000
+      },
+      "expected_mtimes_ns": {
+        "target": 1600000000000000000
+      },
+      "errno_fact": [
+        "EACCES",
+        "fr_FR.UTF-8"
+      ],
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j2",
+        "--jobserver-style=pipe",
+        "-Otarget",
+        "-B",
+        "-t",
+        "target(member)"
+      ],
+      "environment": {
+        "LANG": "fr_FR.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANGUAGE": "fr"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "target": "213c617263683e0a6d656d6265722f202020202020202020313030313430303130302020313220202020343520202020363434202020202032202020202020202020600a780a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a746172676574286d656d626572293a0a0940242866696c65203e3e7365656e2c657870616e64297072696e746620666f7262696464656e203e207265636970652d72616e0a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "touch target(member)\n",
+        "stderr": "make: touch: target : @OS_DETAIL@\n",
+        "seen": "anchor\nread\n"
+      }
+    },
+    {
+      "id": "nls-archive-touch-denied-latin1",
+      "touch_access": {
+        "mode": 292,
+        "updates_mtime": false
+      },
+      "mtimes_ns": {
+        "target": 1600000000000000000
+      },
+      "expected_mtimes_ns": {
+        "target": 1600000000000000000
+      },
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "-B",
+        "-t",
+        "target(member)"
+      ],
+      "environment": {
+        "LANG": "fr_FR.UTF-8",
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANGUAGE": "fr"
+      },
+      "files": {
+        "seen": "616e63686f720a",
+        "plain": "726567756c61720a",
+        "errno-catalog/fr/LC_MESSAGES/libc.mo": "de12049500000000040000001c0000003c0000000000000000000000000000005c000000190000005d0000000f000000770000001100000087000000280000009900000011000000c200000011000000d400000012000000e6000000004e6f20737563682066696c65206f72206469726563746f7279004e6f742061206469726563746f7279005065726d697373696f6e2064656e69656400436f6e74656e742d547970653a20746578742f706c61696e3b20636861727365743d5554462d380a00666978747572652d46522dc3a96368656300666978747572652d46522d706172656e7400666978747572652d46522d7265667573c3a900",
+        "target": "213c617263683e0a6d656d6265722f202020202020202020313030313430303130302020313220202020343520202020363434202020202032202020202020202020600a780a",
+        "Makefile": "242866696c65203e3e7365656e2c72656164290a6c6f6164202e2f696e636c7564655f6572726e6f2e736f0a24286e6c735f6572726e6f5f667220290a746172676574286d656d626572293a0a0940242866696c65203e3e7365656e2c657870616e64297072696e746620666f7262696464656e203e207265636970652d72616e0a"
+      },
+      "modules": [
+        {
+          "source": "include_errno.c",
+          "filename": "include_errno.so",
+          "defines": [
+            "NLS_ERRNO_LATIN1"
+          ]
+        }
+      ],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "touch target(member)\n",
+        "stderr_hex": "6d616b653a20746f7563683a20746172676574203a20666978747572652d46522d7265667573e90a",
+        "seen_hex": "616e63686f720a726561640a6f726967696e616c3d666978747572652d46522de9636865630a756e72656c617465643d666978747572652d46522d706172656e740a"
+      }
+    }
+  ]
+}

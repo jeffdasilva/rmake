@@ -1345,6 +1345,10 @@ Built-in recipe failures report the translated location label for numeric
 exit and signal statuses, including ignored errors and parallel output.
 Physical touch opens ordinary targets for reading and writing. The locale
 checks retain the target's contents and timestamp after a denied open.
+[Archive checks](nls-diagnostics.md#archive-members) cover localized touch
+failures and malformed header fields during reading, secondary expansion,
+goal lookup, recipe expansion and recursive make. They check raw archive
+and member names and retain the live libc bytes on denied updates.
 Interrupted intermediate cleanup localizes deletion and unlink failures while
 preserving raw filename and system error bytes.
 Diagnostic prefixes use the raw final component of `argv[0]`, with `make`

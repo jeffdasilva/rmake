@@ -147,7 +147,10 @@ def cases(selection):
     intcmp = json.loads((DATA / "intcmp.json").read_bytes())
     if len(intcmp["rows"]) != 25 or intcmp["fixture_sha256"]:
         raise h.HarnessError("unexpected intcmp models")
-    suites += (shuffle_option, intcmp)
+    archive = json.loads((DATA / "archive.json").read_bytes())
+    if len(archive["rows"]) != 16 or archive["fixture_sha256"]:
+        raise h.HarnessError("unexpected archive diagnostic models")
+    suites += (shuffle_option, intcmp, archive)
     rows = [row for suite in suites for row in suite["rows"]]
     if len({row["id"] for row in rows}) != len(rows):
         raise h.HarnessError("duplicate NLS model ID")
@@ -437,6 +440,7 @@ def main(argv=None):
               "repeat_sha256": h.sha256_file(DATA / "repeat.json"),
               "optional_replay_sha256": h.sha256_file(DATA / "optional-replay.json"),
               "low_resolution_sha256": h.sha256_file(DATA / "low-resolution.json"),
+              "archive_sha256": h.sha256_file(DATA / "archive.json"),
               "touch_open_sha256": h.sha256_file(DATA / "touch-open.json"),
               "cleanup_sha256": h.sha256_file(DATA / "cleanup.json"),
               "wait_notice_sha256": h.sha256_file(DATA / "wait-notice.json"),
