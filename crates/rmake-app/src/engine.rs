@@ -4188,14 +4188,8 @@ impl Engine {
         // Rust construction misses process-entry hooks, temporary
         // cache validation and replacement of the invoked program.
         let error = plan.exec_restart(restarts, self.makelevel, inherited_jobserver.as_ref());
-        self.stderr(
-            &[
-                plan.restart_program().as_bytes(),
-                b": ",
-                os_error(&error).as_bytes(),
-            ]
-            .concat(),
-        );
+        let detail = rmake_linux::filesystem::source_error_detail(&error);
+        self.stderr(&[plan.restart_program().as_bytes(), b": ", &detail].concat());
         if let Some(server) = &inherited_jobserver {
             server.finish_recursive_exec();
         }

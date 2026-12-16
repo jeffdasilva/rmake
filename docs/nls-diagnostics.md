@@ -182,6 +182,14 @@ They check root and recursive calls, line and target spools, live locale changes
 and custom templates. Expected paths come from the test workspace, and expected
 OS error bytes come from an independent libc call.
 
+The restart models launch through a private symlink and change directories
+with `-C`. An include recipe removes the link and creates the missing include.
+When the new process image cannot start, the diagnostic preserves the original
+invocation path, including `./`, and the live libc error bytes. A loaded
+callback records the same error in UTF-8 or ISO-8859-1 before the remake.
+The models check the translated directory lines, status 127, the generated
+include and the absence of goal effects.
+
 ## Scheduler, parser, and file arguments
 
 The [producer models](../tests/nls/producers.json) cover up-to-date summaries,

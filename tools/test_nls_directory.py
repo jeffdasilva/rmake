@@ -12,6 +12,22 @@ import nls_directory as gate
 
 
 class DirectoryCampaignTests(unittest.TestCase):
+    def test_failed_restart_preserves_launch_spelling_and_live_errno_bytes(self):
+        _, rows = gate.load_rows([])
+        cases = {row["id"]: row for row in rows if row["launch"] in gate.RESTART_LAUNCHES}
+        self.assertEqual(len(cases), 4)
+        for launch, path in (("relative", b"@WORK@/entry/./make"), ("absolute", b"@WORK@/entry/make")):
+            for encoding in ("latin1", "utf8"):
+                with self.subTest(launch=launch, encoding=encoding):
+                    row = cases[f"nls-directory-restart-exec-{launch}-{encoding}"]
+                    self.assertEqual(row["launch"], "restart-" + launch)
+                    self.assertEqual(row["expected"]["exit_code"], 127)
+                    detail = "fixture-FR-échec\n".encode(encoding)
+                    stderr = bytes.fromhex(row["expected"]["stderr_template_hex"])
+                    self.assertTrue(stderr.endswith(b": " + path + b": " + detail))
+                    seen = bytes.fromhex(row["expected"]["seen_template_hex"])
+                    self.assertEqual(seen, b"original=" + detail + b"unrelated=fixture-FR-parent\n")
+
     def test_unexpected_gnu_status_is_retained_before_stopping(self):
         oracle = Path("reference")
         catalog = Path(__file__)

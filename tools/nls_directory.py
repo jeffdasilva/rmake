@@ -26,6 +26,7 @@ STDIN_CREATE_RECORD = "home/stdin-create-attempt"
 STDIN_CREATE_PATH = b"@STDIN_CREATE_PATH@"
 FIFO_OBSERVER = "cases/jobserver-tempdir-fifo-creation-failure/observer.py"
 FIFO_CREATION_LAUNCHES = ("fifo-create", "fifo-create-collision")
+RESTART_LAUNCHES = ("restart-relative", "restart-absolute")
 FIFO_PID_RECORD = "home/fifo-create-pid"
 FIFO_PID = b"@FIFO_PID@"
 
@@ -43,6 +44,12 @@ def observe(case, runtime, binary, launcher, stdin_umask=None):
         command = [executable, *case.args]
         if launcher == "entry-stdin":
             command = ["/bin/sh", "-c", 'exec "$@" < ../build/stdin-input.mk', "stdin-launcher", *command]
+    elif launcher in RESTART_LAUNCHES:
+        # The include recipe unlinks only this private alias before re-exec.
+        cwd = cwd / "entry"
+        alias = cwd / "make"
+        alias.symlink_to(executable)
+        command = ["./make" if launcher == "restart-relative" else str(alias), *case.args]
     elif launcher == "stdin-create":
         launch = 'exec "$@" < stdin-input.mk'
         arguments = [executable, *case.args]
@@ -80,7 +87,7 @@ def load_rows(selection):
     data = json.loads((DATA / "directory.json").read_bytes())
     rows = data["rows"]
     names = {row["id"] for row in rows}
-    if len(rows) != 62 or len(names) != 62:
+    if len(rows) != 66 or len(names) != 66:
         raise h.HarnessError("unexpected NLS directory inventory")
     if set(selection) - names:
         raise h.HarnessError("unknown exact NLS directory ID")
@@ -97,7 +104,7 @@ def load_rows(selection):
         if any(module["source"] not in module_sources for module in row["modules"]):
             raise h.HarnessError("NLS directory model uses unpinned source")
         if row["launch"] not in (None, "initial", "after-C", "entry", "entry-stdin", "stdin-create",
-                                 *FIFO_CREATION_LAUNCHES):
+                                 *FIFO_CREATION_LAUNCHES, *RESTART_LAUNCHES):
             raise h.HarnessError("unknown NLS directory launch")
         if "stdin_umask" in row:
             if row["launch"] != "stdin-create" or row["stdin_umask"] not in ("022", "077"):
