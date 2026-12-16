@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-dry-reentry-inline"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A file written inside secondary expansion changes only the fresh spelling during a forced dry run."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-n", "-B", "first", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+:
+echo fresh=[scan] [scan inputs/scan] [scan inputs/scan] []
+echo old=[inputs/scan] [inputs/scan] [inputs/scan] []
+'''
+stderr = ""

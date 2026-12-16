@@ -9047,8 +9047,18 @@ impl Engine {
         }
     }
 
-    fn ordinary_search_merge(&self, request: &[u8], selected: &[u8]) -> bool {
+    // A printed recipe still runs make functions and can publish a new
+    // input between a search and a later secondary expansion.
+    fn search_update(&self) -> bool {
         self.ordinary_implicit_update()
+            || (!self.remaking
+                && self.active_makefile_remake.is_none()
+                && self.assumptions.is_none()
+                && MakefileModes::from_options(&self.options).only_dry_run())
+    }
+
+    fn ordinary_search_merge(&self, request: &[u8], selected: &[u8]) -> bool {
+        self.search_update()
             && !self.parallel_graph()
             && (request.starts_with(b"-l")
                 || (self.vpath_searchable(request)
@@ -9430,10 +9440,10 @@ impl Engine {
     }
 
     fn ordinary_implicit_leaf_reentry(&self) -> bool {
-        self.options.no_rules && self.ordinary_leaf_reentry()
+        self.options.no_rules && self.ordinary_implicit_update() && self.secondary_leaf_reentry()
     }
 
-    fn ordinary_leaf_reentry(&self) -> bool {
+    fn secondary_leaf_reentry(&self) -> bool {
         // A permanent GPATH result is already an alias. A tentative
         // VPATH result still needs a new lookup, even when another
         // directory on the search path is permanent.
@@ -9441,7 +9451,8 @@ impl Engine {
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
             && !self.parallel_graph()
-            && self.ordinary_search_routes()
+            && self.search_update()
+            && self.simple_search_routes()
     }
 
     fn inferred_search_leaf(&self, target: &[u8]) -> bool {
@@ -11324,7 +11335,7 @@ impl Engine {
                 .get(raw)
                 .is_some_and(|name| name == target)
             && (leaves.pending.contains_key(raw)
-                || (self.ordinary_leaf_reentry() && self.reentered_vpath_leaf(raw, target, true)))
+                || (self.secondary_leaf_reentry() && self.reentered_vpath_leaf(raw, target, true)))
             && let Some(outcome) = self.file_traversals.outcome(raw).copied()
         {
             if self.debug_was_considered(raw) {
@@ -13873,12 +13884,15 @@ impl Engine {
     }
 
     fn ordinary_search_routes(&self) -> bool {
+        self.ordinary_implicit_update() && self.simple_search_routes()
+    }
+
+    fn simple_search_routes(&self) -> bool {
         let selective = self
             .database
             .database_vpaths()
             .flat_map(|path| path.directories);
-        self.ordinary_implicit_update()
-            && (!self.vpath_dirs.is_empty() || self.database.has_vpaths())
+        (!self.vpath_dirs.is_empty() || self.database.has_vpaths())
             && selective.chain(&self.vpath_dirs).all(|directory| {
                 let path = directory.strip_suffix(b"/").unwrap_or(directory);
                 let path = path
@@ -15665,7 +15679,7 @@ impl Engine {
         }
         // An explicit clause can reuse a completed file regardless of
         // whether built-in rules participated in its earlier lookup.
-        let track_bindings = branch.is_none() && self.ordinary_leaf_reentry();
+        let track_bindings = branch.is_none() && self.secondary_leaf_reentry();
         let mut tentative = HashMap::new();
         let mut merged_inputs = Vec::new();
         if track_bindings
@@ -16386,7 +16400,7 @@ impl Engine {
                 || !self.vpath_dirs.is_empty()
                 || target.starts_with(b"-l"))
             && !self.parallel_graph()
-            && self.ordinary_implicit_update()
+            && self.search_update()
             && self.output.debug_mask().has(crate::debug::Mask::VERBOSE)
             && !self.file_traversals.has_outcome(target);
         // .LIBPATTERNS can run make functions between directory probes.

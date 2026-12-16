@@ -67,6 +67,13 @@ and with a [selective search path](../tests/cases/secondary-builtin-search-selec
 An earlier implicit search for a way to build the file does not bind a
 subsequent explicit clause to that same file.
 
+In a serial [dry run](../tests/cases/vpath-dry-reentry-local/Makefile),
+expanding a printed recipe can still write a local file through `$(file …)`.
+A deferred input can find that file even when a [prerequisite of the
+same target](../tests/cases/vpath-dry-reentry-producer/Makefile) creates it.
+The [verbose trace](../tests/cases/vpath-dry-reentry-invalidation/Makefile)
+announces the target before checking the search directory again.
+
 For a merge into an existing VPATH record, [secondary automatic variables](../tests/cases/vpath-secondary-reentry-automatics/Makefile)
 still show the original spelling on an immediate prerequisite. With
 [GPATH](../tests/cases/gpath-secondary-reentry-permanent/Makefile) that
