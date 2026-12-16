@@ -175,6 +175,30 @@ staged shared object and verifies its changed version and compression round
 trip. The report includes the failed install's full filesystem, the blocker's
 metadata and the staged payload's metadata before and after the no-op.
 
+### Build a client with the installed zlib archive
+
+Run `make test-integration-zlib-consumer` for an additional check of
+`zlib-1.3.2-staged-shared`. Its report defaults to
+`artifacts/integration/zlib-consumer-development.json`. Override
+`INTEGRATION_ZLIB_CONSUMER_REPORT` to retain another run. To use a different
+compiler, run the integration tool with `--zlib-consumer`,
+`--case zlib-1.3.2-staged-shared` and `--cc PATH`.
+
+The [client Makefile](../tests/integration/zlib-consumer/Makefile) runs in
+its own directory with the project's compiler and two-slot pipe jobserver.
+It links the installed `libz.a` by path. The compiler generates `check.d`,
+which must name both staged headers. That file supplies the only header
+prerequisites. The [client](../tests/integration/zlib-consumer/check.c)
+prints both versions and the CRC-32 of `123456789`, which must be `cbf43926`.
+
+After the upstream version edit and reinstall, the old client must still
+report `1.3.2` for both versions. Building it again must recompile the object
+and relink the program, which must now report `1.3.2-rmake` twice. The runner
+checks that the installed archive, object and executable changed, then
+requires a silent no-op with identical workspace contents and unchanged
+input and output metadata. This separate campaign stops on the first
+unexpected GNU observation.
+
 ### bzip2
 
 The [bzip2 1.0.8 release](https://www.sourceware.org/bzip2/downloads.html)
