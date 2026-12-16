@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "double-head-binding-automatic"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "An automatic append in a later recipe evaluates its suffix with the first branch's distinct prerequisite lists."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+later=[parent|second|automatic]
+head=[parent|first|first|first first|stamp|automatic]
+'''
+stderr = ""

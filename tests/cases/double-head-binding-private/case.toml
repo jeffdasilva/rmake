@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "double-head-binding-private"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A private evaluated status stays hidden from the editing child and remains visible to another branch of the same file."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+child=[|undefined]
+later=[7 tail]
+'''
+stderr = ""

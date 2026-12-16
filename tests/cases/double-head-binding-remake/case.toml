@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "double-head-binding-remake"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A named status change during secondary expansion reaches the generated file while the current branch keeps a local result."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[generated.mk|first|23 vs 13]
+'''
+stderr = ""
