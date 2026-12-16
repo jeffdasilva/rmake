@@ -420,14 +420,15 @@ impl Engine {
         let existing_intermediate = initial_presence == Some(true);
         let existing_inferred_leaf =
             existing_intermediate && rule.is_none() && !named_intermediate && !named_secondary;
-        let inferred_not_intermediate = no_intermediates
-            && selected_intermediate
-            && branch.is_none()
-            && rule.is_some_and(|rule| rule.implicit_pattern.is_some());
+        let rule_not_intermediate = self.special_for_rule(b".NOTINTERMEDIATE", name)
+            || (no_intermediates
+                && selected_intermediate
+                && branch.is_none()
+                && rule.is_some_and(|rule| rule.implicit_pattern.is_some()));
         // Attachment can give a named intermediate the global marker as well.
         view.intermediate = (selected_intermediate
             && !existing_inferred_leaf
-            && (!inferred_not_intermediate || named_intermediate || named_secondary))
+            && (!rule_not_intermediate || named_intermediate || named_secondary))
             || (!detached_head
                 && named_intermediate
                 && if branch.is_none() {
@@ -461,11 +462,11 @@ impl Engine {
             } else {
                 name == b".DEFAULT" || self.intermediate_policy.read_time_file(name)
             };
-        view.not_intermediate = self.special(b".NOTINTERMEDIATE", name, true)
-            || inferred_not_intermediate
+        view.not_intermediate = rule_not_intermediate
             || (no_intermediates && read_time_head && !named_secondary && !named_intermediate);
         view.secondary = named_secondary
             || (!no_intermediates
+                && !rule_not_intermediate
                 && match &branch_key {
                     Some(key) => self.database_branch_secondary.contains(key),
                     None => self.database_secondary.contains(name),
@@ -592,13 +593,16 @@ impl Engine {
         }
         let globally_intermediate = self.intermediate_policy.all_secondary
             && (read_time_head || view.command_line || (is_head && name == b".SUFFIXES"))
-            && !view.not_intermediate;
+            // Pattern flags attach after the global secondary policy has
+            // already marked the read-time file. Both can remain visible.
+            && !self.special(b".NOTINTERMEDIATE", name, false);
         // An unvisited record or a query that observed no file retains
         // its intermediate marker.
         // In grouped rules the reported time can stay unchecked after
         // a recipe changes the file, so use the update outcome as well.
         let intermediate_unvisited = outcome.is_none()
             && (matches!(view.time, FileTime::Unchecked)
+                || (timestamp.is_none() && matches!(view.time, FileTime::Missing))
                 || (published_age.is_some() && !view.phony && matches!(view.time, FileTime::Old)));
         // A secondary file absent at its first observation keeps the
         // intermediate marker, even when its recipe creates it later.

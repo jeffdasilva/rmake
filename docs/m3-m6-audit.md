@@ -1042,6 +1042,13 @@ the database can still show those peers as targets and a previously named
 child as intermediate. A [subsequent peer goal](../crates/rmake/tests/build.rs)
 can run its recipe after the fallback parent finishes.
 
+The peer retains the policy selected by its own pattern, including
+`.PRECIOUS` and `.NOTINTERMEDIATE`. An implicit group can update a named
+secondary peer before its first independent visit. The database keeps
+the peer's initial intermediate marker in that case. On a missing
+read-time file, a later pattern's `.NOTINTERMEDIATE` marker can coexist
+with the earlier global `.SECONDARY` marker.
+
 For a local serial build, a consumer tests each prerequisite's age when it
 visits that prerequisite. A later order-only peer can rebuild the same file
 through an implicit group. The earlier rebuild decision still stands, while

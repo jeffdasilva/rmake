@@ -5319,6 +5319,97 @@ fn a_rejected_parent_keeps_grouped_child_records_without_running_the_recipe() {
 }
 
 #[test]
+fn implicit_group_policy_survives_a_rejected_parent() {
+    for (policy, marker) in [
+        (
+            ".PRECIOUS: %.peer",
+            "#  Precious file (prerequisite of .PRECIOUS).",
+        ),
+        (
+            ".NOTINTERMEDIATE: %.peer",
+            "#  File is a prerequisite of .NOTINTERMEDIATE.",
+        ),
+        (".SECONDARY:", "#  Implicit rule search has not been done."),
+    ] {
+        let source = format!(
+            "{policy}\n%.out: %.mid %.absent ; @:\n%.out: %.alt ; @$(info fallback):\n\
+             %.mid %.peer &: %.in ; @$(info child):\n%.alt: %.in ; @:\n\
+             topic.in: ; @:\nall: topic.out ; @:\n"
+        );
+        let project = Project::new(source.as_bytes());
+        let output = project
+            .command()
+            .args(["-p", "-j2", "all"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.starts_with("fallback\n# GNU Make"), "{stdout}");
+        let (_, peer) = stdout.split_once("\ntopic.peer:\n").unwrap();
+        let peer = peer.split_once("\n\n").unwrap().0;
+        assert!(peer.contains(marker), "{policy}: {peer}");
+        assert!(peer.contains("#  File has not been updated."), "{peer}");
+    }
+}
+
+#[test]
+fn named_secondary_peer_keeps_its_initial_marker_when_the_implicit_owner_runs() {
+    let project = Project::new(
+        b".SECONDARY: topic.peer\n\
+          %.mid %.peer &: %.in ; @touch -d @1600000130 topic.mid topic.peer\n\
+          topic.in: ; @:\n",
+    );
+    let output = project
+        .command()
+        .args(["-p", "topic.mid"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let (_, peer) = stdout.split_once("\ntopic.peer:\n").unwrap();
+    let peer = peer.split_once("\n\n").unwrap().0;
+    assert!(
+        peer.contains("#  File is an intermediate prerequisite."),
+        "{peer}"
+    );
+    assert!(
+        peer.contains("#  File is secondary (prerequisite of .SECONDARY)."),
+        "{peer}"
+    );
+    assert!(project.0.join("topic.peer").exists());
+}
+
+#[test]
+fn a_pattern_policy_can_follow_the_global_secondary_marker() {
+    for exists in [false, true] {
+        let project = Project::new(
+            b".NOTINTERMEDIATE: %.mid\n.SECONDARY:\n%.mid: %.in ; @:\n\
+              topic.in: ; @:\nall: topic.mid ; @:\n",
+        );
+        if exists {
+            project.file("topic.mid", b"prior", 1_600_000_000, 0);
+        }
+        let output = project.command().args(["-p", "all"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, mid) = stdout.split_once("\ntopic.mid: topic.in\n").unwrap();
+        let mid = mid.split_once("\n\n").unwrap().0;
+        let marker = "#  File is an intermediate prerequisite.";
+        assert!(
+            mid.contains("#  File is a prerequisite of .NOTINTERMEDIATE."),
+            "{mid}"
+        );
+        assert_eq!(mid.contains(marker), !exists, "{mid}");
+        assert!(!mid.contains("#  File is secondary"), "{mid}");
+        let (_, input) = stdout.split_once("\ntopic.in:\n").unwrap();
+        assert!(
+            input.split_once("\n\n").unwrap().0.contains(marker),
+            "{input}"
+        );
+    }
+}
+
+#[test]
 fn secondary_markers_follow_the_initial_file_observation() {
     for policy in [".SECONDARY: item.mid", ".SECONDARY:"] {
         for rule in ["item.mid:", "item.mid::", "%.mid:", "item.mid peer.mid &:"] {
