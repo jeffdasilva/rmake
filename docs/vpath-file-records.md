@@ -78,6 +78,18 @@ input](../tests/cases/vpath-rebuilt-physical-order-only/Makefile) and prevents
 another [implicit recipe](../tests/cases/vpath-rebuilt-physical-implicit/Makefile)
 from running under the discarded name.
 
+A deferred local word such as `scan` instead searches again when its turn
+arrives. A [preceding prerequisite](../tests/cases/vpath-discard-late-writer/Makefile)
+can publish a file even after expansion. A new local file or an earlier
+search result selects its [own implicit rule](../tests/cases/vpath-discard-rule-choice/Makefile)
+in the [current parent's scope](../tests/cases/vpath-discard-implicit-input/Makefile).
+Immediate references and queued goals keep the original update, including
+[its failure](../tests/cases/vpath-discard-old-failure/Makefile). Both records
+can display `scan`, so [both occurrences](../tests/cases/vpath-discard-physical-first/Makefile)
+appear in `$+` and only one appears in `$^`. When the search finds the same
+physical file again, it restores that file's timestamp at the local word.
+A preceding physical occurrence has already made its freshness decision.
+
 This applies with [built-in rules enabled](../tests/cases/secondary-builtin-search-local/Makefile)
 and with a [selective search path](../tests/cases/secondary-builtin-search-selective/Makefile).
 An earlier implicit search for a way to build the file does not bind a

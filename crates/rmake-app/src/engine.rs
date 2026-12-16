@@ -1885,6 +1885,9 @@ struct PreboundLeaves {
     occurrences: HashMap<Vec<u8>, Vec<BoundOccurrence>>,
     indexed: bool,
     pending: HashMap<Vec<u8>, PendingLeaf>,
+    // A rebuilt input can retain its recipe spelling on a physical
+    // VPATH key. Only newly expanded local words enter a fresh record.
+    discarded: HashMap<Vec<u8>, DeferredInputs>,
     active: HashMap<Vec<u8>, ActiveBindings>,
     // Command goals and immediate prerequisites were bound before a
     // deferred clause could reintroduce the original spelling.
@@ -1897,6 +1900,7 @@ struct SearchBinding {
     merged: bool,
 }
 
+type DeferredInputs = HashMap<Vec<u8>, HashSet<usize>>;
 type BranchPrerequisites = HashMap<Option<usize>, Vec<Dependency>>;
 type ActiveBindings = HashMap<Option<usize>, Vec<(usize, Vec<u8>)>>;
 
@@ -1938,7 +1942,10 @@ impl PreboundLeaves {
             for (index, input) in declaration.dependencies.iter().enumerate() {
                 if !input.hidden
                     && !input.is_wait_barrier()
-                    && !database.rules.contains_key(&input.name)
+                    && database
+                        .rules
+                        .get(&input.name)
+                        .is_none_or(|rule| rule.group.is_none() && rule.double_colon.is_none())
                 {
                     self.occurrences
                         .entry(input.name.clone())
@@ -9270,6 +9277,7 @@ impl Engine {
             // Rehashing into a file already entered by a declaration or CLI
             // goal merges GNU's goal record; the old record has no summary.
             if reported_goal != goal
+                && self.discarded_recipe_owner(reported_goal) != Some(goal)
                 && moved_archive.is_none()
                 && completed_source.is_none()
                 && !(detached_head && self.aliases.retains_goal_status(goal))
@@ -13724,6 +13732,14 @@ impl Engine {
             self.database.explicit_names.insert(searched.to_vec());
         }
         let mut occurrences = leaves.occurrences.remove(input).unwrap_or_default();
+        if let Some(fresh) = leaves.discarded.remove(input) {
+            occurrences.retain(|edge| {
+                edge.branch.is_some()
+                    || !fresh
+                        .get(edge.owner.as_ref())
+                        .is_some_and(|indices| indices.contains(&edge.index))
+            });
+        }
         if let Some(pending) = leaves.pending.remove(input)
             && pending.first_new < occurrences.len()
         {
@@ -13789,6 +13805,95 @@ impl Engine {
         self.prebound_leaves = Some(leaves);
     }
 
+    // The original file now lives on its own physical key, but its
+    // recipe and previously bound references still display the local name.
+    fn discarded_recipe_owner(&self, input: &[u8]) -> Option<&[u8]> {
+        let old = &self.prebound_leaves.as_ref()?.original.get(input)?.name;
+        (self.resolved_names.get(old)? == input).then_some(old)
+    }
+
+    fn prepare_input_search(
+        &mut self,
+        owner: &[u8],
+        index: usize,
+        input: &[u8],
+    ) -> Result<Option<Vec<u8>>, ()> {
+        if self.prebound_leaves.as_ref().is_some_and(|leaves| {
+            leaves
+                .discarded
+                .get(input)
+                .and_then(|owners| owners.get(owner))
+                .is_some_and(|slots| slots.contains(&index))
+        }) {
+            self.prepare_discarded_input(input)?;
+        }
+        self.prepare_search_name(input)
+    }
+
+    fn prepare_discarded_input(&mut self, input: &[u8]) -> Result<(), ()> {
+        let Some(ignored) = self.ignored_vpath.get(input) else {
+            return Ok(());
+        };
+        let physical = ignored.path.clone();
+        if self.database.rules.contains_key(&physical)
+            || self.database.target_scopes.contains_key(&physical)
+            || self.aliases.contains_source_or_destination(input)
+            || self.aliases.contains_source_or_destination(&physical)
+        {
+            return Ok(());
+        }
+        // Observe the new key at the visit. A preceding prerequisite
+        // can publish a local result after expansion has finished.
+        let observed = if let Some(time) = modified(input) {
+            self.check_clock_skew(input, Some(time));
+            Some((None, Some(time)))
+        } else {
+            let found = self
+                .searched_file(input)
+                .map_err(|error| self.expansion_error(None, &error))?;
+            match &found {
+                Some((Some(name), time)) if name == &physical => {
+                    // Both spellings found the same physical record. Keep
+                    // its completed recipe, but observe the searched age.
+                    self.merge_searched_leaf(input, name, *time);
+                    if let Some(leaves) = &mut self.prebound_leaves {
+                        leaves.discarded.remove(input);
+                    }
+                    return Ok(());
+                }
+                Some((Some(name), time))
+                    if !self.database.file_records.contains(name)
+                        && !self.gpath_match(input, name) =>
+                {
+                    self.check_search_clock(input, name, *time);
+                }
+                _ => return Ok(()),
+            }
+            found
+        };
+        // The replacement must select its own rule and inherit its
+        // current parent. Preserve the original recipe, scopes and verdict
+        // for previously bound references, including a failed update.
+        self.retain_searched_leaf(input, physical.clone());
+        self.database.rename_target_scope(input, &physical, true);
+        if let Some(rule) = self.database.rules.remove(input) {
+            self.database.rules.insert(physical.clone(), rule);
+        }
+        if let Some(scope) = self.target_contexts.remove(input) {
+            self.target_contexts.insert(physical.clone(), scope);
+        }
+        if let Some(scope) = self.database_contexts.remove(input) {
+            self.database_contexts.insert(physical.clone(), scope);
+        }
+        if let Some(scope) = self.implicit_scopes.remove(input) {
+            self.implicit_scopes.insert(physical.clone(), scope);
+        }
+        self.ignored_vpath.remove(input);
+        self.resolved_names.insert(physical, input.to_vec());
+        self.prepare_file_observation(input, observed, false)?;
+        Ok(())
+    }
+
     fn merge_searched_leaf(&mut self, input: &[u8], searched: &[u8], time: Option<SystemTime>) {
         self.database.file_records.rename(input, searched);
         if let Some(mut outcome) = self.file_traversals.outcome(input).copied() {
@@ -13802,6 +13907,10 @@ impl Engine {
         // old searched key in place, even if expansion has already entered
         // a fresh record under its original spelling.
         let searched = self.resolved_names.remove(input).expect("searched leaf");
+        self.retain_searched_leaf(input, searched);
+    }
+
+    fn retain_searched_leaf(&mut self, input: &[u8], searched: Vec<u8>) {
         self.retain_prebound_leaves(input, &searched, false);
         if self.intermediates.remove(input) {
             self.intermediates.insert(searched.clone());
@@ -15293,6 +15402,7 @@ impl Engine {
                                 relative_directory && self.filesystem.borrow().has_impossible();
                             if !dependency.is_wait_barrier()
                                 && (probe_alias
+                                    || self.discarded_recipe_owner(target).is_some()
                                     || candidate.rule.group.is_some()
                                     || refresh_declared_directory
                                     || refresh_inferred_directory)
@@ -16069,7 +16179,33 @@ impl Engine {
                     .append_to_partition(&mut expanded, &mut pending_wait);
                 }
             }
-            for dependency in expanded.iter_mut().filter(|dep| !dep.is_wait_barrier()) {
+            for (offset, dependency) in expanded
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, dep)| !dep.is_wait_barrier())
+            {
+                if track_bindings
+                    && rule.group.is_none()
+                    && let Some(ignored) = self.ignored_vpath.get(&dependency.name)
+                    && ignored.retained_from.is_none()
+                    && self.file_traversals.has_outcome(&dependency.name)
+                    && self.database.file_records.logical_name(&ignored.path)
+                        == Some(&dependency.name)
+                    && self
+                        .database
+                        .rules
+                        .get(&dependency.name)
+                        .is_some_and(|rule| rule.group.is_none() && rule.double_colon.is_none())
+                {
+                    let leaves = self.prebound_leaves.get_or_insert_with(Box::default);
+                    leaves
+                        .discarded
+                        .entry(dependency.name.clone())
+                        .or_default()
+                        .entry(target.to_vec())
+                        .or_default()
+                        .insert(index - usize::from(clause.discard_targeted_wait) + offset);
+                }
                 if track_bindings
                     && !self.aliases.is_empty()
                     && self.reentered_search_alias(&dependency.name).is_some()
@@ -16105,10 +16241,14 @@ impl Engine {
                     && let Some(raw) = self.database.file_records.logical_name(&dependency.name)
                     && raw != dependency.name
                     && !self.resolved_names.contains_key(raw)
-                    && self
-                        .file_traversals
-                        .outcome(raw)
-                        .is_some_and(|outcome| outcome.ran && !outcome.failed)
+                    && self.file_traversals.outcome(raw).is_some_and(|outcome| {
+                        outcome.ran
+                            && (!outcome.failed
+                                || self
+                                    .ignored_vpath
+                                    .get(raw)
+                                    .is_some_and(|ignored| ignored.path == dependency.name))
+                    })
                     && self
                         .database
                         .rules
@@ -20588,7 +20728,8 @@ impl Engine {
             if (self.database.has_vpaths() || !self.vpath_dirs.is_empty())
                 && !state.rule.dependencies[index].is_wait_barrier()
             {
-                match self.prepare_search_name(&state.rule.dependencies[index].name) {
+                match self.prepare_input_search(target, index, &state.rule.dependencies[index].name)
+                {
                     Ok(Some(name)) => state.rule.dependencies[index].name = name,
                     Ok(None) => {}
                     Err(()) => {
@@ -21956,6 +22097,22 @@ impl Engine {
                     !occurrence.order_only
                         && self.prerequisite_stale(dependency, state.comparison, child)
                 });
+            // An earlier physical occurrence can already have seen the
+            // missing local output when a later word reacquires its age.
+            let observed_old = first
+                && !pending
+                && !occurrence.order_only
+                && state.comparison.is_some()
+                && !child.failed
+                && !child.question_outdated
+                && self
+                    .prebound_leaves
+                    .as_ref()
+                    .is_some_and(|leaves| leaves.discarded.contains_key(dependency))
+                && self.prerequisite_stale(dependency, state.comparison, child);
+            state.stale |= observed_old;
+            let debug = debug || observed_old;
+            let automatic = automatic || observed_old;
             if !pending && (debug || automatic || group_stale.is_some()) {
                 state.changed_edges.get_or_insert_default().insert(
                     index,
@@ -22249,6 +22406,7 @@ impl Engine {
             normal.iter().map(Vec::as_slice).collect()
         };
         let mut newer = Vec::new();
+        let mut seen_recipe_names = HashSet::new();
         let mut declarations = canonical.iter().peekable();
         for (index, occurrence) in rule.dependencies.iter().enumerate() {
             let dependency = &occurrence.name;
@@ -22370,7 +22528,15 @@ impl Engine {
                     && comparison.is_some()
                     && !self.always_make()
                     && self.phony_secondary(dependency);
-                if (timestamp_stale || changed)
+                // Two independently updated files can still have the
+                // same recipe name. Only its first occurrence owns $?.
+                let first_recipe_name = occurrence.hidden
+                    || self
+                        .discarded_recipe_owner(self.resolved_name_ref(dependency))
+                        .is_none()
+                    || seen_recipe_names.insert(self.resolved_name(dependency));
+                if first_recipe_name
+                    && (timestamp_stale || changed)
                     && !unchanged_phony
                     && capture_automatic
                     && !occurrence.hidden
@@ -22638,8 +22804,19 @@ impl Engine {
                         crate::debug::Event::IgnoringVpath(&discarded.path),
                     );
                 }
-                let normal: Vec<_> = normal.iter().map(|name| self.resolved_name(name)).collect();
-                let order: Vec<_> = order.iter().map(|name| self.resolved_name(name)).collect();
+                let mut normal: Vec<_> =
+                    normal.iter().map(|name| self.resolved_name(name)).collect();
+                let mut order: Vec<_> = order.iter().map(|name| self.resolved_name(name)).collect();
+                if normal
+                    .iter()
+                    .chain(&order)
+                    .any(|name| self.discarded_recipe_owner(name).is_some())
+                {
+                    normal = unique(&normal);
+                    order = unique(&order);
+                    let names: HashSet<_> = normal.iter().collect();
+                    order.retain(|name| !names.contains(name));
+                }
                 let repeated: Vec<_> = repeated
                     .iter()
                     .map(|name| self.resolved_name(name))
@@ -23994,13 +24171,36 @@ impl Engine {
     }
 
     fn remember_prepared_prerequisite_roles(&mut self, target: &[u8], trace: &RecipeInputs<'_>) {
-        if !trace.dropped.is_empty()
-            || !trace.dependencies.iter().any(|dependency| {
-                dependency.order_only
-                    && !dependency.hidden
-                    && trace.normal_names.contains(dependency.name.as_slice())
-            })
-        {
+        if !trace.dropped.is_empty() {
+            return;
+        }
+        if trace.dependencies.iter().any(|dep| {
+            dep.order_only
+                && !dep.hidden
+                && self
+                    .discarded_recipe_owner(self.resolved_name_ref(&dep.name))
+                    .is_some()
+        }) {
+            // The automatic lists used display names. Retain the promoted
+            // roles on the captured edges without changing their identities.
+            let mut displayed = trace.dependencies.to_vec();
+            for dep in &mut displayed {
+                dep.name = self.resolved_name(&dep.name);
+            }
+            promote_order_only_duplicates(&mut displayed, |_| true);
+            if let Some(stored) = self.expanded_prerequisites_mut(target, trace.branch)
+                && stored.as_slice() == trace.dependencies
+            {
+                for (old, new) in stored.iter_mut().zip(displayed) {
+                    old.order_only = new.order_only;
+                }
+            }
+        }
+        if !trace.dependencies.iter().any(|dependency| {
+            dependency.order_only
+                && !dependency.hidden
+                && trace.normal_names.contains(dependency.name.as_slice())
+        }) {
             return;
         }
         if let Some(captured) = self.database_expanded_prerequisites.as_mut()

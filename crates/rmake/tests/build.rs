@@ -4534,6 +4534,80 @@ fn active_implicit_recipe_keeps_its_inputs_when_a_child_changes_search_order() {
 }
 
 #[test]
+fn discarded_search_age_is_observed_at_the_deferred_local_word() {
+    for (words, expected) in [
+        ("inputs/scan scan", "next=scan scan"),
+        ("scan inputs/scan", "rmake: 'next' is up to date."),
+        ("inputs/scan | scan", "next=scan"),
+        ("scan | inputs/scan", "rmake: 'next' is up to date."),
+    ] {
+        let source = format!(
+            "VPATH = inputs\n.SECONDEXPANSION:\nLATE = {words}\n\
+             scan: seed ; @echo rebuilt=$@\nfirst: scan ; @:\n\
+             next: $$(LATE) ; @echo next=$+\n"
+        );
+        let project = Project::new(source.as_bytes());
+        fs::create_dir(project.0.join("inputs")).unwrap();
+        project.file("inputs/scan", b"old", 1_600_000_000, 0);
+        project.file("next", b"current", 1_600_000_005, 0);
+        project.file("seed", b"seed", 1_600_000_010, 0);
+        let result = project
+            .command()
+            .args(["-j1", "first", "next"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{words}: {result:?}");
+        assert_eq!(
+            result.stdout,
+            format!("rebuilt=scan\n{expected}\n").as_bytes(),
+            "{words}"
+        );
+        assert!(result.stderr.is_empty(), "{words}: {result:?}");
+        assert!(!project.0.join("scan").exists());
+    }
+}
+
+#[test]
+fn discarded_recipe_and_fresh_implicit_update_keep_distinct_database_records() {
+    let project = Project::new(
+        br#"VPATH := inputs
+.SECONDEXPANSION:
+%can: $$(X) ; @:
+.PHONY: FIRST NEXT
+DEFER := scan | inputs/scan
+first: X = FIRST
+next: X = NEXT
+first: scan ; @$(file >scan,new):
+next: $$(DEFER) ; @:
+"#,
+    );
+    fs::create_dir(project.0.join("inputs")).unwrap();
+    project.file("inputs/scan", b"old", 1_600_000_000, 0);
+    let result = project
+        .command()
+        .args(["-j1", "-p", "first", "next", "scan"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(result.stderr.is_empty(), "{result:?}");
+    let output = String::from_utf8(result.stdout).unwrap();
+    assert!(output.contains("\nnext: scan scan\n"), "{output}");
+    for (input, queued) in [("FIRST", true), ("NEXT", false)] {
+        let heading = format!("\nscan: {input}\n");
+        let (_, rest) = output
+            .split_once(&heading)
+            .unwrap_or_else(|| panic!("{output}"));
+        let record = rest.split("\n\n").next().unwrap();
+        assert_eq!(
+            record.contains("#  Command line target."),
+            queued,
+            "{record}"
+        );
+        assert!(record.contains(&format!("# < := {input}\n")), "{record}");
+    }
+}
+
+#[test]
 fn secondary_implicit_inputs_recheck_the_search_path_after_an_earlier_goal() {
     for (gpath, change, winner) in [
         ("", ":", None),

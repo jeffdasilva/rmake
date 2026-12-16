@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-discard-implicit-input"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "The second implicit search expands its prerequisite in the new scope."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "first", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+rebuild=scan:FIRST:FIRST
+rebuild=scan:NEXT:NEXT
+next=[scan][scan][scan][][scan]
+later=[scan][scan]
+'''
+stderr = ""

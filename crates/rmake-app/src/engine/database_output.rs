@@ -397,7 +397,13 @@ impl Engine {
                     .as_ref()
                     .and_then(|leaves| leaves.original.get(goal))
                     .map_or(goal.as_slice(), |binding| binding.name.as_slice());
-                self.resolved_name_ref(original) == self.resolved_name_ref(name)
+                // A discarded VPATH spelling and a newly entered file
+                // can display the same name. Only the old file was queued.
+                if self.discarded_recipe_owner(goal).is_some() {
+                    original == name
+                } else {
+                    self.resolved_name_ref(original) == self.resolved_name_ref(name)
+                }
             });
         view.dont_care = self
             .database_fatal_optional_visits
