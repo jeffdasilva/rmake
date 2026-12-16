@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-query-peer"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A question about a missing grouped intermediate still expands the deferred peer under its own automatic target."
+provenance = "Original intermediate query fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = '''
+secondary=[topic.mid]
+input=[topic.in]
+secondary=[topic.peer]
+'''
+stderr = ""

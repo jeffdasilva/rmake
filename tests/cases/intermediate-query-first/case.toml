@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-query-first"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A stale first input stops inspection of the remaining inputs of an implicit intermediate."
+provenance = "Original intermediate query fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = '''
+input=[topic.in]
+'''
+stderr = ""

@@ -9795,7 +9795,9 @@ impl Engine {
             if !pending {
                 stale |= !dep.order_only && needs_rebuild;
             }
-            if child.fatal || (child.failed && !self.options.keep_going) {
+            if child.fatal
+                || ((child.failed || child.question_outdated) && !self.options.keep_going)
+            {
                 break;
             }
         }
@@ -13776,20 +13778,32 @@ impl Engine {
     }
 
     fn plain_implicit_update(&self) -> bool {
-        self.ordinary_implicit_update()
-            && !self.database.has_vpaths()
-            && self.vpath_dirs.is_empty()
-            && self.gpath_dirs.is_empty()
+        self.ordinary_implicit_update() && self.no_implicit_search_paths()
+    }
+
+    fn no_implicit_search_paths(&self) -> bool {
+        !self.database.has_vpaths() && self.vpath_dirs.is_empty() && self.gpath_dirs.is_empty()
     }
 
     fn local_implicit_history_allowed(&self) -> bool {
-        self.options.no_rules && self.local_implicit_update()
+        // A query performs the same local rule selection and file lookups
+        // even when its first out-of-date prerequisite prevents an update.
+        let modes = MakefileModes::from_options(&self.options);
+        self.options.no_rules
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
+            && (!modes.active() || modes.only_question())
+            && self.local_implicit_context()
     }
 
     // After rule selection, a completed input has the same freshness and
     // visit semantics whether or not built-in rules took part in the search.
     fn local_implicit_update(&self) -> bool {
-        self.plain_implicit_update()
+        self.ordinary_implicit_update() && self.local_implicit_context()
+    }
+
+    fn local_implicit_context(&self) -> bool {
+        self.no_implicit_search_paths()
             && self.assumptions.is_none()
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
@@ -14025,13 +14039,20 @@ impl Engine {
     }
 
     fn local_inferred_intermediate(&self, target: &[u8]) -> bool {
+        // Once this recipe completes, its parent can observe the output
+        // regardless of how many inputs or grouped peers the rule has.
         !self.parallel_graph()
             && self.plain_implicit_history_allowed()
             && self.assumptions.is_none()
             && !self.options.check_symlink_times
             && !self.shuffle.enabled()
             && self.intermediates.contains(target)
-            && self.has_plain_inferred_rule(target)
+            && self.plain_implicit_basename(target)
+            && self
+                .database
+                .rules
+                .get(target)
+                .is_some_and(|rule| rule.implicit_pattern.is_some() && rule.double_colon.is_none())
     }
 
     fn has_plain_inferred_rule(&self, target: &[u8]) -> bool {
@@ -20487,9 +20508,13 @@ impl Engine {
         // the parent's update and retains its own goal summary.
         if !waiting || self.ready_intermediate_goal(&state) {
             self.apply_graph_abort(&mut state.outcome);
+            // In question mode a stale parent still revisits its deferred
+            // intermediates. This publishes their verdicts and expands any
+            // grouped peers even when an input already answered the query.
             if state.stale
                 && !state.outcome.failed
-                && !state.outcome.question_outdated
+                && (!state.outcome.question_outdated
+                    || (self.options.question && !self.remaking && !self.forced_query_stop))
                 && !state.deferred_intermediates.is_empty()
             {
                 let observe_intermediate = !self.remaking
@@ -20646,6 +20671,11 @@ impl Engine {
                     }
                     merge_child(&mut state.outcome, child);
                     waiting |= pending;
+                    // A pending child can still have a recursive command
+                    // running in question mode. Its verdict is provisional.
+                    if !pending && child.question_outdated && !self.options.keep_going {
+                        break;
+                    }
                 }
             }
         }
