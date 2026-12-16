@@ -70,11 +70,25 @@ impl<O> Runtime<O> {
     }
 
     /// Existing directory cache facts only; no new stat, stream read or lookup.
-    /// The engine supplies GNU logical traversal and impossible-file history.
+    /// The engine supplies GNU logical traversal.
     pub fn database_directories(
         &self,
     ) -> impl Iterator<Item = crate::wildcard::DirectoryObservation<'_>> {
         self.wildcard.database_directories()
+    }
+
+    pub fn has_impossible(&self) -> bool {
+        self.wildcard.has_impossible()
+    }
+
+    /// Test a current negative entry, including other spellings of the same directory.
+    pub fn is_impossible(&self, path: &[u8]) -> bool {
+        self.wildcard.is_impossible(path)
+    }
+
+    /// Retain a failed rule search in the observed directory for database output.
+    pub fn record_impossible(&mut self, path: &[u8]) {
+        self.wildcard.record_impossible(path);
     }
 
     /// Rule searches share directory membership with wildcard queries. This

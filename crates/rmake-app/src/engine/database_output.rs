@@ -294,19 +294,7 @@ impl Engine {
                                 device: device as i64,
                                 inode: inode as i64,
                                 files: contents.files,
-                                impossible: self
-                                    .impossible_prerequisites
-                                    .iter()
-                                    .filter(|name| {
-                                        Path::new(os(name))
-                                            .parent()
-                                            .filter(|path| !path.as_os_str().is_empty())
-                                            .map_or(b".".as_slice(), |path| {
-                                                path.as_os_str().as_bytes()
-                                            })
-                                            == observation.name
-                                    })
-                                    .count(),
+                                impossible: contents.impossible,
                                 complete: !contents.stream_open,
                             }
                         }

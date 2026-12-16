@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-invalidation-alias"
+requirement = "resolution.implicit-invalidation"
+candidate = "required"
+description = "A failed child search prevents replay through an alias of the same directory."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+looking=[inputs/copy.none]
+looking=[inputs/copy.none]
+'''
+stderr = ""
