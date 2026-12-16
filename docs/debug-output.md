@@ -149,6 +149,21 @@ update. With a global `.SECONDARY:`, the phony prerequisite is itself an
 intermediate. Its second visit compares two missing timestamps, so verbose
 output reports that no prerequisites actually changed.
 
+## Follow a shared source through missing intermediates
+
+Suppose two current objects depend on different missing intermediates.
+Both intermediates depend on the same header, and the header depends on
+an older source. With all four inputs marked `.SECONDARY` and no rules
+that can rebuild the source, `make -rR --debug=v -q a b` can report that
+the source is older than the header without printing a separate
+`Considering target file` line for the source. The timestamp comparison
+does not require an update.
+
+With `-B`, make visits the source. If the source is newer than the header,
+the trace explains that the header needs rebuilding on timestamp grounds
+even without the flag. The [nested source cases](../tests/debug-output/README.md)
+check both traces and all file times.
+
 ## Enable verbose output during a build
 
 A Makefile can append `--debug=v` to `MAKEFLAGS` while expanding a recipe or
