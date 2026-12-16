@@ -20516,10 +20516,17 @@ impl Engine {
             // In question mode a stale parent still revisits its deferred
             // intermediates. This publishes their verdicts and expands any
             // grouped peers even when an input already answered the query.
+            let query = self.options.question && !self.remaking && !self.forced_query_stop;
+            // With -k a failed input can coexist with other deferred work.
+            // Settle that work under -q without reopening an aborted graph.
+            let continue_query = query
+                && self.options.keep_going
+                && !state.outcome.fatal
+                && self.graph_abort.is_none()
+                && self.shutdown.get() == Shutdown::Running;
             if state.stale
-                && !state.outcome.failed
-                && (!state.outcome.question_outdated
-                    || (self.options.question && !self.remaking && !self.forced_query_stop))
+                && (!state.outcome.failed || continue_query)
+                && (!state.outcome.question_outdated || query)
                 && !state.deferred_intermediates.is_empty()
             {
                 let observe_intermediate = !self.remaking
@@ -20679,7 +20686,13 @@ impl Engine {
                     // Inspection may already have answered the query. Stop
                     // after the first settled intermediate in that case. A
                     // recursive command can still be running under -q.
-                    if !pending && state.outcome.question_outdated && !self.options.keep_going {
+                    let answered =
+                        !pending && state.outcome.question_outdated && !self.options.keep_going;
+                    // A missing input must also stop the pass before another
+                    // recursive line can replace the error with a query result.
+                    let stop_on_failure =
+                        query && (child.fatal || (child.failed && !self.options.keep_going));
+                    if answered || stop_on_failure {
                         break;
                     }
                 }

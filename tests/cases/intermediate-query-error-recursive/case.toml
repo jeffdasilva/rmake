@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-query-error-recursive"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A grouped parent still runs a recursive line on a later secondary prerequisite after a missing input under keep-going."
+provenance = "Original intermediate query fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "-k", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = '''
+recursive=[good|root]
+'''
+stderr = "make: *** No rule to make target 'absent', needed by 'bad'.\n"

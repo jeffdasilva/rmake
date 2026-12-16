@@ -5492,6 +5492,36 @@ fn a_query_checks_skipped_intermediates_only_for_a_stale_parent() {
 }
 
 #[test]
+fn a_failed_query_input_controls_later_expansion_and_recursive_execution() {
+    for marker in [".SECONDARY:", ".SECONDARY: bad later"] {
+        let source = format!(
+            "{marker}\n\
+             bad: absent ; @:\n\
+             later: ; +@$(file >>effects,expanded=$@)echo ran=$@ >>effects\n\
+             all: bad later ; @:\n"
+        );
+        for keep_going in [false, true] {
+            let project = Project::new(source.as_bytes());
+            project.file("effects", b"prior\n", 1_600_000_010, 0);
+            let mode = if keep_going { "-kq" } else { "-q" };
+            let output = project.command().args([mode, "all"]).output().unwrap();
+            assert_eq!(output.status.code(), Some(2), "{:?}", output.stderr);
+            assert!(output.stdout.is_empty());
+            let expected = if keep_going {
+                b"prior\nexpanded=later\nran=later\n".as_slice()
+            } else {
+                b"prior\n"
+            };
+            assert_eq!(
+                fs::read(project.0.join("effects")).unwrap(),
+                expected,
+                "{marker} {mode}"
+            );
+        }
+    }
+}
+
+#[test]
 fn secondary_markers_follow_the_initial_file_observation() {
     for policy in [".SECONDARY: item.mid", ".SECONDARY:"] {
         for rule in ["item.mid:", "item.mid::", "%.mid:", "item.mid peer.mid &:"] {
