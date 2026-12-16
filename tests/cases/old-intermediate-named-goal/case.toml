@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "old-intermediate-named-goal"
+requirement = "options.assumed-old-intermediates"
+candidate = "required"
+description = "Naming the old header as a separate goal does not disable the object freshness check."
+provenance = "Original intermediate inspection fixture with invocation-only file assumptions and explicit clocks."
+args = ["-rR", "--no-print-directory", "-s", "-o", "obj.h", "obj.h", "obj.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "built obj.o from obj.h changed=[]\n"
+stderr = ""

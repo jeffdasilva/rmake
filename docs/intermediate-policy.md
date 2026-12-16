@@ -14,6 +14,12 @@ created intermediate files. A `.NOTINTERMEDIATE` flag inherited from the selecte
 implicit pattern also protects cleanup, even when the literal file is explicitly
 marked intermediate. Literal pattern names and selected pattern flags are separate.
 
+An [assumed-old intermediate](assumed-files.md#inspect-an-assumed-old-intermediate)
+can still have inputs newer than its consumer. The consumer checks those
+inputs even when the command line also names the intermediate as a goal.
+The intermediate's own recipe remains suppressed. A missing consumer can
+proceed directly to its own recipe.
+
 An implicit pattern recipe can update several targets. Its completed peers remain
 eligible for cleanup if a later search marks them intermediate. Cleanup applies
 the final file roles in database order, including secondary status learned

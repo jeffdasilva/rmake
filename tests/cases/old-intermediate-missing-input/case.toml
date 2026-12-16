@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "old-intermediate-missing-input"
+requirement = "options.assumed-old-intermediates"
+candidate = "required"
+description = "A missing ordinary source of a secondary header blocks an otherwise current object."
+provenance = "Original intermediate inspection fixture with invocation-only file assumptions and explicit clocks."
+args = ["-rR", "--no-print-directory", "-o", "obj.h", "obj.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "make: *** No rule to make target 'missing', needed by 'obj.h'.  Stop.\n"

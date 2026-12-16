@@ -1574,6 +1574,10 @@ resource failures and musl NLS remain open. See the
   a child is reaped. The [old-file comparisons](debug-output.md#trace-a-header-skipped-with--o)
   check verbose visits to a non-UTF-8 dependency in an included compiler
   dependency file, including a parallel build and live flag changes.
+  [Assumed-old intermediates](assumed-files.md#inspect-an-assumed-old-intermediate)
+  have separate checks for stale objects, resumed source updates and query
+  status. This leaves preexisting intermediate cleanup and combinations
+  of phony files and assumed ages open.
 - [Actual-child JOBS output](job-debug.md) validates live identity, ordering and
   token relationships. Broader scope, transport and lifecycle combinations remain
   part of the open work above.

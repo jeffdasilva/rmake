@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "old-intermediate-dry-run"
+requirement = "options.assumed-old-intermediates"
+candidate = "required"
+description = "A dry run prints the object recipe with the original logical header age."
+provenance = "Original intermediate inspection fixture with invocation-only file assumptions and explicit clocks."
+args = ["-rR", "--no-print-directory", "-n", "-o", "obj.h", "obj.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "printf 'built %s from %s changed=[%s]\\n' 'obj.o' 'obj.h' ''; printf rebuilt > 'obj.o'\n"
+stderr = ""

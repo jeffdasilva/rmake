@@ -9336,16 +9336,18 @@ impl Engine {
         })
     }
 
+    fn marked_intermediate(&self, target: &[u8]) -> bool {
+        self.special(b".INTERMEDIATE", target, false)
+            || self.special(b".SECONDARY", target, false)
+            || (!self.intermediate_policy.no_intermediates
+                && (self.intermediate_policy.read_time_file(target)
+                    || self.intermediates.contains(target))
+                && !self.special_for_rule(b".NOTINTERMEDIATE", target))
+    }
+
     fn intermediate(&self, target: &[u8]) -> bool {
         let target = self.aliases.resolve(target);
-        let eligible = || {
-            self.special(b".INTERMEDIATE", target, false)
-                || self.special(b".SECONDARY", target, false)
-                || (!self.intermediate_policy.no_intermediates
-                    && (self.intermediate_policy.read_time_file(target)
-                        || self.intermediates.contains(target))
-                    && !self.special_for_rule(b".NOTINTERMEDIATE", target))
-        };
+        let eligible = || self.marked_intermediate(target);
         let explicitly_requested = || {
             if let Some(goals) = &self.requested_goal_names {
                 goals.contains(target) || self.requested_goal_aliases.contains(target)
@@ -9603,6 +9605,8 @@ impl Engine {
     fn inspect_as_intermediate(&self, target: &[u8]) -> bool {
         self.intermediate(target)
             || self.serial_secondary_input(target)
+            || (self.ignores_file_rules(target)
+                && self.marked_intermediate(self.aliases.resolve(target)))
             || (self.intermediates.contains(target)
                 && self.database.unmentioned_double_colon(target)
                 && self.has_requested_goal_name(target))
@@ -9632,6 +9636,16 @@ impl Engine {
                                 .has_outcome(self.aliases.resolve(&input.name))
                     })
             })
+    }
+
+    fn recheck_intermediate(&self, name: &[u8], comparison: Option<SystemTime>) -> bool {
+        self.completed_serial_secondary(name)
+            || (comparison.is_some()
+                && self
+                    .assumptions
+                    .as_ref()
+                    .is_some_and(|files| files.is_old_time(self.assumed_time(name)))
+                && !self.special(b".PHONY", name, false))
     }
 
     /// A later implicit search can mark an already completed source
@@ -9701,6 +9715,12 @@ impl Engine {
             None
         };
         let target = prepared.as_deref().unwrap_or(target);
+        // The input of an assumed-old intermediate may itself be
+        // intermediate. Only its age and its own inputs matter here.
+        let recheck = recheck
+            || (self.ignores_file_rules(parent.target)
+                && self.inspect_as_intermediate(target)
+                && !self.special(b".PHONY", target, false));
         // A newer intermediate is sufficient. For an older one, inspect
         // the inputs against this parent's timestamp, not the child's.
         if recheck
@@ -9714,16 +9734,27 @@ impl Engine {
             };
         }
         let direct = depth >= 512
-            || self.assumed_time(target).is_some()
-            || (!recheck && self.file_traversals.has_outcome(target))
+            || (!recheck
+                && (self.assumed_time(target).is_some()
+                    || self.file_traversals.has_outcome(target)))
             || self.pending(target)
             || !self.inspect_as_intermediate(target)
             || self.special(b".PHONY", target, false);
-        let present = if direct || recheck {
+        let present = if direct || (recheck && self.file_traversals.has_outcome(target)) {
             false
         } else {
             match self.intermediate_time(target) {
-                Ok(time) => time.is_some(),
+                Ok(stamp) if recheck && stamp > time => {
+                    return Inspection {
+                        outcome: Outcome {
+                            time: stamp,
+                            ..Outcome::default()
+                        },
+                        pending: false,
+                        needs_rebuild: true,
+                    };
+                }
+                Ok(stamp) => !recheck && stamp.is_some(),
                 Err(()) => {
                     return Inspection {
                         outcome: Outcome {
@@ -9760,6 +9791,19 @@ impl Engine {
                 outcome,
                 pending: self.pending(target),
             };
+        }
+        // -o marks an intermediate updated, but its inputs can still
+        // invalidate an existing parent. Keep the logical old time for
+        // automatic variables and defer the visible visit until needed.
+        if recheck && self.ignores_file_rules(target) && !self.file_traversals.has_outcome(target) {
+            self.file_traversals.set_outcome(
+                target,
+                Outcome {
+                    time: self.assumed_time(target),
+                    completion: CompletionTime::Preserve,
+                    ..Outcome::default()
+                },
+            );
         }
         let first_inspection = self.file_traversals.visit(target).is_none();
         let records = &self.database.file_records;
@@ -9866,7 +9910,7 @@ impl Engine {
                 child_parent,
                 time,
                 depth + 1,
-                self.completed_serial_secondary(&dep.name),
+                self.recheck_intermediate(&dep.name, time),
                 first_inspection,
             );
             if let Some(remake) = &mut self.active_makefile_remake {
@@ -9882,8 +9926,14 @@ impl Engine {
             waiting |= pending;
             // A running child has no final timestamp yet. Never materialize an
             // intermediate just because that provisional timestamp is absent.
-            if !pending {
-                stale |= !dep.order_only && needs_rebuild;
+            if !pending && !dep.order_only {
+                // A stopping query propagates the verdict without advancing
+                // the input's clock. Only its observed age forces a visit.
+                stale |= if child.question_outdated && self.ignores_file_rules(target) {
+                    child.time.is_none() || child.time > time
+                } else {
+                    needs_rebuild
+                };
             }
             if child.fatal
                 || ((child.failed || child.question_outdated) && !self.options.keep_going)
@@ -20717,16 +20767,20 @@ impl Engine {
             let query = self.options.question && !self.remaking && !self.forced_query_stop;
             // With -k a failed input can coexist with other deferred work.
             // Settle that work under -q without reopening an aborted graph.
-            let continue_query = query
-                && self.options.keep_going
+            let continuing = self.options.keep_going
                 && !state.outcome.fatal
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
-            if state.stale
-                && (!state.outcome.failed || continue_query)
-                && (!state.outcome.question_outdated || query)
-                && !state.deferred_intermediates.is_empty()
-            {
+            let can_build = (!state.outcome.failed || (query && continuing))
+                && (!state.outcome.question_outdated || query);
+            // A kept failure can still expose a pre-completed -o visit.
+            // It must never launch new work outside the normal query pass.
+            let trace_old = continuing
+                && state.outcome.failed
+                && !self.remaking
+                && self.assumptions.is_some()
+                && self.output.debug_mask().has(crate::debug::Mask::VERBOSE);
+            if state.stale && !state.deferred_intermediates.is_empty() && (can_build || trace_old) {
                 let observe_intermediate = !self.remaking
                     && self.active_makefile_remake.is_none()
                     && !self.parallel_graph()
@@ -20735,8 +20789,16 @@ impl Engine {
                     && !MakefileModes::from_options(&self.options).active();
                 for deferred in &state.deferred_intermediates {
                     let (dependency, index) = match deferred {
+                        DeferredIntermediate::Build { .. } if !can_build => continue,
                         DeferredIntermediate::Build { name, index } => (name, *index),
                         DeferredIntermediate::Reconsider(index) => {
+                            // An old file has already completed. Its diagnostic
+                            // visit survives a query or a kept input failure.
+                            if !can_build
+                                && !self.ignores_file_rules(&state.rule.dependencies[*index].name)
+                            {
+                                continue;
+                            }
                             // GNU clears the considered mark before each forced
                             // update, including repeated and order-only edges.
                             let name = &state.rule.dependencies[*index].name;
@@ -21366,7 +21428,11 @@ impl Engine {
         } else {
             false
         };
-        let recheck = first_intermediate_visit && self.completed_serial_secondary(dependency);
+        // A running input suspends the inspection. On resume the cached
+        // logical age of an old intermediate still cannot answer this edge.
+        let recheck = (first_intermediate_visit
+            || (previous_inspection.is_some() && self.ignores_file_rules(dependency)))
+            && self.recheck_intermediate(dependency, state.comparison);
         let phony_secondary = first_intermediate_visit && self.serial_phony_secondary(dependency);
         let inspect = previous_inspection.is_some() || missing_middle || recheck || phony_secondary;
         let observe_recipe_less =
@@ -21492,7 +21558,9 @@ impl Engine {
             {
                 // -o pre-completes the update even with -W. An intermediate
                 // inspection stays silent until a stale parent requests it.
-                let assumed_old = first_intermediate_visit && self.ignores_file_rules(dependency);
+                let assumed_old = first_intermediate_visit
+                    && self.ignores_file_rules(dependency)
+                    && !self.special(b".PHONY", dependency, false);
                 let build_visit = if assumed_old
                     || (first
                         && state.branch.is_none()

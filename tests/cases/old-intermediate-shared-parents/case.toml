@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "old-intermediate-shared-parents"
+requirement = "options.assumed-old-intermediates"
+candidate = "required"
+description = "Two objects compare a shared input against their own timestamps while expanding the header prerequisites once."
+provenance = "Original intermediate inspection fixture with invocation-only file assumptions and explicit clocks."
+args = ["-rR", "--no-print-directory", "-s", "-o", "obj.h", "later.o", "obj.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "inspected=obj.h\nbuilt obj.o from obj.h changed=[]\n"
+stderr = ""
