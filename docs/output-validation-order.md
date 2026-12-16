@@ -15,6 +15,36 @@ state before publishing invocation inputs or starting the next source. Output
 ownership, active buffers, warning positions and explicit job precedence retain
 their existing separate responsibilities.
 
+## Directory reporting while flags are decoded
+
+GNU Make applies directory and silent switches in argument order, subject to
+the origin of the incoming flags. A definition that stops expansion before a
+later `-w` does not acquire a directory report from that switch. An earlier
+`-w` can start a report at an invalid job count, even when a later switch
+suppresses further reports. Once a process report opens, it still owes its
+matching exit line.
+
+The output mode changes only after the source completes. For example, with
+`make -w`, a reader assignment of `MAKEFLAGS := -Oline -j0` reports entry
+before the invalid job count. The diagnostic uses the active mode. A failed
+mode validation sees the directory policy reached at the end of that source.
+A valid selection takes effect before a failed mutex open or the expansion
+of the next post-read source. The reader keeps its existing spool until the
+post-read handoff.
+
+The decoder follows the argument cursor when a policy change can interact
+with a diagnostic or a definition. A shell assignment can run a command even
+without a dollar reference. A serial recipe can also have a stored line or
+target option while output is direct. Reapplying that option waits until the
+recipe's flag source has finished.
+
+The `options.live-output-order` family has 21 required cases. Seventeen
+[directory profiles](../tests/directory-reporting/README.md) check complete
+merged streams with predetermined paths. Together they exercise reader and
+override assignments, eval, secondary expansion, recipes and post-read
+`GNUMAKEFLAGS`. Each compares output order and file effects with two pinned
+GNU runs. The [safety exceptions](safety-exceptions.md) remain separate.
+
 ## Original models and independent effects
 
 The required family has 818 original Makefiles: a 640-case matrix

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "live-output-order-override-late-w"
+requirement = "options.live-output-order"
+candidate = "required"
+args = ["-rR"]
+output = "merged"
+timeout_seconds = 5
+
+[environment]
+MAKEFLAGS = "--no-print-directory"
+
+[expected]
+exit_code = 2
+stdout = "Makefile:1: *** halt.  Stop.\n"
+stderr = ""

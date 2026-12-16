@@ -562,8 +562,10 @@ impl rmake_core::diagnostic::FlagDecoder for OwnedFlagDecoder {
             warning_entry: current.warn_undefined,
             next_argument: current.flag_word_count,
         };
+        // Each completed source selects directory reporting for its mutex
+        // and the next source. Reader spool ownership changes after replay.
+        output.set_mode(mode);
         if !passive {
-            output.set_mode(mode);
             let effectful_search = current
                 .include_directories
                 .iter()
@@ -1163,7 +1165,7 @@ impl Engine {
         // Source expansion can itself change policy; capture its completed state.
         self.options.debug_mask = self.output.debug_mask();
         let warning_entry = self.flag_state.warn_undefined.get();
-        if Options::may_need_owned_flag_decoder(&value) {
+        if self.options.may_need_owned_flag_decoder(&value) {
             self.flag_state.refresh(&self.options);
             let decoder = match self.flag_state.begin_flag_decoder(
                 rmake_core::diagnostic::MakeflagsRequest {
@@ -1297,18 +1299,24 @@ impl Engine {
         // Each source validates its final selection before the next source is
         // expanded. A later MAKEFLAGS value cannot rescue invalid GNU flags or
         // observe their post-source clearing after GNU has already stopped.
-        if let Some(value) = updated.output_sync.as_deref()
-            && crate::output::Mode::parse(value).is_none()
-        {
+        let selected = updated
+            .output_sync
+            .as_deref()
+            .map_or(Some(crate::output::Mode::None), crate::output::Mode::parse);
+        let Some(mode) = selected else {
             if !warning_positions.is_empty()
                 && self.flag_state.warn_undefined.get() != updated.warn_undefined
             {
                 self.flag_state
                     .publish_warning_policy(updated.warn_undefined);
             }
-            self.fatal(None, &crate::usage::output_sync_mode(value));
+            self.fatal(
+                None,
+                &crate::usage::output_sync_mode(updated.output_sync.as_deref().unwrap_or_default()),
+            );
             return Err(());
-        }
+        };
+        self.output.set_mode(mode);
         updated.files = std::mem::take(&mut self.options.files);
         updated.temp_stdin_file = self.options.temp_stdin_file;
         updated.directories = std::mem::take(&mut self.options.directories);

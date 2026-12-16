@@ -30,7 +30,11 @@ cases = (
     ('warning retry and post-read replay', '$(info I1)\n$(warning W2)\n',
      'target', 2, False, False, 0, INFO + RECIPE,
      FAILED_SPOOL + FAILED_DIAGNOSTIC * 2),
-    ('warning then a single info retry', '$(warning W1)\n$(info I2)\n$(info I3)\n',
+    # A short W1 warning can produce unstable bytes in the GNU diagnostic.
+    # Keep the complete, strict suppression and retry transcript below.
+    ('warning then a single info retry',
+     '$(warning the first diagnostic cannot open the output synchronization spool '
+     'in the new working directory)\n$(info I2)\n$(info I3)\n',
      'line', 1, True, False, 0,
      FAILED_DIAGNOSTIC + FAILED_SPOOL + re.escape(b'I2\nI3\n') + RECIPE, b''),
     ('recurse control', '$(info I1)\n$(error E2)\n', 'recurse', 2,
