@@ -7144,12 +7144,11 @@ impl Engine {
                 // goal activity only for recipes started in that phase.
                 self.file_traversals.clear_recipe_activity();
             }
-            let ordinary_serial_remake = !modes.active() && self.job_slots() == 1;
-            // GNU reloads after us_none. A query or an unsuccessful ordinary
-            // serial remake leaves already-unloaded objects closed.
-            if !remake_question && (!ordinary_serial_remake || !unsuccessful_remake) {
+            // The remake verdict governs reload, even when the ordinary
+            // goals use a different mode or recipes ran in parallel.
+            if !remake_question && !unsuccessful_remake {
                 let mut modules = crate::native::unloaded();
-                if !modules.is_empty() && ordinary_serial_remake {
+                if !modules.is_empty() {
                     let mut pending: HashSet<_> = modules.iter().map(Vec::as_slice).collect();
                     let read_order: Vec<_> = read_files
                         .iter()

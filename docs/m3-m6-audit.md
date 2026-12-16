@@ -1682,11 +1682,11 @@ handling across startup phases, profiles and resource failures. Preserve
 registration, allocator and callback ownership through those combinations.
 When a remake pass returns a query verdict, unloaded modules stay closed.
 The [native lifecycle gate](native-modules.md#remaking-and-finalization)
-checks query, dry-run and ordinary reload behavior. In the successful unchanged
-ordinary serial cases, modules reload in read order when each has an admitted
-read record. The unsuccessful ordinary serial cases include failed recipes
-for optional sources and optional sources without rules. Already-unloaded
-modules stay closed after these failures. Terminal load diagnostics in the
+checks ordinary, query, dry-run and touch goals after source remakes. Its
+serial, FIFO and pipe cases distinguish a query on the ordinary goal from
+the remake verdict. After a successful unchanged remake, modules with
+admitted read records reload in read order. A failed optional recipe or a
+missing optional rule leaves them closed. Terminal load diagnostics in the
 reader keep their original error text and give existing finalizers the
 selected file and active lexical scope. A fatal zero or negative index in the
 word function keeps the diagnostic definition location and gives finalizers

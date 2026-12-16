@@ -129,15 +129,18 @@ module changes, a real process exec resets it. A setup return of `-1` keeps the
 module and its `.LOADED` entry while excluding it from automatic Makefile
 remaking. An explicit goal can still rebuild the module.
 
-A module is unloaded before its recipe expands. After a successful ordinary
-serial remake that leaves the sources unchanged, admitted modules reload in
-read order when every unloaded module has a read record. Remake dependencies
-still determine unload order. In that case, a phony or unconditional
-double-colon module pruned from the read chain stays closed even when it ran
-as a prerequisite of another makefile.
-A query verdict or an unsuccessful ordinary serial remake leaves
-already-unloaded modules closed. The failure cases include optional sources
-whose recipe fails or whose rule is missing.
+A module unloads before its recipe expands. Remake dependencies determine
+unload order. After a successful remake that leaves the sources unchanged,
+admitted modules reload in read order when every unloaded module has a read
+record. A phony or unconditional double-colon module pruned from that chain
+stays closed even when it ran as a prerequisite of another makefile.
+
+A query verdict from the remake pass or an unsuccessful remake leaves
+already-unloaded modules closed. The failures include optional sources with
+a failing recipe or a missing rule. Asking about an ordinary goal with
+`-q` can still leave the source remake successful. The x86-64 glibc gate
+checks the distinction with serial and parallel builds, including FIFO and
+pipe jobservers, and checks dry-run and touch goals as well.
 
 The x86-64 dynamic musl smoke gate covers the phony, unconditional double-colon,
 admitted, and mixed remake cases with marker-only modules. The pinned musl
