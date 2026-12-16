@@ -2545,6 +2545,38 @@ reference = "docs/safety-exceptions.md"
 cases = ["nested-boundary-recursive-p0-long", "nested-boundary-recursive-p0-short", "nested-boundary-simple-p0-long", "nested-boundary-simple-p0-short", "nested-cursor-tail-1-recursive-long", "nested-cursor-tail-1-recursive-short", "nested-cursor-tail-1-simple-long", "nested-cursor-tail-1-simple-short", "nested-cursor-tail-2-recursive-long", "nested-cursor-tail-2-simple-long", "nested-cursor-tail-3-recursive-long", "nested-cursor-tail-3-simple-long", "nested-cursor-tail-4-recursive-long", "nested-cursor-tail-4-simple-long", "nested-cursor-tail-5-recursive-long", "nested-cursor-tail-5-simple-long", "nested-cursor-tail-6-recursive-long", "nested-cursor-tail-6-simple-long"]
 
 [[requirements]]
+id = "options.live-output-order"
+title = "Directory reporting during live and post-read option diagnostics"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+candidate_required = 21
+fixture_count = 21
+reference = "docs/output-validation-order.md"
+cases = [
+  "live-output-order-early-print-disabled",
+  "live-output-order-eval-invalid-silent",
+  "live-output-order-eval-late-w",
+  "live-output-order-late-print-disabled",
+  "live-output-order-override-invalid-no-frame",
+  "live-output-order-override-invalid-short",
+  "live-output-order-override-invalid-silent",
+  "live-output-order-override-late-w",
+  "live-output-order-passive-empty-no-frame",
+  "live-output-order-passive-invalid-silent",
+  "live-output-order-passive-late-w",
+  "live-output-order-passive-line-include",
+  "live-output-order-passive-line-no-frame",
+  "live-output-order-passive-target-payload",
+  "live-output-order-read-invalid-no-frame",
+  "live-output-order-read-late-print",
+  "live-output-order-read-late-w",
+  "live-output-order-read-mode-before-print",
+  "live-output-order-recipe-w-late-error",
+  "live-output-order-secondary-w-late-error",
+  "live-output-order-silent-late-override",
+]
+
+[[requirements]]
 id = "options.output-validation-order"
 title = "Output synchronization validation after payload definitions and before the next flag source"
 status = "fixture-ready"

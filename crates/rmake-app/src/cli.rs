@@ -1127,12 +1127,52 @@ impl Options {
         self.append_internal_jobserver_style(arguments);
     }
 
-    pub(crate) fn may_need_owned_flag_decoder(value: &[u8]) -> bool {
+    pub(crate) fn may_need_owned_flag_decoder(&self, value: &[u8]) -> bool {
         value.contains(&b'~')
             || Self::may_contain_include_option(value)
             || Self::may_contain_debug_option(value)
-            || (value.contains(&b'$')
-                && (value.contains(&b'O') || Self::may_contain_long_option(value, b'o')))
+            || self.may_interleave_output(value)
+    }
+
+    fn may_interleave_output(&self, value: &[u8]) -> bool {
+        // A definition, invalid job count or empty operand can emit output.
+        // The decoder below distinguishes actual switches from operand text.
+        (value.contains(&b'=')
+            || value.contains(&b'O')
+            || value.contains(&b'j')
+            || matches!(value.last(), Some(b' ' | b'\t')))
+            && (self.output_sync.is_some()
+                || value
+                    .iter()
+                    .any(|byte| matches!(byte, b'O' | b'w' | b's' | b'p'))
+                || Self::may_contain_long_option(value, b'o')
+                || Self::may_contain_long_option(value, b'q'))
+    }
+
+    fn needs_ordered_output(&self, incoming: &Self, notice: bool) -> bool {
+        let policy = incoming.directory_origin.is_some()
+            || incoming.silent_origin.is_some()
+            || incoming.print_database;
+        if policy
+            && incoming
+                .output_sync
+                .as_deref()
+                .is_some_and(|value| crate::output::Mode::parse(value).is_none())
+        {
+            // An invalid final mode is diagnosed after all policy switches.
+            return true;
+        }
+        // The active mode can differ from the stored one during a serial
+        // recipe. Reapplying the stored mode must also wait for source end.
+        (policy || self.output_sync.is_some() || incoming.output_sync.is_some())
+            && (notice
+                || incoming.assignments.iter().any(|argument| {
+                    argument.contains(&b'$')
+                        || (argument.contains(&b'!')
+                            && rmake_core::parser::assignment(argument).is_some_and(|spec| {
+                                spec.kind == rmake_core::variables::Assignment::Shell
+                            }))
+                }))
     }
 
     fn may_contain_include_option(value: &[u8]) -> bool {
@@ -1162,20 +1202,21 @@ impl Options {
         })
     }
 
-    /// Select a stream whose include operands, debug validation, or output
-    /// mode changes must follow the same cursor as its variable definitions.
+    /// Select a stream whose operands, output policy or diagnostics must
+    /// follow the same cursor as its variable definitions.
     pub(crate) fn owned_flag_decoder(&self, value: &[u8]) -> Result<Option<Decoder>, String> {
         let stored_tilde = self
             .include_directories
             .iter()
             .any(|path| path.as_os_str().as_bytes().starts_with(b"~"));
         let may_expand_include = stored_tilde || value.contains(&b'~');
-        if !stored_tilde && !Self::may_need_owned_flag_decoder(value) {
+        if !stored_tilde && !self.may_need_owned_flag_decoder(value) {
             return Ok(None);
         }
         let mut incoming = Vec::new();
         Self::append_expanded_flags(&mut incoming, value);
         let mut include = false;
+        let mut notice = false;
         let inspected = match Self::parse_with::<false, String>(
             incoming.clone(),
             Self::default(),
@@ -1183,6 +1224,8 @@ impl Options {
             false,
             &mut |_, argument| {
                 include |= matches!(argument, Argument::Include(_));
+                notice |=
+                    matches!(argument, Argument::Usage(_, ref issue) if issue.notice().is_some());
                 Ok(())
             },
         ) {
@@ -1194,12 +1237,7 @@ impl Options {
         if !stored_tilde
             && !include
             && !inspected.is_some_and(|options| {
-                options.debug.has_invalid_request()
-                    || (options.output_sync.is_some()
-                        && options
-                            .assignments
-                            .iter()
-                            .any(|argument| argument.contains(&b'$')))
+                options.debug.has_invalid_request() || self.needs_ordered_output(&options, notice)
             })
         {
             return Ok(None);
@@ -2518,7 +2556,7 @@ mod runtime_marker_tests {
             b"--incl=literal",
             b"\\-\\-\\include-dir=literal",
         ] {
-            assert!(Options::may_need_owned_flag_decoder(flags));
+            assert!(options.may_need_owned_flag_decoder(flags));
             assert!(options.owned_flag_decoder(flags).unwrap().is_some());
         }
         for flags in [
@@ -2529,6 +2567,50 @@ mod runtime_marker_tests {
         ] {
             assert!(options.owned_flag_decoder(flags).unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn ordered_output_requires_a_real_policy_change_or_a_stored_mode() {
+        let plain = Options::default();
+        for flags in [
+            b"-j0 -w".as_slice(),
+            b"w -Obad",
+            b"--qui --eval=",
+            b"--ou=target -j0",
+            br"\-\-\ou=target -j0",
+            br"NOTICE:=$(warning\ first) --no-p",
+            br"X!=echo\ shell -Oline",
+            b"-Otarget --eval ",
+        ] {
+            assert!(
+                plain.owned_flag_decoder(flags).unwrap().is_some(),
+                "{flags:?}"
+            );
+        }
+        for flags in [
+            b"-j0".as_slice(),
+            b"-j1 -w",
+            b"-Oline X=literal",
+            b"-w X=literal!=value",
+            b"-w -- --jobs=0",
+            b"-j0 -f --print-directory",
+        ] {
+            assert!(
+                plain.owned_flag_decoder(flags).unwrap().is_none(),
+                "{flags:?}"
+            );
+        }
+        let synchronized = Options {
+            output_sync: Some(b"target".to_vec()),
+            ..plain
+        };
+        assert!(
+            synchronized
+                .owned_flag_decoder(b"--jobs=0")
+                .unwrap()
+                .is_some()
+        );
+        assert!(synchronized.owned_flag_decoder(b"-j1").unwrap().is_none());
     }
 
     #[test]

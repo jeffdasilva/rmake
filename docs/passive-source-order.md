@@ -12,10 +12,12 @@ snapshot. A correct experiment that skipped final publication made fewer
 allocation requests but established no reliable elapsed improvement; the simpler
 publication path is selected.
 Saved invocation files, directories, goals, definitions and warning provenance
-retain their ownership. Explicit CLI job priority persists; final job selection,
-MFLAGS and output-mode activation keep their separate commit boundary. Passive
-include operands accumulate without constructing a new search; actual live
-MAKEFLAGS resets retain fresh search publication and physical observations.
+retain their ownership. Explicit CLI job priority persists. Final job selection,
+MFLAGS and reader spool selection wait for the end of post-read replay.
+Each completed source applies its [validated output mode](output-validation-order.md)
+before its mutex check and the next source's expansion. Passive include
+operands accumulate without constructing a new search. Live MAKEFLAGS resets
+retain fresh search publication and physical observations.
 
 No unsafe code, dependency, value cache or filesystem-observation cache is added.
 Known malformed-value ordering, contextual runtime HOME and the finite nested

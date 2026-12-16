@@ -17,7 +17,12 @@ synchronized argument effects and the handoff to none or recurse mode. Two
 quiet recipes show when the argument spool is the only source of output.
 Two early exits check that the help or version banner precedes the spool.
 
-The 94 ordinary cases never compile C. Each of the two declared finalizer
+Seventeen live option profiles compare the position of the directory reports
+with job and empty-operand notices, assignment output and shell diagnostics.
+They cover reader and post-read flags, secondary expansion, recipe evaluation
+and the transitions between process and synchronized output.
+
+The 111 ordinary cases never compile C. Each of the two declared finalizer
 profiles compiles its original module once before both GNU executions and the
 candidate.
 

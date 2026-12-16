@@ -156,11 +156,14 @@ class DirectoryReportingTests(unittest.TestCase):
 
     def test_original_inventory_and_retained_history_hashes(self):
         models = d.models()
-        self.assertEqual(len(models), 96)
-        self.assertEqual(len({model.id for model in models}), 96)
+        self.assertEqual(len(models), 113)
+        self.assertEqual(len({model.id for model in models}), 113)
         startup = [model for model in models if model.id.startswith('directory-startup-')]
         self.assertEqual(len(startup), 9)
         self.assertTrue(all(model.seen == b'first\nlast\n' for model in startup))
+        live = [model for model in models if model.id.startswith('directory-live-order-')]
+        self.assertEqual(len(live), 17)
+        self.assertTrue(all(model.seen == b'done\n' and model.output == 'merged' for model in live))
         self.assertEqual(sum(bool(model.modules) for model in models),2)
         streams = [bytes.fromhex(model.expected['stdout_template_hex']) for model in models]
         self.assertEqual(sum(stream.count(b'@VERSION@') for stream in streams), 2)

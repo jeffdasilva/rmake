@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "live-output-order-passive-line-include"
+requirement = "options.live-output-order"
+candidate = "required"
+args = ["-rR", "-w"]
+output = "merged"
+timeout_seconds = 5
+
+[environment]
+MAKEFLAGS = ""
+
+[expected]
+exit_code = 2
+stdout = "make: *** cannot open output sync mutex missing/lock: No such file or directory.  Stop.\n"
+stderr = ""
