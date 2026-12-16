@@ -45,6 +45,7 @@ class Model:
     goal: bytes | None = None
     french: bool = False
     posixly_correct: bytes | None = None
+    after_usage: bytes = b''
 
 
 def empty(option):
@@ -212,6 +213,28 @@ def models():
     yield Model('invalid-with-explicit-output-sync', (b'-Otarget', b'-z', CLI), SHORT, seen=b'cli-effect\n')
     yield Model('invalid-with-inherited-output-sync', (b'-z', CLI), SHORT,
                 makeflags=b'-Otarget', seen=b'cli-effect\n')
+    yield Model('inherited-target-invalid-jobs', (b'-j0', CLI), makeflags=b'-Otarget',
+                seen=b'cli-effect\n', after_usage=JOBS)
+    yield Model('inherited-line-usage-between-diagnostics',
+                (b'BEFORE:=$(warning before)', b'-z', b'-j0', b'AFTER:=$(warning after)', CLI), SHORT,
+                gnumakeflags=b'-Oline', seen=b'cli-effect\n',
+                after_usage=b'make: before\n' + JOBS + b'make: after\n')
+    yield Model('inherited-target-usage-before-empty-include', (b'-Onone', b'--include-dir=', CLI),
+                makeflags=b'-Otarget', seen=b'cli-effect\n', after_usage=empty(b'-I'))
+    yield Model('inherited-line-usage-before-assignment', (b'-Orecurse', b'--absent',
+                b'LOG:=$(warning after)', CLI), LONG, makeflags=b'-Oline',
+                seen=b'cli-effect\n', after_usage=b'make: after\n')
+    yield Model('inherited-target-version-usage-jobs', (b'-j0', b'--version', CLI), version=True,
+                gnumakeflags=b'-Otarget', seen=b'cli-effect\n', after_usage=JOBS)
+    yield Model('inherited-recurse-usage-direct', (b'-Oline', b'-j0', CLI), JOBS,
+                makeflags=b'-Orecurse', seen=b'cli-effect\n')
+    yield Model('inherited-recurse-lexical-no-frame', (b'-w', b'-z', CLI), SHORT,
+                makeflags=b'-Orecurse', seen=b'cli-effect\n')
+    yield Model('inherited-line-make-source-jobs', (CLI,), JOBS,
+                gnumakeflags=b'-Oline -w', makeflags=b'-j0')
+    yield Model('inherited-target-late-directory-suppression',
+                (b'-w', b'-j0', b'--no-print-directory', CLI), makeflags=b'-Otarget',
+                seen=b'cli-effect\n', after_usage=JOBS)
     yield Model('clustered-invalid-letters', (b'-zZY', CLI), SHORT +
                 b"{argv}: invalid option -- 'Z'\n{argv}: invalid option -- 'Y'\n", seen=b'cli-effect\n')
     yield Model('failed-inherited-source-still-defines', (CLI,), SHORT.replace(b'{argv}', b''),
@@ -223,6 +246,8 @@ def models():
     yield Model('inherited-tail-short-include', (CLI,), empty(b'-I'),
                 gnumakeflags=b'rRI\t', makeflags=b'--debug=unknown')
     fr_include = "make: l'option «\u00a0-I\u00a0» a besoin d'une chaîne non vide comme argument\n".encode()
+    yield Model('fr-inherited-line-usage-before-include', (b'--include-dir=', CLI),
+                makeflags=b'-Oline', seen=b'cli-effect\n', french=True, after_usage=fr_include)
     yield Model('inherited-tail-fr-include', (), fr_include, makeflags=b'--include-dir\t ',
                 french=True)
     yield Model('inherited-tail-eval', (CLI,), empty(b'-E'), makeflags=b'--eval ')
@@ -287,10 +312,11 @@ def observe(model, binary, invoke, reset, locale, engine, make_host):
     if model.usage:
         if model.french:
             # This body must be localized. GNU2 below also compares every byte.
-            stderr_ok = err.startswith(expected_err) and b'Options' in err and USAGE not in err
+            stderr_ok = (err.startswith(expected_err) and b'Options' in err and USAGE not in err
+                         and err.endswith(model.after_usage))
         else:
             stderr_ok = err.startswith(expected_err + USAGE) and err.endswith(
-                b'\nThis program built for ' + make_host + b'\nReport bugs to <bug-make@gnu.org>\n')
+                b'\nThis program built for ' + make_host + b'\nReport bugs to <bug-make@gnu.org>\n' + model.after_usage)
     else:
         stderr_ok = err == expected_err
     present = (work / 'seen').read_bytes() if (work / 'seen').is_file() else None

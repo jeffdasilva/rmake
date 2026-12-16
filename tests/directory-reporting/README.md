@@ -12,7 +12,12 @@ errors, direct and recursive restarts, automatic `-C` and recursion-level policy
 and imported process traces. Empty buffers, suppressed directory reporting,
 initial unsynchronized output and live recurse mode provide controls.
 
-The 85 ordinary cases never compile C. Each of the two declared finalizer
+Nine startup profiles check the first unsuccessful directory change after
+synchronized argument effects and the handoff to none or recurse mode. Two
+quiet recipes show when the argument spool is the only source of output.
+Two early exits check that the help or version banner precedes the spool.
+
+The 94 ordinary cases never compile C. Each of the two declared finalizer
 profiles compiles its original module once before both GNU executions and the
 candidate.
 
@@ -23,7 +28,7 @@ bounds. Filesystem expectations come from prepared inputs plus declared updates,
 independently of child observations. Extra or missing groups/files, shared wrong
 paths/state, leftovers and resource limits always fail.
 
-One version case has a fixed `@VERSION@` slot. Each engine's isolated version
+Three cases have a fixed `@VERSION@` or `@HELP@` slot. Each engine's isolated
 banner must be stable, leave the fixture unchanged and contain no directory
 boundary. The entire case stream must then match its template exactly. This
 permits branding differences while preserving every directory path, boundary,

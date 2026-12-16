@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "startup-output-target-debug"
+requirement = "options.startup-output-errors"
+candidate = "required"
+args = ["-rR", "-w", "FIRST:=$(info before)$(file >>seen,first)", "MID:=$(warning middle)", "--debug=x", "LAST:=$(info after)$(file >>seen,last)", "all"]
+output = "merged"
+timeout_seconds = 5
+
+[environment]
+MAKEFLAGS = "-Otarget"
+
+[expected]
+exit_code = 2
+stdout = "make: Entering an unknown directory\nbefore\nmake: middle\nafter\nmake: *** unknown debug level specification 'x'.  Stop.\nmake: Leaving an unknown directory\n"
+stderr = ""

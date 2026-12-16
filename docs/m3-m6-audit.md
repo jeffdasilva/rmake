@@ -28,6 +28,11 @@ at the end of this audit.
 
 **Evidence**
 
+- [Startup usage and synchronized diagnostics](startup-usage.md) covers
+  direct Getopt messages, inherited output modes across flag sources and
+  the order of usage, assignments and fatal option diagnostics. The
+  [directory profiles](../tests/directory-reporting/README.md) also check
+  failed directory changes and the transition out of synchronized startup.
 - [Flag assignment evaluation](flag-payloads.md),
   [inherited path switches and reference boundaries](profile-inputs.md),
   [missing option operands](live-option-arity.md),

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "startup-output-gnu-line-make-expand"
+requirement = "options.startup-output-errors"
+candidate = "required"
+args = ["-rR", "FORBIDDEN:=$(info unexpected argv)"]
+output = "merged"
+timeout_seconds = 5
+
+[environment]
+GNUMAKEFLAGS = "-w -Oline"
+MAKEFLAGS = "$(info expand)$(error failed) --debug=x"
+
+[expected]
+exit_code = 2
+stdout = "expand\nmake: *** failed.  Stop.\n"
+stderr = ""

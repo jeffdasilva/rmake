@@ -17,9 +17,27 @@ empty operand. A required option reports the corresponding localized
 empty-argument diagnostic within that argument source.
 An attached value with an empty long option name, such as `--=value`, is
 rejected as an argument to the option named `--`. A bare `--` ends option
-decoding. Unsynchronized startup usage writes directly to stderr. An
-unrecognized option alone does not start directory reporting under `-w`.
-Make-owned option value diagnostics use the directory policy at the argument.
+decoding. Getopt diagnostics and usage write directly to stderr. An
+unrecognized option alone does not start directory reporting under `-w`,
+including when the inherited output mode is `recurse`.
+
+Each inherited source applies its validated output mode before checking the
+mutex and expanding the next source. A line or target mode can therefore
+suppress process directory reports during `MAKEFLAGS` expansion. The reader
+spool opens only after both inherited sources have completed. A bad job
+count in `MAKEFLAGS` still prints its diagnostic before usage.
+
+With inherited `-Oline` or `-Otarget`, explicit argument effects and Make's
+option diagnostics share that spool. For example, `MAKEFLAGS=-Otarget make -j0`
+prints usage before the job count diagnostic. A subsequent debug or mode
+validation failure joins the same spool. The final validated mode controls
+directory reporting for a failed mutex open. A failed `-C` shares any active
+reader spool with earlier output, using the published startup directory.
+
+When explicit `-Onone` or `-Orecurse` closes an inherited spool, draining it
+does not itself start a process directory report. With `-w`, none mode still
+frames the spool and recurse mode leaves it unframed. A later diagnostic
+can start a process report in the selected directory.
 
 A startup exit after `-p` and `--version` uses the database's commented
 version header. The header appears once across the requested version output
@@ -27,7 +45,7 @@ and the database dump, including when an invalid debug selection stops startup.
 When a startup syntax error writes usage to a pipe shared by stdout and stderr,
 the usage text precedes the buffered version header and database dump.
 
-`make test-startup-usage` checks 89 original cases in C and French, including
+`make test-startup-usage` checks 99 original cases in C and French, including
 ordered effects, startup source boundaries, raw argument bytes, zero and empty
 job counts, directory normalization and full stderr. An empty shuffle operand
 prints the full usage output. Later explicit assignments can still run in the

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "startup-output-gnu-target-make-debug"
+requirement = "options.startup-output-errors"
+candidate = "required"
+args = ["-rR", "FORBIDDEN:=$(info unexpected argv)"]
+output = "merged"
+timeout_seconds = 5
+
+[environment]
+GNUMAKEFLAGS = "-Otarget"
+MAKEFLAGS = "-w X:=$$(info\\ flag) --debug=x Y:=$$(warning\\ flag-end)"
+
+[expected]
+exit_code = 2
+stdout = "flag\nmake: flag-end\nmake: *** unknown debug level specification 'x'.  Stop.\n"
+stderr = ""

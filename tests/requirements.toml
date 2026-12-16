@@ -2449,6 +2449,35 @@ reference = "docs/shuffle.md"
 cases = ["startup-shuffle-output-explicit-target", "startup-shuffle-output-explicit-line", "startup-shuffle-output-explicit-line-previous-cli-output", "startup-shuffle-output-explicit-recurse", "startup-shuffle-output-inherited-target", "startup-shuffle-output-inherited-target-explicit-none", "startup-shuffle-output-inherited-line-explicit-recurse", "startup-shuffle-output-invalid-output-mode-first"]
 
 [[requirements]]
+id = "options.startup-output-errors"
+title = "Synchronized argument effects and startup diagnostics"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+candidate_required = 18
+fixture_count = 18
+reference = "docs/startup-usage.md"
+cases = [
+  "startup-output-gnu-line-make-expand",
+  "startup-output-gnu-line-make-none-mutex",
+  "startup-output-gnu-recurse-make-mutex",
+  "startup-output-gnu-target-make-debug",
+  "startup-output-gnu-target-make-mode",
+  "startup-output-line-debug-auto",
+  "startup-output-line-debug-no-frame",
+  "startup-output-line-mode",
+  "startup-output-line-none-debug",
+  "startup-output-line-none-mutex",
+  "startup-output-make-target-mutex",
+  "startup-output-none-debug",
+  "startup-output-target-debug",
+  "startup-output-target-mode",
+  "startup-output-target-mutex",
+  "startup-output-target-recurse-debug",
+  "startup-output-target-recurse-mutex",
+  "startup-output-warning-fatal",
+]
+
+[[requirements]]
 id = "options.shuffle-pattern-wait"
 title = "Pattern WAIT marker lifetime across prerequisite partitions"
 status = "fixture-ready"

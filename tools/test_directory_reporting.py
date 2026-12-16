@@ -155,9 +155,16 @@ class DirectoryReportingTests(unittest.TestCase):
                 self.assertEqual(d.main([*arguments,'--case','unknown']), 2)
 
     def test_original_inventory_and_retained_history_hashes(self):
-        models=d.models();self.assertEqual(len(models),87);self.assertEqual(len({m.id for m in models}),87)
+        models = d.models()
+        self.assertEqual(len(models), 96)
+        self.assertEqual(len({model.id for model in models}), 96)
+        startup = [model for model in models if model.id.startswith('directory-startup-')]
+        self.assertEqual(len(startup), 9)
+        self.assertTrue(all(model.seen == b'first\nlast\n' for model in startup))
         self.assertEqual(sum(bool(model.modules) for model in models),2)
-        self.assertEqual(sum(b'@VERSION@' in bytes.fromhex(model.expected['stdout_template_hex']) for model in models),1)
+        streams = [bytes.fromhex(model.expected['stdout_template_hex']) for model in models]
+        self.assertEqual(sum(stream.count(b'@VERSION@') for stream in streams), 2)
+        self.assertEqual(sum(stream.count(b'@HELP@') for stream in streams), 1)
         for path in d.SOURCES.glob('*.json'):
             manifest=json.loads(path.read_bytes());packed=path.with_suffix('.json.gz').read_bytes()
             self.assertEqual(hashlib.sha256(packed).hexdigest(),manifest['sha256'])

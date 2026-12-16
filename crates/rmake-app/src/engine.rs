@@ -2186,7 +2186,6 @@ pub struct StartupError {
     pub message: Diagnostic,
     pub location: Option<Location>,
     pub version: bool,
-    pub buffered: Option<std::rc::Rc<crate::output::Buffer>>,
     diagnostic_program: Option<Vec<u8>>,
 }
 
@@ -2206,7 +2205,6 @@ impl From<Diagnostic> for StartupError {
             message,
             location: None,
             version: false,
-            buffered: None,
             diagnostic_program: None,
         }
     }
@@ -2221,7 +2219,6 @@ impl StartupError {
                 .cloned(),
             message: error.diagnostic(),
             version: false,
-            buffered: None,
             diagnostic_program: None,
         }
     }
@@ -2342,8 +2339,13 @@ impl Engine {
                     Ok(value) => value,
                     Err(error) => {
                         let error: StartupError = error.into();
-                        let exit = if crate::native::has_modules() || output.database_requested() {
-                            drop(construction);
+                        let exit = if reader_output.is_some()
+                            || crate::native::has_modules()
+                            || output.database_requested()
+                        {
+                            // Keep the selected spool through the constructor
+                            // diagnostic. The exit host drains it afterwards.
+                            construction.disarm();
                             Some(Box::new(NativeExit::Startup(Box::new(
                                 startup_exit::Host {
                                     stdin_source: plan.stdin_source.take(),
@@ -2384,13 +2386,13 @@ impl Engine {
         rmake_linux::native::line_buffer_stdout();
         output.set_database_requested(options.print_database);
         output.set_debug_mask(options.debug_mask);
-        // Explicit switches select the active context only after every CLI
-        // effect and early exit. Closing an inherited spool still uses level 0.
+        // Switch the selected buffer only after the explicit argument stream
+        // and early exits. Closing an inherited spool still uses level 0.
         output.set_mode(mode);
         if !mode.root_buffered() {
             output.select(None);
             if let Some(buffer) = reader_output.take() {
-                buffer.dump();
+                buffer.finish_startup();
             }
         } else if reader_output.is_none() {
             reader_output = output.reader_buffer();
