@@ -6,6 +6,7 @@
 
 use crate::posix;
 use rmake_core::diagnostic::FilesystemError;
+use rmake_core::messages::{Message, MessageRef};
 use rmake_core::variables::MAX_OUTPUT;
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
@@ -62,6 +63,12 @@ fn name_number(bytes: &[u8]) -> Option<u32> {
     })
 }
 
+fn diagnostic(message: Message<'_>) -> Vec<u8> {
+    crate::messages::render_ref(MessageRef::Borrowed(message)).unwrap_or_else(|error| {
+        format!("invalid localized system message format: {error:?}").into_bytes()
+    })
+}
+
 fn archive_field(
     bytes: &[u8],
     base: u64,
@@ -81,17 +88,13 @@ fn archive_field(
             .and_then(|n| number.checked_mul(base)?.checked_add(u64::from(n)))
             .filter(|&n| n <= max);
         let Some(next) = next else {
-            return Err(FilesystemError::Unlocated(
-                [
-                    b"Invalid ".as_slice(),
-                    label,
-                    b" for archive ",
+            return Err(FilesystemError::Unlocated(diagnostic(
+                Message::InvalidArchiveField {
+                    field: label,
                     archive,
-                    b" member ",
-                    name,
-                ]
-                .concat(),
-            ));
+                    member: name,
+                },
+            )));
         };
         number = next;
     }
@@ -311,29 +314,15 @@ pub fn modified(archive: &[u8], member: &[u8]) -> Result<Option<SystemTime>, Fil
 /// The write descriptor must identify the scanned inode before any mutation.
 pub fn touch(archive: &[u8], member: &[u8]) -> Result<(), FilesystemError> {
     let mut scanned = posix::open_archive(archive)
-        .map_err(|_| [b"touch: Archive '".as_slice(), archive, b"' does not exist"].concat())?;
+        .map_err(|_| diagnostic(Message::TouchMissingArchive(archive)))?;
     let found = scan(&mut scanned, archive, |entry| {
         Ok(matches(&entry, member).then_some(entry.offset))
     })?;
     let offset = match found {
         Scan::Found(offset) => offset,
-        Scan::Invalid => {
-            return Err(
-                [b"touch: '".as_slice(), archive, b"' is not a valid archive"]
-                    .concat()
-                    .into(),
-            );
-        }
+        Scan::Invalid => return Err(diagnostic(Message::TouchInvalidArchive(archive)).into()),
         Scan::Absent => {
-            return Err([
-                b"touch: Member '".as_slice(),
-                member,
-                b"' does not exist in '",
-                archive,
-                b"'",
-            ]
-            .concat()
-            .into());
+            return Err(diagnostic(Message::TouchMissingMember { member, archive }).into());
         }
     };
     let identity = scanned
@@ -376,16 +365,10 @@ pub fn touch(archive: &[u8], member: &[u8]) -> Result<(), FilesystemError> {
 }
 
 fn io_message(archive: &[u8], error: std::io::Error) -> Vec<u8> {
-    let message = error.to_string();
-    let suffix = error
-        .raw_os_error()
-        .map(|code| format!(" (os error {code})"))
-        .unwrap_or_default();
-    [
-        b"touch: ".as_slice(),
-        archive,
-        b": ",
-        message.strip_suffix(&suffix).unwrap_or(&message).as_bytes(),
-    ]
-    .concat()
+    let detail = crate::filesystem::source_error_detail(&error);
+    diagnostic(Message::OsError {
+        action: b"touch: ",
+        path: archive,
+        detail: &detail,
+    })
 }

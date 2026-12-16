@@ -109,6 +109,10 @@ pub enum MessageId {
     NativeMinimumArguments,
     NativeMaximumArguments,
     UnsupportedArchiveSymbol,
+    InvalidArchiveField,
+    TouchMissingArchive,
+    TouchInvalidArchive,
+    TouchMissingMember,
     WordIndexZero,
     WordFirstInvalid,
     WordFirstEmpty,
@@ -129,7 +133,7 @@ pub enum MessageId {
 }
 
 impl MessageId {
-    pub const ALL: [Self; 119] = [
+    pub const ALL: [Self; 123] = [
         Self::Stop,
         Self::MissingSeparator,
         Self::MissingSeparatorTabs,
@@ -232,6 +236,10 @@ impl MessageId {
         Self::NativeMinimumArguments,
         Self::NativeMaximumArguments,
         Self::UnsupportedArchiveSymbol,
+        Self::InvalidArchiveField,
+        Self::TouchMissingArchive,
+        Self::TouchInvalidArchive,
+        Self::TouchMissingMember,
         Self::WordIndexZero,
         Self::WordFirstInvalid,
         Self::WordFirstEmpty,
@@ -252,7 +260,10 @@ impl MessageId {
     ];
 
     pub(crate) fn is_unlocated(self) -> bool {
-        self == Self::UnsupportedArchiveSymbol
+        matches!(
+            self,
+            Self::UnsupportedArchiveSymbol | Self::InvalidArchiveField
+        )
     }
     pub fn sample(self) -> Message<'static> {
         match self {
@@ -471,6 +482,17 @@ impl MessageId {
                 name: b"function",
             },
             Self::UnsupportedArchiveSymbol => Message::UnsupportedArchiveSymbol(b"lib.a((symbol))"),
+            Self::InvalidArchiveField => Message::InvalidArchiveField {
+                field: b"mode",
+                archive: b"lib.a",
+                member: b"file.o",
+            },
+            Self::TouchMissingArchive => Message::TouchMissingArchive(b"lib.a"),
+            Self::TouchInvalidArchive => Message::TouchInvalidArchive(b"lib.a"),
+            Self::TouchMissingMember => Message::TouchMissingMember {
+                member: b"file.o",
+                archive: b"lib.a",
+            },
             Self::WordIndexZero => Message::WordIndexZero,
             Self::WordFirstInvalid => Message::InvalidWordIndex {
                 operand: WordIndexOperand::WordFirst,
@@ -659,6 +681,10 @@ impl MessageId {
             Self::NativeMinimumArguments => c"Invalid minimum argument count (%u) for function %s",
             Self::NativeMaximumArguments => c"Invalid maximum argument count (%u) for function %s",
             Self::UnsupportedArchiveSymbol => c"attempt to use unsupported feature: '%s'",
+            Self::InvalidArchiveField => c"Invalid %s for archive %s member %s",
+            Self::TouchMissingArchive => c"touch: Archive '%s' does not exist",
+            Self::TouchInvalidArchive => c"touch: '%s' is not a valid archive",
+            Self::TouchMissingMember => c"touch: Member '%s' does not exist in '%s'",
             Self::WordIndexZero => c"first argument to 'word' function must be greater than 0",
             Self::WordFirstInvalid => c"invalid first argument to 'word' function: '%s'",
             Self::WordFirstEmpty => c"invalid first argument to 'word' function: empty value",
@@ -913,6 +939,17 @@ pub enum Message<'a> {
         name: &'a [u8],
     },
     UnsupportedArchiveSymbol(&'a [u8]),
+    InvalidArchiveField {
+        field: &'a [u8],
+        archive: &'a [u8],
+        member: &'a [u8],
+    },
+    TouchMissingArchive(&'a [u8]),
+    TouchInvalidArchive(&'a [u8]),
+    TouchMissingMember {
+        member: &'a [u8],
+        archive: &'a [u8],
+    },
     WordIndexZero,
     InvalidWordIndex {
         operand: WordIndexOperand,
@@ -1096,6 +1133,10 @@ impl<'a> Message<'a> {
             Self::NativeArgumentCount { minimum: true, .. } => MessageId::NativeMinimumArguments,
             Self::NativeArgumentCount { minimum: false, .. } => MessageId::NativeMaximumArguments,
             Self::UnsupportedArchiveSymbol(_) => MessageId::UnsupportedArchiveSymbol,
+            Self::InvalidArchiveField { .. } => MessageId::InvalidArchiveField,
+            Self::TouchMissingArchive(_) => MessageId::TouchMissingArchive,
+            Self::TouchInvalidArchive(_) => MessageId::TouchInvalidArchive,
+            Self::TouchMissingMember { .. } => MessageId::TouchMissingMember,
             Self::WordIndexZero => MessageId::WordIndexZero,
             Self::PrerequisitesInRecipe => MessageId::PrerequisitesInRecipe,
             Self::StaticTargetMismatch(_) => MessageId::StaticTargetMismatch,
@@ -1206,8 +1247,23 @@ impl<'a> Message<'a> {
             | Self::InvalidNativeFunction(name)
             | Self::LongNativeFunction(name)
             | Self::UnsupportedArchiveSymbol(name)
+            | Self::TouchMissingArchive(name)
+            | Self::TouchInvalidArchive(name)
             | Self::StaticTargetMismatch(name) => {
                 push(Argument::Bytes(name));
+            }
+            Self::InvalidArchiveField {
+                field,
+                archive,
+                member,
+            } => {
+                push(Argument::Bytes(field));
+                push(Argument::Bytes(archive));
+                push(Argument::Bytes(member));
+            }
+            Self::TouchMissingMember { member, archive } => {
+                push(Argument::Bytes(member));
+                push(Argument::Bytes(archive));
             }
             Self::NativeSymbolFailure {
                 symbol,

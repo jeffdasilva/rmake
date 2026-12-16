@@ -276,6 +276,20 @@ error template. The [touch models](../tests/nls/touch-open.json) cover directory
 targets, missing parents and non-directory parents. They retain initial recipe
 and configuration effects, exact paths, errno text and the files left afterward.
 
+## Archive members
+
+The [archive models](../tests/nls/archive.json) check the active catalog when
+`-t` encounters a missing archive, a bad archive signature or a missing
+member. A denied write to a readable archive keeps the file contents and
+timestamp intact. Its diagnostic uses the live libc error bytes, including
+ISO-8859-1 text selected by a loaded callback.
+
+Malformed numeric fields report the field, archive and member without a
+Makefile location. The reader, secondary expansion, recipe, explicit goal
+and recursive make checks exercise all five fields. They preserve raw names,
+including bytes outside UTF-8. Private message locales, reordered arguments
+and separate fallback languages for the message and stop text are covered.
+
 ## Recipe cleanup
 
 Removal and archive-member warnings use the active catalog, including grouped

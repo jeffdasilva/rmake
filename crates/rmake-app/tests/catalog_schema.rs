@@ -82,3 +82,22 @@ fn build_reader_checks_formatted_database_keys() {
             .contains("database translation schema: ArgumentType")
     );
 }
+
+#[test]
+fn archive_messages_validate_reordered_byte_arguments() {
+    use system_messages::MessageId;
+    for (id, translated) in [
+        (MessageId::InvalidArchiveField, b"%3$s %1$s %2$s".as_slice()),
+        (MessageId::TouchMissingArchive, b"%1$s"),
+        (MessageId::TouchInvalidArchive, b"%1$s"),
+        (MessageId::TouchMissingMember, b"%2$s %1$s"),
+    ] {
+        let key = id.msgid().to_bytes();
+        catalog_validation::validate_bytes(&one_message(key, translated)).unwrap();
+        assert!(
+            catalog_validation::validate_bytes(&one_message(key, b"%1$d"))
+                .unwrap_err()
+                .contains("ArgumentType")
+        );
+    }
+}
