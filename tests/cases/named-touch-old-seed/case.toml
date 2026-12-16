@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "named-touch-old-seed"
+requirement = "includes.named-remake-mode"
+candidate = "required"
+description = "An assumed-old prerequisite keeps the named source current."
+provenance = "Original named makefile revisit fixture checked against two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-s", "-j1", "-t", "-o", "seed", "loaded.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "read=[] value=[original]\n"
+stderr = ""
