@@ -42,12 +42,13 @@ When using a provisioned reference from another checkout, pass its executable
 with `--oracle PATH` and its verified profile with `--oracle-profile PATH`.
 Without the profile option, the runner uses the current checkout's profile.
 
-To compare an alternate C compiler, choose any combination of serial xxHash,
-serial or parallel bzip2, and either Lua jobserver profile. Supply the
-compiler executable and name each profile explicitly.
+To compare an alternate C compiler, select any combination of xxHash, zlib,
+bzip2 and Lua profiles. Supply the compiler executable and name each profile
+explicitly.
 
 ```sh
 python3 tools/integration.py --case xxhash-0.8.3 --cc /usr/bin/clang-19 \
+  --case zlib-1.3.2 --case zlib-1.3.2-parallel-relink --case zlib-1.3.2-staged-shared \
   --case bzip2-1.0.8 --case bzip2-1.0.8-parallel-fifo \
   --case lua-5.4.9 --case lua-5.4.9-parallel-fifo \
   --candidate target/release/rmake --stop-on-unexpected-gnu \
@@ -59,10 +60,18 @@ profile. Lua keeps its `-std=gnu99` flag through the recursive build under
 both pipe and FIFO jobservers. The separate `--link-retry` campaign still
 requires the pinned compiler. The runner records the chosen executable's
 identity alongside the host tools and preserves the original manifest in
-the report. Each comparison uses the same compiler for both GNU runs and rmake. The xxHash profile retains its
-recursive clean and checksum checks. Both bzip2 builds must pass the source
-rebuild and compression round trip, including the four-slot FIFO build with
-target output synchronization.
+the report. Each comparison uses the same compiler for both GNU runs and
+rmake. The xxHash profile retains its recursive clean and checksum checks.
+Both bzip2 builds must pass the source rebuild and compression round trip,
+including the four-slot FIFO build with target output synchronization.
+
+For zlib, the runner also passes the selected compiler to `configure`. It
+checks the generated `CC` and `LDSHARED` commands before starting either
+Make engine. This covers the separate shared-library link and catches a
+fallback to a static build. The upstream script splits the compiler path
+into shell words and inserts it into a sed expression. For zlib, use a
+resolved path containing only ASCII letters, digits and `_./+-`. Other
+paths are rejected before the runner downloads a source or runs a compiler.
 
 If an executable identity check fails, the runner replaces any existing
 summary at the requested report path with a failed result. This happens
@@ -348,7 +357,7 @@ notices under the [provenance policy](licensing.md). Integration profiles are
 counted separately from ordinary curated Makefiles. Broader compiler, project,
 jobserver and output combinations remain part of
 [M6 acceptance](m3-m6-audit.md#integration-and-performance). These functional
-checks provide compatibility evidence for their selected Linux/GCC profiles.
+checks provide compatibility evidence for their selected Linux toolchains.
 Performance requires separate measurements. The harness caches verified source
 archives only. Persistent engine caching and its correctness criteria remain
 [M8 work](implementation-plan.md#milestones-and-exit-criteria).

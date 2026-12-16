@@ -1865,8 +1865,10 @@ The [pinned project corpus](project-integration.md) defines 20 profiles across
 ten projects, including serial builds and recursive builds with shared
 jobservers. Build profiles compare exact outputs across fresh builds,
 no-ops and incremental rebuilds, with independent executable checks.
-The runner accepts `--cc` for explicitly selected xxHash, bzip2 and Lua
-profiles. The separate Lua link retry checks use the pinned compiler.
+The runner accepts `--cc` for eight explicitly selected profiles across
+xxHash, zlib, bzip2 and Lua. For zlib, the runner verifies that the generated
+Makefile uses the selected compiler for the shared-library link as well.
+The separate Lua link retry checks use the pinned compiler.
 
 At `ff8b1cd25`, the default debug and release builds each matched two GNU
 Make 4.4.1 runs across all 20 profiles and both Lua link retries. Verification
