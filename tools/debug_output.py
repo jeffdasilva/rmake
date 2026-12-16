@@ -22,6 +22,14 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / 'tests/debug-output'
 TOKEN = re.compile(b'@[A-Z_]+@')
 
+GNU_HEADER = (
+    b'GNU Make 4.4.1\nBuilt for x86_64-pc-linux-gnu\n'
+    b'Copyright (C) 1988-2023 Free Software Foundation, Inc.\n'
+    b'License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>\n'
+    b'This is free software: you are free to change and redistribute it.\n'
+    b'There is NO WARRANTY, to the extent permitted by law.\n'
+)
+
 
 @dataclass(frozen=True)
 class Model:
@@ -144,22 +152,88 @@ def models() -> list[Model]:
               + _model_file('ordinary-grouped-peer.toml') + _model_file('shared-goal-order.toml')
               + _model_file('recursive-question.toml')
               + _model_file('held-dispatch-failure.toml')
-              + _model_file('remake-cache-phase.toml') + stem_limit_models())
+              + _model_file('remake-cache-phase.toml') + stem_limit_models() + assumed_old_models())
     if len({model.id for model in result}) != len(result):
         raise h.HarnessError('duplicate debug profile ID across model files')
     return result
 
 
+def assumed_old_models() -> list[Model]:
+    """Exercise a compiler-style depfile with a byte spelling TOML cannot represent."""
+    raw = b'raw\xff name.h'
+    name = os.fsdecode(raw)
+    escaped = raw.replace(b' ', b'\\ ')
+    files = {'Makefile': b'-include main.d\nmain.o: main.c\n\t@echo build\n',
+             'main.d': b'main.o: main.c ' + escaped + b'\n' + escaped + b':\n',
+             'main.c': b'source\n', name: b'header\n', 'main.o': b'object\n', 'seen': b'anchor\n'}
+    # The real header is newer. Neither -o nor -t should change any clock.
+    mtimes = {key: 1_600_000_000_000_000_000 for key in files}
+    mtimes['main.o'] += 10_000_000_000
+    mtimes[name] += 20_000_000_000
+    reading = (GNU_HEADER + b"Reading makefiles...\nReading makefile 'Makefile'...\n"
+               b"Reading makefile 'main.d' (search path) (don't care) (no ~ expansion)...\n")
+    visit = (b" Considering target file '%s'.\n File '%s' was considered already.\n" % (raw, raw))
+    source = (b"Considering target file 'main.o'.\n Considering target file 'main.c'.\n"
+              b" Finished prerequisites of target file 'main.c'.\n No need to remake target 'main.c'.\n"
+              b" Pruning file 'main.c'.\n")
+    checked = (b"Finished prerequisites of target file 'main.o'.\n"
+               + b" Prerequisite 'main.c' is older than target 'main.o'.\n" * 2)
+    older = b" Prerequisite '%s' is older than target 'main.o'.\n" % raw
+    current = b"No need to remake target 'main.o'.\n"
+    summary = b"make: 'main.o' is up to date.\n"
+    models = []
+
+    def add(suffix, args, stdout, extra=b'', status=0, makefile=None):
+        body = makefile if makefile is not None else files['Makefile'] + extra
+        models.append(Model('debug-old-file-' + suffix, {**files, 'Makefile': body},
+                            ('-rR', '--no-print-directory', *args), {},
+                            {'exit_code': status, 'stdout_template_hex': stdout.hex(),
+                             'stderr_template_hex': ''}, files['seen'],
+                            mtimes_ns=mtimes, expected_mtimes_ns=mtimes))
+
+    goals = b'Updating goal targets....\n'
+    start = reading + b'Updating makefiles....\n' + goals
+    unchanged = source + visit + checked + older + current
+    add('serial', ('--debug=v', '-o', name, 'main.o'), start + unchanged + summary)
+    add('dry-run', ('--debug=v', '-n', '--assume-old=' + name, 'main.o'), start + unchanged + summary)
+    add('touch', ('--debug=v', '-t', '-o' + name, 'main.o'), start + unchanged + summary)
+    add('pipe', ('--debug=v', '-j2', '--jobserver-style=pipe', '-o', name, 'main.o'),
+        reading + b'Using jobserver controller 3,4\nUpdating makefiles....\n' + goals + unchanged + summary)
+    add('repeat', ('--debug=v', '-q', '--old-file', name, 'main.o'),
+        start + source + visit + b" Pruning file '%s'.\n" % raw + checked + older * 2 + current,
+        b'main.o: ' + escaped + b'\n')
+    add('named', ('--debug=v', '-q', '-o', name, name),
+        start + b"Considering target file '%s'.\nFile '%s' was considered already.\n" % (raw, raw))
+    add('remake', ('--debug=m,v', '-q', '-o', name, 'main.o'),
+        reading + b"Updating makefiles....\n Considering target file 'Makefile'.\n"
+        b" Finished prerequisites of target file 'Makefile'.\n No need to remake target 'Makefile'.\n"
+        b" Considering target file 'main.d'.\n  Considering target file '%s'.\n"
+        b"  File '%s' was considered already.\n Finished prerequisites of target file 'main.d'.\n"
+        b"  Prerequisite '%s' is older than target 'main.d'.\n"
+        b" No recipe for 'main.d' and no prerequisites actually changed.\n"
+        b" No need to remake target 'main.d'.\n" % (raw, raw, raw) + goals + unchanged,
+        b'main.d: ' + escaped + b'\n')
+    secondary = b'.SECONDARY: ' + escaped + b'\n'
+    add('secondary-current', ('--debug=v', '-q', '-o', name, 'main.o'),
+        start + source + checked + older + current, secondary)
+    add('secondary-forced', ('--debug=v', '-q', '-W', name, '-o', name, 'main.o'),
+        start + source + visit + checked + b" Prerequisite '%s' is newer than target 'main.o'.\n" % raw
+        + b"Must remake target 'main.o'.\nTarget file 'main.o' needs to be remade under -q.\n",
+        secondary, status=1)
+    add('live', ('-q', '-o', name, 'main.o'),
+        b"  Pruning file '%s'.\n Finished prerequisites of target file 'main.c'.\n"
+        b"  Prerequisite '%s' is older than target 'main.c'.\n"
+        b" No recipe for 'main.c' and no prerequisites actually changed.\n"
+        b" No need to remake target 'main.c'.\nFinished prerequisites of target file 'main.o'.\n" % (raw, raw)
+        + older + b" Prerequisite 'main.c' is older than target 'main.o'.\n" + current,
+        makefile=b'.SECONDEXPANSION:\nmain.o: ' + escaped + b' main.c\n\t@echo build\n'
+        b'main.c: $$(eval MAKEFLAGS += --debug=v) ' + escaped + b'\n')
+    return models
+
+
 def stem_limit_models() -> list[Model]:
     """Use bounded spellings and no on-disk paths near the Linux limit."""
-    header = (
-        b'GNU Make 4.4.1\nBuilt for x86_64-pc-linux-gnu\n'
-        b'Copyright (C) 1988-2023 Free Software Foundation, Inc.\n'
-        b'License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>\n'
-        b'This is free software: you are free to change and redistribute it.\n'
-        b'There is NO WARRANTY, to the extent permitted by law.\n'
-        b'Reading makefiles...\nUpdating makefiles....\nUpdating goal targets....\n'
-    )
+    header = GNU_HEADER + b'Reading makefiles...\nUpdating makefiles....\nUpdating goal targets....\n'
 
     def directory(length: int) -> bytes:
         prefix = (b'd' * 252 + b'/') * 16

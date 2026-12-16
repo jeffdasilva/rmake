@@ -49,6 +49,7 @@ checks all other bytes and the surrounding effects.
 | --- | --- |
 | Original and extension cases | Debug levels, option reset and serialization, trace, startup and live flags, source annotations, and output order. |
 | Child and goal waits | Real workers held at declared boundaries, `.WAIT` and targeted `.NOTPARALLEL`, and the exact trace after a child can finish. |
+| [Old-file cases](../../tools/debug_output.py) | The `debug-old-file-` cases use an escaped compiler-style dependency file and a non-UTF-8 header name. They check `-o` and its aliases, repeated visits, parallelism, makefile remakes, changes to `MAKEFLAGS`, and `.SECONDARY` with and without `-W`. All input clocks must stay fixed. |
 | [Shared goal order](shared-goal-order.toml) | A prerequisite requested as a later goal reports completion while a sibling still runs. Both worker completion orders use a verified child wait. |
 | [Shell expansion cases](shell-pass.toml) | A goal visit after a shell command finishes during recipe expansion, secondary expansion or a late include. Startup and skipped branches serve as controls. |
 | [Recursive question cases](recursive-question.toml) | Forced exit status one, nested and double-colon parents, keep-going and current children, and directory messages around a sub-make include. |

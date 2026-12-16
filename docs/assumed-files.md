@@ -14,6 +14,12 @@ file's initial missing timestamp can also be overridden. Combined old/new
 operands suppress its own rules and make dependents see the newest age,
 regardless of operand order. Forced builds retain GNU's `$?` behavior.
 
+With [verbose diagnostics](debug-output.md#trace-a-header-skipped-with--o),
+the first visit to an ordinary `-o` prerequisite still appears in a dry run,
+question or touch mode, and a parallel build. A second visit in the same
+pass can prune the file even if the Makefile enabled verbose output between
+the two visits.
+
 These are invocation inputs. Initial inherited MAKEFLAGS/GNUMAKEFLAGS values
 participate, whereas additions while reading, command-line `--eval`, ordinary
 command-variable MAKEFLAGS bindings and recipe-time flag changes do not add

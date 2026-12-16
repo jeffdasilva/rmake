@@ -17083,13 +17083,22 @@ impl Engine {
                 database_assumed_old_vpath_leaf,
                 ..Outcome::default()
             };
-            // -o marks the file updated before the first goal pass, but
-            // not considered. A later visit in the same pass can prune it.
-            if considering_name == target
-                && self.ordinary_implicit_update()
-                && !self.parallel_graph()
-            {
-                self.debug_cached_prerequisite_visit(target, depth, outcome);
+            // -o marks the file updated before either pass, but its first
+            // actual visit still introduces it at the current debug depth.
+            if considering_name == target && visit != BuildVisit::InspectIntermediate {
+                if self.output.debug_mask().has(crate::debug::Mask::VERBOSE) {
+                    self.debug_cached_prerequisite_visit(
+                        target,
+                        depth + usize::from(self.remaking),
+                        outcome,
+                    );
+                } else if !self.remaking {
+                    // This early return skips the normal quiet FileVisit.
+                    // A later MAKEFLAGS change can expose a same-pass prune.
+                    self.debug_considered
+                        .get_or_insert_default()
+                        .insert(target.to_vec());
+                }
             }
             self.file_traversals.set_outcome(target, outcome);
             return outcome;
@@ -21481,10 +21490,14 @@ impl Engine {
                 || unknown_archive
                 || self.cached_double_colon_input_due(dependency)
             {
-                let build_visit = if first
-                    && state.branch.is_none()
-                    && state.rule.implicit_pattern.is_some()
-                    && self.debug_inspects_completed_leaf(dependency)
+                // -o pre-completes the update even with -W. An intermediate
+                // inspection stays silent until a stale parent requests it.
+                let assumed_old = first_intermediate_visit && self.ignores_file_rules(dependency);
+                let build_visit = if assumed_old
+                    || (first
+                        && state.branch.is_none()
+                        && state.rule.implicit_pattern.is_some()
+                        && self.debug_inspects_completed_leaf(dependency))
                 {
                     // Inspect copies contributed by grouped peers too, but
                     // only the owner's edges enter the update pass.
