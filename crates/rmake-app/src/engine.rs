@@ -411,6 +411,8 @@ enum DatabaseResult {
     MergedVisitedFile,
     // A stopping diagnostic interrupted the file's update.
     UnfinishedUpdate,
+    // A required missing rule interrupted ordinary prerequisite traversal.
+    MissingRuleStop,
     // This recipe completed, then its failure stopped ordinary traversal.
     StoppedAfterChildFailure,
     // A completed failure whose prerequisite consumer may still sample its time.
@@ -868,6 +870,12 @@ struct PendingInspection {
 }
 
 fn merge_child(outcome: &mut Outcome, child: Outcome) {
+    // A missing-rule stop interrupts the active chain before make can
+    // finish any of its file records. Keep that provenance even when the
+    // failure arrived through inspection of a missing intermediate.
+    if child.database_result == DatabaseResult::MissingRuleStop {
+        outcome.database_result = DatabaseResult::MissingRuleStop;
+    }
     if child.failed {
         outcome.deferred_spawn_failure =
             child.deferred_spawn_failure && (!outcome.failed || outcome.deferred_spawn_failure);
@@ -16510,6 +16518,13 @@ impl Engine {
         }
     }
 
+    fn ordinary_missing_rule_stop(&self, target: &[u8]) -> bool {
+        !self.remaking
+            && self.active_makefile_remake.is_none()
+            && !self.options.keep_going
+            && rmake_core::filenames::archive_parts(target).is_none()
+    }
+
     fn report_missing_rule(&self, target: &[u8], parent: Option<&[u8]>) {
         let keep = self.options.keep_going;
         let body = crate::messages::system(rmake_core::messages::Message::NoRule {
@@ -17364,7 +17379,7 @@ impl Engine {
                         remake.open_error.is_some()
                     }
                 });
-            let stopping_missing_rule = !optional
+            let source_or_archive_stop = !optional
                 && !keep_going
                 && (tentative_member
                     || match rmake_core::filenames::archive_parts(target) {
@@ -17372,10 +17387,7 @@ impl Engine {
                             self.database_unchecked_times.borrow().contains(target)
                                 || self.retained_permanent_archive(archive)
                         }
-                        None => {
-                            required_source_missing_rule
-                                || (!self.remaking && !self.parallel_graph())
-                        }
+                        None => required_source_missing_rule,
                     });
             self.missing_rule_parents.insert(
                 target.to_vec(),
@@ -17393,7 +17405,9 @@ impl Engine {
             }
             let result = Outcome {
                 failed: true,
-                database_result: if stopping_missing_rule {
+                database_result: if self.ordinary_missing_rule_stop(target) {
+                    DatabaseResult::MissingRuleStop
+                } else if source_or_archive_stop {
                     DatabaseResult::UnfinishedUpdate
                 } else {
                     DatabaseResult::Outcome
@@ -22646,6 +22660,10 @@ impl Engine {
                         .and_then(|visit| visit.parent.as_ref())
                         .map(|parent| parent.target.as_slice());
                     self.report_missing_rule(target, parent);
+                }
+                // A record with hidden inputs can still lack a rule.
+                if self.ordinary_missing_rule_stop(target) {
+                    outcome.database_result = DatabaseResult::MissingRuleStop;
                 }
                 outcome.failed = true;
             }

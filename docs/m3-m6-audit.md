@@ -436,8 +436,12 @@ NUL boundaries, rebinding and cancellation.
   Default-goal selection checks the complete name against existing file
   records before splitting it into words. That includes named and included
   Makefile sources, including an optional source that is absent.
-  A serial missing-rule stop occurs before completing the file update.
-  The active ordinary prerequisite chain retains that state in a dump.
+  A missing-rule stop interrupts the active file update in both serial
+  and parallel ordinary builds. An [interrupted prerequisite chain](../crates/rmake/tests/build.rs)
+  can include a grouped parent, a double-colon branch or a missing
+  intermediate being inspected. The dump leaves those records unupdated.
+  A completed hidden input keeps its own result. With keep-going, a
+  settled failure still appears as a failed update.
   A direct serial remake of a missing required include also retains the
   uncompleted file record when no rule can rebuild it and keep-going is off.
   When a declared required include depends on an unbuildable prerequisite,
