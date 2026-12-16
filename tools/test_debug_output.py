@@ -152,6 +152,37 @@ class DebugOutputTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 identity(1234)
 
+    def test_recursive_query_holds_child_until_both_parent_wait_lines(self):
+        model = next(m for m in d.models() if m.id == 'debug-recursive-question-cwd-startup-pipe-current')
+        marker = b" Recipe of 'task' is being run.\nThe prerequisites of 'all' are being made.\n"
+        self.assertEqual(model.release_after, marker)
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp) / 'runtime'
+            runtime.mkdir()
+            case, filesystem = d.prepare(model, Path(tmp) / 'input', runtime)
+            stdout = d.render(bytes.fromhex(model.expected['stdout_template_hex']), runtime)
+            prefix, child = stdout.split(marker)
+            self.assertTrue(child.startswith(d.GNU_HEADER))
+            self.assertEqual(stdout.count(b'Using jobserver controller 3,4\n'), 2)
+            work = runtime / 'work'
+            work.mkdir()
+
+            def execute(case, root, binary, *, observe):
+                (work / 'started').write_bytes(b'started\n')
+                observe(123, prefix + marker[:-1])
+                self.assertFalse((work / 'release').exists())
+                observe(123, prefix + marker)
+                self.assertEqual((work / 'release').read_bytes(), b'yes\n')
+                return self.good
+
+            with patch.object(d.h, 'execute', side_effect=execute):
+                d.execute_model(model, case, runtime, Path('/engine'))
+            good = h.Observation(stdout, b'', 1, None, filesystem)
+            self.assertTrue(d.assess(model, case, runtime, filesystem, [good] * 3)['passed'])
+            early = prefix + d.GNU_HEADER + marker + child.removeprefix(d.GNU_HEADER)
+            wrong = replace(good, stdout=early)
+            self.assertFalse(d.assess(model, case, runtime, filesystem, [wrong] * 3)['passed'])
+
     def test_two_barrier_release_waits_for_tail_and_both_started_workers(self):
         model = next(row for row in d.models()
                      if row.id == 'debug-implicit-group-frontier-two-barriers-pipe-all')
