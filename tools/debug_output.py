@@ -153,9 +153,46 @@ def models() -> list[Model]:
               + _model_file('recursive-question.toml')
               + _model_file('held-dispatch-failure.toml')
               + _model_file('remake-cache-phase.toml') + stem_limit_models() + assumed_old_models()
-              + phony_assumption_models() + newer_query_models())
+              + phony_assumption_models() + newer_query_models() + nested_source_models())
     if len({model.id for model in result}) != len(result):
         raise h.HarnessError('duplicate debug profile ID across model files')
+    return result
+
+
+def nested_source_models() -> list[Model]:
+    """Two missing intermediates share an existing header and its unruled source."""
+    start = (GNU_HEADER + b"Reading makefiles...\nReading makefile 'Makefile'...\n"
+             b"Updating makefiles....\nUpdating goal targets....\nConsidering target file 'a'.\n")
+    current = (start + b"Finished prerequisites of target file 'a'.\n"
+               b" Prerequisite 'middle' of target 'a' does not exist.\nNo need to remake target 'a'.\n"
+               b"Considering target file 'b'.\n  Considering target file 'h'.\n"
+               b"  Finished prerequisites of target file 'h'.\n"
+               b"   Prerequisite 'seed' is older than target 'h'.\n  No need to remake target 'h'.\n"
+               b"Finished prerequisites of target file 'b'.\n"
+               b" Prerequisite 'other' of target 'b' does not exist.\nNo need to remake target 'b'.\n")
+    forced = (start + b" Considering target file 'middle'.\n  File 'middle' does not exist.\n"
+              b"  Considering target file 'h'.\n   Considering target file 'seed'.\n"
+              b"   Finished prerequisites of target file 'seed'.\n   No need to remake target 'seed'.\n"
+              b"  Finished prerequisites of target file 'h'.\n   Prerequisite 'seed' is newer than target 'h'.\n"
+              b"  Must remake target 'h'.\n  Target file 'h' needs to be remade under -q.\n"
+              b" Finished prerequisites of target file 'middle'.\n Giving up on target file 'middle'.\n"
+              b"Finished prerequisites of target file 'a'.\nGiving up on target file 'a'.\n")
+    rows = (
+        ('global', b'.SECONDARY:', ('a', 'b'), 5, 0, current),
+        ('named', b'.SECONDARY: middle other h seed', ('a', 'b'), 5, 0, current),
+        ('forced', b'.SECONDARY:', ('-B', 'a'), 12, 1, forced),
+    )
+    result = []
+    for suffix, policy, args, seed_time, status, stdout in rows:
+        makefile = (policy + b'\na: middle ; @:\nb: other ; @:\nmiddle other: h ; @:\nh: seed ; @:\n')
+        files = {'Makefile': makefile, 'seed': b'source\n', 'h': b'header\n',
+                 'a': b'first\n', 'b': b'second\n', 'seen': b'anchor\n'}
+        seconds = {'Makefile': 0, 'seed': seed_time, 'h': 10, 'a': 20, 'b': 15, 'seen': 0}
+        clocks = {key: (1_600_000_000 + value) * 1_000_000_000 for key, value in seconds.items()}
+        result.append(Model('debug-nested-source-' + suffix, files,
+                            ('-rR', '--no-print-directory', '--debug=v', '-q', *args), {},
+                            {'exit_code': status, 'stdout_template_hex': stdout.hex(), 'stderr_template_hex': ''},
+                            files['seen'], mtimes_ns=clocks, expected_mtimes_ns=clocks))
     return result
 
 

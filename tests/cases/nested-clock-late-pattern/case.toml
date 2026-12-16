@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "nested-clock-late-pattern"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A sibling that creates a pattern prerequisite cannot reopen a source lookup already settled for this target."
+provenance = "Original fixed-clock nested intermediate scenario checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "a", "b"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "make: 'a' is up to date.\nb\n"
+stderr = ""

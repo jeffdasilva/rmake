@@ -9594,6 +9594,28 @@ impl Engine {
             && !self.special(b".SECONDARY", target, false)
     }
 
+    fn inspected_local_time(&self, target: &[u8]) -> Option<Option<SystemTime>> {
+        let (None, time) = self.path_observations.get(target)?.as_ref()? else {
+            return None;
+        };
+        let record = self.file_traversals.record(target)?;
+        (record.outcome.is_none() && record.visit.as_ref()?.existing_intermediate == Some(true))
+            .then_some(*time)
+    }
+
+    // An inspected input with no possible recipe can supply its timestamp
+    // without a visible update. A failed implicit lookup is insufficient:
+    // a sibling may create an input that makes a pattern match later.
+    fn inspected_source(&self, name: &[u8]) -> Option<Outcome> {
+        let time = self.inspected_local_time(name)??;
+        (self.no_remake_recipe_fallback() && !self.database.rules.contains_key(name)).then_some(
+            Outcome {
+                time: Some(time),
+                ..Outcome::default()
+            },
+        )
+    }
+
     fn intermediate_time(&mut self, target: &[u8]) -> Result<Option<SystemTime>, ()> {
         // A shared inferred input may already be marked intermediate when
         // the first sibling visits it. Search before treating it as missing,
@@ -9603,16 +9625,8 @@ impl Engine {
             // A timestamp-only inspection can precede the first ordinary
             // visit by several goals. Keep the observed age until the file's
             // own update invalidates it, even if a sibling writes this path.
-            if let Some(Some((None, time))) = self.path_observations.get(target)
-                && self.file_traversals.record(target).is_some_and(|record| {
-                    record.outcome.is_none()
-                        && record
-                            .visit
-                            .as_ref()
-                            .is_some_and(|visit| visit.existing_intermediate == Some(true))
-                })
-            {
-                return Ok(*time);
+            if let Some(time) = self.inspected_local_time(target) {
+                return Ok(time);
             }
             let time = self.modified(target);
             if self.clock_candidate(time).is_some()
@@ -21924,6 +21938,22 @@ impl Engine {
             );
         }
         let first_intermediate_visit = first && self.inspect_as_intermediate(dependency);
+        // A forced build visits the input and reports whether the file's
+        // timestamp alone would have made this consumer stale.
+        if first_intermediate_visit
+            && !self.always_make()
+            && let Some(source) = self.inspected_source(dependency)
+        {
+            state.stale |= !occurrence.order_only && source.time > state.comparison;
+            state
+                .deferred_intermediates
+                .push(DeferredIntermediate::Build {
+                    name: dependency.clone(),
+                    index,
+                    visit: BuildVisit::Ordinary,
+                });
+            return (source, false);
+        }
         let settled_input = if first_intermediate_visit {
             self.settled_assumed_new_intermediate_input_time(dependency)
         } else {
@@ -22797,10 +22827,13 @@ impl Engine {
                 if occurrence.is_wait_barrier() || dropped.contains(dependency) {
                     continue;
                 }
-                let child = self.file_traversals.outcome(dependency).copied();
-                if child.is_none() && !deferred.contains(dependency.as_slice()) {
-                    continue;
-                }
+                let child = match self.file_traversals.outcome(dependency) {
+                    Some(child) => Some(*child),
+                    None if deferred.contains(dependency.as_slice()) => {
+                        self.inspected_source(dependency)
+                    }
+                    None => continue,
+                };
                 let edge = changed_edges.as_ref().and_then(|edges| edges.get(&index));
                 let changed = edge.is_some_and(|edge| edge.debug)
                     && !(repeated_owner
