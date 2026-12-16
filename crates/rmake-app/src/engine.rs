@@ -113,13 +113,17 @@ fn search_probe_names<'a>(
     } else {
         directory
     };
-    if directory.ends_with(b"/")
-        && !target.starts_with(b"/")
-        && !target.contains(&b'/')
-        && !target.is_empty()
-    {
+    // The prefix before the basename can end in a slash supplied by
+    // either the search directory or the requested subdirectory.
+    let end = target.iter().rposition(|&b| b == b'/');
+    let trailing = end.map_or_else(
+        || directory.ends_with(b"/"),
+        |index| index > 0 && target[index - 1] == b'/',
+    );
+    if trailing && !target.starts_with(b"/") && !target.ends_with(b"/") && !target.is_empty() {
+        let basename = &target[end.map_or(0, |index| index + 1)..];
         let mut lookup = searched.to_vec();
-        lookup[directory.len()] = target[0];
+        lookup[searched.len() - basename.len()] = basename[0];
         let membership = [directory, b"/", target].concat();
         (Cow::Owned(lookup), Cow::Owned(membership))
     } else {
@@ -17108,6 +17112,13 @@ impl Engine {
                 crate::debug::Event::MustRemake(target, debug_depth),
             );
             let tentative_member = self.discard_missing_archive_name(target);
+            if !tentative_member
+                && !self.resolved_names.is_empty()
+                && rmake_core::filenames::archive_parts(target).is_none()
+            {
+                // An unbuildable file did not adopt the tentative name.
+                self.resolved_names.remove(target);
+            }
             let optional = self.optional_remake();
             let keep_going = self.options.keep_going;
             let required_source_missing_rule =
