@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-deferred-physical-unseen"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A direct deferred reference without an earlier visit still runs the matching implicit rule."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "next"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+rebuilt=inputs/scan
+next=[inputs/scan][inputs/scan][inputs/scan][]
+'''
+stderr = ""
