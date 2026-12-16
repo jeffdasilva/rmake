@@ -4,7 +4,7 @@
 //! Invocation-scoped directory observations and byte-preserving filename globbing.
 
 use std::borrow::Borrow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CString, OsStr};
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -64,6 +64,9 @@ struct Contents {
     opened: bool,
     stream: Option<directory::Stream>,
     pending: HashMap<Name, EntryState>,
+    // A refreshed directory drops its failed names. Physical aliases
+    // share these entries just as they share membership.
+    impossible: HashSet<Vec<u8>>,
     sorted: Option<Vec<Entry>>,
     collation_rank: Option<Box<[usize]>>,
     next_order: u32,
@@ -78,7 +81,7 @@ struct PathEntry {
 
 /// Cached facts for diagnostics; requesting them performs no filesystem work.
 /// These observations are not in GNU directory-table traversal order. A host
-/// must apply its retained logical order and separate impossibility records.
+/// must apply its retained logical order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DirectoryObservation<'a> {
     pub name: &'a [u8],
@@ -93,6 +96,7 @@ pub struct DirectoryContents {
     pub opened: bool,
     pub stream_open: bool,
     pub files: usize,
+    pub impossible: usize,
 }
 
 pub(crate) type InvalidationObserver<O> = fn(&O, &[u8], Option<u64>, u64);
@@ -103,6 +107,12 @@ pub struct Wildcard<O = ()> {
     directories: HashMap<(u64, u64), usize>,
     paths: HashMap<Vec<u8>, PathEntry>,
     contents: Vec<Contents>,
+    has_impossible: bool,
+    // Bare names dominate rejected-rule searches. Reuse the directory
+    // index for this generation without hashing "." for each candidate.
+    current_failures: Option<usize>,
+    // A missing parent has no physical directory to own a negative entry.
+    unmapped_impossible: HashSet<Vec<u8>>,
     open_streams: usize,
     bytes: usize,
     generation: u64,
@@ -244,6 +254,9 @@ impl<O> Wildcard<O> {
             directories: HashMap::new(),
             paths: HashMap::new(),
             contents: Vec::new(),
+            has_impossible: false,
+            current_failures: None,
+            unmapped_impossible: HashSet::new(),
             open_streams: 0,
             bytes: 0,
             generation: 0,
@@ -338,6 +351,9 @@ impl<O> Wildcard<O> {
     }
 
     pub fn invalidate(&mut self) {
+        self.has_impossible = false;
+        self.current_failures = None;
+        self.unmapped_impossible.clear();
         self.generation = self.generation.wrapping_add(1);
         // GNU refreshes a stale directory on its next access, retaining other
         // open streams in the meantime. Only counter wrap needs a full reset.
@@ -360,7 +376,7 @@ impl<O> Wildcard<O> {
 
     /// Borrow cached directory facts exactly as retained, including stale
     /// generations and physical aliases. Do not refresh, open/drain a stream,
-    /// sort entries, or manufacture GNU's separate impossible-file counts.
+    /// or sort entries.
     pub fn database_directories(&self) -> impl Iterator<Item = DirectoryObservation<'_>> {
         self.paths.iter().map(|(name, path)| {
             let identity = path.contents.and_then(|index| {
@@ -375,6 +391,7 @@ impl<O> Wildcard<O> {
                     generation: contents.generation,
                     opened: contents.opened,
                     stream_open: contents.stream.is_some(),
+                    impossible: contents.impossible.len(),
                     files: contents
                         .sorted
                         .as_ref()
@@ -632,14 +649,56 @@ impl<O> Wildcard<O> {
         })
     }
 
-    /// Literal directory membership for rule search, distinct from glob's
-    /// fresh literal lstat. Archive interpretation belongs to the caller.
-    pub fn file_exists(&mut self, path: &[u8]) -> Result<bool, FilesystemError> {
-        let (parent, filename) = match path.iter().rposition(|byte| *byte == b'/') {
+    fn split_member(path: &[u8]) -> (&[u8], &[u8]) {
+        match path.iter().rposition(|byte| *byte == b'/') {
             None => (b".".as_slice(), path),
             Some(0) => (b"/".as_slice(), &path[1..]),
             Some(slash) => (&path[..slash], &path[slash + 1..]),
-        };
+        }
+    }
+
+    // A child invalidates search hits immediately. The previous entries
+    // remain visible in -p until the physical directory is refreshed.
+    pub(crate) fn is_impossible(&self, path: &[u8]) -> bool {
+        if !self.has_impossible {
+            return false;
+        }
+        let (parent, name) = Self::split_member(path);
+        if parent == b"."
+            && let Some(index) = self.current_failures
+        {
+            return self.contents[index].impossible.contains(name);
+        }
+        if let Some(index) = self.paths.get(parent).and_then(|entry| entry.contents) {
+            let contents = &self.contents[index];
+            return contents.generation == Some(self.generation)
+                && contents.impossible.contains(name);
+        }
+        self.unmapped_impossible.contains(path)
+    }
+
+    pub(crate) fn has_impossible(&self) -> bool {
+        self.has_impossible
+    }
+
+    // Attaching the failed search must not reopen a directory or advance its stream.
+    pub(crate) fn record_impossible(&mut self, path: &[u8]) {
+        let (parent, name) = Self::split_member(path);
+        self.has_impossible = true;
+        if let Some(index) = self.paths.get(parent).and_then(|entry| entry.contents) {
+            if parent == b"." && self.contents[index].generation == Some(self.generation) {
+                self.current_failures = Some(index);
+            }
+            self.contents[index].impossible.insert(name.to_vec());
+        } else {
+            self.unmapped_impossible.insert(path.to_vec());
+        }
+    }
+
+    /// Literal directory membership for rule search, distinct from glob's
+    /// fresh literal lstat. Archive interpretation belongs to the caller.
+    pub fn file_exists(&mut self, path: &[u8]) -> Result<bool, FilesystemError> {
+        let (parent, filename) = Self::split_member(path);
         let Some(index) = self.directory(parent)? else {
             return Ok(false);
         };
@@ -980,6 +1039,39 @@ mod database_view_tests {
     use super::*;
 
     #[test]
+    fn failed_searches_follow_physical_directory_refresh() {
+        let mut cache = Wildcard::default();
+        cache.directory_name(b".").unwrap();
+        cache.directory_name(b"./.").unwrap();
+        cache.record_impossible(b"unbuildable");
+        cache.record_impossible(b"././unbuildable");
+        assert!(cache.is_impossible(b"unbuildable"));
+        assert!(cache.is_impossible(b"././unbuildable"));
+        assert!(!cache.is_impossible(b"other"));
+        cache.invalidate();
+        assert!(!cache.is_impossible(b"unbuildable"));
+        assert!(cache.database_directories().all(|view| {
+            let contents = view.contents.unwrap();
+            contents.impossible == 1 && contents.files == 0 && contents.stream_open
+        }));
+        cache.directory_name(b"./.").unwrap();
+        cache.record_impossible(b"././replacement");
+        assert!(cache.is_impossible(b"replacement"));
+        assert!(!cache.is_impossible(b"unbuildable"));
+    }
+
+    #[test]
+    fn failed_search_without_a_parent_record_is_spelling_local() {
+        let mut cache = Wildcard::default();
+        cache.record_impossible(b"absent/item");
+        assert!(cache.is_impossible(b"absent/item"));
+        assert!(!cache.is_impossible(b"other/item"));
+        assert_eq!(cache.database_directories().count(), 0);
+        cache.invalidate();
+        assert!(!cache.is_impossible(b"absent/item"));
+    }
+
+    #[test]
     fn diagnostic_view_borrows_failed_stat_failed_open_aliases_and_stale_contents() {
         let mut cache = Wildcard {
             generation: 9,
@@ -1036,7 +1128,8 @@ mod database_view_tests {
                 generation: Some(7),
                 opened: true,
                 stream_open: false,
-                files: 3
+                files: 3,
+                impossible: 0,
             })
         );
         assert_eq!(views[b"alias".as_slice()].contents, first.contents);

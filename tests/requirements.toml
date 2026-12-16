@@ -1118,9 +1118,9 @@ title = "Failed implicit searches share directory observation invalidation bound
 status = "fixture-ready"
 candidate_status = "partial"
 reference = "https://www.gnu.org/software/make/manual/html_node/Implicit-Rule-Search.html"
-candidate_required = 14
-fixture_count = 14
-cases = ["implicit-invalidation-recipe-create", "implicit-invalidation-file-write", "implicit-invalidation-shell-create", "implicit-invalidation-failed-recipe", "implicit-invalidation-failed-shell", "implicit-invalidation-read-preserves", "implicit-invalidation-realpath-preserves", "implicit-invalidation-dry-skip-preserves", "implicit-invalidation-touch-boundary", "implicit-invalidation-no-change-recipe", "implicit-invalidation-word-write", "implicit-invalidation-word-shell", "implicit-invalidation-cancelled-stays-local", "implicit-invalidation-optimized-colon-preserves"]
+candidate_required = 23
+fixture_count = 23
+cases = ["implicit-invalidation-alias", "implicit-invalidation-alias-nested", "implicit-invalidation-alias-parent", "implicit-invalidation-alias-command", "implicit-invalidation-alias-publish", "implicit-invalidation-report-refresh", "implicit-invalidation-report-alias", "implicit-invalidation-report-retain", "implicit-invalidation-report-share", "implicit-invalidation-recipe-create", "implicit-invalidation-file-write", "implicit-invalidation-shell-create", "implicit-invalidation-failed-recipe", "implicit-invalidation-failed-shell", "implicit-invalidation-read-preserves", "implicit-invalidation-realpath-preserves", "implicit-invalidation-dry-skip-preserves", "implicit-invalidation-touch-boundary", "implicit-invalidation-no-change-recipe", "implicit-invalidation-word-write", "implicit-invalidation-word-shell", "implicit-invalidation-cancelled-stays-local", "implicit-invalidation-optimized-colon-preserves"]
 
 [[requirements]]
 id = "resolution.gpath"

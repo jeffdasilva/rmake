@@ -5,11 +5,20 @@ Make 4.4.1 expires directory observations when a command completes or a file
 function opens a file for writing. Failed-search observations must expire at the
 same boundary; retaining them could incorrectly reject a later valid rule.
 
-The Linux filesystem runtime now exposes the generation of its existing
-invalidation boundary. Completed children, including failures, and opened file
-writes advance this generation. The engine checks it before reading or inserting
-a failed-search observation and clears stale entries. This centralizes the
-policy instead of adding invalidation calls to every shell/recipe hook.
+Completed children, including failures, and opened file writes advance the
+filesystem generation. The directory cache tracks failed searches by basename
+alongside the directory's observed membership. Two paths to the same physical
+directory share that result. For example, searching for `inputs/./copy.none`
+after `inputs/copy.none` failed skips another [secondary expansion](../tests/cases/implicit-invalidation-alias/Makefile).
+A missing parent has no directory record to share, so its failures use the
+original path.
+
+An earlier generation's failures cannot reject a new candidate. The database
+can still show the old count until that directory is refreshed. Reading an
+[unrelated directory](../tests/cases/implicit-invalidation-report-retain/Makefile)
+retains the count. Reading [another spelling of the same directory](../tests/cases/implicit-invalidation-report-alias/Makefile)
+refreshes both rows. The database itself reads cached facts without opening a
+directory or consuming any entries.
 
 Reads, realpath queries, skipped dry-run commands and GNU's internal touch mode and optimized colon commands
 retain their previous observations. A no-change command still expires them.

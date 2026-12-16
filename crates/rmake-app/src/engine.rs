@@ -2107,8 +2107,6 @@ pub struct Engine {
     merged_goal_reports: HashMap<FileRecordId, MergedGoalReport>,
     target_contexts: HashMap<Vec<u8>, VariableStore>,
     implicit_scopes: HashMap<Vec<u8>, ImplicitScope>,
-    impossible_prerequisites: HashSet<Vec<u8>>,
-    impossible_generation: u64,
     would_build: bool,
     forced_query_stop: bool,
     goal_pass: u64,
@@ -2720,8 +2718,6 @@ impl Engine {
             merged_goal_reports: HashMap::new(),
             target_contexts: HashMap::new(),
             implicit_scopes: HashMap::new(),
-            impossible_prerequisites: HashSet::new(),
-            impossible_generation: 0,
             would_build: false,
             forced_query_stop: false,
             goal_pass: 0,
@@ -13154,14 +13150,6 @@ impl Engine {
         self.database.file_records.contains(target)
     }
 
-    fn refresh_impossible_prerequisites(&mut self) {
-        let generation = self.filesystem.borrow().generation();
-        if self.impossible_generation != generation {
-            self.impossible_prerequisites.clear();
-            self.impossible_generation = generation;
-        }
-    }
-
     #[must_use = "search exhaustion must stop the build instead of selecting a fallback"]
     fn resolve_implicit_for_intermediate(&mut self, target: &[u8], depth: usize) -> bool {
         // Inspection already receives the edge depth used by search output.
@@ -14966,8 +14954,13 @@ impl Engine {
                                     && self.plain_implicit_history_allowed()
                                     && (self.known_plain_inferred_prerequisite(name)
                                         || self.reentered_double_colon_input(name)));
+                            // A new relative spelling can reach a directory
+                            // that already ruled out this prerequisite.
+                            let probe_alias =
+                                relative_directory && self.filesystem.borrow().has_impossible();
                             if !dependency.is_wait_barrier()
-                                && (candidate.rule.group.is_some()
+                                && (probe_alias
+                                    || candidate.rule.group.is_some()
                                     || refresh_declared_directory
                                     || refresh_inferred_directory)
                             {
@@ -14996,9 +14989,8 @@ impl Engine {
                                         ) => ExpandError::UnlocatedError(message),
                                     })?;
                             }
-                            self.refresh_impossible_prerequisites();
                             if !dependency.is_wait_barrier()
-                                && self.impossible_prerequisites.contains(name)
+                                && self.filesystem.borrow().is_impossible(name)
                             {
                                 if let Some(label) = &debug_label {
                                     crate::debug::emit(
@@ -15230,7 +15222,6 @@ impl Engine {
                                             );
                                         }
                                         if !self.implicit_known_file(name) {
-                                            self.refresh_impossible_prerequisites();
                                             if let Some(history) = self.database.database_history()
                                             {
                                                 let basename = name
@@ -15239,7 +15230,7 @@ impl Engine {
                                                     .unwrap_or(name);
                                                 history.intern(basename);
                                             }
-                                            self.impossible_prerequisites.insert(name.clone());
+                                            self.filesystem.borrow_mut().record_impossible(name);
                                         }
                                         valid = false;
                                         break 'prerequisites;
