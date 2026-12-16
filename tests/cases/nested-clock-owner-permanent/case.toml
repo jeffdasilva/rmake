@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "nested-clock-owner-permanent"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A named GPATH input uses the original parent on a later inspection."
+provenance = "Original fixed-clock shared header scenario checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "out", "leaf"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "leaf=src/leaf-X\nmake: 'src/leaf' is up to date.\n"
+stderr = ""

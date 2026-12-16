@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "nested-clock-sibling-older"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Keep the inspected timestamp across a sibling recipe running touch -d @1600000001 h."
+provenance = "Original fixed-clock nested intermediate scenario checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "a", "writer", "b"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "make: 'a' is up to date.\nmake: 'b' is up to date.\n"
+stderr = ""

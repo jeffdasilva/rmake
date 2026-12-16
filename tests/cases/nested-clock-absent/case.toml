@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "nested-clock-absent"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A successful intermediate recipe can leave its output absent for the next consumer."
+provenance = "Original fixed-clock nested intermediate scenario checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "first", "next"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "leaf=leaf\nmiddle=common\nbuild=first\nmake: 'next' is up to date.\n"
+stderr = ""

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "nested-clock-changed"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Materialize the nested chain if the original source postdates the consumer."
+provenance = "Original fixed-clock nested intermediate scenario checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = ""
+stderr = ""

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "nested-clock-owner"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Each unexpanded header inherits the consumer which needs its recipe."
+provenance = "Original fixed-clock shared header scenario checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "first", "second"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "make: 'first' is up to date.\nconfigure=config.h-two\ngenerate=common.h-two\ncompile=second-two\n"
+stderr = ""

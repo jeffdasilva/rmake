@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "nested-clock-named-pipe"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Check the final output age while inspecting a named secondary with the pipe jobserver."
+provenance = "Original fixed-clock nested intermediate scenario checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-q", "out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = ""
+stderr = ""

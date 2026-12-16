@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "nested-clock-later-named"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A later command goal supplies no new parent for the earlier inspected rule."
+provenance = "Original fixed-clock nested intermediate scenario checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "out", "leaf"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "make: 'out' is up to date.\nupdate=leaf-X-seed\n"
+stderr = ""

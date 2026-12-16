@@ -8,6 +8,24 @@ rebuilding the existing output. A newer normal input, a forced rebuild or a
 request for the missing file still requires normal materialization and reports
 missing-rule errors. Order and query mode do not bypass those checks.
 
+A nested intermediate can already exist when its missing parent is inspected.
+For example, a source can be newer than a generated header while both are
+older than the final object. The initial inspection compares their ages with
+the object. If it stays current, the inspection leaves the header recipe
+unexpanded, including under `-q`, `-n` and `-t`. Make retains that initial
+local timestamp even if an unrelated recipe replaces the file between
+goals. The header’s own update can refresh it. A later edge can request an
+update of the observed header. For a plain explicit recipe whose variables
+have not yet been used, that updating edge supplies the inherited scope.
+A nested recipe can run during the inspection itself. When two ordinary
+consumers share a generated header, the consumer that needs the update
+can supply its variables before the header recipe starts.
+Implicit search can bind a scope during the first inspection, even when a
+newer timestamp already requires a rebuild. A completed standalone goal
+keeps its recorded result. If an intermediate recipe succeeds without
+creating a file, a later serial consumer can still be current. The engine
+settles any pending directory search before it checks that edge again.
+
 A named `.INTERMEDIATE` or `.SECONDARY` setting takes precedence over an empty
 `.NOTINTERMEDIATE:` for lazy inspection. Global `.NOTINTERMEDIATE:` still keeps
 created intermediate files. A `.NOTINTERMEDIATE` flag inherited from the selected

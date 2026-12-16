@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "nested-clock-dry"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Skip both intermediate recipes in a dry run if the outer target is current."
+provenance = "Original fixed-clock nested intermediate scenario checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-n", "out"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "make: 'out' is up to date.\n"
+stderr = ""
