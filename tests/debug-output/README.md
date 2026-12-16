@@ -61,6 +61,12 @@ These fixtures use ordinary Makefiles and shell recipes. The
 check diagnostics that include process IDs or addresses. The
 [compatibility audit](../../docs/m3-m6-audit.md) tracks remaining combinations.
 
+In the [recursive query](recursive-question.toml) with `-j2 -w`, the
+parent and child share stdout. A target-specific `.SHELLFLAGS` script
+waits for the driver to observe both parent wait messages before it runs
+the original `$(MAKE) -C sub out` line. The command echo, the child banner
+and both pipe jobserver announcements still have to match byte for byte.
+
 ## Historical reports
 
 The early campaigns and their negative controls are retained with their source
