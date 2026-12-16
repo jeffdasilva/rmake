@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "old-intermediate-order-only-control"
+requirement = "options.assumed-old-intermediates"
+candidate = "required"
+description = "An order-only source is checked but cannot make the object stale."
+provenance = "Original intermediate inspection fixture with invocation-only file assumptions and explicit clocks."
+args = ["-rR", "--no-print-directory", "-q", "-o", "obj.h", "obj.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "inspected=obj.h\n"
+stderr = ""

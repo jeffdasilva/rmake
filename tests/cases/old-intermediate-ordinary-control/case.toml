@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "old-intermediate-ordinary-control"
+requirement = "options.assumed-old-intermediates"
+candidate = "required"
+description = "An ordinary old header still suppresses visits to its missing input."
+provenance = "Original intermediate inspection fixture with invocation-only file assumptions and explicit clocks."
+args = ["-rR", "--no-print-directory", "-q", "-o", "obj.h", "obj.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = ""
+stderr = ""

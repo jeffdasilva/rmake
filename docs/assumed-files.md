@@ -34,6 +34,35 @@ ordinary goal phase. With keep-going, a same-pass visit can see the declared
 head's success and the tail's logical time. A later pass observes the tail
 failure.
 
+## Inspect an assumed-old intermediate
+
+Consider a build where an object uses a generated header and the header
+depends on a source file.
+
+```make
+.SECONDARY: obj.h
+obj.o: obj.h
+	$(CC) -c obj.c -o $@
+obj.h: obj.c
+	./generate-header obj.c > $@
+```
+
+`make -o obj.h obj.o` skips the header recipe. If `obj.o` exists, make
+still checks `obj.c` against the object's timestamp. Editing `obj.c` can
+therefore trigger compilation. The header keeps its logical old timestamp,
+so it appears in `$<` and `$^` but can be absent from `$?`. Each object
+sharing that header uses its own clock. A parallel build waits for any
+running source update before deciding whether to compile.
+
+The [raw filename fixture](../tests/cases/old-intermediate-raw-implicit/Makefile)
+uses implicit rules. The [shared object fixture](../tests/cases/old-intermediate-shared-parents/Makefile)
+checks that a delayed prerequisite expands only once. Other cases cover a
+missing input, [question mode](../tests/cases/old-intermediate-query-stop/Makefile),
+and the ordinary file and combined `-o`/`-W` controls. This comparison keeps
+the existing [intermediate cleanup policy](intermediate-policy.md).
+
+## Restarts and double-colon declarations
+
 The restart cases cover normal goals, non-executing modes, imported counters
 and ordered double-colon visits. A synthetic double-colon entry can select a
 pattern rule or fall back to `.DEFAULT`. The selected recipe has its own

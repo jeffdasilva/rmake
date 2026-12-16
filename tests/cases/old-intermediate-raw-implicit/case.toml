@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "old-intermediate-raw-implicit"
+requirement = "options.assumed-old-intermediates"
+candidate = "required"
+description = "An implicit source with a non-UTF-8 stem invalidates an existing object without regenerating the secondary header."
+provenance = "Original intermediate inspection fixture with invocation-only file assumptions and explicit clocks."
+args_hex = ["2d7252", "2d2d6e6f2d7072696e742d6469726563746f7279", "2d6f", "6f626aff2e68", "6f626aff2e6f"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout_hex = "6275696c74206f626aff2e6f2066726f6d206f626aff2e68206368616e6765643d5b5d0a"
+stderr = ""

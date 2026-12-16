@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "old-intermediate-async"
+requirement = "options.assumed-old-intermediates"
+candidate = "required"
+description = "A parent resumes after a generated input finishes under the pipe jobserver."
+provenance = "Original intermediate inspection fixture with invocation-only file assumptions and explicit clocks."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-o", "obj.h", "obj.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "generating\nbuilt obj.o from obj.h changed=[]\n"
+stderr = ""

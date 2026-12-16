@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "old-intermediate-global"
+requirement = "options.assumed-old-intermediates"
+candidate = "required"
+description = "A global secondary policy compares the nested source without updating it."
+provenance = "Original intermediate inspection fixture with invocation-only file assumptions and explicit clocks."
+args = ["-rR", "--no-print-directory", "-o", "obj.h", "obj.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "built obj.o from obj.h changed=[]\n"
+stderr = ""

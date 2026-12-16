@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "old-intermediate-what-if-control"
+requirement = "options.assumed-old-intermediates"
+candidate = "required"
+description = "A simultaneous what-if operand on the same header forces the object without checking the missing input."
+provenance = "Original intermediate inspection fixture with invocation-only file assumptions and explicit clocks."
+args = ["-rR", "--no-print-directory", "-W", "obj.h", "-o", "obj.h", "obj.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "built obj.o from obj.h changed=[obj.h]\n"
+stderr = ""

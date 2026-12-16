@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "old-intermediate-touch"
+requirement = "options.assumed-old-intermediates"
+candidate = "required"
+description = "Touch mode updates the stale parent and skips the assumed-old header."
+provenance = "Original intermediate inspection fixture with invocation-only file assumptions and explicit clocks."
+args = ["-rR", "--no-print-directory", "-t", "-o", "obj.h", "obj.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "touch obj.o\n"
+stderr = ""
