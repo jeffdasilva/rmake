@@ -175,6 +175,13 @@ def phony_assumption_models() -> list[Model]:
     newer = b" Prerequisite 'hdr' is newer than target 'out'.\n"
     query = b"Must remake target 'out'.\nTarget file 'out' needs to be remade under -q.\n"
     build = b"Must remake target 'out'.\nbuild\nSuccessfully remade target file 'out'.\n"
+    forced = (nested.removesuffix(b" No need to remake target 'hdr'.\n")
+              + b" Making 'hdr' due to always-make flag.\n Must remake target 'hdr'.\n")
+    success = b" Successfully remade target file 'hdr'.\n"
+    forced_parent = parent + forced + b"header\n" + success + cached + finished
+    forced_query = (parent + forced + b" Target file 'hdr' needs to be remade under -q.\n"
+                    + b" Considering target file 'hdr'.\n Recently tried and failed to update file 'hdr'.\n"
+                    + finished + b"Giving up on target file 'out'.\n")
     old, new = ('-o', 'hdr'), ('-W', 'hdr')
     rows = (
         ('current', ('-q', *old), 0, parent + cached + finished
@@ -187,17 +194,25 @@ def phony_assumption_models() -> list[Model]:
         ('named', ('-q', *new, 'hdr'), 1, header + parent + prune + cached + finished + newer + query),
         ('pipe', ('-q', '-j2', '--jobserver-style=pipe', *new), 1,
          parent + nested + cached + finished + newer + query),
+        ('forced', ('-B', *new), 0, forced_parent + newer + build),
+        ('forced-equal', ('-B', *new, '-W', 'out'), 0, forced_parent
+         + b" Prerequisite 'hdr' is older than target 'out'.\nMaking 'out' due to always-make flag.\n" + build),
+        ('forced-query', ('-B', '-q', *new), 1, forced_query),
+        ('forced-query-repeat', ('-B', '-q', *new), 1, forced_query),
+        ('forced-pipe', ('-B', '-n', '-j2', '--jobserver-style=pipe', *new), 0,
+         parent + forced + b"echo header\n" + success + cached + finished + newer
+         + b"Must remake target 'out'.\necho build\nSuccessfully remade target file 'out'.\n"),
     )
     result = []
     for suffix, options, status, body in rows:
         secondary = b'' if suffix == 'ordinary' else b'.SECONDARY: hdr\n'
-        inputs = b'hdr hdr' if suffix == 'repeat' else b'hdr'
+        inputs = b'hdr hdr' if suffix in ('repeat', 'forced-query-repeat') else b'hdr'
         makefile = b'.PHONY: hdr\n' + secondary + b'out: ' + inputs + b'\n\t@echo build\nhdr: src\n\t@echo header\n'
         files = {'Makefile': makefile, 'src': b'source\n', 'hdr': b'header\n', 'seen': b'anchor\n'}
         if suffix != 'missing':
             files['out'] = b'object\n'
         clocks = {key: 1_600_000_000_000_000_000 + i * 1_000_000_000 for i, key in enumerate(files)}
-        controller = b'Using jobserver controller 3,4\n' if suffix == 'pipe' else b''
+        controller = b'Using jobserver controller 3,4\n' if '-j2' in options else b''
         stdout = start + controller + goals + body
         result.append(Model('debug-phony-assumed-' + suffix, files,
                             ('-rR', '--no-print-directory', '--debug=v', *options, 'out'), {},

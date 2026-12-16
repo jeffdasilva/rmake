@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "assumed-phony-update-pipe-control"
+requirement = "options.assumed-phony-updates"
+candidate = "required"
+description = "A missing phony secondary without an assumed age stays out of the changed list after a parallel visit."
+provenance = "Original phony update fixture with fixed initial clocks and explicit build effects."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "main.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "header=[FORCE]\nobject=[]\ncached\n"
+stderr = ""

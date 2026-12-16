@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "assumed-phony-update-query-named"
+requirement = "options.assumed-phony-updates"
+candidate = "required"
+description = "A named phony secondary retains its query verdict when its consumer also requests it."
+provenance = "Original phony update fixture with fixed initial clocks and explicit build effects."
+args = ["-rR", "--no-print-directory", "-q", "-B", "config.h", "main.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = ""
+stderr = ""

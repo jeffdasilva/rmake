@@ -125,10 +125,16 @@ An initial freshness check can inspect that input silently. If the object
 needs rebuilding, make reports the visit when it requests the update.
 
 A header listed in both `.PHONY` and `.SECONDARY` gets a direct visit
-under `-o` or `-W`. If the object needs rebuilding, expect another
-`was considered already` message for each occurrence of the header.
-That extra visit does not rerun the header recipe. With `-W`, verbose
-output can also explain how old the header's own inputs are.
+under `-o` or `-W`. If the object needs rebuilding, a successful header
+update gets a `was considered already` message on each forced revisit.
+A query can instead say `Recently tried and failed to update file` when
+the header itself needs rebuilding. Neither message runs the recipe again.
+
+After `-B -W hdr` forces a phony header recipe, its
+[what-if clock](assumed-files.md#preserve-a-phony-headers-what-if-age)
+still counts as newer than an ordinary object. With `-W out` too,
+the clocks are equal. GNU reports the header as older and explains
+that the always-make flag forced the object recipe.
 
 ## Enable verbose output during a build
 

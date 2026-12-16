@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "assumed-phony-update-old-control"
+requirement = "options.assumed-phony-updates"
+candidate = "required"
+description = "Combining old and new suppresses the header recipe while retaining its newest age."
+provenance = "Original phony update fixture with fixed initial clocks and explicit build effects."
+args = ["-rR", "--no-print-directory", "-W", "config.h", "-o", "config.h", "main.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "object=[config.h]\n"
+stderr = ""

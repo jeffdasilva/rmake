@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "assumed-phony-update-changed"
+requirement = "options.assumed-phony-updates"
+candidate = "required"
+description = "A forced phony header keeps its what-if timestamp and appears in the changed input list."
+provenance = "Original phony update fixture with fixed initial clocks and explicit build effects."
+args = ["-rR", "--no-print-directory", "-W", "config.h", "main.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "header=[FORCE]\nobject=[config.h]\n"
+stderr = ""
