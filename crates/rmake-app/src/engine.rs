@@ -9438,6 +9438,10 @@ impl Engine {
     }
 
     fn ordinary_implicit_leaf_reentry(&self) -> bool {
+        self.options.no_rules && self.ordinary_leaf_reentry()
+    }
+
+    fn ordinary_leaf_reentry(&self) -> bool {
         // A permanent GPATH result is already an alias. A tentative
         // VPATH result still needs a new lookup, even when another
         // directory on the search path is permanent.
@@ -9445,7 +9449,7 @@ impl Engine {
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
             && !self.parallel_graph()
-            && self.ordinary_implicit_search_routes()
+            && self.ordinary_search_routes()
     }
 
     fn inferred_search_leaf(&self, target: &[u8]) -> bool {
@@ -13855,15 +13859,15 @@ impl Engine {
     }
 
     fn implicit_child_vpath_searches_allowed(&self) -> bool {
-        self.gpath_dirs.is_empty() && self.ordinary_implicit_search_routes()
+        self.options.no_rules && self.gpath_dirs.is_empty() && self.ordinary_search_routes()
     }
 
-    fn ordinary_implicit_search_routes(&self) -> bool {
+    fn ordinary_search_routes(&self) -> bool {
         let selective = self
             .database
             .database_vpaths()
             .flat_map(|path| path.directories);
-        self.ordinary_implicit_history_allowed()
+        self.ordinary_implicit_update()
             && (!self.vpath_dirs.is_empty() || self.database.has_vpaths())
             && selective.chain(&self.vpath_dirs).all(|directory| {
                 let path = directory.strip_suffix(b"/").unwrap_or(directory);
@@ -15599,7 +15603,9 @@ impl Engine {
         for clause in secondary.iter() {
             ready[clause.index] = false;
         }
-        let track_bindings = branch.is_none() && self.ordinary_implicit_leaf_reentry();
+        // An explicit clause can reuse a completed file regardless of
+        // whether built-in rules participated in its earlier lookup.
+        let track_bindings = branch.is_none() && self.ordinary_leaf_reentry();
         let mut tentative = HashMap::new();
         let mut merged_inputs = Vec::new();
         if track_bindings
