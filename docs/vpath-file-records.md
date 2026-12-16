@@ -70,6 +70,14 @@ are skipped even when a local `scan` has since appeared. A [first visit by
 physical name](../tests/cases/vpath-deferred-physical-unseen/Makefile)
 still performs its own implicit search.
 
+If a rule discards a tentative path and rebuilds `scan` locally, the
+physical key `inputs/scan` still identifies its completed update. A
+[deferred occurrence](../tests/cases/vpath-rebuilt-physical-single/Makefile)
+uses the recipe name `scan`. This can remove a [duplicate order-only
+input](../tests/cases/vpath-rebuilt-physical-order-only/Makefile) and prevents
+another [implicit recipe](../tests/cases/vpath-rebuilt-physical-implicit/Makefile)
+from running under the discarded name.
+
 This applies with [built-in rules enabled](../tests/cases/secondary-builtin-search-local/Makefile)
 and with a [selective search path](../tests/cases/secondary-builtin-search-selective/Makefile).
 An earlier implicit search for a way to build the file does not bind a
