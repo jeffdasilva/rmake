@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-slot-include"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A nested include appends to a declared status after a temporary search has supplied a different result."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+before=[topic.mid|topic|31]
+recipe=[31 tail]
+'''
+stderr = ""

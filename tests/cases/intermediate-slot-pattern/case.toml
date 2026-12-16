@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-slot-pattern"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "An activated pattern binding leaves the file's local slot free for the temporary result."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+child=[7|override]
+recipe=[7|override]
+'''
+stderr = ""
