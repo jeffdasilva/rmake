@@ -13314,7 +13314,7 @@ impl Engine {
             && self
                 .file_traversals
                 .outcome(searched)
-                .is_some_and(|outcome| !outcome.failed && !outcome.ran && outcome.time.is_some())
+                .is_some_and(|outcome| !outcome.failed && outcome.time.is_some())
             && input.split(|b| *b == b'/').all(|part| {
                 !matches!(part, b"" | b"." | b"..")
                     && part
@@ -13330,6 +13330,10 @@ impl Engine {
             .aliases
             .detach_leaf(input)
             .expect("standalone search alias");
+        // A search after a recipe can also cache the completed update
+        // under the old spelling. Keep it only on the destination so
+        // the new edge can search again when no local file appears.
+        self.file_traversals.remove_outcome(input);
         self.retain_prebound_leaves(input, &name, merged);
     }
 
