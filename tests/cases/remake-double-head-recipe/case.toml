@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "remake-double-head-recipe"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A later makefile recipe reads the first branch's prerequisites and shell result before the restart."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[generated.mk|first|first|stamp|7]
+'''
+stderr = ""

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "remake-double-head-secondary"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A deferred word in a later branch uses the named include's head while its own shell status stays local."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[generated.mk|first|7 vs generated.mk|second|13]
+'''
+stderr = ""

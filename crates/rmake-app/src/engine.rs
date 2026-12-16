@@ -1301,11 +1301,9 @@ impl rmake_core::diagnostic::TargetReadReceiver for TargetReads<'_> {
     }
 
     fn named_owner<'a>(&self, mut owner: ScopeParent<&'a [u8]>) -> ScopeParent<&'a [u8]> {
-        // The job count does not change which branch a named assignment
-        // reopens. Remade makefiles and renamed records keep their own path.
-        if owner.branch.is_some()
-            && (self.remaking || self.aliases.contains_source_or_destination(owner.target))
-        {
+        // Named assignments reopen the head during makefile remakes too.
+        // Renamed records keep their separate lookup path.
+        if owner.branch.is_some() && self.aliases.contains_source_or_destination(owner.target) {
             owner.branch = None;
         }
         owner
@@ -22749,7 +22747,6 @@ impl Engine {
         if let Some(scope) = self.database_branch_contexts.get(&key) {
             let mut scope = scope.clone();
             if ordinal != 0
-                && !self.remaking
                 && !self.aliases.contains_source_or_destination(&key.0)
                 && let Some(head) = self.database_branch_contexts.get(&(key.0, 0))
             {

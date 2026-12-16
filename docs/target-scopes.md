@@ -295,6 +295,14 @@ status. A named assignment can update the head after a later branch has
 prepared its prerequisites. The later branch sees the updated head where
 it has no local binding of its own.
 
+The same lookup applies while remaking an included makefile or one of
+its prerequisites. A later branch can use an eager assignment to capture
+the head's automatic variables and shell result in the generated file.
+The [restarted reader](../tests/cases/remake-double-head-recipe/Makefile)
+then sees those values. A later branch with its own
+[shell result](../tests/cases/remake-double-head-write/Makefile) keeps it
+when a prerequisite updates the head.
+
 ### Imported variables and privacy
 
 With `-e`, GNU initially reports an untouched imported variable's origin as `environment`. A conflicting **global** assignment promotes it to `environment override`. An ordinary target assignment can win before that promotion; a preceding global collision makes the environment win. A collision after the target assignment does not retroactively replace the local value. Importing every environment variable with override origin at startup cannot reproduce these distinctions.
