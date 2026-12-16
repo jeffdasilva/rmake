@@ -5644,6 +5644,34 @@ fn missing_rule_stop_preserves_completed_hidden_input_records() {
 }
 
 #[test]
+fn running_normal_and_order_only_inputs_differ_for_an_existing_parent() {
+    for (deps, code, message) in [
+        ("middle active", 1, "concurrent\n"),
+        ("middle | active", 0, "separate\n"),
+    ] {
+        let source = format!(
+            ".SECONDARY: middle\n\
+             all: {deps} ; @:\n\
+             middle: ; @$(file >ready,go):\n\
+             active: ; +@n=0; while test ! -f ready && test $$n -lt 30; do \
+             sleep .01; n=$$((n+1)); done; \
+             if test -f ready; then echo concurrent; else echo separate; fi\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file("all", b"prior", 1_600_000_010, 0);
+        let output = project
+            .command()
+            .args(["-j2", "-q", "all"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{:?}", output.stderr);
+        assert_eq!(output.stdout, message.as_bytes());
+        assert_eq!(project.0.join("ready").exists(), code == 1);
+        assert_eq!(fs::read(project.0.join("all")).unwrap(), b"prior");
+    }
+}
+
+#[test]
 fn secondary_markers_follow_the_initial_file_observation() {
     for policy in [".SECONDARY: item.mid", ".SECONDARY:"] {
         for rule in ["item.mid:", "item.mid::", "%.mid:", "item.mid peer.mid &:"] {

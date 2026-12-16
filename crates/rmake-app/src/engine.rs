@@ -1687,6 +1687,14 @@ enum DeferredIntermediate {
     Reconsider(usize),
 }
 
+impl DeferredIntermediate {
+    fn index(&self) -> usize {
+        match self {
+            Self::Build { index, .. } | Self::Reconsider(index) => *index,
+        }
+    }
+}
+
 impl RuleState {
     // Prerequisites from every peer inherit the recipe owner's branch.
     // A peer's own scope is used only to expand its dependency list.
@@ -20590,8 +20598,11 @@ impl Engine {
                     break;
                 }
                 state.next += 1;
-                if state.outcome.fatal || (state.outcome.failed && !self.options.keep_going) {
-                    state.stopped = true;
+                if state.outcome.fatal
+                    || ((state.outcome.failed || state.outcome.question_outdated)
+                        && !self.options.keep_going)
+                {
+                    self.stop_prerequisite_scan(&mut state);
                 }
                 continue;
             }
@@ -20670,11 +20681,7 @@ impl Engine {
                 || (((child.failed && !deferred) || child.question_outdated)
                     && !self.options.keep_going)
             {
-                if child.question_outdated && !child.fatal && !self.forced_query_stop {
-                    let end = state.rule.dependencies.len();
-                    self.defer_unvisited_query_intermediates(&mut state, end);
-                }
-                state.stopped = true;
+                self.stop_prerequisite_scan(&mut state);
             }
         }
         // Revisit suspended children in traversal order without replaying the
@@ -20785,35 +20792,64 @@ impl Engine {
         // A stale parent can launch its intermediate while a sibling
         // is running. A later request for that same file then shares
         // the parent's update and retains its own goal summary.
-        if !waiting || self.ready_intermediate_goal(&state) {
+        let ready_named = waiting && self.ready_named_intermediates(&state);
+        if !waiting || self.ready_intermediate_goal(&state) || ready_named {
             self.apply_graph_abort(&mut state.outcome);
             // In question mode a stale parent still revisits its deferred
             // intermediates. This publishes their verdicts and expands any
             // grouped peers even when an input already answered the query.
             let query = self.options.question && !self.remaking && !self.forced_query_stop;
             // With -k a failed input can coexist with other deferred work.
-            // Settle that work under -q without reopening an aborted graph.
+            // A parallel update pass may have yielded at .WAIT with
+            // independent named intermediates still left to run.
             let continuing = self.options.keep_going
                 && !state.outcome.fatal
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
-            let can_build = (!state.outcome.failed || (query && continuing))
+            let can_build = (!state.outcome.failed
+                || (continuing
+                    && (query || (!self.options.question && self.named_parallel_updates(&state)))))
                 && (!state.outcome.question_outdated || query);
             // A kept failure can still expose a pre-completed -o visit.
-            // It must never launch new work outside the normal query pass.
+            // Reporting that visit never authorizes a new recipe.
             let trace_old = continuing
                 && state.outcome.failed
                 && !self.remaking
                 && self.assumptions.is_some()
                 && self.output.debug_mask().has(crate::debug::Mask::VERBOSE);
-            if state.stale && !state.deferred_intermediates.is_empty() && (can_build || trace_old) {
+            if (state.stale || ready_named)
+                && !state.deferred_intermediates.is_empty()
+                && (can_build || trace_old)
+            {
                 let observe_intermediate = !self.remaking
                     && self.active_makefile_remake.is_none()
                     && !self.parallel_graph()
                     && state.branch.is_none()
                     && self.ordinary_queries.first_verdict.is_none()
                     && !MakefileModes::from_options(&self.options).active();
+                if state.waited_for_prerequisites && state.order.is_empty() {
+                    // A suspended inspection may have finished after a
+                    // later input was queued. Visit the earlier edge first.
+                    state
+                        .deferred_intermediates
+                        .sort_by_key(DeferredIntermediate::index);
+                }
+                // The update pass starts at the beginning. If inspection
+                // left a worker running, stop at the first .WAIT. Otherwise
+                // stop at the first barrier after a newly started job.
+                let mut deferred_barrier = if waiting && state.order.is_empty() {
+                    state
+                        .rule
+                        .dependencies
+                        .iter()
+                        .position(Dependency::is_wait_barrier)
+                } else {
+                    None
+                };
                 for deferred in &state.deferred_intermediates {
+                    if deferred_barrier.is_some_and(|barrier| deferred.index() > barrier) {
+                        break;
+                    }
                     let (dependency, index) = match deferred {
                         DeferredIntermediate::Build { .. } if !can_build => continue,
                         DeferredIntermediate::Build { name, index } => (name, *index),
@@ -20889,6 +20925,14 @@ impl Engine {
                         None,
                     );
                     let pending = self.pending(dependency);
+                    if pending && deferred_barrier.is_none() && state.order.is_empty() {
+                        deferred_barrier = Some(
+                            state.rule.dependencies[index + 1..]
+                                .iter()
+                                .position(Dependency::is_wait_barrier)
+                                .map_or(state.rule.dependencies.len(), |offset| index + 1 + offset),
+                        );
+                    }
                     if observe_intermediate
                         && !pending
                         && child.ran
@@ -21019,11 +21063,25 @@ impl Engine {
                 }
             }
             self.visiting.remove(target);
-            let outcome = state.outcome;
+            // A running rule has no final query verdict for its parent.
+            // Keep the provisional answer in the suspended frame so it
+            // survives a resume, including a revisit at a .WAIT barrier.
+            let mut outcome = state.outcome;
+            if !self.remaking && self.options.question && !self.forced_query_stop && !outcome.failed
+            {
+                outcome.question_outdated = false;
+            }
             self.pending_rules.insert(target.to_vec(), state);
             return outcome;
         }
         self.finish_rule(target, state)
+    }
+
+    fn stop_prerequisite_scan(&self, state: &mut RuleState) {
+        if state.outcome.question_outdated && !state.outcome.fatal && !self.forced_query_stop {
+            self.defer_unvisited_query_intermediates(state, state.rule.dependencies.len());
+        }
+        state.stopped = true;
     }
 
     // The first query verdict ends prerequisite inspection. A stale parent
@@ -21049,6 +21107,48 @@ impl Engine {
                     });
             }
         }
+    }
+
+    fn named_parallel_updates(&self, state: &RuleState) -> bool {
+        self.parallel_graph()
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
+            && state
+                .deferred_intermediates
+                .iter()
+                .any(|entry| matches!(entry, DeferredIntermediate::Build { .. }))
+            && state.deferred_intermediates.iter().all(|entry| {
+                let DeferredIntermediate::Build { name, .. } = entry else {
+                    // A pre-completed input needs only a diagnostic visit.
+                    return true;
+                };
+                self.special(b".SECONDARY", name, false)
+                    || self.special(b".INTERMEDIATE", name, false)
+            })
+    }
+
+    // Once all inspections finish, a sibling recipe need not delay an
+    // independently declared intermediate. Use the worker's starting
+    // timestamp for this pass without committing the parent's final age.
+    fn ready_named_intermediates(&self, state: &RuleState) -> bool {
+        !state.waited_for_prerequisites
+            && (!state.stopped || (state.outcome.question_outdated && !self.forced_query_stop))
+            && (state.next == state.rule.dependencies.len()
+                || (state.order.is_empty()
+                    && state.rule.dependencies[state.next].is_wait_barrier()))
+            && state.inspections.is_empty()
+            && state
+                .group
+                .as_ref()
+                .is_none_or(|group| group.wait_frontiers.is_empty())
+            && self.named_parallel_updates(state)
+            && (state.stale
+                || state.rule.normal_prerequisites().any(|name| {
+                    !state.dropped.contains(name)
+                        && self.parallel_jobs.primary.get(name).is_some_and(|job| {
+                            job.before.is_none() || job.before > state.comparison
+                        })
+                }))
     }
 
     fn ready_intermediate_goal(&self, state: &RuleState) -> bool {

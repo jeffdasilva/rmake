@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-parallel-kept-missing"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A missing ordinary input under keep-going does not prevent a stale parent from updating an independent named intermediate."
+provenance = "Original parallel intermediate fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "-k", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "independent\n"
+stderr = "make: *** No rule to make target 'absent', needed by 'all'.\nmake: Target 'all' not remade because of errors.\n"

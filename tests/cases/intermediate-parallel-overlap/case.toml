@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-parallel-overlap"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A grouped parent can update an independent intermediate while another prerequisite is running."
+provenance = "Original parallel intermediate fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+concurrent
+'''
+stderr = ""

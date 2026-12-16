@@ -1088,6 +1088,22 @@ This preserves [exit status 2](../tests/cases/intermediate-query-error-status/Ma
 when a later recursive line would have returned 1. A fatal expansion
 stops the pass in either mode.
 
+With two jobs, a stale parent can start its named intermediate while
+[another prerequisite is running](../tests/cases/intermediate-parallel-overlap/Makefile).
+The running job's initial timestamp matters for normal inputs. An
+order-only input cannot force that update. If the named file has no rule,
+the stop can include the [waiting notice](../tests/cases/intermediate-parallel-dispatch/Makefile).
+A suspended query holds its provisional answer until its prerequisites
+settle. The [deferred update pass](../tests/cases/intermediate-parallel-barrier/Makefile)
+also respects a `.WAIT` barrier in declaration order when the earlier
+inspection did not start a job. A
+[completed assumed-old input](../tests/cases/intermediate-parallel-assumed/Makefile)
+does not delay work on its side of the barrier. With `-k`, a
+[failed worker](../tests/cases/intermediate-parallel-keep/Makefile) still
+allows independent named intermediates to run after the barrier.
+A [resumed inspection](../tests/cases/intermediate-parallel-inspection/Makefile)
+keeps its declaration position when deciding which query input runs first.
+
 For a local serial build, a consumer tests each prerequisite's age when it
 visits that prerequisite. A later order-only peer can rebuild the same file
 through an implicit group. The earlier rebuild decision still stands, while

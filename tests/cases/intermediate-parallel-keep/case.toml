@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-parallel-keep"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A kept worker failure lets the next named secondary run after the barrier."
+provenance = "Original parallel intermediate fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "-k", "-o", "old", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "resumed\n"
+stderr = "make: *** [Makefile:3: active] Error 2\nmake: Target 'all' not remade because of errors.\n"
