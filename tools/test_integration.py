@@ -482,6 +482,141 @@ class IntegrationTests(unittest.TestCase):
         self.assertNotEqual(shared['smoke_stdout_hex'],
                             shared['header_rebuild']['fresh_smoke_stdout_hex'])
 
+    def test_install_retry_checks_partial_payload_and_recovers_before_the_final_smoke(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        shared, _ = i.project_profiles(plan)[i.ZLIB_SHARED]
+        staged = shared['staged_install']
+        removed = staged['uninstall']['removed']
+        change = shared['header_rebuild']
+        phases = ('fresh', 'fresh-install', 'fresh-smoke', 'noop', 'rebuild', 'install', 'smoke',
+                  'uninstall', 'failed-install', 'reinstall', 'reinstall-noop', 'reinstall-smoke')
+        install_out = bytes.fromhex(staged['stdout_hex'])
+        install_error = (b"mkdir: cannot create directory 'stage/usr/include': File exists\n"
+                         b"cp: target 'stage/usr/include': Not a directory\n"
+                         b"make: *** [Makefile:346: install] Error 1\n")
+        for fault, engine, expected_phase in (
+            ('none', 0, None), ('success', 0, 'failed-install'), ('wrong-output', 0, 'failed-install'),
+            ('wrong-error', 1, 'failed-install'), ('child', 0, 'failed-install'), ('limit', 0, 'failed-install'),
+            ('partial', 0, 'failed-install'), ('blocker', 0, 'failed-install'), ('marker', 0, 'failed-install'),
+            ('object', 0, 'failed-install'), ('mode', 0, 'reinstall'), ('link', 0, 'reinstall-noop'),
+            ('touched', 2, 'reinstall-noop'), ('smoke', 0, 'reinstall-smoke'),
+        ):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                fixture, runtime = root / 'fixture', root / 'runtime'
+                fixture.mkdir()
+                runtime.mkdir()
+                (fixture / 'zlib.h').write_bytes(bytes.fromhex(change['before_hex']))
+                launches = []
+
+                def capture(command, work, _environment, _timeout):
+                    driver, slot = divmod(len(launches), len(phases))
+                    phase = phases[slot]
+                    launches.append(phase)
+                    problem = fault if driver == engine else None
+                    stage = work / 'stage'
+                    include = stage / 'usr/include'
+                    library = stage / 'usr/lib/libz.so.1.3.2'
+                    if phase.endswith('smoke'):
+                        self.assertEqual(Path(command[1]).name, staged['witness'])
+                        self.assertFalse((library.parent / '.integration-keep').exists())
+                        output = bytes.fromhex(change['fresh_smoke_stdout_hex'] if phase == 'fresh-smoke'
+                                               else shared['smoke_stdout_hex'])
+                        if phase == 'reinstall-smoke' and problem == 'smoke':
+                            output = b'wrong version'
+                        return output, b'', 0, None, False
+                    self.assertEqual(command[1:1 + len(shared['args'])], shared['args'])
+                    if phase in ('fresh', 'rebuild'):
+                        for name in shared['watched']:
+                            target = work / name
+                            target.write_bytes(b'!<arch>\n' if name.endswith('.a') else b'\x7fELF')
+                            stamp = 10 if phase == 'fresh' else 20
+                            os.utime(target, ns=(stamp, stamp))
+                    if phase == 'uninstall':
+                        self.assertEqual(command[-3:], [*i.STAGED_INSTALL_ARGS[:-1], 'uninstall'])
+                        for name in removed:
+                            (stage / name).unlink()
+                    elif phase.endswith('install'):
+                        self.assertEqual(command[-3:], list(i.STAGED_INSTALL_ARGS))
+                        self.assertEqual(include.is_file(), phase == 'failed-install')
+                        if phase == 'reinstall':
+                            self.assertFalse(include.exists())
+                        for name in removed:
+                            if include.is_file() and name.startswith('usr/include/'):
+                                continue
+                            output = stage / name
+                            output.parent.mkdir(parents=True, exist_ok=True)
+                            output.unlink(missing_ok=True)
+                            if name in ('usr/lib/libz.so', 'usr/lib/libz.so.1'):
+                                output.symlink_to(library.name)
+                            else:
+                                output.write_bytes(name.encode())
+                        if phase == 'failed-install':
+                            if problem == 'partial':
+                                library.unlink()
+                            for key, path in [('blocker', include), ('marker', library.parent / '.integration-keep'),
+                                              ('object', work / 'adler32.lo')]:
+                                if problem == key:
+                                    os.utime(path, ns=(77, 77))
+                            return (b'' if problem == 'wrong-output' else install_out,
+                                    b'wrong' if problem == 'wrong-error' else install_error,
+                                    0 if problem == 'success' else 2, 'wall' if problem == 'limit' else None,
+                                    problem == 'child')
+                        if phase == 'reinstall' and problem == 'mode':
+                            library.chmod(0o700)
+                        return install_out, b'', 0, None, False
+                    else:
+                        self.assertEqual(command[-1], 'all')
+                        if phase == 'reinstall-noop' and problem in ('link', 'touched'):
+                            path = library.parent / 'libz.so' if problem == 'link' else library
+                            os.utime(path, ns=(88, 88), follow_symlinks=False)
+                    return b'', b'', 0, None, False
+
+                with patch.object(h, 'capture', side_effect=capture):
+                    row = i.campaign(shared, fixture, runtime, [root / 'gnu', root / 'gnu', root / 'candidate'],
+                                     plan, root, install_retry=True)
+                self.assertEqual(row['passed'], expected_phase is None)
+                if expected_phase:
+                    self.assertEqual(launches, list(phases) * engine + list(phases[:phases.index(expected_phase) + 1]))
+                    self.assertEqual(row.get('unexpected_gnu'),
+                                     {'run': engine + 1, 'phase': expected_phase} if engine < 2 else None)
+                else:
+                    self.assertEqual(launches, list(phases) * 3)
+                    for run in row['runs']:
+                        witness = run['staged_reinstall_witness']
+                        self.assertEqual(witness['blocker']['before'], witness['blocker']['after'])
+                        self.assertEqual(set(witness['noop_payload']), set(removed))
+                        self.assertEqual(witness['reinstalled_payload'], witness['noop_payload'])
+                self.assertEqual(sum(len(run['parts']) for run in row['runs']), len(launches))
+                raw = json.loads(records.restore(row['runs'][-1]['parts'][phases.index('failed-install')]))
+                self.assertEqual(raw['returncode'], 0 if fault == 'success' else 2)
+                if fault in ('success', 'child', 'limit'):
+                    self.assertFalse(raw['filesystem_complete'])
+                elif fault == 'none':
+                    self.assertEqual(bytes.fromhex(raw['stderr_hex']), install_error)
+                    self.assertEqual(raw['filesystem']['work/stage/usr/include']['type'], 'file')
+                    self.assertIn('work/stage/usr/lib/libz.so', raw['filesystem'])
+                    self.assertNotIn('work/stage/usr/include/zlib.h', raw['filesystem'])
+
+    def test_install_retry_never_replaces_a_directory_beyond_the_stage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / 'work'
+            (work / 'stage').mkdir(parents=True)
+            outside = Path(tmp) / 'outside'
+            (outside / 'include').mkdir(parents=True)
+            (work / 'stage/usr').symlink_to(outside)
+            with self.assertRaisesRegex(h.HarnessError, 'real staged include directory'):
+                i.blocked_install(self.fail, work, {}, [], {})
+            self.assertTrue((outside / 'include').is_dir())
+            self.assertEqual(list((outside / 'include').iterdir()), [])
+
+    def test_install_retry_only_accepts_the_staged_shared_profile(self):
+        for extra in (['--case', 'zlib-1.3.2'], ['--bootstrap-only'], ['--link-retry']):
+            with self.subTest(extra=extra), patch.object(i, 'archive_for') as archive, \
+                    patch('sys.stderr', new_callable=io.StringIO), self.assertRaises(SystemExit):
+                i.main(['--install-retry', *extra])
+            archive.assert_not_called()
+
     def test_busybox_build_reuses_the_config_source_and_pins_the_reviewed_edits(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))
         config, source = cases['busybox-1.37.0']
@@ -894,6 +1029,7 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(status, 0)
                 archive.assert_called_once_with(cases[names[0]][1], i.ROOT / '.tools/integration')
                 for name, setup, call in zip(names, prepare.call_args_list, run.call_args_list, strict=True):
+                    self.assertFalse(call.kwargs['install_retry'])
                     original = cases[name][0]
                     self.assertEqual(setup.args[0], original['configure'])
                     args = [arg.replace('CC=/usr/bin/cc', f'CC={compiler}')

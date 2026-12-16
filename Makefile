@@ -12,7 +12,7 @@ DEVELOPER_FLOW_REPORT ?= artifacts/developer-flows/development.json
 CONFORMANCE_REPORT_VARIANT ?= development
 OUTPUT_LOCK_REPORT ?= artifacts/output-lock-completion/development.json
 
-.PHONY: bootstrap-integration test-integration test-integration-retry
+.PHONY: bootstrap-integration test-integration test-integration-retry test-integration-install-retry
 .PHONY: test-database-output test-database-search test-database-numeric test-database-order-roles test-database-dry-run-time test-database-branch-metadata test-database-double-dry-run test-database-grouped test-database-implicit-grouped test-database-grouped-double
 .PHONY: test-database-lifecycle test-database-nls test-database-nls-release
 .PHONY: test-locales bootstrap-locale-data test-locale-collation
@@ -45,6 +45,7 @@ CATALOG_INSTALL_DIR ?= $(PREFIX)/share/rmake/locale
 INTEGRATION_CASE ?=
 INTEGRATION_REPORT ?= artifacts/integration/development.json
 INTEGRATION_RETRY_REPORT ?= artifacts/integration/retry-development.json
+INTEGRATION_INSTALL_RETRY_REPORT ?= artifacts/integration/install-retry-development.json
 STDIN_CASE ?=
 RESOURCE_FILE_SIZE_CASE ?=
 STDOUT_FILE_SIZE_CASE ?=
@@ -165,6 +166,7 @@ help:
 		'  test-m5-release Run the optimized Linux runtime and rule checks' \
 		'  test-integration Compare real-project builds, rebuilds and executable smokes' \
 		'  test-integration-retry Check recursive Lua link failures and retries' \
+		'  test-integration-install-retry Check a blocked zlib staged install and retry' \
 		'' \
 		'Check Makefile language and rule behavior' \
 		'  test-oracle     Validate fixtures against two oracle executions' \
@@ -611,6 +613,9 @@ test-integration: build oracle-verify
 
 test-integration-retry: build oracle-verify
 	$(PYTHON) tools/integration.py --link-retry --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_RETRY_REPORT)"
+
+test-integration-install-retry: build oracle-verify
+	$(PYTHON) tools/integration.py --install-retry --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_INSTALL_RETRY_REPORT)"
 
 test-database-numeric: build oracle-verify
 	$(PYTHON) tools/database_numeric.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "artifacts/database-output/numeric-$(CONFORMANCE_REPORT_VARIANT).json" $(if $(DATABASE_NUMERIC_CASE),--case "$(DATABASE_NUMERIC_CASE)")

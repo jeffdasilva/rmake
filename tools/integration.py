@@ -31,10 +31,14 @@ MANIFEST = ROOT / 'tests/integration/projects.json'
 SOURCE_TIME = 1600000000000000000
 IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9._-]*')
 LUA_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
-ZLIB_PROFILES = ('zlib-1.3.2', 'zlib-1.3.2-parallel-relink', 'zlib-1.3.2-staged-shared')
+ZLIB_SHARED = 'zlib-1.3.2-staged-shared'
+ZLIB_PROFILES = ('zlib-1.3.2', 'zlib-1.3.2-parallel-relink', ZLIB_SHARED)
 ALTERNATE_CC_PROFILES = ('xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo',
                          *LUA_PROFILES, *ZLIB_PROFILES)
 STAGED_INSTALL_ARGS = ('DESTDIR=stage', 'LDCONFIG=:', 'install')
+INSTALL_ERROR = (b"mkdir: cannot create directory 'stage/usr/include': File exists\n"
+                 b"cp: target 'stage/usr/include': Not a directory\n"
+                 b"make: *** [Makefile:346: install] Error 1\n")
 
 
 def safe_name(value):
@@ -216,10 +220,11 @@ def compare_ordinary_case(case, workspace, reference, candidate, *, retain_obser
     return row
 
 
-def observe(command, runtime, environment, timeout=120, *, snapshot_failed_run=True, **snapshot_limits):
+def observe(command, runtime, environment, timeout=120, *, snapshot_failed_run=True,
+            expected_status=0, **snapshot_limits):
     out, err, status, limit, leftovers = h.capture(command, runtime / 'work', environment, timeout)
     files = {}
-    if snapshot_failed_run or (status, limit, leftovers) == (0, None, False):
+    if snapshot_failed_run or (status, limit, leftovers) == (expected_status, None, False):
         files = h.snapshot({name: runtime / name for name in ('work', 'home', 'tmp')}, **snapshot_limits)
     return h.Observation(out, err, status, limit, files, leftovers)
 
@@ -252,11 +257,11 @@ def freshness_errors(fresh, noop, rebuilt):
     return errors
 
 
-def retained_file_metadata(work, names):
+def retained_file_metadata(work, names, *, allow_symlinks=False):
     observed = {}
     for name in sorted(names):
         metadata = (work / safe_name(name)).lstat()
-        if not stat.S_ISREG(metadata.st_mode):
+        if not stat.S_ISREG(metadata.st_mode) and not (allow_symlinks and stat.S_ISLNK(metadata.st_mode)):
             raise h.HarnessError('retained output must be a regular file: ' + name)
         observed[name] = {'device': metadata.st_dev, 'inode': metadata.st_ino,
                           'mtime_ns': metadata.st_mtime_ns, 'ctime_ns': metadata.st_ctime_ns}
@@ -314,7 +319,31 @@ def recover_missing_output(step, work, files, recovery, command, witness):
     return errors
 
 
-def staged_reinstall(step, work, files, removed, install_command):
+def blocked_install(step, work, files, install_command, retained):
+    # zlib installs libraries and metadata first. A file at the empty header
+    # directory makes the ignored mkdir and the subsequent copy both fail.
+    name = 'stage/usr/include'
+    blocker = work / name
+    if blocker.resolve(strict=True) != work.resolve(strict=True) / name:
+        raise h.HarnessError('blocked installation requires a real staged include directory')
+    blocker.rmdir()
+    with blocker.open('xb') as stream:
+        stream.write(b'preserve this installation blocker\n')
+    before = retained | retained_file_metadata(work, [name])
+    expected = files.copy()
+    for header in ('zlib.h', 'zconf.h'):
+        if expected.pop(f'work/{name}/{header}', None) is None:
+            raise h.HarnessError('blocked installation requires the original staged headers')
+    expected.update(h.snapshot({'work/' + name: blocker}))
+    failed = step('failed-install', install_command, expected_status=2)
+    after = retained_file_metadata(work, before)
+    if failed.filesystem != expected or after != before:
+        raise h.HarnessError('failed install changed the blocker, partial payload or retained files')
+    blocker.unlink()
+    return {'path': name, 'before': before[name], 'after': after[name]}
+
+
+def staged_reinstall(step, work, files, removed, install_command, *, retry_build=None):
     stage = work / 'stage'
     if stage.resolve(strict=True) != work.resolve(strict=True) / 'stage' or not stage.is_dir():
         raise h.HarnessError('staged uninstall requires a real disposable stage directory')
@@ -337,11 +366,25 @@ def staged_reinstall(step, work, files, removed, install_command):
     uninstalled = step('uninstall', [*install_command[:-1], 'uninstall'])
     if uninstalled.filesystem != without_payload or retained_file_metadata(work, retained) != before:
         raise h.HarnessError('staged uninstall changed files beyond the installed payload')
+    witness = {'removed_and_restored': sorted(removed), 'physically_retained': sorted(retained)}
+    if retry_build is not None:
+        witness['blocker'] = blocked_install(step, work, with_marker, install_command, before)
     reinstalled = step('reinstall', install_command)
     if reinstalled.filesystem != with_marker or retained_file_metadata(work, retained) != before:
         raise h.HarnessError('staged reinstall did not reproduce the installed payload')
+    if retry_build is not None:
+        # 'install' always copies files. Run 'all' to check a genuine no-op.
+        names = {name.removeprefix('work/') for name, entry in with_marker.items()
+                 if name.startswith('work/') and entry['type'] in ('file', 'symlink')}
+        recovered = retained_file_metadata(work, names, allow_symlinks=True)
+        noop = step('reinstall-noop', retry_build)
+        after = retained_file_metadata(work, names, allow_symlinks=True)
+        if noop.filesystem != with_marker or after != recovered:
+            raise h.HarnessError('no-op modified the recovered build or staged files')
+        witness['reinstalled_payload'] = {name: recovered['stage/' + name] for name in sorted(removed)}
+        witness['noop_payload'] = {name: after['stage/' + name] for name in sorted(removed)}
     marker.unlink()
-    return {'removed_and_restored': sorted(removed), 'physically_retained': sorted(retained)}
+    return witness
 
 
 def rebuilt_header(project, original):
@@ -399,7 +442,8 @@ def edit_configuration(work, build):
     path.write_bytes(updated)
 
 
-def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpected_gnu=False):
+def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpected_gnu=False,
+             install_retry=False):
     configuration = project.get('configuration')
     environment_plan = configuration['environment'] if configuration is not None else plan['environment']
     snapshot_limits = build_snapshot_limits(project)
@@ -455,9 +499,15 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             expected_steps += 3
             expected_stdout['uninstall'] = bytes.fromhex(uninstall['stdout_hex'])
             expected_stdout['reinstall'] = expected_stdout['install']
+    if install_retry:
+        if project['id'] != ZLIB_SHARED or uninstall is None:
+            raise h.HarnessError('installation retry requires the staged shared zlib profile')
+        expected_steps += 2
+        expected_stdout['failed-install'] = expected_stdout['install']
+        expected_stderr['failed-install'] = INSTALL_ERROR
+        expected_stdout['reinstall-noop'] = b''
     for index, binary in enumerate(binaries):
-        guard_gnu = stop_on_unexpected_gnu and index < 2
-        observation_options = dict(snapshot_limits, snapshot_failed_run=False) if guard_gnu else snapshot_limits
+        guard_gnu = (stop_on_unexpected_gnu or install_retry) and index < 2
         h.reset_workspace(case, runtime, binary)
         environment = h.clean_environment(runtime, environment_plan)
         command = [str(runtime / 'bin/make'), *project.get('args', plan['args']), project['target']]
@@ -477,14 +527,18 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 raise h.HarnessError(errors[0])
             run['errors'].extend(errors)
 
-        def step(label, arguments, timeout=120):
+        def step(label, arguments, timeout=120, *, expected_status=0):
             nonlocal phase
             phase = label
-            value = observe(arguments, runtime, environment, timeout, **observation_options)
+            options = snapshot_limits
+            if guard_gnu:
+                options = dict(options, snapshot_failed_run=False, expected_status=expected_status)
+            value = observe(arguments, runtime, environment, timeout, **options)
             steps.append(value)
-            raw = raw_observation(value, filesystem_complete=not guard_gnu or successful(value))
+            bounded = (value.returncode, value.limit, value.leftover_processes) == (expected_status, None, False)
+            raw = raw_observation(value, filesystem_complete=not guard_gnu or bounded)
             run['parts'].append(persist_part(parts, f"{project['id']}-{index}-{label}", raw))
-            if not successful(value):
+            if not bounded:
                 raise h.HarnessError(label + ': status/process bounds')
             stdout = expected_stdout.get(label)
             stderr = expected_stderr.get(label, b'' if stdout is not None else None)
@@ -555,8 +609,11 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 check(['independent executable smoke bytes'])
             elif uninstall is not None:
                 run['staged_reinstall_witness'] = staged_reinstall(
-                    step, runtime / 'work', smoke.filesystem, uninstall['removed'], install_command)
+                    step, runtime / 'work', smoke.filesystem, uninstall['removed'], install_command,
+                    retry_build=command if install_retry else None)
                 reinstall_smoke = step('reinstall-smoke', smoke_command, 10)
+                if install_retry and reinstall_smoke.filesystem != smoke.filesystem:
+                    check(['reinstalled shared library smoke changed the recovered tree'])
                 if not validate_smoke(reinstall_smoke, expected_smoke):
                     check(['independent reinstalled shared library smoke bytes'])
             if recovery is not None:
@@ -740,15 +797,23 @@ def main(argv=None, *, verify_reference=None):
     parser.add_argument('--report', type=Path)
     parser.add_argument('--bootstrap-only', action='store_true')
     parser.add_argument('--case', action='append')
-    parser.add_argument('--link-retry', action='store_true',
-                        help='test recursive Lua link failure and retry in a separate campaign')
+    retry = parser.add_mutually_exclusive_group()
+    retry.add_argument('--link-retry', action='store_true',
+                       help='test recursive Lua link failure and retry in a separate campaign')
+    retry.add_argument('--install-retry', action='store_true',
+                       help='test a blocked zlib header installation and retry in the same stage')
     parser.add_argument('--cc', type=Path,
                         help='C compiler for explicitly selected profiles: ' + ', '.join(ALTERNATE_CC_PROFILES))
     parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
                         help='retain the first unexpected GNU phase and stop before any further project execution')
     args = parser.parse_args(argv)
     if args.report is None:
-        args.report = ROOT / 'artifacts/integration' / ('retry.json' if args.link_retry else 'report.json')
+        filename = 'report.json'
+        if args.link_retry:
+            filename = 'retry.json'
+        elif args.install_retry:
+            filename = 'install-retry.json'
+        args.report = ROOT / 'artifacts/integration' / filename
     plan = json.loads(MANIFEST.read_text())
     if plan.get('schema_version') != 1:
         raise h.HarnessError('unknown integration manifest schema')
@@ -757,6 +822,10 @@ def main(argv=None, *, verify_reference=None):
         if args.bootstrap_only or args.cc is not None:
             parser.error('--link-retry requires the pinned Lua build tools and inputs')
         cases = {name: cases[name] for name in LUA_PROFILES}
+    if args.install_retry:
+        if args.bootstrap_only:
+            parser.error('--install-retry requires running the staged shared zlib build')
+        cases = {ZLIB_SHARED: cases[ZLIB_SHARED]}
     if args.case and set(args.case) - cases.keys():
         parser.error('unknown exact project or profile')
     if args.cc is not None and (
@@ -816,6 +885,11 @@ def main(argv=None, *, verify_reference=None):
         report['classification'] = 'recursive Lua link failure and retry'
         report['expected_link_failure'] = {'returncode': 2, 'stdout_hex': '', 'stderr_hex': LUA_LINK_ERROR.hex()}
         report['failure_command'] = {'path': '/usr/bin/false', 'sha256': h.sha256_file(Path('/usr/bin/false'))}
+    if args.install_retry:
+        report['classification'] = 'staged zlib installation failure and retry'
+        report['expected_install_failure'] = {
+            'returncode': 2, 'stdout_hex': cases[ZLIB_SHARED][0]['staged_install']['stdout_hex'],
+            'stderr_hex': INSTALL_ERROR.hex()}
     report['build_tools'] = build_tools
     shell = Path('/bin/sh').resolve()
     report['shell'] = {'path': str(shell), 'sha256': h.sha256_file(shell)}
@@ -861,7 +935,8 @@ def main(argv=None, *, verify_reference=None):
                                                  stop_on_unexpected_gnu=args.stop_on_unexpected_gnu)
                 else:
                     row = campaign(project, fixture, runtime, binaries, plan, parts,
-                                   stop_on_unexpected_gnu=args.stop_on_unexpected_gnu)
+                                   stop_on_unexpected_gnu=args.stop_on_unexpected_gnu,
+                                   install_retry=args.install_retry)
                 row['preparation'] = preparation
                 report['projects'].append(row)
                 print(('PASS ' if row['passed'] else 'FAIL ') + project['id'], flush=True)
