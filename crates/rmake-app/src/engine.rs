@@ -791,6 +791,20 @@ struct OptionalMakefileFailure {
     refresh_timestamp: bool,
 }
 
+enum RuleDiagnosticParent {
+    Failure(Option<Vec<u8>>),
+    Query(Vec<u8>),
+}
+
+impl RuleDiagnosticParent {
+    fn name(&self) -> Option<&[u8]> {
+        match self {
+            Self::Failure(parent) => parent.as_deref(),
+            Self::Query(parent) => Some(parent),
+        }
+    }
+}
+
 struct FailedPrerequisite {
     target: Vec<u8>,
     parent: Vec<u8>,
@@ -2148,9 +2162,10 @@ pub struct Engine {
     remake_error_cursor: Option<SharedIncludeError>,
     // A missing cause here marks a direct, suppressed failure.
     optional_remake_failures: HashMap<Vec<u8>, Option<Rc<FailedPrerequisite>>>,
-    // Missing-rule leaves retain their latest actual prerequisite edge for
-    // later diagnostics. Successful files keep no additional record.
-    missing_rule_parents: HashMap<Vec<u8>, Option<Vec<u8>>>,
+    // A deferred missing-rule message can refer to a failed leaf or to a
+    // queried prerequisite of an optional source. Keep the latest edge for
+    // its own verdict, independently of the inherited variable scope.
+    missing_rule_parents: HashMap<Vec<u8>, RuleDiagnosticParent>,
     // Existing read peers can change before their own serial remake visit.
     serial_remake_peer_times: HashMap<Vec<u8>, SystemTime>,
     // A named dry run can complete a queued source before its normal visit.
@@ -16062,21 +16077,32 @@ impl Engine {
         }
     }
 
+    fn settled_rule_parent(&self, target: &[u8]) -> Option<&RuleDiagnosticParent> {
+        let parent = self.missing_rule_parents.get(target)?;
+        let outcome = self.file_traversals.outcome(target)?;
+        let current = match parent {
+            RuleDiagnosticParent::Failure(_) => outcome.failed && !outcome.question_outdated,
+            RuleDiagnosticParent::Query(_) => outcome.question_outdated && !outcome.failed,
+        };
+        (current && !outcome.fatal && !self.pending(target)).then_some(parent)
+    }
+
     fn prepare_missing_rule_visit(&mut self, target: &[u8], parent: Option<&[u8]>) {
         if self.missing_rule_parents.is_empty() {
             return;
         }
-        let settled_failure =
-            self.file_traversals.outcome(target).is_some_and(|outcome| {
-                outcome.failed && !outcome.fatal && !outcome.question_outdated
-            }) && !self.pending(target);
-        if !settled_failure {
+        let Some(previous) = self.settled_rule_parent(target) else {
             self.missing_rule_parents.remove(target);
-        } else if let Some(parent) = parent
-            && let Some(previous) = self.missing_rule_parents.get_mut(target)
-            && previous.as_deref() != Some(parent)
+            return;
+        };
+        if let Some(parent) = parent
+            && previous.name() != Some(parent)
+            && let Some(edge) = self.missing_rule_parents.get_mut(target)
         {
-            *previous = Some(parent.to_vec());
+            match edge {
+                RuleDiagnosticParent::Failure(name) => *name = Some(parent.to_vec()),
+                RuleDiagnosticParent::Query(name) => parent.clone_into(name),
+            }
         }
     }
 
@@ -16085,18 +16111,8 @@ impl Engine {
         target: &[u8],
         fallback: Option<&'a [u8]>,
     ) -> Option<&'a [u8]> {
-        let target = self.aliases.resolve(target);
-        if self.missing_rule_parents.is_empty()
-            || !self.file_traversals.outcome(target).is_some_and(|outcome| {
-                outcome.failed && !outcome.fatal && !outcome.question_outdated
-            })
-            || self.pending(target)
-        {
-            return fallback;
-        }
-        self.missing_rule_parents
-            .get(target)
-            .map_or(fallback, |parent| parent.as_deref())
+        self.settled_rule_parent(self.aliases.resolve(target))
+            .map_or(fallback, RuleDiagnosticParent::name)
     }
 
     fn remember_optional_prerequisite(
@@ -16570,7 +16586,7 @@ impl Engine {
         // Count only dispatches after the scheduler's previsit reap and
         // load check, even if that check starts this goal's queued recipe.
         let commands_before = self.commands_started;
-        let mut reused_failed_outcome = false;
+        let mut reused_outcome = false;
         let mark_optional_visit = self.remaking
             && !self.parallel_makefile_remakes
             && self.optional_remake()
@@ -16594,7 +16610,7 @@ impl Engine {
                 depth,
                 initial_time,
                 visit,
-                &mut reused_failed_outcome,
+                &mut reused_outcome,
             )
         };
         if let Some(started) = goal_started_command {
@@ -16619,8 +16635,25 @@ impl Engine {
         if mark_optional_visit {
             self.database_optional_visits.pop();
         }
+        // A blocked optional parent can later replay this edge even if the
+        // queried child itself has no deferred diagnostic to consume.
+        if self.remaking
+            && outcome.question_outdated
+            && !outcome.failed
+            && !outcome.fatal
+            && let Some(parent) = parent
+            && !matches!(
+                self.missing_rule_parents.get(target),
+                Some(RuleDiagnosticParent::Query(_))
+            )
+        {
+            self.missing_rule_parents.insert(
+                target.to_vec(),
+                RuleDiagnosticParent::Query(parent.target.to_vec()),
+            );
+        }
         if self.optional_remake()
-            && !reused_failed_outcome
+            && !reused_outcome
             && (outcome.failed || outcome.question_outdated)
             && !outcome.fatal
         {
@@ -16644,13 +16677,13 @@ impl Engine {
         depth: usize,
         initial_time: Option<&mut Option<Option<SystemTime>>>,
         visit: BuildVisit,
-        reused_failed_outcome: &mut bool,
+        reused_outcome: &mut bool,
     ) -> Outcome {
         self.prepare_missing_rule_visit(target, parent.map(|parent| parent.target));
         if parent.is_none()
             && let Some(outcome) = self.replay_settled_double_colon_goal_failure(target, depth)
         {
-            *reused_failed_outcome = true;
+            *reused_outcome = true;
             return outcome;
         }
         let mut traced_optional_failure = false;
@@ -16927,11 +16960,11 @@ impl Engine {
                 }
                 self.file_traversals.set_outcome(target, outcome);
             }
-            // A settled failure keeps its existing reporting policy. Visiting
-            // it through an optional source does not hide a failure already
-            // reported by an earlier required source. Fresh branch dispatch
-            // and pending work return above without marking this reuse.
-            *reused_failed_outcome = outcome.failed && !outcome.question_outdated;
+            // A settled failure or query keeps its original reporting policy.
+            // Revisiting a required source through an optional prerequisite
+            // must not turn a silent query into a deferred missing-rule error.
+            // Fresh branch dispatch and pending work return above.
+            *reused_outcome = true;
             return outcome;
         }
         if self.graph_abort.is_some() || self.remake_stopped() {
@@ -17218,8 +17251,10 @@ impl Engine {
                                 || (!self.remaking && !self.parallel_graph())
                         }
                     });
-            self.missing_rule_parents
-                .insert(target.to_vec(), parent.map(|parent| parent.target.to_vec()));
+            self.missing_rule_parents.insert(
+                target.to_vec(),
+                RuleDiagnosticParent::Failure(parent.map(|parent| parent.target.to_vec())),
+            );
             if !optional {
                 self.show_makefile_error();
                 self.report_missing_rule(target, parent.map(|parent| parent.target));
@@ -18169,10 +18204,10 @@ impl Engine {
             && result.failed
             && !result.ran
             && !result.blocked
-            && self
-                .missing_rule_parents
-                .get(name)
-                .is_some_and(Option::is_none)
+            && matches!(
+                self.missing_rule_parents.get(name),
+                Some(RuleDiagnosticParent::Failure(None))
+            )
             && self.unruled_remake_source(name)
             && fs::symlink_metadata(os(name))
                 .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
@@ -25380,9 +25415,10 @@ mod tests {
                 ..Outcome::default()
             },
         );
-        engine
-            .missing_rule_parents
-            .insert(leaf.to_vec(), Some(b"first".to_vec()));
+        engine.missing_rule_parents.insert(
+            leaf.to_vec(),
+            RuleDiagnosticParent::Failure(Some(b"first".to_vec())),
+        );
         engine
             .aliases
             .insert(b"leaf-alias", leaf, AliasKind::Rename);
@@ -25431,6 +25467,10 @@ mod tests {
             None,
             Some(Outcome::default()),
             Some(Outcome {
+                question_outdated: true,
+                ..Outcome::default()
+            }),
+            Some(Outcome {
                 failed: true,
                 question_outdated: true,
                 ..Outcome::default()
@@ -25450,9 +25490,10 @@ mod tests {
                     ..Outcome::default()
                 },
             );
-            engine
-                .missing_rule_parents
-                .insert(leaf.to_vec(), Some(b"old".to_vec()));
+            engine.missing_rule_parents.insert(
+                leaf.to_vec(),
+                RuleDiagnosticParent::Failure(Some(b"old".to_vec())),
+            );
             if let Some(outcome) = replacement {
                 engine.file_traversals.set_outcome(leaf, outcome);
             } else {
@@ -25482,9 +25523,10 @@ mod tests {
                     ..Outcome::default()
                 },
             );
-            engine
-                .missing_rule_parents
-                .insert(name.to_vec(), Some(parent.to_vec()));
+            engine.missing_rule_parents.insert(
+                name.to_vec(),
+                RuleDiagnosticParent::Failure(Some(parent.to_vec())),
+            );
         }
         engine
             .rename_search_record(b"old-name", b"new-name")
@@ -25535,7 +25577,7 @@ mod tests {
                         engine
                             .optional_remake_failures
                             .contains_key(target.as_slice()),
-                        retained || question,
+                        retained,
                         "question={question}, retained={retained}, alias={alias}"
                     );
                     assert!(
@@ -25546,6 +25588,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cached_query_tracks_the_latest_edge_without_deferring_an_error() {
+        let mut engine = optional_failure_test_engine();
+        let target = b"queried-source";
+        engine.file_traversals.set_outcome(
+            target,
+            Outcome {
+                question_outdated: true,
+                ..Outcome::default()
+            },
+        );
+        for parent in [b"first.mk".as_slice(), b"second.mk"] {
+            let edge = ScopeParent {
+                target: parent,
+                branch: None,
+            };
+            assert!(engine.build(target, Some(edge), 1).question_outdated);
+            assert!(!engine.has_optional_remake_failure(target));
+            assert_eq!(engine.missing_rule_parent(target, None), Some(parent));
+        }
+        // A replacement failure cannot borrow the query's diagnostic edge.
+        engine.file_traversals.set_outcome(
+            target,
+            Outcome {
+                failed: true,
+                ..Outcome::default()
+            },
+        );
+        assert_eq!(engine.missing_rule_parent(target, None), None);
+        engine.prepare_missing_rule_visit(target, None);
+        assert!(!engine.missing_rule_parents.contains_key(target.as_slice()));
     }
 
     #[test]

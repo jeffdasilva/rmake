@@ -151,12 +151,13 @@ class NativeModuleTests(unittest.TestCase):
 
     def test_original_inventory_covers_native_lifetime_and_fatal_boundaries(self):
         models = n.models()
-        self.assertEqual(len(models), 623)
-        self.assertEqual(len({m.id for m in models}), 623)
+        self.assertEqual(len(models), 627)
+        self.assertEqual(len({m.id for m in models}), 627)
         self.assertEqual(sum(m.id.startswith('native-reload-read-order-') for m in models), 6)
         self.assertEqual(sum(m.id.startswith('native-optional-remake-reload-') for m in models), 5)
         self.assertEqual(sum(m.id.startswith('native-pruned-remake-reload-') for m in models), 4)
         self.assertEqual(sum(m.id.startswith('native-remake-mode-') for m in models), 35)
+        self.assertEqual(sum(m.id.startswith('native-named-remake-query-') for m in models), 4)
         self.assertEqual(sum(m.id.startswith('native-setup-result-') for m in models), 5)
         self.assertEqual(sum(m.id.startswith('native-loader-debug-') for m in models), 6)
         self.assertEqual(sum(m.id.startswith('native-directory-epoch-') for m in models), 5)
@@ -229,6 +230,17 @@ class NativeModuleTests(unittest.TestCase):
                 changed = model.seen.replace(wanted, wrong)
                 file = {'type': 'file', 'content': base64.b64encode(changed).decode()}
                 self.assertFalse(n.seen_matches(model, replace(self.good, filesystem={'work/seen': file})))
+
+    def test_named_module_query_closes_once_and_still_expands_the_ordinary_goal(self):
+        named = [m for m in n.remake_mode_models() if m.id.startswith('native-named-remake-query-')]
+        self.assertEqual(len(named), 4)
+        for model in named:
+            self.assertEqual(model.args[-3:], ('-q', 'module_a.so', 'all'))
+            self.assertIn(b'optional.mk: | module_a.so ;', model.files['Makefile'])
+            self.assertLess(model.mtimes_ns['module_a.so'], model.mtimes_ns['seed'])
+            self.assertEqual(model.seen, b'anchor\na:open\na:setup\nreader\na:close\ngoal\n')
+            self.assertEqual(model.expected['exit_code'], 1)
+            self.assertEqual(model.expected['stderr_hex'], '')
 
     def test_startup_exit_witnesses_reject_lost_stale_or_premature_state(self):
         models = {model.id: model for model in n.startup_exit_models()}

@@ -18,6 +18,14 @@ touch modes. An expansion during a remake can enable touch through
 mtime changes. An up-to-date source or simulated touch leaves the mtime
 unchanged.
 
+When a stale include is also a `-q` goal, a later optional include can
+visit it again as a prerequisite. A [required first visit](../tests/cases/named-cached-query-required/Makefile)
+keeps the query silent on replay. An [optional first visit](../tests/cases/named-cached-query-optional/Makefile)
+can defer a missing-rule diagnostic until a required visit. The message
+names the [latest prerequisite edge](../tests/cases/named-cached-query-two-replays/Makefile)
+even when a blocked parent replays it after the child’s own diagnostic.
+The inherited variable scope still follows the original parent.
+
 A recipe can also enable dry-run mode while updating an include. When a
 later read of the same file returns to ordinary mode, it can see the
 simulated update and trigger a restart. This applies to a
