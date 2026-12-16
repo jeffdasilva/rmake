@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-discard-physical-failure"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A deferred physical reference retains a failed update even when there is no local output."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-k", "first", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = '''
+make: *** [Makefile:5: scan] Error 1
+make: Target 'first' not remade because of errors.
+make: Target 'next' not remade because of errors.
+make: Target 'later' not remade because of errors.
+'''

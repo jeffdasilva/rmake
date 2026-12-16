@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-discard-dry-inline"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A file created during expansion can cause another dry-run recipe under a new parent."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-n", "first", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+echo rebuild=scan:FIRST
+:
+echo rebuild=scan:NEXT
+echo next=[scan][scan][scan][][scan]
+echo later=[scan][scan]
+'''
+stderr = ""

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-discard-old-failure"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A failed first update stays failed for its prebound users while a new local file succeeds."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-k", "first", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = '''
+fresh
+next=[scan][scan][scan][][scan]
+'''
+stderr = '''
+make: *** [Makefile:5: scan] Error 1
+make: Target 'first' not remade because of errors.
+make: Target 'later' not remade because of errors.
+'''
