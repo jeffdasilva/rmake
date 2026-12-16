@@ -1049,6 +1049,16 @@ the peer's initial intermediate marker in that case. On a missing
 read-time file, a later pattern's `.NOTINTERMEDIATE` marker can coexist
 with the earlier global `.SECONDARY` marker.
 
+A serial local implicit parent observes the completed intermediate's
+timestamp before cleanup, including grouped rules and rules with multiple
+inputs. A query records the selected group and revisits deferred
+intermediates when their parent is stale. This lets a grouped peer
+[expand its own prerequisites](../tests/cases/intermediate-query-peer/Makefile)
+even after an input answers the query. Inspection and deferred updates
+stop at the first such input unless [keep-going](../tests/cases/intermediate-query-keep/Makefile)
+is in effect. The [database checks](../crates/rmake/tests/build.rs) cover
+the reported time, query status and peer target marker.
+
 For a local serial build, a consumer tests each prerequisite's age when it
 visits that prerequisite. A later order-only peer can rebuild the same file
 through an implicit group. The earlier rebuild decision still stands, while

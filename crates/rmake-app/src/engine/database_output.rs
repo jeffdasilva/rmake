@@ -379,9 +379,10 @@ impl Engine {
                 .map(Vec::as_slice);
         }
         view.double_colon |= branch.is_some();
-        // Post-read policy classifies each phony prerequisite as a target.
+        // A selected implicit group establishes each peer as a target,
+        // even when a query stops before its recipe can run.
         view.phony = self.database_file_policy_prepared && self.special(b".PHONY", name, false);
-        view.is_target |= view.phony;
+        view.is_target |= view.phony || self.inferred_peer_flags.contains_key(name);
         view.precious =
             self.database_file_policy_prepared && self.special_for_rule(b".PRECIOUS", name);
         view.command_line = is_head

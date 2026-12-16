@@ -5410,6 +5410,64 @@ fn a_pattern_policy_can_follow_the_global_secondary_marker() {
 }
 
 #[test]
+fn implicit_parents_observe_grouped_and_multi_input_intermediate_timestamps() {
+    for (rule, inputs, outputs) in [
+        ("%.mid %.peer &: %.in", "topic.in", "topic.mid topic.peer"),
+        ("%.mid: %.in %.ext", "topic.in topic.ext", "topic.mid"),
+    ] {
+        let source = format!(
+            "%.out: %.mid ; @:\n\
+             {rule} ; @touch -d @1600000130 {outputs}\n\
+             topic.in topic.ext: ; @:\n"
+        );
+        let project = Project::new(source.as_bytes());
+        let output = project
+            .command()
+            .env("TZ", "UTC")
+            .args(["-p", "-j1", "topic.out"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, mid) = stdout
+            .split_once(&format!("\ntopic.mid: {inputs}\n"))
+            .unwrap();
+        let mid = mid.split_once("\n\n").unwrap().0;
+        assert!(
+            mid.contains("#  File is an intermediate prerequisite."),
+            "{mid}"
+        );
+        assert!(
+            mid.contains("#  Last modified 2020-09-13 12:28:50\n"),
+            "{mid}"
+        );
+    }
+}
+
+#[test]
+fn a_query_records_the_missing_intermediate_and_its_inferred_peer() {
+    let project = Project::new(
+        b".SECONDARY: topic.mid\n\
+          %.mid %.peer &: %.in extra ; @$(file >>effects,middle):\n\
+          topic.in extra: ; @$(file >>effects,$@):\n\
+          all: topic.mid ; @$(file >>effects,all):\n",
+    );
+    let output = project.command().args(["-qp", "all"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{:?}", output.stderr);
+    assert!(output.stderr.is_empty());
+    assert_eq!(fs::read(project.0.join("effects")).unwrap(), b"topic.in\n");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let (_, mid) = stdout.split_once("\ntopic.mid: topic.in extra\n").unwrap();
+    let mid = mid.split_once("\n\n").unwrap().0;
+    assert!(
+        mid.contains("#  File has been updated.\n#  Needs to be updated (-q is set)."),
+        "{mid}"
+    );
+    assert!(stdout.contains("\n\ntopic.peer:\n"));
+}
+
+#[test]
 fn secondary_markers_follow_the_initial_file_observation() {
     for policy in [".SECONDARY: item.mid", ".SECONDARY:"] {
         for rule in ["item.mid:", "item.mid::", "%.mid:", "item.mid peer.mid &:"] {
