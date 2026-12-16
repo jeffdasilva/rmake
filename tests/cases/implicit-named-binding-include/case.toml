@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-named-binding-include"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A child includes a named status edit through a lexical frame after grouped pattern search records a shell result."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+edit=[topic.out|topic|7]
+child=[7 tail]
+recipe=[7 tail]
+'''
+stderr = ""

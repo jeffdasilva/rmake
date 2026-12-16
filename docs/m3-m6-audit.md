@@ -253,6 +253,10 @@ NUL boundaries, rebinding and cancellation.
   a [losing append in an include](../tests/cases/double-head-binding-automatic-include/Makefile)
   and a [generated makefile](../tests/cases/double-head-binding-remake/Makefile)
   that records the updated head and the later branch's own shell result.
+  Implicit search can update a [declared shell status](../tests/cases/implicit-named-binding-declared/Makefile)
+  before the rule is installed. A [child include](../tests/cases/implicit-named-binding-include/Makefile)
+  can then append to a grouped member's retained result. A [makefile restart](../tests/cases/implicit-named-binding-remake/Makefile)
+  preserves the effect of an automatic append made during search.
   A selected activated pattern slot can also receive a command value.
   An inherited lookup updates the first visible pattern table it selects.
   Cached reads share the replacement through that table's identity.
