@@ -73,6 +73,16 @@ still show the original spelling on an immediate prerequisite. With
 prerequisite already has the permanent name. In both cases the recipe
 can distinguish the old file from a new local input.
 
+This also holds when the [permanent destination was rebuilt](../tests/cases/gpath-rebuilt-reentry-first/Makefile).
+The earlier edge keeps the destination. A deferred occurrence of the
+original spelling can find a new local file, including one created by a
+[shell command](../tests/cases/gpath-rebuilt-reentry-repeat/Makefile).
+If the search selects the same destination again, it reuses the completed
+update without running the recipe twice. This includes a destination
+[first found after the recipe](../tests/cases/gpath-rebuilt-reentry-post/Makefile).
+Its cached result belongs to the destination. It must leave the original
+name free for a [new local file](../tests/cases/gpath-rebuilt-reentry-post-local/Makefile).
+
 An [unused prerequisite](../tests/cases/vpath-merged-head-mentioned/Makefile),
 a named scope or a command-line goal can enter a searched filename before
 a rule exists for it. In a serial build the merge brings only the source's
