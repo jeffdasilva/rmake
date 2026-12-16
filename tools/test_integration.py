@@ -617,6 +617,75 @@ class IntegrationTests(unittest.TestCase):
                 i.main(['--install-retry', *extra])
             archive.assert_not_called()
 
+    def test_consumer_checks_dependency_origins_rebuild_and_physical_noop(self):
+        for fault, message in (
+                ('none', None), ('fallback', 'both staged headers'), ('extra', 'beyond its outputs'),
+                ('stale', 'replace the archive'), ('rewrite', 'rewrote completed outputs'),
+                ('replaced', 'modified the existing consumer')):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp) / 'work'
+                for name in i.CONSUMER_INPUTS:
+                    path = work / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b'initial')
+                command = ['make', '-rR', '-C', 'consumer', 'check']
+                calls = []
+
+                def snapshot():
+                    return h.snapshot({'work': work})
+
+                def step(label, arguments, timeout):
+                    calls.append(label)
+                    if label in ('consumer-fresh', 'consumer-rebuild'):
+                        self.assertEqual(arguments, command)
+                        incremental = label == 'consumer-rebuild'
+                        deps = (b'check.o: check.c ../stage/usr/include/zlib.h ' + b'\\\n'
+                                + b' ../stage/usr/include/zconf.h\n')
+                        if fault == 'fallback':
+                            deps = deps.replace(b'../stage/usr', b'/usr')
+                        for name in i.CONSUMER_FILES:
+                            file = work / name
+                            payload = b'\x7fELF' + label.encode()
+                            if fault == 'stale' and name.endswith('.o'):
+                                payload = b'\x7fELFold'
+                            file.write_bytes(deps if name.endswith('.d') else payload)
+                            file.chmod(0o755 if name.endswith('/check') else 0o644)
+                            stamp = i.SOURCE_TIME + int(incremental) * 1_000_000_000
+                            os.utime(file, ns=(stamp, stamp))
+                        if fault == 'extra':
+                            (work / 'extra').touch()
+                    elif label == 'consumer-noop':
+                        self.assertEqual(arguments, command)
+                        if fault == 'rewrite':
+                            (work / 'consumer/check.o').touch()
+                    else:
+                        self.assertEqual(arguments, ['./consumer/check'])
+                    return h.Observation(b'', b'', 0, None, snapshot(), False)
+
+                def campaign():
+                    fresh = i.staged_consumer(step, work, snapshot(), command)
+                    (work / 'stage/usr/lib/libz.a').write_bytes(b'changed archive')
+                    if fault == 'replaced':
+                        (work / 'consumer/check').touch()
+                    return i.staged_consumer(step, work, snapshot(), command, previous=fresh)
+
+                if message is not None:
+                    with self.assertRaisesRegex(h.HarnessError, message):
+                        campaign()
+                else:
+                    witness = campaign()
+                    self.assertEqual(calls, ['consumer-fresh', 'consumer-fresh-run', 'consumer-retained',
+                                             'consumer-rebuild', 'consumer-rebuild-run', 'consumer-noop'])
+                    self.assertEqual(set(witness['outputs']), set(i.CONSUMER_FILES))
+
+    def test_zlib_consumer_selects_only_the_full_staged_build(self):
+        for extra in (['--case', 'zlib-1.3.2'], ['--bootstrap-only'], ['--install-retry'],
+                      ['--link-retry'], ['--mixed-lua'], ['--cc', '/usr/bin/cc']):
+            with self.subTest(extra=extra), patch.object(i, 'archive_for') as archive, \
+                    patch('sys.stderr', new_callable=io.StringIO), self.assertRaises(SystemExit):
+                i.main(['--zlib-consumer', *extra])
+            archive.assert_not_called()
+
     def test_busybox_build_reuses_the_config_source_and_pins_the_reviewed_edits(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))
         config, source = cases['busybox-1.37.0']
@@ -1030,6 +1099,7 @@ class IntegrationTests(unittest.TestCase):
                 archive.assert_called_once_with(cases[names[0]][1], i.ROOT / '.tools/integration')
                 for name, setup, call in zip(names, prepare.call_args_list, run.call_args_list, strict=True):
                     self.assertFalse(call.kwargs['install_retry'])
+                    self.assertFalse(call.kwargs['zlib_consumer'])
                     original = cases[name][0]
                     self.assertEqual(setup.args[0], original['configure'])
                     args = [arg.replace('CC=/usr/bin/cc', f'CC={compiler}')
