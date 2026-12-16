@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-named-binding-group"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "An append rejected by the grouped recipe's automatic binding still writes a file with that member's prerequisite lists."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+[topic.out|topic.in|topic.in|topic.in topic.in|stamp|topic]
+'''
+stderr = ""

@@ -215,6 +215,16 @@ through `eval`. A rejected rule's search variables can remain visible when the
 selected rule has no secondary expansion. Recipe expansion computes its own
 automatic variables from the selected rule.
 
+An [append during implicit search](../tests/cases/implicit-named-binding-search/Makefile)
+can select a live automatic binding before the rule has been installed.
+A higher-priority automatic value survives the append, but its simple
+flavor makes the suffix expand immediately. A grouped pattern recipe
+shares the commands while each member keeps its own bindings. An
+[inactive peer](../tests/cases/implicit-named-binding-peer/Makefile) can
+therefore receive an ordinary recursive declaration for the same name.
+A named conditional can also transfer the caller's command value to
+the [activated pattern binding](../tests/cases/implicit-named-binding-pattern/Makefile).
+
 When a double-colon branch needs an implicit recipe, its deferred search
 words see the explicit prerequisites already available on that branch.
 A named read still selects the head. During search, a normal prerequisite

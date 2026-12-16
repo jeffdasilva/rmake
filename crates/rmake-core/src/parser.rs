@@ -397,12 +397,10 @@ pub struct SecondaryPrerequisite {
 }
 
 impl Rule {
-    // The members of an explicit single-colon group share a recipe,
-    // but each has its own declaration table and runtime bindings.
+    // Explicit and implicit single-colon groups share a recipe, but each
+    // member has its own declaration table and runtime bindings.
     fn has_single_file_scope(&self) -> bool {
-        self.double_colon.is_none()
-            && self.grouped_double_id().is_none()
-            && self.implicit_group_identity().is_none()
+        self.double_colon.is_none() && self.grouped_double_id().is_none()
     }
 
     fn insert_targeted_waits(&mut self) {
@@ -1236,14 +1234,11 @@ impl Database {
             return Ok(());
         }
         let target = variables.merged_file_scope_name().or_else(|| {
-            // A double-colon head can already own a declared status slot.
-            // Later branches keep their shell results in their own local table.
-            variables.declared_file_status_name().filter(|target| {
-                self.rules
-                    .get(*target)
-                    .is_some_and(|rule| rule.has_single_file_scope() || rule.double_colon.is_some())
-                    && crate::filenames::archive_parts(target).is_none()
-            })
+            // An implicit search can run a shell before installing the rule.
+            // The declaration and runtime tables must still match below.
+            variables
+                .declared_file_status_name()
+                .filter(|target| crate::filenames::archive_parts(target).is_none())
         });
         let Some(target) = target.map(<[u8]>::to_vec) else {
             return variables.define_shell_status(status);
@@ -4181,36 +4176,24 @@ impl Database {
             };
             let rhs = assignment.spec.value;
             let kind = assignment.spec.kind;
-            // A named double-colon assignment can select the head's live
-            // automatic or shell binding even when another branch is active.
-            let named_head = owner.is_some_and(|file| file.branch == Some(0))
-                && crate::filenames::archive_parts(target).is_none();
-            let file_rule = || {
-                self.rules
-                    .get(target)
-                    .filter(|rule| named_head || rule.has_single_file_scope())
-            };
+            // Implicit search can already own live bindings before the rule is
+            // installed. For a double-colon target only a named head qualifies.
+            let rule = self.rules.get(target);
+            let named_scope = rule.is_some_and(Rule::has_single_file_scope)
+                || (owner.is_some_and(|file| rule.is_none() || file.branch == Some(0))
+                    && crate::filenames::archive_parts(target).is_none());
             let writes_file_binding = match name.as_slice() {
                 b".SHELLSTATUS" => {
-                    scope.get(&name).is_none()
-                        && (declaration.head.is_some() || file_rule().is_some())
+                    scope.get(&name).is_none() && (declaration.head.is_some() || named_scope)
                 }
                 b"@" | b"%" | b"*" | b"<" | b"^" | b"+" | b"?" | b"|" => {
-                    // An eager caller can lack automatic variables. Select the
-                    // destination file first and let its runtime binding decide
-                    // the assignment's flavor and priority.
+                    // Resolve against the named file's local binding, including
+                    // for a default recipe or a grouped pattern rule.
                     declaration.head.is_none()
                         && self.evaluation_scope.is_some()
-                        && file_rule().is_some_and(|rule| {
-                            if rule.group.is_some() {
-                                // A searched input does not displace the group's
-                                // own automatic binding during a later named edit.
-                                context.target_reads.is_some()
-                            } else {
-                                kind == Assignment::Append
-                                    || (rule.implicit_pattern.is_none() && !rule.default_recipe)
-                            }
-                        })
+                        && named_scope
+                        && (context.target_reads.is_some()
+                            || rule.is_some_and(|r| r.group.is_none()))
                         && crate::filenames::archive_parts(target).is_none()
                 }
                 _ => false,
@@ -4363,22 +4346,16 @@ impl Database {
                             )
                         })
                 });
-                // A directory search can leave aliases for other files. An
-                // explicit group still owns its selected declaration, even
+                // A grouped member still owns its selected declaration, even
                 // when the caller and destination values have identical bytes.
-                let eligible_rule = |rule: &Rule| {
-                    rule.group.as_ref().is_none_or(|group| {
-                        group.implicit_identity.is_none() && context.target_reads.is_some()
-                    })
-                };
+                let eligible_rule =
+                    |rule: &Rule| rule.group.is_none() || context.target_reads.is_some();
                 let record_active = declaration.head.is_none()
                     && !matches!(name.as_slice(), b"MAKEFLAGS" | b".VARIABLES")
                     // A local shell result was handled above. Otherwise the
                     // existing declaration, ancestor or global wins the lookup.
                     && (name != b".SHELLSTATUS"
-                        || named_head
-                        || (self.rules.get(target).is_some_and(Rule::has_single_file_scope)
-                            && crate::filenames::archive_parts(target).is_none()))
+                        || (named_scope && crate::filenames::archive_parts(target).is_none()))
                     && caller.is_some_and(|caller| {
                         // A nested eval can be expanding an unvisited declaration's
                         // own table before a runtime file scope exists.

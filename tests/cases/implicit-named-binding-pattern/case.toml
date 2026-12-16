@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-named-binding-pattern"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A conditional on the completed group transfers a caller's command value into the activated pattern binding."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "X=command", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+active=[command|simple]
+later=[command|command line|recursive]
+'''
+stderr = ""

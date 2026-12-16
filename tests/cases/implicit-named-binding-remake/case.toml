@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-named-binding-remake"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "An append in a suspended makefile search saves the search stem across a generated include restart."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[topic.mk||topic]
+'''
+stderr = ""

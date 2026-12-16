@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-named-binding-search"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A search word can append to the automatic target while the selected rule is still being assembled."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+search=[topic.out||topic|automatic]
+recipe=[topic.out|topic.in|topic|automatic]
+'''
+stderr = ""

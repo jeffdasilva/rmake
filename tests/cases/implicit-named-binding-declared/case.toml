@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "implicit-named-binding-declared"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A declared status receives the search result and a later named append before the implicit recipe runs."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+edit=[7]
+recipe=[7 tail|override]
+'''
+stderr = ""
