@@ -8,6 +8,14 @@ An ineligible record can still be selected when its physical file exists.
 An existing local file wins. Selective `vpath` entries precede global `VPATH`,
 and an earlier eligible declaration wins over a later physical search result.
 
+In an ordinary serial build, a permanent `GPATH` rename can select an
+[absent declaration](../tests/cases/gpath-renamed-search-selected/Makefile).
+Search then starts again under the new name before the declaration's
+recipe is considered. [Several declarations](../tests/cases/gpath-renamed-search-multiple/Makefile)
+can lead to an existing file. A [tentative result](../tests/cases/gpath-renamed-search-tentative/Makefile)
+can supply its timestamp without another permanent rename. A reference
+that has yet to be visited still shows the name from the first merge.
+
 A search result now carries its identity independently of an optional timestamp.
 Missing declared outputs are not treated as physical files with an invented date.
 The engine merges into an existing searched record before rule selection, scope

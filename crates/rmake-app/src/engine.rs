@@ -62,7 +62,7 @@ fn os(bytes: &[u8]) -> &OsStr {
 }
 
 /// GNU 4.4.1's directory-search spelling includes a historical trailing-slash
-/// quirk: with no filename directory prefix, restoring the separator replaces
+/// quirk. When the prefix ends in a slash, restoring the separator replaces
 /// the first basename byte. Test existence using that spelling as GNU does.
 fn searched_name(directory: &[u8], target: &[u8]) -> Vec<u8> {
     if target.starts_with(b"/") {
@@ -405,8 +405,8 @@ enum DatabaseResult {
     UnfinishedRecipeExpansion,
     // A fatal required read interrupted this recipe or a prerequisite it awaited.
     UnfinishedHeldRecipeInclude,
-    // A completed archive container merged into an unattempted file record.
-    MergedArchiveContainer,
+    // A completed file or archive container merged into an unvisited record.
+    MergedUnvisitedFile,
     // A completed ordinary source whose visited destination kept its file stem.
     MergedVisitedFile,
     // A stopping diagnostic interrupted the file's update.
@@ -11423,7 +11423,7 @@ impl Engine {
                     // the observation of the searched container.
                     outcome.time = location.container_time;
                     if let Some(owners) = merged_owners {
-                        outcome.database_result = DatabaseResult::MergedArchiveContainer;
+                        outcome.database_result = DatabaseResult::MergedUnvisitedFile;
                         self.record_merged_goal_reports(owners, path);
                     }
                     self.file_traversals.set_outcome(path, outcome);
@@ -11503,48 +11503,74 @@ impl Engine {
         observed: PathObservation,
         reopened_phony: bool,
     ) -> Result<Option<Vec<u8>>, ()> {
-        let observation = match observed {
-            Some((Some(name), time)) => {
-                let permanent = self.gpath_match(target, &name);
-                if permanent || self.other_file_record(&name, target) {
-                    self.rename_search_record(target, &name)?;
-                    if permanent && reopened_phony && self.reopened_include_times.remove(target) {
-                        // The canonical name now owns the pending observation.
-                        self.reopened_include_times.insert(name.clone());
-                        if self
-                            .database_times
-                            .get_mut()
-                            .get(&name)
-                            .is_none_or(Option::is_none)
-                        {
-                            self.retain_database_time(&name, time);
-                        }
-                    }
-                    // GPATH changes the name before the destination's
-                    // phony status is checked. A tentative VPATH merge
-                    // instead carries its pre-merge clock into the update.
-                    let time = if permanent
-                        && !reopened_phony
-                        && self.ordinary_implicit_update()
-                        && !self.parallel_graph()
-                        && self.assumed_time(&name).is_none()
-                        && self.special(b".PHONY", &name, false)
-                    {
-                        None
-                    } else {
-                        time
-                    };
-                    self.path_observations
-                        .insert(name.clone(), Some((None, time)));
-                    return Ok(Some(name));
-                }
-                self.database.file_records.rehash(target, &name);
-                Some((Some(name), time))
+        let mut renamed = None;
+        let mut observed = observed;
+        loop {
+            let request = renamed.as_deref().unwrap_or(target);
+            let Some((Some(name), time)) = observed else {
+                self.path_observations.insert(request.to_vec(), observed);
+                return Ok(renamed);
+            };
+            let permanent = self.gpath_match(request, &name);
+            if !permanent && !self.other_file_record(&name, request) {
+                self.database.file_records.rehash(request, &name);
+                self.path_observations
+                    .insert(request.to_vec(), Some((Some(name), time)));
+                return Ok(renamed);
             }
-            observation => observation,
-        };
-        self.path_observations.insert(target.to_vec(), observation);
-        Ok(None)
+            self.rename_search_record(request, &name)?;
+            if permanent && reopened_phony && self.reopened_include_times.remove(request) {
+                // The canonical name now owns the pending observation.
+                self.reopened_include_times.insert(name.clone());
+                if self
+                    .database_times
+                    .get_mut()
+                    .get(&name)
+                    .is_none_or(Option::is_none)
+                {
+                    self.retain_database_time(&name, time);
+                }
+            }
+            // GPATH changes the name before the destination's
+            // phony status is checked. A tentative VPATH merge
+            // instead carries its pre-merge clock into the update.
+            let time = if permanent
+                && !reopened_phony
+                && self.ordinary_implicit_update()
+                && !self.parallel_graph()
+                && self.assumed_time(&name).is_none()
+                && self.special(b".PHONY", &name, false)
+            {
+                None
+            } else {
+                time
+            };
+
+            // A permanent rename can select a declared but absent file.
+            // Look up that file under its new name before choosing a rule.
+            // Each additional hop consumes a strictly longer declared name.
+            if permanent
+                && time.is_none()
+                && name.len() > request.len()
+                && !reopened_phony
+                && self.ordinary_implicit_update()
+                && !self.parallel_graph()
+                && !self.special(b".PHONY", &name, false)
+                && self.vpath_searchable(&name)
+                && !self.path_observations.contains_key(&name)
+                && !self.file_traversals.has_outcome(&name)
+                && !self.visiting.contains(&name)
+            {
+                observed = self
+                    .find_vpath(&name, true)
+                    .map_err(|error| self.expansion_error(None, &error))?;
+                renamed = Some(name);
+                continue;
+            }
+            self.path_observations
+                .insert(name.clone(), Some((None, time)));
+            return Ok(Some(name));
+        }
     }
 
     fn settled_archive_record(&self, archive: &[u8]) -> Option<FileRecordId> {
@@ -13108,49 +13134,74 @@ impl Engine {
             Ok(observation) => {
                 self.database_unchecked_times.borrow_mut().remove(target);
                 outcome.time = observation.as_ref().and_then(|(_, time)| *time);
-                if retain_tentative_key && let Some((Some(name), _)) = &observation {
-                    // The completed intermediate keeps its logical recipe name.
-                    self.database.file_records.rehash(target, name);
-                }
-                if let Some((Some(name), _)) = observation
-                    && !retain_tentative_key
-                    && (self.gpath_match(target, &name) || self.other_file_record(&name, target))
-                {
-                    let owners = self.late_goal_merge_owners(target, &name);
-                    let mut retire_visited_source = false;
-                    if self
-                        .relocate_search_record(target, &name, None, owners)
-                        .is_err()
-                    {
-                        outcome.failed = true;
-                        outcome.fatal = true;
-                    } else if let Some(owners) = owners
-                        && !self.database.has_detached_file_head(&name)
-                    {
-                        if !owners.destination_unattempted {
-                            outcome.database_result = DatabaseResult::MergedVisitedFile;
-                            retire_visited_source = true;
-                        }
-                        self.record_merged_goal_reports(owners, &name);
-                    }
-                    self.file_traversals.set_outcome(&name, outcome);
-                    // A fresh GPATH rename preserves the current pass's
-                    // consideration of the file under its permanent name.
-                    if !self.parallel_graph()
+                if let Some((Some(name), _)) = observation {
+                    let permanent = self.gpath_match(target, &name);
+                    let plain_file = !permanent
+                        && !retain_tentative_key
                         && self.ordinary_implicit_update()
-                        && self.gpath_match(target, &name)
-                        && !self.aliases.merged(target)
-                        && let Some(considered) = &mut self.debug_considered
-                        && considered.remove(target)
+                        && !self.parallel_graph()
+                        && self.assumptions.is_none()
+                        && rmake_core::filenames::archive_parts(target).is_none()
+                        && self.database.rules.get(target).is_some_and(|rule| {
+                            rule.group.is_none() && rule.double_colon.is_none()
+                        });
+                    if retain_tentative_key
+                        || (!permanent && !self.other_file_record(&name, target))
                     {
-                        considered.insert(name.clone());
-                    }
-                    if retire_visited_source || self.database.has_detached_file_head(&name) {
-                        // A new record can reuse the old lookup key. Keep the
-                        // completed update on its physical destination.
-                        self.file_traversals.remove_outcome(target);
-                        self.record_graph_failure(outcome);
-                        return outcome;
+                        // A recipe can leave its output in a search directory.
+                        // Keep the recipe name on a tentative record even
+                        // when the lookup key changes after the update.
+                        if retain_tentative_key
+                            || (plain_file && !self.database.file_records.contains(&name))
+                        {
+                            self.database.file_records.rehash(target, &name);
+                        }
+                    } else {
+                        let owners = self.late_goal_merge_owners(target, &name);
+                        let unvisited = plain_file
+                            && self.file_traversals.visit(&name).is_none()
+                            && !self.file_traversals.has_outcome(&name)
+                            && self.database.rules.get(&name).is_none_or(|rule| {
+                                rule.double_colon.is_none() && rule.group.is_none()
+                            });
+                        let mut retire_visited_source = false;
+                        if self
+                            .relocate_search_record(target, &name, None, owners)
+                            .is_err()
+                        {
+                            outcome.failed = true;
+                            outcome.fatal = true;
+                        } else if let Some(owners) = owners
+                            && !self.database.has_detached_file_head(&name)
+                        {
+                            if !owners.destination_unattempted {
+                                outcome.database_result = DatabaseResult::MergedVisitedFile;
+                                retire_visited_source = true;
+                            }
+                            self.record_merged_goal_reports(owners, &name);
+                        }
+                        if unvisited && !outcome.failed {
+                            outcome.database_result = DatabaseResult::MergedUnvisitedFile;
+                        }
+                        self.file_traversals.set_outcome(&name, outcome);
+                        // A fresh GPATH rename preserves the current pass's
+                        // consideration of the file under its permanent name.
+                        if !self.parallel_graph()
+                            && self.ordinary_implicit_update()
+                            && permanent
+                            && !self.aliases.merged(target)
+                            && let Some(considered) = &mut self.debug_considered
+                            && considered.remove(target)
+                        {
+                            considered.insert(name.clone());
+                        }
+                        if retire_visited_source || self.database.has_detached_file_head(&name) {
+                            // A new record can reuse the old lookup key. Keep the
+                            // completed update on its physical destination.
+                            self.file_traversals.remove_outcome(target);
+                            self.record_graph_failure(outcome);
+                            return outcome;
+                        }
                     }
                 }
             }
