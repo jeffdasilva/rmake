@@ -2379,21 +2379,25 @@ impl VariableStore {
     /// The search and execution views share one table. An explicit declaration
     /// already owns its named slots. Otherwise the temporary search table wins.
     pub fn share_search_history(&mut self, read: &mut Self) {
-        if let Some(history) = self.layers.first().and_then(|layer| {
-            layer.target.as_ref()?;
-            layer.variables.database_history.clone()
-        }) {
+        if let Some(layer) = self.layers.first()
+            && layer.target.is_some()
+            && let Some(history) = &layer.variables.database_history
+        {
             if let Some(search) = read.variables.database_history.as_ref() {
-                if search.same_table(&history) {
+                if search.same_table(history) {
                     return;
                 }
                 // The selected intermediate merges its temporary search slots
                 // into the declared file table in the source table's order.
                 for name in search.ordered_items(|name| Some(name.to_vec())) {
-                    history.enter(&name);
+                    if !history.enter(&name) && layer.variables.contains_key(name.as_slice()) {
+                        // A declaration already owns this slot. Discard only
+                        // the temporary value so it cannot hide the declaration.
+                        Arc::make_mut(&mut read.variables).remove_stored(&name);
+                    }
                 }
             }
-            Arc::make_mut(&mut read.variables).database_history = Some(history);
+            Arc::make_mut(&mut read.variables).database_history = Some(history.clone());
         } else {
             Arc::make_mut(&mut self.variables).database_history =
                 read.variables.database_history.clone();
@@ -8860,6 +8864,48 @@ mod tests {
             );
             assert_eq!(writes, 0);
         }
+    }
+
+    #[test]
+    fn intermediate_search_only_fills_vacant_declaration_slots() {
+        let mut globals = VariableStore::new();
+        globals.enable_database_history(crate::database::TableHistory::new(
+            crate::database::HashKind::Variable,
+            1024,
+        ));
+        let mut target = TargetScope::for_target(b"item.mid");
+        scoped_define(
+            &mut target,
+            &mut globals,
+            b"@",
+            b"named",
+            Assignment::Simple,
+        );
+        scoped_define(
+            &mut target,
+            &mut globals,
+            b".SHELLSTATUS",
+            b"31",
+            Assignment::Simple,
+        );
+        let mut search = globals.with_target_scopes(&[]);
+        search
+            .define_literal(b"@", b"item.mid", Origin::Automatic)
+            .unwrap();
+        search
+            .define_literal(b"*", b"item", Origin::Automatic)
+            .unwrap();
+        search.define_shell_status(b"7").unwrap();
+
+        let mut file = globals.with_target_scopes(&[&target]);
+        file.share_search_history(&mut search);
+        file.retain_file_locals(search);
+        assert_eq!(
+            file.expand(b"$@|$*|$(.SHELLSTATUS)").unwrap(),
+            b"named|item|31"
+        );
+        assert_eq!(file.database_stats().unwrap().filled, 3);
+        assert_eq!(target.database_stats().unwrap().filled, 3);
     }
 
     #[test]

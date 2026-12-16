@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-slot-during"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A declaration made during recursive search owns a grouped intermediate's slot when the winning rule is installed."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+named=[topic.mid|named|file|recursive]
+named=[topic.mid|topic|automatic|simple]
+'''
+stderr = ""

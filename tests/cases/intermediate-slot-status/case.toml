@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-slot-status"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A shell in a temporary search cannot overwrite a named status, but a shell in the selected recipe can."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+child=[31|file]
+recipe=[9|override]
+later=[9|override]
+'''
+stderr = ""

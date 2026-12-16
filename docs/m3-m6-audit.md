@@ -257,6 +257,11 @@ NUL boundaries, rebinding and cancellation.
   before the rule is installed. A [child include](../tests/cases/implicit-named-binding-include/Makefile)
   can then append to a grouped member's retained result. A [makefile restart](../tests/cases/implicit-named-binding-remake/Makefile)
   preserves the effect of an automatic append made during search.
+  When a temporary intermediate becomes a file, declarations made
+  [before or during search](../tests/cases/intermediate-slot-during/Makefile)
+  keep their occupied slots. A [generated include](../tests/cases/intermediate-slot-remake/Makefile)
+  can observe both a preserved declaration and a new search binding
+  before the intermediate's first visit.
   A selected activated pattern slot can also receive a command value.
   An inherited lookup updates the first visible pattern table it selects.
   Cached reads share the replacement through that table's identity.

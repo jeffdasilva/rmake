@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-slot-remake"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A generated makefile records the intermediate's existing declaration and an unclaimed search variable before its first visit."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+restart=[1] saved=[topic.mid|named|topic|7]
+'''
+stderr = ""

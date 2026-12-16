@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-slot-automatic"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "An earlier sibling sees the intermediate's declared target and temporary stem until the recipe computes its own automatic values."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+named=[declared|topic|file]
+named=[declared|topic|file]
+recipe=[topic.mid|topic|automatic]
+named=[topic.mid|topic|automatic]
+'''
+stderr = ""

@@ -208,7 +208,12 @@ values as `eval` inside an ordinary secondary expansion word. This includes
 an already visited ancestor's automatic variables and shell status when the
 child is still a temporary implicit intermediate. When the search selects
 that intermediate, its temporary variable names enter the file's existing
-table in search-table order. Names already present keep their slots.
+table in search-table order. An occupied slot keeps its value, origin and
+flavor. For example, a [declared automatic name](../tests/cases/intermediate-slot-automatic/Makefile)
+can remain visible alongside the temporary stem until recipe expansion
+computes fresh automatic values. A [private status](../tests/cases/intermediate-slot-private/Makefile)
+can reveal an ancestor's result to the child. A pattern binding occupies a
+separate table and leaves the file's own slot free.
 
 An implicit parent also retains its search-time automatic variables for reads
 through `eval`. A rejected rule's search variables can remain visible when the
