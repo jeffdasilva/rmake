@@ -345,6 +345,91 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
                 self.assertEqual((lock.read_bytes(), lock.stat().st_mtime_ns), before)
                 self.assertFalse(subject.explicit_target.exists())
 
+    def compile_retry(self, fault=None):
+        regular, smoke = self.include_build()
+        rejections = 0
+
+        def build(work, env, args):
+            nonlocal rejections
+            self.assertEqual(args[:3], ["-j2", "--jobserver-style=pipe", "--output-sync=recurse"])
+            source = work / "src/main.rs"
+            target = Path(env["CARGO_TARGET_DIR"])
+            cached = target / "debug/.fingerprint/rmake-test/output-bin-rmake"
+            invalid = b'compile_error!("developer flow build failure");'
+            if not source.read_bytes().startswith(invalid + b"\n"):
+                if fault != "stale":
+                    cached.unlink(missing_ok=True)
+                return regular(work, env, args[:2] + args[3:])
+            rejections += 1
+            self.assertEqual(args[3:], ["RMAKE_INCLUDEDIR=/opt/SDK two/include", "build"])
+            if fault == "source":
+                source.write_bytes(b"replaced")
+            elif fault == "timestamp":
+                os.utime(target / "debug/rmake", ns=(0, 0))
+            if fault != "missing":
+                cached.parent.mkdir(parents=True)
+                data = b'{"message":"developer flow build failure","spans":[{"file_name":"src/main.rs"}]}\n'
+                if fault == "different" and rejections == 3:
+                    data += b"\n"
+                cached.write_bytes(data if fault != "wrong" else b"unrelated")
+            line = (work / "Makefile").read_text().splitlines().index("\t+$(CARGO) build --workspace --locked") + 1
+            err = (f"   Compiling rmake v0.0.0 ({work})\n"
+                   "error: developer flow build failure\n --> src/main.rs:1:1\n  |\n"
+                   '1 | compile_error!("developer flow build failure");\n'
+                   "  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\n"
+                   'error: could not compile `rmake` (bin "rmake") due to 1 previous error\n'
+                   f"make: *** [Makefile:{line}: build] Error 101\n")
+            return developer_flows.DEV_BUILD_LINE, err.encode(), 2, None, fault == "child"
+
+        return build, smoke
+
+    def test_compiler_retry_preserves_the_program_and_compares_the_cached_diagnostic(self):
+        for fault in (None, "different"):
+            build, smoke = self.compile_retry(fault)
+            with self.subTest(fault=fault), mock.patch.object(developer_flows.h, "capture", side_effect=smoke):
+                status, report, launches = self.mocked_campaign((developer_flows.COMPILE_RETRY,), build)
+                self.assertEqual((status, report["passed"]), (1, 0) if fault else (0, 1))
+                self.assertEqual(len(launches), 12)
+                row, = report["results"]
+                self.assertEqual([r["status"] for r in row["rejected_runs"]], [2, 2, 2])
+                for stages in row["file_witnesses"].values():
+                    first, failed, retry, warm = (stages[key] for key in ("initial", "rejected", "changed", "unchanged"))
+                    self.assertEqual(first["executable"], failed["executable"])
+                    self.assertEqual(first["smoke"], failed["smoke"])
+                    self.assertNotEqual(first["executable"]["sha256"], retry["executable"]["sha256"])
+                    self.assertEqual(retry["executable"], warm["executable"])
+                    self.assertRegex(failed["diagnostic_sha256"], r"^[0-9a-f]{64}$")
+                    self.assertTrue(all(item["diagnostic_sha256"] is None for item in (first, retry, warm)))
+
+    def test_compiler_retry_rejects_changed_inputs_products_and_missing_or_stale_diagnostics(self):
+        self.installed_tools(X86)
+        subject = self.subject(X86)
+        source = subject.work / "src/main.rs"
+        before = source.read_bytes(), developer_flows.file_identity(source.stat())
+        for fault, message in (("source", "changed the invalid source"), ("timestamp", "modified the executable"),
+                               ("missing", "missing compiler diagnostic"), ("wrong", "cached diagnostic"),
+                               ("stale", "left a cached compiler diagnostic"), ("child", "compiler rejection")):
+            build, smoke = self.compile_retry(fault)
+            with (self.subTest(fault=fault), mock.patch.object(developer_flows.h, "capture", side_effect=smoke),
+                  mock.patch.object(developer_flows, "execute", side_effect=lambda _, *args: build(*args))):
+                with self.assertRaisesRegex(developer_flows.h.HarnessError, message):
+                    subject.observe(developer_flows.COMPILE_RETRY, self.binary)
+                self.assertEqual((source.read_bytes(), developer_flows.file_identity(source.stat())), before)
+                self.assertFalse(subject.explicit_target.exists())
+
+    def test_leftover_child_after_gnu_compiler_failure_stops_the_retry(self):
+        build, smoke = self.compile_retry("child")
+        with mock.patch.object(developer_flows.h, "capture", side_effect=smoke):
+            status, report, launches = self.mocked_campaign((developer_flows.COMPILE_RETRY, "doctor"), build)
+        self.assertEqual((status, report["cases"], report["passed"], len(launches)), (1, 1, 0, 2))
+        unexpected = report["unexpected_gnu"]
+        self.assertEqual((unexpected["case"], unexpected["engine"]), (developer_flows.COMPILE_RETRY, "gnu-first"))
+        initial, smoke, failed = unexpected["observations"]
+        self.assertEqual([item["status"] for item in (initial, smoke, failed)], [0, 0, 2])
+        self.assertEqual(failed["expected_status"], 2)
+        self.assertTrue(failed["leftover_processes"])
+        self.assertIn(b"developer flow build failure", bytes.fromhex(failed["stderr_hex"]))
+
     def test_incremental_build_checks_every_phase_and_reports_raw_cargo_times(self):
         for fault in (None, "digest"):
             with self.subTest(fault=fault):

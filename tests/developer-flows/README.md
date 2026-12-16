@@ -80,6 +80,22 @@ The report records `initial_runs`, `rejected_runs`, `changed_runs` and
 Select it with `DEVELOPER_FLOW_CASE=build-stale-lock-retry`. The self-hosted
 report is `artifacts/developer-flows/selfhost-lock-retry.json`.
 
+The `build-compile-error-retry` flow uses two pipe job slots and recursive
+output synchronization. After a successful build, the gate changes the
+include path and inserts a `compile_error!` in its private `src/main.rs`.
+It checks the exact compiler and Make diagnostics, captures the digest of
+Cargo's cached error and runs the original executable again. Cargo can
+update its incremental files during compilation. The original executable
+must keep its identity, contents, mode, timestamp and compiled include path.
+
+The gate restores the source bytes and modification time, then retries in
+the same target directory. The retry must remove the cached diagnostic and
+produce an executable with the new include path. A final warm build must
+leave that product untouched. The report stores `diagnostic_sha256` in
+each phase's file witness. Only the rejected phase has a non-null digest.
+Select it with `DEVELOPER_FLOW_CASE=build-compile-error-retry`. The self-hosted
+report is `artifacts/developer-flows/selfhost-compile-retry.json`.
+
 The fixture runs warm oracle bootstrap and retries it after a real advisory
 lock conflict in the same disposable workspace. It compares both transcripts
 and checks that the installed oracle and lock file are preserved. The integrity

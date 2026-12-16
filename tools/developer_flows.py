@@ -33,7 +33,9 @@ CLEAN_RETRY = 'clean-invalid-manifest-retry'
 INCLUDE_BUILD = 'build-includedir-change'
 PROFILE_BUILD = 'build-profile-isolation'
 LOCK_RETRY = 'build-stale-lock-retry'
-BUILD_CASES = (INCLUDE_BUILD, PROFILE_BUILD, LOCK_RETRY)
+COMPILE_RETRY = 'build-compile-error-retry'
+BUILD_RETRIES = (LOCK_RETRY, COMPILE_RETRY)
+BUILD_CASES = (INCLUDE_BUILD, PROFILE_BUILD, *BUILD_RETRIES)
 BUILD_PHASES = ('initial', 'changed', 'unchanged')
 BUILD_PREFIXES = {'initial': '/opt/SDK one/include', 'changed': '/opt/SDK two/include',
                   'unchanged': '/opt/SDK two/include'}
@@ -69,7 +71,7 @@ CASE_IDS = ('warm-bootstrap-oracle', BOOTSTRAP_RETRY, ORACLE_INTEGRITY_RETRY, *R
 
 
 def build_phases(case):
-    return ('initial', 'rejected', 'changed', 'unchanged') if case == LOCK_RETRY else BUILD_PHASES
+    return ('initial', 'rejected', 'changed', 'unchanged') if case in BUILD_RETRIES else BUILD_PHASES
 
 
 def require(value, description):
@@ -599,6 +601,46 @@ class Subject:
         require(file_identity(lock.stat()) == file_identity(info), 'lockfile identity changed during retry')
         return result, diagnostic
 
+    def reject_compile_error(self, binary, args):
+        source = self.work / 'src/main.rs'
+        original, info = source.read_bytes(), source.stat()
+        invalid = b'compile_error!("developer flow build failure")'
+        recipe = b'\t+$(CARGO) build --workspace --locked'
+        line = (self.work / 'Makefile').read_bytes().splitlines().index(recipe) + 1
+        diagnostic = (b'   Compiling rmake v0.0.0 (' + os.fsencode(self.work) + b')\n'
+                      b'error: developer flow build failure\n --> src/main.rs:1:1\n  |\n1 | '
+                      + invalid + b';\n  | ' + b'^' * len(invalid) + b'\n\n'
+                      b'error: could not compile `rmake` (bin "rmake") due to 1 previous error\n'
+                      + f'make: *** [Makefile:{line}: build] Error 101\n'.encode())
+        try:
+            source.write_bytes(invalid + b';\n' + original)
+            identity = file_identity(source.stat())
+            protected = self.protected()
+            result = self.run(binary, *args, 'build', target=self.explicit_target, expected_status=2)
+            require(result == (DEV_BUILD_LINE, diagnostic, 2, None, False),
+                    f'compiler rejection: {result!r}')
+            require(self.protected() == protected and file_identity(source.stat()) == identity,
+                    'rejected build changed the invalid source or other protected inputs')
+        finally:
+            source.write_bytes(original)
+            os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns))
+        require(file_identity(source.stat()) == file_identity(info), 'source identity changed during retry')
+        return result, diagnostic
+
+    def compiler_diagnostic_digest(self, phase):
+        # Cargo may update incremental work files on failure. Check the pinned
+        # compiler's saved error and require its removal on a successful retry.
+        diagnostics = list((self.explicit_target / 'debug/.fingerprint').glob('rmake-*/output-bin-rmake'))
+        if phase != 'rejected':
+            require(not diagnostics, f'{phase} build left a cached compiler diagnostic')
+            return None
+        require(len(diagnostics) == 1 and diagnostics[0].is_file() and not diagnostics[0].is_symlink(),
+                'missing compiler diagnostic after rejection')
+        data = diagnostics[0].read_bytes()
+        require(b'"message":"developer flow build failure"' in data and b'"file_name":"src/main.rs"' in data,
+                'cached diagnostic did not describe the rejected source')
+        return hashlib.sha256(data).hexdigest()
+
     def observe_build(self, case, binary, protected, file_witness):
         target = self.explicit_target
         require(not os.path.lexists(target) and not os.path.lexists(self.target),
@@ -607,10 +649,13 @@ class Subject:
         previous = {}
         try:
             for phase in build_phases(case):
-                if case in (INCLUDE_BUILD, LOCK_RETRY):
+                if case != PROFILE_BUILD:
                     prefix = BUILD_PREFIXES['changed' if phase == 'rejected' else phase]
                     style = 'fifo' if case == LOCK_RETRY else 'pipe'
-                    args = ['-j2', f'--jobserver-style={style}', f'RMAKE_INCLUDEDIR={prefix}']
+                    args = ['-j2', f'--jobserver-style={style}']
+                    if case == COMPILE_RETRY:
+                        args.append('--output-sync=recurse')
+                    args.append(f'RMAKE_INCLUDEDIR={prefix}')
                     goals = ['build']
                     option = '--print-includedir'
                     # A rejected rebuild must leave the initial executable usable.
@@ -627,7 +672,8 @@ class Subject:
                                 'release': f'debug_assertions=false libdir={release}'}
 
                 if phase == 'rejected':
-                    process, err = self.reject_stale_lock(binary, args)
+                    reject = self.reject_compile_error if case == COMPILE_RETRY else self.reject_stale_lock
+                    process, err = reject(binary, args)
                 else:
                     process, err = self.build_command(binary, phase, args, goals)
                 products = {}
@@ -638,12 +684,17 @@ class Subject:
                     previous[profile] = products[profile]['executable']
                 require(not os.path.lexists(self.target) and self.protected() == protected,
                         f'{phase} build changed protected inputs or the default target directory')
+                # Compare content hashes across drivers, but compare inode and
+                # timestamp only between stages of the same build.
+                hashes = {key: info['sha256'] for key, info in previous.items()}
+                if case == COMPILE_RETRY:
+                    digest = self.compiler_diagnostic_digest(phase)
+                    products['debug']['diagnostic_sha256'] = digest
+                    hashes['compiler_diagnostic'] = digest
                 if file_witness is not None:
                     witness = {'products': products} if case == PROFILE_BUILD else products['debug']
                     file_witness[phase] = {'args': args + goals, 'stderr_hex': err.hex(), **witness}
-                # Compare executable bytes across drivers, but compare inode and
-                # timestamp only between stages of the same build.
-                samples.append((process, {key: info['sha256'] for key, info in previous.items()}))
+                samples.append((process, hashes))
         finally:
             if target.exists():
                 shutil.rmtree(target)
@@ -868,7 +919,7 @@ def run_campaign(args, selected, profile_path, verify_reference):
                         errors.append(f'{name}: {error}')
                 qualified = len(runs) == 3 and all(output == runs[0][1] for _, output in runs)
                 if case in BUILD_CASES and len(runs) == 3 and not qualified:
-                    errors.append('build transcripts or executable hashes differ across drivers')
+                    errors.append('build transcripts, cached diagnostics or executable hashes differ across drivers')
                 row = {'id': case, 'pass': qualified, 'errors': errors}
                 if case in subject.benchmark_reports:
                     row['benchmark_report_sha256'] = subject.benchmark_reports[case]

@@ -2192,9 +2192,9 @@ the unchanged no-op filesystem and timestamps, and both compression round
 trips before and after the header rebuild.
 [Native dynamic musl Zstandard pipe-fallback job](https://github.com/jeffdasilva/rmake/actions/runs/47497002747/job/145602241596)
 
-The [developer-flow gate](../tests/developer-flows/README.md) defines 24
+The [developer-flow gate](../tests/developer-flows/README.md) defines 25
 top-level workflows under GNU Make and rmake. `make test-selfhost` selects
-seven of them, including all three Cargo build flows. Other cases cover
+eight of them, including all four Cargo build flows. Other cases cover
 warm oracle bootstrap, catalog installation, cleanup modes, benchmark
 failures and positive untimed reports. Separate cold and warm bootstrap
 checks use verified inputs and disposable installation prefixes.
@@ -2207,7 +2207,10 @@ It changes `RMAKE_LIBDIR` for the release product alone and runs both
 executables after each make invocation to check profile isolation.
 The third flow checks that a stale `Cargo.lock` leaves the existing
 executable intact, then restores the lock file and verifies the rebuild
-and subsequent no-op under a FIFO jobserver.
+and subsequent no-op under a FIFO jobserver. A fourth flow runs the compiler
+on a source with a deliberate error under a pipe jobserver. It verifies
+that the previous executable still runs and that restoring the source and
+retrying clears the cached error and publishes the changed executable.
 
 At `ff8b1cd25`, all 24 developer workflows matched two GNU runs in both
 default builds. Each build covered 36 phases, with three observations per
