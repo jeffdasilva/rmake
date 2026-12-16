@@ -9659,6 +9659,24 @@ impl Engine {
             })
     }
 
+    // A separately named goal is still an intermediate during the
+    // query's update pass. Its exemption from cleanup is independent.
+    fn newer_query_intermediate(
+        &self,
+        name: &[u8],
+        comparison: Option<SystemTime>,
+    ) -> Option<SystemTime> {
+        let files = self.assumptions.as_ref()?;
+        let time = files.published_age(name)?;
+        (Some(time) > comparison
+            && files.is_new_time(Some(time))
+            && !self.ignores_file_rules(name)
+            && !self.special(b".PHONY", name, false)
+            && self.marked_intermediate(self.aliases.resolve(name))
+            && !self.pending(name))
+        .then_some(time)
+    }
+
     fn recheck_intermediate(&self, name: &[u8], comparison: Option<SystemTime>) -> bool {
         self.completed_serial_secondary(name)
             || (comparison.is_some()
@@ -21544,6 +21562,39 @@ impl Engine {
                 outcome
             };
             return (outcome, false);
+        }
+        // A newer -W clock answers the freshness check. Defer the
+        // intermediate's rules so its query verdict can stop that pass
+        // before a later recursive line runs.
+        if first
+            && self.options.question
+            && !self.remaking
+            && !self.forced_query_stop
+            && let Some(time) = self.newer_query_intermediate(dependency, state.comparison)
+        {
+            if !occurrence.order_only {
+                state.stale = true;
+                state
+                    .intermediate_stale
+                    .get_or_insert_default()
+                    .insert(index);
+            }
+            let cached = self.file_traversals.outcome(dependency).copied();
+            state.deferred_intermediates.push(if cached.is_some() {
+                DeferredIntermediate::Reconsider(index)
+            } else {
+                DeferredIntermediate::Build {
+                    name: dependency.clone(),
+                    index,
+                }
+            });
+            return (
+                cached.unwrap_or(Outcome {
+                    time: Some(time),
+                    ..Outcome::default()
+                }),
+                false,
+            );
         }
         let first_intermediate_visit = first && self.inspect_as_intermediate(dependency);
         let settled_input = if first_intermediate_visit {

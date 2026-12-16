@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "assumed-new-query-old-control"
+requirement = "options.assumed-new-intermediate-queries"
+candidate = "required"
+description = "An old and new input skips its own rule and allows the later submake to run."
+provenance = "Original query and submake fixture with fixed input clocks and an observable child marker."
+args = ["-rR", "--no-print-directory", "-q", "-o", "config.h", "-W", "config.h", "main.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = "recursive\nobject\n"
+stderr = ""

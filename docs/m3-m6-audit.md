@@ -1600,8 +1600,11 @@ resource failures and musl NLS remain open. See the
   check direct and repeated visits under `-o` and `-W`, including a
   secondary named as a goal. [Forced phony updates](assumed-files.md#preserve-a-phony-headers-what-if-age)
   cover `-B -W` age reports, changed input lists, equal what-if clocks
-  and recursive lines after a query verdict. Preexisting intermediate
-  cleanup remains open.
+  and recursive lines after a query verdict. [Queries about newer
+  intermediates](assumed-files.md#query-a-newer-what-if-intermediate)
+  check when a regular `-W` input stops a later submake, including
+  keep-going and `.WAIT` controls. Preexisting intermediate cleanup
+  remains open.
 - [Actual-child JOBS output](job-debug.md) validates live identity, ordering and
   token relationships. Broader scope, transport and lifecycle combinations remain
   part of the open work above.

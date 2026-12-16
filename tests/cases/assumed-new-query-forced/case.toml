@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "assumed-new-query-forced"
+requirement = "options.assumed-new-intermediate-queries"
+candidate = "required"
+description = "A forced what-if query still stops at the first settled intermediate."
+provenance = "Original query and submake fixture with fixed input clocks and an observable child marker."
+args = ["-rR", "--no-print-directory", "-q", "-B", "-W", "config.h", "main.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = "header\n"
+stderr = ""

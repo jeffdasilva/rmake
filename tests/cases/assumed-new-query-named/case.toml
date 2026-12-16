@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "assumed-new-query-named"
+requirement = "options.assumed-new-intermediate-queries"
+candidate = "required"
+description = "A separately named intermediate settles the later update pass without a second recipe."
+provenance = "Original query and submake fixture with fixed input clocks and an observable child marker."
+args = ["-rR", "--no-print-directory", "-q", "-W", "config.h", "config.h", "main.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = "header\n"
+stderr = ""

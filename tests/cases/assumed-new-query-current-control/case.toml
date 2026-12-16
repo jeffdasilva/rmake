@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "assumed-new-query-current-control"
+requirement = "options.assumed-new-intermediate-queries"
+candidate = "required"
+description = "A current header does not stop the deferred pass."
+provenance = "Original query and submake fixture with fixed input clocks and an observable child marker."
+args = ["-rR", "--no-print-directory", "-q", "-W", "config.h", "main.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = "recursive\nobject\n"
+stderr = ""
