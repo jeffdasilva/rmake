@@ -55,6 +55,13 @@ can read a new local file, even one created by a
 after expansion. When both searches still find the same file, the two
 occurrences share the completed record.
 
+If the deferred clause names [`inputs/scan` directly](../tests/cases/vpath-deferred-physical-rebuild/Makefile),
+it refers to the file already visited. A matching implicit recipe and its
+[expansion side effects](../tests/cases/vpath-deferred-physical-effect/Makefile)
+are skipped even when a local `scan` has since appeared. A [first visit by
+physical name](../tests/cases/vpath-deferred-physical-unseen/Makefile)
+still performs its own implicit search.
+
 This applies with [built-in rules enabled](../tests/cases/secondary-builtin-search-local/Makefile)
 and with a [selective search path](../tests/cases/secondary-builtin-search-selective/Makefile).
 An earlier implicit search for a way to build the file does not bind a

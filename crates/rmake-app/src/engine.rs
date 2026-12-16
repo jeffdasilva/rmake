@@ -11311,16 +11311,18 @@ impl Engine {
             self.finish_searched_leaf_rename(target);
             return self.prepare_file_observation(target, observed, false);
         }
-        // A physical word can precede the new local word in this rule.
-        // It still refers to the completed file while the split is pending.
+        // A deferred physical word can refer directly to the already
+        // completed file, with or without a new local word in the clause.
         if let Some(leaves) = &self.prebound_leaves
-            && !leaves.pending.is_empty()
+            && !self.resolved_names.is_empty()
             && let Some(raw) = self.database.file_records.logical_name(target)
-            && leaves.pending.contains_key(raw)
+            && raw != target
             && self
                 .resolved_names
                 .get(raw)
                 .is_some_and(|name| name == target)
+            && (leaves.pending.contains_key(raw)
+                || (self.ordinary_leaf_reentry() && self.reentered_vpath_leaf(raw, target, true)))
             && let Some(outcome) = self.file_traversals.outcome(raw).copied()
         {
             if self.debug_was_considered(raw) {

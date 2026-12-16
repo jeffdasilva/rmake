@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-deferred-physical-effect"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "Publishing a new local leaf does not rerun implicit-search side effects for the old physical name."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "first", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+next=[inputs/scan][inputs/scan][inputs/scan][]
+later=[inputs/scan][inputs/scan]
+'''
+stderr = ""
