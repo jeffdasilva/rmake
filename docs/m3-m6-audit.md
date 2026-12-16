@@ -791,6 +791,9 @@ An optional include that revisits a [named stale source](../tests/cases/named-ca
 also preserves its earlier query verdict. A blocked optional goal can replay
 the [last prerequisite edge](../tests/cases/named-cached-query-last-edge/Makefile)
 even when the queried leaf itself has no deferred diagnostic.
+Serial remakes now preserve the completed timestamp of a [named touch goal](../tests/cases/named-touch-prerequisite/Makefile)
+updated as an earlier prerequisite. The controls cover an implicit recipe,
+a single double-colon branch and a [logical age on the prerequisite](../tests/cases/named-touch-new-seed/Makefile).
 Retained missing-rule messages now follow the latest actual prerequisite edge,
 including a [later ordinary-goal visit](../tests/cases/retained-failure-parent-later-new-parent/Makefile),
 while variable inheritance keeps its first owner. An explicit visit to a

@@ -5093,6 +5093,8 @@ impl Engine {
                                 .and_then(|rule| rule.double_colon.as_deref())
                                 .is_none_or(|branches| branches.len() <= 1))
                 });
+            let serial_touch =
+                self.job_slots() == 1 && modes.touch && !modes.question && !modes.dry_run;
             // An existing unruled primary has no recipe to run in dry-run mode.
             let serial_ordinary_source_clocks = self.job_slots() == 1
                 && modes.active()
@@ -5377,17 +5379,38 @@ impl Engine {
                         self.check_clock_skew(name, Some(time));
                         self.path_observations
                             .insert(name.to_vec(), Some((None, Some(time))));
-                        // A serial prerequisite can refresh an unnamed include
-                        // before its own visit, even under dry-run, query or touch.
+                        // A real update as an earlier prerequisite still counts
+                        // when the include's own visit is a named touch. A
+                        // logical age on another file leaves this clock intact.
+                        let named_touch = serial_touch
+                            && self.is_makefile_goal(
+                                rmake_core::filenames::without_dot_prefix(name),
+                                named_sources.as_ref(),
+                            )
+                            && self.assumed_time(name).is_none()
+                            && !self.has_assumed_double_colon_entry(name);
                         if !parallel_remakes
                             && source_index != 0
-                            && (!modes.active() || serial_ordinary_source_clocks)
-                            && self.assumptions.is_none()
+                            && (named_touch
+                                || ((!modes.active() || serial_ordinary_source_clocks)
+                                    && self.assumptions.is_none()))
                             && !self.special(b".PHONY", name, false)
                         {
                             let needs_implicit_recipe =
                                 self.database.rules.get(name).map_or(Some(true), |rule| {
-                                    (rule.double_colon.is_none() && rule.implicit_pattern.is_none())
+                                    let rule = match rule.double_colon.as_deref() {
+                                        Some([only])
+                                            if only.group.is_none()
+                                                && !only.dependencies.is_empty()
+                                                && only.recipes.is_some() =>
+                                        {
+                                            only
+                                        }
+                                        Some(_) => return None,
+                                        None => rule,
+                                    };
+                                    rule.implicit_pattern
+                                        .is_none()
                                         .then_some(rule.recipes.is_none())
                                 });
                             if let Some(needs_implicit_recipe) = needs_implicit_recipe
@@ -6444,7 +6467,7 @@ impl Engine {
                         && !result.question_outdated;
                     let physically_changed = if record_change
                         && observed_peer_change.is_none()
-                        && !MakefileModes::from_options(&self.options).active()
+                        && (!live_modes.active() || (serial_touch && visit_modes.touch))
                         && let Some(changed) = cached_prerequisite_change
                     {
                         changed

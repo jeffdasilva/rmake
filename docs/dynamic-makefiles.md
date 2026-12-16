@@ -18,6 +18,13 @@ touch modes. An expansion during a remake can enable touch through
 mtime changes. An up-to-date source or simulated touch leaves the mtime
 unchanged.
 
+In a serial build, an earlier include can run a [real prerequisite recipe](../tests/cases/named-touch-prerequisite/Makefile)
+for a source also named as a `-t` goal. Its own visit compares the timestamp
+at recipe completion with the timestamp at the original read. A later
+[restoration of the old timestamp](../tests/cases/named-touch-restored/Makefile)
+does not undo that change. A recipe that [preserves the timestamp](../tests/cases/named-touch-preserved/Makefile)
+does not trigger a reread, even if another recipe then retimes the file.
+
 When a stale include is also a `-q` goal, a later optional include can
 visit it again as a prerequisite. A [required first visit](../tests/cases/named-cached-query-required/Makefile)
 keeps the query silent on replay. An [optional first visit](../tests/cases/named-cached-query-optional/Makefile)
