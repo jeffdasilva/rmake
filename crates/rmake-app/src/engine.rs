@@ -9581,13 +9581,11 @@ impl Engine {
             .and_then(|(_, time)| *time))
     }
 
-    fn serial_secondary_input(&self, target: &[u8]) -> bool {
+    fn secondary_input(&self, target: &[u8]) -> bool {
         (self.special(b".SECONDARY", target, false)
             || (self.intermediate_policy.all_secondary
                 && self.intermediate_policy.read_time_file(target)
                 && !self.special_for_rule(b".NOTINTERMEDIATE", target)))
-            && !self.parallel_graph()
-            && self.ordinary_implicit_update()
             && self.assumed_time(target).is_none()
             && rmake_core::filenames::archive_parts(target).is_none()
             && self.database.rules.get(target).is_none_or(|rule| {
@@ -9595,8 +9593,15 @@ impl Engine {
             })
     }
 
-    fn serial_phony_secondary(&self, name: &[u8]) -> bool {
-        self.special(b".PHONY", name, false) && self.serial_secondary_input(name)
+    fn serial_secondary_input(&self, target: &[u8]) -> bool {
+        !self.parallel_graph() && self.ordinary_implicit_update() && self.secondary_input(target)
+    }
+
+    fn phony_secondary(&self, name: &[u8]) -> bool {
+        !self.remaking
+            && self.active_makefile_remake.is_none()
+            && self.special(b".PHONY", name, false)
+            && self.secondary_input(name)
     }
 
     // A separate goal does not force a secondary file to be built during
@@ -11244,7 +11249,14 @@ impl Engine {
         if !failed_dispatch {
             self.record_graph_failure(outcome);
         }
-        if !pending && !outcome.completion.preserves() {
+        // Phony recipes have no physical clock to refresh. Keep the
+        // what-if timestamp recorded by finish_rule through the final reap.
+        let newest_phony = job.phony
+            && self
+                .assumptions
+                .as_ref()
+                .is_some_and(|files| files.is_new_time(outcome.time));
+        if !pending && !outcome.completion.preserves() && !newest_phony {
             self.release_assumed_new(&target);
         }
         outcome.time = if reopened_phony
@@ -11258,9 +11270,9 @@ impl Engine {
                 .get(&target)
                 .copied()
                 .flatten()
-        } else if job.phony {
+        } else if job.phony && !newest_phony {
             None
-        } else if pending || outcome.completion.preserves() {
+        } else if newest_phony || pending || outcome.completion.preserves() {
             outcome.time
         } else {
             self.modified(&target)
@@ -20803,10 +20815,29 @@ impl Engine {
                             // update, including repeated and order-only edges.
                             let name = &state.rule.dependencies[*index].name;
                             self.debug_consider(name, name, debug_depth + 1);
-                            crate::debug::emit(
-                                &self.output,
-                                crate::debug::Event::Already(name, debug_depth + 1),
-                            );
+                            if self.output.debug_mask().has(crate::debug::Mask::VERBOSE) {
+                                use crate::debug::Event;
+                                let depth = debug_depth + 1;
+                                let result = self.file_traversals.outcome(name);
+                                let event = if result
+                                    .is_some_and(|child| child.failed || child.question_outdated)
+                                {
+                                    Event::RecentlyFailed(name, depth)
+                                } else {
+                                    Event::Already(name, depth)
+                                };
+                                crate::debug::emit(&self.output, event);
+                            }
+                            // A cached visit can settle a stopping query just
+                            // like a newly built intermediate. A later recursive
+                            // line must not run after that verdict.
+                            if query
+                                && state.outcome.question_outdated
+                                && !self.options.keep_going
+                                && !self.pending(name)
+                            {
+                                break;
+                            }
                             continue;
                         }
                     };
@@ -21433,7 +21464,9 @@ impl Engine {
         let recheck = (first_intermediate_visit
             || (previous_inspection.is_some() && self.ignores_file_rules(dependency)))
             && self.recheck_intermediate(dependency, state.comparison);
-        let phony_secondary = first_intermediate_visit && self.serial_phony_secondary(dependency);
+        // A named phony secondary still gets the second visit even
+        // though the requested-goal exemption protects it from cleanup.
+        let phony_secondary = first && self.phony_secondary(dependency);
         let inspect = previous_inspection.is_some() || missing_middle || recheck || phony_secondary;
         let observe_recipe_less =
             first && state.unchanged_recipe_less_prerequisites && !occurrence.order_only;
@@ -21843,14 +21876,15 @@ impl Engine {
         if before.is_some() && child.time.is_none() && self.completed_serial_secondary(name) {
             return false;
         }
-        if child.completion == CompletionTime::AssumeNew
+        if (child.completion == CompletionTime::AssumeNew
+            || (child.completion == CompletionTime::AssumeNewPhony && child.time == before))
             && self
                 .assumptions
                 .as_ref()
                 .is_some_and(|files| files.is_new_time(before))
         {
-            // A non-executed ordinary prerequisite gets the same logical
-            // newest time; it cannot be newer than an explicitly newest parent.
+            // A simulated ordinary update and a phony input retaining
+            // its -W clock cannot overtake an explicitly newest parent.
             return false;
         }
         matches!(
@@ -22117,13 +22151,14 @@ impl Engine {
                 // An actual serial change belongs in $? when the parent runs,
                 // even when the final prerequisite timestamp is still older.
                 let changed = first_visible && edge.is_some_and(|edge| edge.automatic);
-                // The forced visit to a phony secondary sees the same
-                // missing timestamp. It made the parent stale, but that
-                // second visit did not change the file for $?.
+                // Rechecking a missing phony secondary leaves its clock
+                // unchanged for $?. A phony parent still includes the
+                // input, even when -W gives that parent a logical clock.
                 let unchanged_phony = child.time.is_none()
+                    && !phony
                     && comparison.is_some()
                     && !self.always_make()
-                    && self.serial_phony_secondary(dependency);
+                    && self.phony_secondary(dependency);
                 if (timestamp_stale || changed)
                     && !unchanged_phony
                     && capture_automatic
@@ -22160,8 +22195,8 @@ impl Engine {
                 crate::debug::Event::Finished(file, debug_depth),
             );
         }
-        // -W supplies a comparison time even for a phony target with
-        // a recipe. Only a recipe-less update retains that assumption.
+        // A phony recipe has no physical clock to replace the -W time.
+        // A forced update still compares as newest for its consumers.
         let newest_phony = phony
             && !self.remaking
             && branch.is_none()
@@ -22632,6 +22667,7 @@ impl Engine {
             if outcome.ran
                 && !self.parallel_jobs.contains_key(target)
                 && !outcome.completion.preserves()
+                && !newest_phony
             {
                 self.release_assumed_new(target);
             }
@@ -22639,8 +22675,8 @@ impl Engine {
                 // The phony recipe keeps the timestamp observed before its
                 // update, unless an include in the recipe resets it again.
                 self.database_times.get_mut().get(target).copied().flatten()
-            } else if phony && !assumed_phony {
-                None
+            } else if phony {
+                if newest_phony { before } else { None }
             } else if rule.recipes.is_some()
                 && !outcome.completion.preserves()
                 && !self.parallel_jobs.contains_key(target)

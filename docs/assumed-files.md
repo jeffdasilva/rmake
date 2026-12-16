@@ -34,6 +34,22 @@ ordinary goal phase. With keep-going, a same-pass visit can see the declared
 head's success and the tail's logical time. A later pass observes the tail
 failure.
 
+## Preserve a phony header's what-if age
+
+Suppose a build regenerates `config.h` through a phony prerequisite
+and compiles `main.o` only when `$?` contains a changed input.
+With [`-W config.h`](../tests/cases/assumed-phony-update-changed/Makefile),
+the header keeps its logical newest clock after its recipe finishes.
+An existing object sees `config.h` in `$?` even when the header is also
+listed in `.SECONDARY`. Giving the object the same clock with
+[`-W main.o`](../tests/cases/assumed-phony-update-async/Makefile)
+lets the header recipe run without triggering an otherwise current object.
+
+A [stopping query](../tests/cases/assumed-phony-update-query-stop/Makefile)
+can settle on the cached result of a phony secondary. A later recursive
+line then stays unexecuted. [Keep-going](../tests/cases/assumed-phony-update-query-keep/Makefile)
+allows the deferred pass to continue.
+
 ## Inspect an assumed-old intermediate
 
 Consider a build where an object uses a generated header and the header

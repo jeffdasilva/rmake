@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "assumed-phony-update-dry"
+requirement = "options.assumed-phony-updates"
+candidate = "required"
+description = "A dry run preserves equal what-if clocks and prints only the header recipe."
+provenance = "Original phony update fixture with fixed initial clocks and explicit build effects."
+args = ["-rR", "--no-print-directory", "-n", "-W", "config.h", "-W", "main.o", "main.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "echo 'header=[FORCE]'; printf generated > 'config.h'\n"
+stderr = ""

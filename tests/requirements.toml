@@ -2334,6 +2334,29 @@ cases = [
 ]
 
 [[requirements]]
+id = "options.assumed-phony-updates"
+title = "What-if clocks and deferred query results for forced phony updates"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+candidate_required = 12
+fixture_count = 12
+reference = "docs/assumed-files.md"
+cases = [
+  "assumed-phony-update-async",
+  "assumed-phony-update-changed",
+  "assumed-phony-update-dry",
+  "assumed-phony-update-equal",
+  "assumed-phony-update-global",
+  "assumed-phony-update-old-control",
+  "assumed-phony-update-order",
+  "assumed-phony-update-pipe-control",
+  "assumed-phony-update-query-keep",
+  "assumed-phony-update-query-named",
+  "assumed-phony-update-query-old",
+  "assumed-phony-update-query-stop",
+]
+
+[[requirements]]
 id = "options.assumed-old-operands"
 title = "Startup duplicate handling and expansion of assumed old file operands"
 status = "fixture-ready"

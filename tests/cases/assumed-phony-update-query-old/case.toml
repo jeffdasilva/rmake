@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+id = "assumed-phony-update-query-old"
+requirement = "options.assumed-phony-updates"
+candidate = "required"
+description = "An already completed old file can settle the deferred pass after a sibling answers a query."
+provenance = "Original phony update fixture with fixed initial clocks and explicit build effects."
+args = ["-rR", "--no-print-directory", "-q", "-B", "-o", "config.h", "main.o"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = ""
+stderr = ""
