@@ -2178,6 +2178,176 @@
         "stdout_template_hex": "766572696669656420706970650a",
         "seen_template_hex": "616e63686f720a"
       }
+    },
+    {
+      "id": "nls-directory-restart-exec-relative-latin1",
+      "args": [
+        "-rR",
+        "-w",
+        "-j2",
+        "--jobserver-style=pipe",
+        "-Otarget",
+        "-C",
+        "..",
+        "all"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8",
+        "LANGUAGE": "fr",
+        "MAKELEVEL": "3",
+        "PROBE_ERRNO_CATALOG": "@WORK@/errno-catalog"
+      },
+      "launch": "restart-relative",
+      "modules": [
+        {
+          "source": "include_errno.c",
+          "filename": "include_errno.so",
+          "defines": [
+            "NLS_ERRNO_LATIN1"
+          ]
+        }
+      ],
+      "files": {
+        "Makefile": "6c6f6164202e2f696e636c7564655f6572726e6f2e736f0a24286e6c735f6572726e6f5f667220290a2428696e666f20726561642d24284d414b455f524553544152545329290a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a696e636c75646520706172742e6d6b0a706172742e6d6b3a0a0940756e6c696e6b20656e7472792f6d616b65202626206563686f2027232067656e65726174656427203e2024400a",
+        "entry/.keep": "",
+        "plain": "726567756c61722066696c650a",
+        "errno-catalog/fr/LC_MESSAGES/libc.mo": "de12049500000000030000001c000000340000000000000000000000000000004c000000190000004d0000000f00000067000000280000007700000011000000a000000011000000b2000000004e6f20737563682066696c65206f72206469726563746f7279004e6f742061206469726563746f727900436f6e74656e742d547970653a20746578742f706c61696e3b20636861727365743d5554462d380a00666978747572652d46522dc3a96368656300666978747572652d46522d706172656e7400"
+      },
+      "expected_file_updates": {
+        "part.mk": "232067656e6572617465640a"
+      },
+      "expected": {
+        "exit_code": 127,
+        "stdout_template_hex": "6d616b655b335dc2a03a206f6e20656e7472652064616e73206c652072c3a9706572746f69726520c2abc2a040574f524b40c2a0c2bb0a726561642d0a6d616b655b335dc2a03a206f6e20717569747465206c652072c3a9706572746f69726520c2abc2a040574f524b40c2a0c2bb0a",
+        "stderr_template_hex": "6d616b655b335d3a2040574f524b402f656e7472792f2e2f6d616b653a20666978747572652d46522de9636865630a",
+        "seen_template_hex": "6f726967696e616c3d666978747572652d46522de9636865630a756e72656c617465643d666978747572652d46522d706172656e740a"
+      }
+    },
+    {
+      "id": "nls-directory-restart-exec-relative-utf8",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "-C",
+        "..",
+        "all"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8",
+        "LANGUAGE": "fr",
+        "MAKELEVEL": "3",
+        "PROBE_ERRNO_CATALOG": "@WORK@/errno-catalog"
+      },
+      "launch": "restart-relative",
+      "modules": [
+        {
+          "source": "include_errno.c",
+          "filename": "include_errno.so"
+        }
+      ],
+      "files": {
+        "Makefile": "6c6f6164202e2f696e636c7564655f6572726e6f2e736f0a24286e6c735f6572726e6f5f667220290a2428696e666f20726561642d24284d414b455f524553544152545329290a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a696e636c75646520706172742e6d6b0a706172742e6d6b3a0a0940756e6c696e6b20656e7472792f6d616b65202626206563686f2027232067656e65726174656427203e2024400a",
+        "entry/.keep": "",
+        "plain": "726567756c61722066696c650a",
+        "errno-catalog/fr/LC_MESSAGES/libc.mo": "de12049500000000030000001c000000340000000000000000000000000000004c000000190000004d0000000f00000067000000280000007700000011000000a000000011000000b2000000004e6f20737563682066696c65206f72206469726563746f7279004e6f742061206469726563746f727900436f6e74656e742d547970653a20746578742f706c61696e3b20636861727365743d5554462d380a00666978747572652d46522dc3a96368656300666978747572652d46522d706172656e7400"
+      },
+      "expected_file_updates": {
+        "part.mk": "232067656e6572617465640a"
+      },
+      "expected": {
+        "exit_code": 127,
+        "stdout_template_hex": "726561642d0a",
+        "stderr_template_hex": "6d616b655b335d3a2040574f524b402f656e7472792f2e2f6d616b653a20666978747572652d46522dc3a9636865630a",
+        "seen_template_hex": "6f726967696e616c3d666978747572652d46522dc3a9636865630a756e72656c617465643d666978747572652d46522d706172656e740a"
+      }
+    },
+    {
+      "id": "nls-directory-restart-exec-absolute-latin1",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "-C",
+        "..",
+        "all"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8",
+        "LANGUAGE": "fr",
+        "MAKELEVEL": "0",
+        "PROBE_ERRNO_CATALOG": "@WORK@/errno-catalog"
+      },
+      "launch": "restart-absolute",
+      "modules": [
+        {
+          "source": "include_errno.c",
+          "filename": "include_errno.so",
+          "defines": [
+            "NLS_ERRNO_LATIN1"
+          ]
+        }
+      ],
+      "files": {
+        "Makefile": "6c6f6164202e2f696e636c7564655f6572726e6f2e736f0a24286e6c735f6572726e6f5f667220290a2428696e666f20726561642d24284d414b455f524553544152545329290a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a696e636c75646520706172742e6d6b0a706172742e6d6b3a0a0940756e6c696e6b20656e7472792f6d616b65202626206563686f2027232067656e65726174656427203e2024400a",
+        "entry/.keep": "",
+        "plain": "726567756c61722066696c650a",
+        "errno-catalog/fr/LC_MESSAGES/libc.mo": "de12049500000000030000001c000000340000000000000000000000000000004c000000190000004d0000000f00000067000000280000007700000011000000a000000011000000b2000000004e6f20737563682066696c65206f72206469726563746f7279004e6f742061206469726563746f727900436f6e74656e742d547970653a20746578742f706c61696e3b20636861727365743d5554462d380a00666978747572652d46522dc3a96368656300666978747572652d46522d706172656e7400"
+      },
+      "expected_file_updates": {
+        "part.mk": "232067656e6572617465640a"
+      },
+      "expected": {
+        "exit_code": 127,
+        "stdout_template_hex": "726561642d0a",
+        "stderr_template_hex": "6d616b653a2040574f524b402f656e7472792f6d616b653a20666978747572652d46522de9636865630a",
+        "seen_template_hex": "6f726967696e616c3d666978747572652d46522de9636865630a756e72656c617465643d666978747572652d46522d706172656e740a"
+      }
+    },
+    {
+      "id": "nls-directory-restart-exec-absolute-utf8",
+      "args": [
+        "-rR",
+        "-w",
+        "-j2",
+        "--jobserver-style=pipe",
+        "-Otarget",
+        "-C",
+        "..",
+        "all"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8",
+        "LANGUAGE": "fr",
+        "MAKELEVEL": "0",
+        "PROBE_ERRNO_CATALOG": "@WORK@/errno-catalog"
+      },
+      "launch": "restart-absolute",
+      "modules": [
+        {
+          "source": "include_errno.c",
+          "filename": "include_errno.so"
+        }
+      ],
+      "files": {
+        "Makefile": "6c6f6164202e2f696e636c7564655f6572726e6f2e736f0a24286e6c735f6572726e6f5f667220290a2428696e666f20726561642d24284d414b455f524553544152545329290a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a696e636c75646520706172742e6d6b0a706172742e6d6b3a0a0940756e6c696e6b20656e7472792f6d616b65202626206563686f2027232067656e65726174656427203e2024400a",
+        "entry/.keep": "",
+        "plain": "726567756c61722066696c650a",
+        "errno-catalog/fr/LC_MESSAGES/libc.mo": "de12049500000000030000001c000000340000000000000000000000000000004c000000190000004d0000000f00000067000000280000007700000011000000a000000011000000b2000000004e6f20737563682066696c65206f72206469726563746f7279004e6f742061206469726563746f727900436f6e74656e742d547970653a20746578742f706c61696e3b20636861727365743d5554462d380a00666978747572652d46522dc3a96368656300666978747572652d46522d706172656e7400"
+      },
+      "expected_file_updates": {
+        "part.mk": "232067656e6572617465640a"
+      },
+      "expected": {
+        "exit_code": 127,
+        "stdout_template_hex": "6d616b65c2a03a206f6e20656e7472652064616e73206c652072c3a9706572746f69726520c2abc2a040574f524b40c2a0c2bb0a726561642d0a6d616b65c2a03a206f6e20717569747465206c652072c3a9706572746f69726520c2abc2a040574f524b40c2a0c2bb0a",
+        "stderr_template_hex": "6d616b653a2040574f524b402f656e7472792f6d616b653a20666978747572652d46522dc3a9636865630a",
+        "seen_template_hex": "6f726967696e616c3d666978747572652d46522dc3a9636865630a756e72656c617465643d666978747572652d46522d706172656e740a"
+      }
     }
   ]
 }

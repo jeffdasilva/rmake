@@ -1296,6 +1296,10 @@ locale, including letters in a single-byte locale.
 A restart that cannot return to the original directory emits the localized
 system warning and fatal message in order. It reports a failed unlink of
 the owned stdin source before the jobserver token report and finalizers.
+If the executable disappears during a remake, the
+[localized restart checks](nls-diagnostics.md#directory-output) verify the
+original invocation path and live libc error bytes after returning from `-C`.
+They cover relative and absolute invocations with UTF-8 and Latin-1 errors.
 The dynamic musl gate checks C.UTF-8 wildcard byte widths, a C raw-target
 diagnostic beside a user warning, and ordinary inherited, private, and
 pattern export scopes. It also checks recipe child environment assembly when
