@@ -1236,10 +1236,12 @@ impl Database {
             return Ok(());
         }
         let target = variables.merged_file_scope_name().or_else(|| {
+            // A double-colon head can already own a declared status slot.
+            // Later branches keep their shell results in their own local table.
             variables.declared_file_status_name().filter(|target| {
                 self.rules
                     .get(*target)
-                    .is_some_and(Rule::has_single_file_scope)
+                    .is_some_and(|rule| rule.has_single_file_scope() || rule.double_colon.is_some())
                     && crate::filenames::archive_parts(target).is_none()
             })
         });
@@ -4179,10 +4181,14 @@ impl Database {
             };
             let rhs = assignment.spec.value;
             let kind = assignment.spec.kind;
+            // A named double-colon assignment can select the head's live
+            // automatic or shell binding even when another branch is active.
+            let named_head = owner.is_some_and(|file| file.branch == Some(0))
+                && crate::filenames::archive_parts(target).is_none();
             let file_rule = || {
                 self.rules
                     .get(target)
-                    .filter(|rule| rule.has_single_file_scope())
+                    .filter(|rule| named_head || rule.has_single_file_scope())
             };
             let writes_file_binding = match name.as_slice() {
                 b".SHELLSTATUS" => {
@@ -4370,6 +4376,7 @@ impl Database {
                     // A local shell result was handled above. Otherwise the
                     // existing declaration, ancestor or global wins the lookup.
                     && (name != b".SHELLSTATUS"
+                        || named_head
                         || (self.rules.get(target).is_some_and(Rule::has_single_file_scope)
                             && crate::filenames::archive_parts(target).is_none()))
                     && caller.is_some_and(|caller| {

@@ -239,6 +239,11 @@ NUL boundaries, rebinding and cancellation.
   declaration. Later descendants and named reads see that owner's update.
   A plain double-colon head prints its current named declaration after a
   later branch changes it. Each branch retains its own automatic bindings.
+  A named edit can also select a head's existing shell status or automatic
+  binding. The fixtures check a [declared status](../tests/cases/double-head-binding-declared/Makefile),
+  a [losing append in an include](../tests/cases/double-head-binding-automatic-include/Makefile)
+  and a [generated makefile](../tests/cases/double-head-binding-remake/Makefile)
+  that records the updated head and the later branch's own shell result.
   A selected activated pattern slot can also receive a command value.
   An inherited lookup updates the first visible pattern table it selects.
   Cached reads share the replacement through that table's identity.

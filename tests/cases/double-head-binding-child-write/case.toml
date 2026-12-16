@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "double-head-binding-child-write"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "An edit from a later prerequisite updates the head's existing shell status before the next sibling runs."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+next=[22]
+later=[parent|editor|22]
+head=[parent|first|22]
+'''
+stderr = ""

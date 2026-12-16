@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "double-head-binding-declared"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "The head's shell completion updates the named status declaration before an override append reads it."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+suffix=[parent|first|7]
+later=[7 tail]
+head=[7 tail|simple|override]
+'''
+stderr = ""

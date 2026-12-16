@@ -276,6 +276,14 @@ that branch, so another branch can still read the head's status. The
 head's secondary status is visible even when its recipe is empty or
 already up to date.
 
+If the head already declared `.SHELLSTATUS`, its shell result replaces
+the value in that slot. A [named override](../tests/cases/double-head-binding-child-write/Makefile)
+from a later prerequisite can update it again. A lower-priority `+=`
+still expands its suffix when the selected binding is simple. For an
+[automatic variable](../tests/cases/double-head-binding-automatic/Makefile),
+that suffix sees the head's prerequisite lists even if the later branch
+has its own lists. A suppressed `?=` skips its value entirely.
+
 A prerequisite first reached by an ordinary double-colon branch inherits
 that branch's variable scope. This applies to order-only prerequisites and
 to the variable setup used during implicit search and intermediate

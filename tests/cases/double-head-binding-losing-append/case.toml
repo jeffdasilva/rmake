@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "double-head-binding-losing-append"
+requirement = "scope.target-eager-retained"
+candidate = "required"
+description = "A losing append still expands the suffix against a simple shell status retained on the completed head."
+provenance = "Original target-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+suffix=[parent|first|7]
+retained=[7|override]
+'''
+stderr = ""
