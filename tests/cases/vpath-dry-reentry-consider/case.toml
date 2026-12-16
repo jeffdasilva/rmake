@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-dry-reentry-consider"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A goal merged during dry-run search retains its original considered mark."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "-n", "--debug=v", "scan", "next", "later"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+GNU Make 4.4.1
+Built for x86_64-pc-linux-gnu
+Copyright (C) 1988-2023 Free Software Foundation, Inc.
+License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>
+This is free software: you are free to change and redistribute it.
+There is NO WARRANTY, to the extent permitted by law.
+Reading makefiles...
+Reading makefile 'Makefile'...
+Updating makefiles....
+Updating goal targets....
+Considering target file 'scan'.
+Finished prerequisites of target file 'inputs/scan'.
+No recipe for 'inputs/scan' and no prerequisites actually changed.
+No need to remake target 'inputs/scan'.
+Considering target file 'next'.
+ File 'next' does not exist.
+ Considering target file 'inputs/scan'.
+ File 'inputs/scan' was considered already.
+Finished prerequisites of target file 'next'.
+Must remake target 'next'.
+echo fresh=[inputs/scan] [inputs/scan] [inputs/scan] []
+Successfully remade target file 'next'.
+Considering target file 'later'.
+ File 'later' does not exist.
+ Pruning file 'inputs/scan'.
+Finished prerequisites of target file 'later'.
+Must remake target 'later'.
+echo old=[inputs/scan] [inputs/scan] [inputs/scan] []
+Successfully remade target file 'later'.
+'''
+stderr = ""
