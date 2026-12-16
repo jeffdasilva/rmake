@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-parallel-assumed-barrier"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "The second pass stops at its first barrier while a later normal input is running."
+provenance = "Original parallel intermediate fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j2", "-W", "old", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "make: *** No rule to make target 'middle', needed by 'all'.  Stop.\n"

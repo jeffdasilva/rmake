@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-parallel-provisional"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A query does not stop sibling expansion on a verdict from a still-running prerequisite."
+provenance = "Original parallel intermediate fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "-j2", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = '''
+stale
+next
+concurrent
+'''
+stderr = ""
