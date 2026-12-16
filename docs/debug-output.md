@@ -136,6 +136,13 @@ still counts as newer than an ordinary object. With `-W out` too,
 the clocks are equal. GNU reports the header as older and explains
 that the always-make flag forced the object recipe.
 
+A [regular secondary under `-q -W hdr`](assumed-files.md#query-a-newer-what-if-intermediate)
+can also appear twice in a dependency list. During a serial update,
+`--debug=v` reports a fresh consideration for each occurrence it reaches.
+If a recursive command leaves an older file in place, only the first
+occurrence reports the timestamp change. The next reports the file as
+older. With `--debug=b`, only the newer comparison appears.
+
 ## Enable verbose output during a build
 
 A Makefile can append `--debug=v` to `MAKEFLAGS` while expanding a recipe or

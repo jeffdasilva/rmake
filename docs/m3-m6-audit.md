@@ -1603,7 +1603,9 @@ resource failures and musl NLS remain open. See the
   and recursive lines after a query verdict. [Queries about newer
   intermediates](assumed-files.md#query-a-newer-what-if-intermediate)
   check when a regular `-W` input stops a later submake, including
-  keep-going and `.WAIT` controls. Preexisting intermediate cleanup
+  keep-going and `.WAIT` controls. Serial debug cases also check the
+  cached query verdict and separate timestamp comparisons for repeated
+  inputs after a recursive command. Preexisting intermediate cleanup
   remains open.
 - [Actual-child JOBS output](job-debug.md) validates live identity, ordering and
   token relationships. Broader scope, transport and lifecycle combinations remain
