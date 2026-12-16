@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "secondary-builtin-search-order"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A deferred order-only prerequisite coexists with a prior permanent binding."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["--no-print-directory", "-j1", "first", "next", "last"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+normal=[scan] order=[]
+retained=[inputs/scan]
+'''
+stderr = ""

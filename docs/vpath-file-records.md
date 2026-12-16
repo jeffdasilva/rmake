@@ -55,6 +55,11 @@ can read a new local file, even one created by a
 after expansion. When both searches still find the same file, the two
 occurrences share the completed record.
 
+This applies with [built-in rules enabled](../tests/cases/secondary-builtin-search-local/Makefile)
+and with a [selective search path](../tests/cases/secondary-builtin-search-selective/Makefile).
+An earlier implicit search for a way to build the file does not bind a
+subsequent explicit clause to that same file.
+
 For a merge into an existing VPATH record, [secondary automatic variables](../tests/cases/vpath-secondary-reentry-automatics/Makefile)
 still show the original spelling on an immediate prerequisite. With
 [GPATH](../tests/cases/gpath-secondary-reentry-permanent/Makefile) that
