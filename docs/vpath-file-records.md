@@ -129,6 +129,14 @@ without merging into that hash entry. GPATH and ordinary search then differ in
 the chosen build name. These lexical behaviors are tested; no canonical-path or
 symlink normalization has been added.
 
+With [repeated separators before a basename](../tests/cases/vpath-repeated-separator-second/Makefile),
+GNU checks the directory for the original basename before replacing its
+first byte with a slash for the filesystem check. For example, `dir//scan`
+can select `more/dir//can` only if `more/dir/scan` also passes the directory
+check. An earlier directory containing only `can` loses. A [repeated
+separator farther up the path](../tests/cases/vpath-repeated-separator-middle/Makefile)
+leaves the basename intact.
+
 All policy and alias data are local to a Makefile read. Metadata observations
 retain the existing effect timing and restart boundaries. This slice adds no
 persistent cache and does not cache filesystem timestamps across invocations.

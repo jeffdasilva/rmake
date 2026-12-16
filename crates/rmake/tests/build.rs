@@ -645,6 +645,22 @@ fn global_secondary_includes_static_pattern_inputs_at_read_time() {
 }
 
 #[test]
+fn missing_searched_prerequisite_keeps_its_original_database_name() {
+    let project = Project::new(b"VPATH := inputs\ninputs/dir/scan: ; @:\nall: dir//scan\n");
+    fs::create_dir(project.0.join("inputs")).unwrap();
+    let result = project.command().args(["-p", "all"]).output().unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("No rule to make target 'dir//scan', needed by 'all'")
+    );
+    let stdout = String::from_utf8(result.stdout).unwrap();
+    assert!(stdout.contains("\ndir//scan:\n"), "{stdout}");
+    assert!(stdout.contains("\nall: dir//scan\n"), "{stdout}");
+    assert!(!stdout.contains("\ninputs/dir//can:\n"), "{stdout}");
+}
+
+#[test]
 fn database_promotes_duplicates_after_directory_search() {
     for (kind, declarations) in [
         ("explicit", "app: x.o\napp: stamp | .WAIT x.o"),

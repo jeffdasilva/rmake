@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "vpath-repeated-separator-middle"
+requirement = "resolution.vpath-records"
+candidate = "required"
+description = "A repeated separator before an inner directory leaves the final basename intact."
+provenance = "Original searched-scope fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+selected=[more/dir//x/scan][more/dir//x/scan]
+member
+'''
+stderr = ""
