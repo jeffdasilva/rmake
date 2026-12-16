@@ -33,6 +33,13 @@ witness records prerequisite-driven unloads, read-order reloads and final
 destructors. The output checks the appended module names and empty restart
 count, including aliases and repeated load directives.
 
+The 35 `native-remake-mode-` models vary the ordinary goal mode and jobserver
+while keeping the source recipes active. They check reverse unload order,
+failed, missing and successful optional include remakes, and a mix of pruned
+and admitted modules. Order-only prerequisites serialize the optional recipe
+marker behind the module remake. A query on `all` expands the goal witness
+and returns 1. Touch skips that witness. Dry-run prints the expanded command.
+
 Every expected stream, status and ordered `seen` witness is explicit. Repeated
 GNU differences, wrong independent models, candidate differences, resource bounds,
 and leftover children always fail. `--oracle-only` checks both GNU observations

@@ -153,6 +153,7 @@ def models() -> list[Model]:
     result.extend(reload_order_models())
     result.extend(optional_remake_reload_models())
     result.extend(pruned_remake_reload_models())
+    result.extend(remake_mode_models())
     result.extend(setup_result_models())
     result.extend(loader_debug_models())
     result.extend(additional_models())
@@ -318,13 +319,16 @@ def reload_order_models() -> list[Model]:
     ]
 
 
-def optional_remake_reload_models() -> list[Model]:
+def optional_remake_reload_models(*, ordered: bool = False) -> list[Model]:
     head = (b'.DEFAULT_GOAL := all\nload module_a.so\n-include optional.mk\n'
             b'$(file >>seen,reader)\n$(info reader=[$(.LOADED)])\n.PHONY: all\n'
             b'all: ; @$(file >>seen,goal)/usr/bin/printf "%s\\n" '
             b'"goal=[$(.LOADED)] restart=[$(MAKE_RESTARTS)]"\n')
     module_rule = b'module_a.so: seed ; @/usr/bin/printf "module-remake\\n" >>seen\n'
-    optional_recipe = b'optional.mk: ; @$(file >>seen,optional-dispatch)/bin/'
+    # Parallel variants need a dependency, so the file witness never relies
+    # on which independent worker happens to run first.
+    before = b' | module_a.so' if ordered else b''
+    optional_recipe = b'optional.mk:' + before + b' ; @$(file >>seen,optional-dispatch)/bin/'
     entered = b'anchor\na:open\na:setup\nreader\n'
     remade = b'a:close\nmodule-remake\n'
     dispatched = b'optional-dispatch\n'
@@ -394,6 +398,49 @@ def pruned_remake_reload_models() -> list[Model]:
               remade + b'a:open\na:setup\ngoal\na:close\n', b' module_a.so'),
         model('mixed', (module_b, module_a), mixed_rules, mixed_marks, b' module_b.so'),
     ]
+
+
+def remake_mode_models() -> list[Model]:
+    """Keep the ordinary goal's mode independent of the preceding source verdict."""
+    examples = {model.id: model for model in (
+        *reload_order_models(),
+        *optional_remake_reload_models(ordered=True),
+        *pruned_remake_reload_models(),
+    )}
+    fifo = ('-j2', '--jobserver-style=fifo', '-Otarget')
+    pipe = ('-j3', '--jobserver-style=pipe', '-Orecurse')
+    result = []
+    for name, ident in (
+        ('reverse', 'native-reload-read-order-reverse'),
+        ('failed', 'native-optional-remake-reload-failed-recipe'),
+        ('missing', 'native-optional-remake-reload-no-rule'),
+        ('success', 'native-optional-remake-reload-successful-recipe'),
+        ('mixed', 'native-pruned-remake-reload-mixed'),
+    ):
+        source = examples[ident]
+        output = bytes.fromhex(source.expected['stdout_hex'])
+        reader, goal = output.split(b'goal=')
+        command = b'printf' if name == 'reverse' else b'/usr/bin/printf'
+        dry = reader + command + b' "%s\\n" "goal=' + goal.removesuffix(b'\n') + b'"\n'
+        # Query expands the goal recipe (including its file witness) and
+        # returns 1. Touch skips that expansion. Both still remake sources.
+        for profile, flags, stdout, status in (
+            ('fifo', fifo, output, 0),
+            ('pipe', pipe, output, 0),
+            ('dry', ('-j1', '-n'), dry, 0),
+            ('query', ('-j1', '-q'), reader, 1),
+            ('touch', ('-j1', '-t'), reader, 0),
+            ('fifo-query', (*fifo, '-q'), reader, 1),
+            ('pipe-touch', (*pipe, '-t'), reader, 0),
+        ):
+            seen = source.seen.replace(b'goal\n', b'') if '-t' in flags else source.seen
+            result.append(replace(
+                source, id=f'native-remake-mode-{profile}-{name}',
+                args=('-rR', '--no-print-directory', '-s', *flags, 'all'),
+                expected={'exit_code': status, 'stdout_hex': stdout.hex(), 'stderr_hex': ''},
+                seen=seen,
+            ))
+    return result
 
 
 def setup_result_models() -> list[Model]:
