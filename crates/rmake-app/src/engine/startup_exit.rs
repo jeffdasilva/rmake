@@ -146,7 +146,7 @@ impl Host {
     fn prepare(&mut self) {
         crate::stdin_source::unlink(self.stdin_source.as_ref(), &self.output, &self.program);
         // A successful prepared help/version pass keeps this guard until after
-        // its banner. Error paths already let construction unwinding flush it.
+        // its banner. On failure the same spool includes the final diagnostic.
         self.construction.take();
         self.output.select(None);
         if rmake_linux::signals::pending().is_none()

@@ -240,6 +240,11 @@ impl Controller {
     fn dump_frame(&self, entering: bool, active: &mut bool) {
         if entering {
             self.start();
+        }
+        self.spool_frame(entering, active);
+    }
+    fn spool_frame(&self, entering: bool, active: &mut bool) {
+        if entering {
             // A retained spool still owns its frame after a live -Onone.
             // Recurse mode alone leaves that frame to the process owner.
             *active = self.mode() != Mode::Recurse
@@ -617,18 +622,25 @@ impl Buffer {
         }
     }
 
+    /// Closing inherited output before -C must not open the process
+    /// trace. The first output in the selected directory can still open it.
+    pub fn finish_startup(&self) {
+        self.dump_with(Controller::spool_frame);
+    }
+
     pub fn dump(&self) {
+        self.dump_with(Controller::dump_frame);
+    }
+
+    fn dump_with(&self, frame: fn(&Controller, bool, &mut bool)) {
+        let mut active = false;
+        let mut directory = |entering| frame(&self.controller, entering, &mut active);
         let error = {
             let spool = self.spool.borrow();
             let provider = self.controller.0.coordination.borrow();
             spool.as_ref().and_then(|spool| {
-                let mut frame = false;
                 spool
-                    .dump(
-                        provider.as_ref(),
-                        &mut |entering| self.controller.dump_frame(entering, &mut frame),
-                        &mut report_spool_error,
-                    )
+                    .dump(provider.as_ref(), &mut directory, &mut report_spool_error)
                     .err()
             })
         };
@@ -655,12 +667,7 @@ impl Buffer {
             }
             self.controller.clear();
             if let Some(spool) = self.spool.borrow().as_ref() {
-                let mut frame = false;
-                let _ = spool.dump(
-                    None,
-                    &mut |entering| self.controller.dump_frame(entering, &mut frame),
-                    &mut report_spool_error,
-                );
+                let _ = spool.dump(None, &mut directory, &mut report_spool_error);
             }
         }
     }
@@ -726,7 +733,7 @@ impl Drop for Construction {
         if self.armed && rmake_linux::signals::pending().is_none() {
             self.controller.select(None);
             if let Some(buffer) = &self.buffer {
-                buffer.dump();
+                buffer.finish_startup();
             }
         }
     }
@@ -768,6 +775,23 @@ mod directory_tests {
         output.start();
         output.process_lifetime().finish();
         assert_eq!(output.0.directory_trace.get(), ProcessTrace::Closed);
+    }
+
+    #[test]
+    fn closing_inherited_output_leaves_process_trace_unopened() {
+        let output = Controller::new(Mode::Target, b"make");
+        output.set_directory_policy(DirectoryChoice::On, false);
+        for mode in [Mode::None, Mode::Recurse] {
+            output.set_mode(mode);
+            let mut framed = false;
+            output.spool_frame(true, &mut framed);
+            assert_eq!(framed, mode == Mode::None);
+            output.spool_frame(false, &mut framed);
+            assert_eq!(output.0.directory_trace.get(), ProcessTrace::NotEntered);
+        }
+        output.start();
+        assert_eq!(output.0.directory_trace.get(), ProcessTrace::Entered);
+        output.process_lifetime().finish();
     }
 
     #[test]

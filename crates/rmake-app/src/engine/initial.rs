@@ -209,9 +209,7 @@ impl Plan {
             if let Some(message) = issue.getopt_line(name, true) {
                 let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), &message);
             } else {
-                if state.output.mode() == crate::output::Mode::None
-                    && state.output.current().is_none()
-                {
+                if state.output.current().is_none() {
                     state
                         .output
                         .set_directory_policy(options.directory_choice, options.silent);
@@ -377,10 +375,12 @@ impl Plan {
             seen_directories: HashSet::new(),
         };
         let policy_output = state.output.clone();
+        // An inherited reader spool stays selected until the invocation error
+        // and any requested version or usage text have been emitted.
+        let mut reader_output = None;
         let decoded = (|| -> Result<_, InvocationError> {
             let mut prefix_count = 0;
             let mut parsed_prefix = Options::default();
-            let mut inherited_mode = crate::output::Mode::None;
             for name in [b"GNUMAKEFLAGS".as_slice(), b"MAKEFLAGS".as_slice()] {
                 if name == b"GNUMAKEFLAGS"
                     && state.database.variables.database_lookup(name).is_none()
@@ -435,12 +435,14 @@ impl Plan {
                         error.version = parsed_prefix.version;
                         error
                     })?;
-                    inherited_mode = output_mode(parsed_prefix.output_sync.as_deref()).map_err(
-                        |mut error| {
+                    let inherited_mode = output_mode(parsed_prefix.output_sync.as_deref())
+                        .map_err(|mut error| {
                             error.version = parsed_prefix.version;
                             error
-                        },
-                    )?;
+                        })?;
+                    // Each completed source can change directory reporting for
+                    // its mutex diagnostic and the next inherited expansion.
+                    state.output.set_mode(inherited_mode);
                     if let Some(authentication) = &parsed_prefix.sync_mutex {
                         state.complete_mutex(authentication).map_err(|mut error| {
                             error.version = parsed_prefix.version;
@@ -470,16 +472,15 @@ impl Plan {
                         .map_err(StartupError::expansion)?;
                 }
             }
-            // Initial inherited expansion precedes synchronization; explicit CLI
-            // effects use the inherited mode until the whole explicit stream ends.
-            state.output.set_mode(inherited_mode);
-            let reader_output = inherited_mode
+            // Inherited effects precede spool selection. Explicit arguments
+            // share this spool until their entire source has been decoded.
+            reader_output = state
+                .output
+                .mode()
                 .root_buffered()
                 .then(|| state.output.reader_buffer())
                 .flatten();
             state.output.select(reader_output.as_ref());
-            let mut construction =
-                crate::output::Construction::new(state.output.clone(), reader_output.clone());
             let mut selected_policy = (false, false);
             let decoded = Options::with_parsed_inherited_with(
                 self.args.clone(),
@@ -499,29 +500,7 @@ impl Plan {
                 .database
                 .variables
                 .set_environment_override(selected_policy.1);
-            let mut buffered_failure = |mut error: StartupError| {
-                if rmake_linux::signals::pending().is_none()
-                    && let Some(buffer) = &reader_output
-                {
-                    state.output.write_parts(
-                        true,
-                        &[
-                            &error.prefix(&self.program),
-                            b"*** ",
-                            &crate::messages::diagnostic(&error.message),
-                            &crate::messages::stop_for(&error.message),
-                        ],
-                    );
-                    error.buffered = Some(buffer.clone());
-                    construction.disarm();
-                }
-                InvocationError::Expansion(error)
-            };
-            let mut options = match decoded {
-                Ok(options) => options,
-                Err(InvocationError::Expansion(error)) => return Err(buffered_failure(error)),
-                Err(error) => return Err(error),
-            };
+            let mut options = decoded?;
             if options.invalid_usage {
                 return Err(InvocationError::Usage {
                     version: options.version,
@@ -537,10 +516,13 @@ impl Plan {
                     error.version = options.version;
                     error
                 })?;
+            // The validated mode controls directory reporting immediately.
+            // The original spool still owns the explicit argument effects.
+            state.output.set_mode(final_output_mode);
             if let Some(authentication) = &options.sync_mutex {
                 state.complete_mutex(authentication).map_err(|mut error| {
                     error.version = options.version;
-                    buffered_failure(error)
+                    error
                 })?;
             }
             let shuffle = if options.help || options.version {
@@ -551,24 +533,22 @@ impl Plan {
                     .as_deref()
                     .map(crate::shuffle::Mode::parse)
                     .transpose()
-                    .map_err(|message| {
-                        // The final output mode controls directory reports. An inherited
-                        // startup buffer still holds the diagnostic.
-                        state.output.set_mode(final_output_mode);
-                        buffered_failure(StartupError::from(Diagnostic::from(message)))
-                    })?
+                    .map_err(|message| StartupError::from(Diagnostic::from(message)))?
                     .unwrap_or_default()
             };
             if !options.help && !options.version {
                 options.shuffle = shuffle.spelling();
             }
-            Ok((options, reader_output, construction, shuffle))
+            Ok((options, shuffle))
         })();
-        let (options, reader_output, construction, shuffle) = match decoded {
+        let (options, shuffle) = match decoded {
             Ok(decoded) => decoded,
             Err(error) => {
                 let stdin_source = self.stdin_source.take();
-                let exit = if crate::native::has_modules() || state.output.database_requested() {
+                let exit = if reader_output.is_some()
+                    || crate::native::has_modules()
+                    || state.output.database_requested()
+                {
                     Some(Box::new(NativeExit::Startup(Box::new(
                         startup_exit::Host {
                             stdin_source,
@@ -580,7 +560,7 @@ impl Plan {
                             program: self.program.clone(),
                             level: 0,
                             include_search: None,
-                            reader_output: None,
+                            reader_output,
                             construction: None,
                             restore_directory: None,
                             database_dumped: Cell::new(false),
@@ -594,6 +574,8 @@ impl Plan {
                 return Err(Failure { error, exit });
             }
         };
+        let construction =
+            crate::output::Construction::new(state.output.clone(), reader_output.clone());
         Ok(Invocation {
             options,
             initial: Box::new(Prepared {
@@ -820,15 +802,6 @@ pub(super) fn emit_error(
     if rmake_linux::signals::pending().is_some() {
         return;
     }
-    if let InvocationError::Expansion(error) = &error
-        && let Some(buffer) = &error.buffered
-    {
-        if error.version {
-            crate::print_version(output);
-        }
-        buffer.dump();
-        return;
-    }
     let version = matches!(&error, InvocationError::Expansion(error) if error.version);
     match error {
         InvocationError::Options(message) => {
@@ -840,13 +813,9 @@ pub(super) fn emit_error(
                 let _ = rmake_linux::output::write_standard(false, b"\n");
             }
             let usage = crate::usage::text(program);
-            if output.mode() == crate::output::Mode::None && output.current().is_none() {
-                // Unsynchronized usage writes directly to stderr without
-                // starting Make's directory trace.
-                let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), &usage);
-            } else {
-                output.write_parts(true, &[&usage]);
-            }
+            // Usage goes straight to stderr even while argument diagnostics
+            // are buffered. It never starts a directory report of its own.
+            let _ = std::io::Write::write_all(&mut std::io::stderr().lock(), &usage);
         }
         InvocationError::Expansion(error) => output.write_parts(
             true,

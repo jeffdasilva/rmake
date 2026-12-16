@@ -1662,3 +1662,183 @@ expected_seen_template_hex = "616e63686f720a"
 exit_code = 0
 stdout_template_hex = "6d616b653a20456e746572696e67206469726563746f7279202740574f524b40270a4d41524b0a6d616b653a204c656176696e67206469726563746f7279202740574f524b40270a6d616b653a204c656176696e67206469726563746f7279202740574f524b40270a"
 stderr_template_hex = ""
+
+[[models]]
+id = "directory-startup-target-chdir"
+args = ["-rR", "-w", "FIRST:=$(info before)$(file >>seen,first)", "MID:=$(warning middle)", "-C", "missing", "LAST:=$(info after)$(file >>seen,last)", "all"]
+output = "merged"
+expected_seen_template_hex = "66697273740a6c6173740a"
+modules = []
+
+[models.files]
+"Makefile" = "24286572726f7220756e6578706563746564206d616b6566696c652072656164290a"
+
+[models.environment]
+"MAKEFLAGS" = "-Otarget"
+
+[models.expected]
+"exit_code" = 2
+"stdout_template_hex" = "6d616b653a20456e746572696e67206469726563746f7279202740574f524b40270a6265666f72650a6d616b653a206d6964646c650a61667465720a6d616b653a202a2a2a206d697373696e673a204e6f20737563682066696c65206f72206469726563746f72792e202053746f702e0a6d616b653a204c656176696e67206469726563746f7279202740574f524b40270a"
+"stderr_template_hex" = ""
+
+[models.expected_file_updates]
+
+[[models]]
+id = "directory-startup-line-chdir"
+args = ["-rR", "-w", "FIRST:=$(info before)$(file >>seen,first)", "MID:=$(warning middle)", "-C", "missing", "LAST:=$(info after)$(file >>seen,last)", "all"]
+output = "separate"
+expected_seen_template_hex = "66697273740a6c6173740a"
+modules = []
+
+[models.files]
+"Makefile" = "24286572726f7220756e6578706563746564206d616b6566696c652072656164290a"
+
+[models.environment]
+"GNUMAKEFLAGS" = "-Oline"
+
+[models.expected]
+"exit_code" = 2
+"stdout_template_hex" = "6d616b653a20456e746572696e67206469726563746f7279202740574f524b40270a6265666f72650a61667465720a6d616b653a204c656176696e67206469726563746f7279202740574f524b40270a"
+"stderr_template_hex" = "6d616b653a206d6964646c650a6d616b653a202a2a2a206d697373696e673a204e6f20737563682066696c65206f72206469726563746f72792e202053746f702e0a"
+
+[models.expected_file_updates]
+
+[[models]]
+id = "directory-startup-explicit-chdir"
+args = ["-rR", "-w", "FIRST:=$(info before)$(file >>seen,first)", "MID:=$(warning middle)", "-Otarget", "-C", "missing", "LAST:=$(info after)$(file >>seen,last)", "all"]
+output = "merged"
+expected_seen_template_hex = "66697273740a6c6173740a"
+modules = []
+
+[models.files]
+"Makefile" = "24286572726f7220756e6578706563746564206d616b6566696c652072656164290a"
+
+[models.environment]
+"MAKEFLAGS" = ""
+
+[models.expected]
+"exit_code" = 2
+"stdout_template_hex" = "6d616b653a20456e746572696e6720616e20756e6b6e6f776e206469726563746f72790a6265666f72650a6d616b653a206d6964646c650a61667465720a6d616b653a20456e746572696e67206469726563746f7279202740574f524b40270a6d616b653a202a2a2a206d697373696e673a204e6f20737563682066696c65206f72206469726563746f72792e202053746f702e0a6d616b653a204c656176696e67206469726563746f7279202740574f524b40270a6d616b653a204c656176696e67206469726563746f7279202740574f524b40270a"
+"stderr_template_hex" = ""
+
+[models.expected_file_updates]
+
+[[models]]
+id = "directory-startup-none-chdir"
+args = ["-rR", "-w", "FIRST:=$(info before)$(file >>seen,first)", "MID:=$(warning middle)", "-Onone", "-C", "missing", "LAST:=$(info after)$(file >>seen,last)", "all"]
+output = "merged"
+expected_seen_template_hex = "66697273740a6c6173740a"
+modules = []
+
+[models.files]
+"Makefile" = "24286572726f7220756e6578706563746564206d616b6566696c652072656164290a"
+
+[models.environment]
+"MAKEFLAGS" = "-Otarget"
+
+[models.expected]
+"exit_code" = 2
+"stdout_template_hex" = "6d616b653a20456e746572696e6720616e20756e6b6e6f776e206469726563746f72790a6265666f72650a6d616b653a206d6964646c650a61667465720a6d616b653a204c656176696e6720616e20756e6b6e6f776e206469726563746f72790a6d616b653a20456e746572696e67206469726563746f7279202740574f524b40270a6d616b653a202a2a2a206d697373696e673a204e6f20737563682066696c65206f72206469726563746f72792e202053746f702e0a6d616b653a204c656176696e67206469726563746f7279202740574f524b40270a"
+"stderr_template_hex" = ""
+
+[models.expected_file_updates]
+
+[[models]]
+id = "directory-startup-recurse-chdir"
+args = ["-rR", "-w", "FIRST:=$(info before)$(file >>seen,first)", "MID:=$(warning middle)", "-Orecurse", "-C", "missing", "LAST:=$(info after)$(file >>seen,last)", "all"]
+output = "merged"
+expected_seen_template_hex = "66697273740a6c6173740a"
+modules = []
+
+[models.files]
+"Makefile" = "24286572726f7220756e6578706563746564206d616b6566696c652072656164290a"
+
+[models.environment]
+"GNUMAKEFLAGS" = "-Oline"
+
+[models.expected]
+"exit_code" = 2
+"stdout_template_hex" = "6265666f72650a6d616b653a206d6964646c650a61667465720a6d616b653a20456e746572696e67206469726563746f7279202740574f524b40270a6d616b653a202a2a2a206d697373696e673a204e6f20737563682066696c65206f72206469726563746f72792e202053746f702e0a6d616b653a204c656176696e67206469726563746f7279202740574f524b40270a"
+"stderr_template_hex" = ""
+
+[models.expected_file_updates]
+
+[[models]]
+id = "directory-startup-none-no-op"
+args = ["-rR", "-w", "FIRST:=$(info before)$(file >>seen,first)", "MID:=$(warning middle)", "-Onone", "LAST:=$(info after)$(file >>seen,last)", "all"]
+output = "merged"
+expected_seen_template_hex = "66697273740a6c6173740a"
+modules = []
+
+[models.files]
+"Makefile" = "616c6c3a203b20403a0a"
+
+[models.environment]
+"MAKEFLAGS" = "-Otarget"
+
+[models.expected]
+"exit_code" = 0
+"stdout_template_hex" = "6d616b653a20456e746572696e6720616e20756e6b6e6f776e206469726563746f72790a6265666f72650a6d616b653a206d6964646c650a61667465720a6d616b653a204c656176696e6720616e20756e6b6e6f776e206469726563746f72790a"
+"stderr_template_hex" = ""
+
+[models.expected_file_updates]
+
+[[models]]
+id = "directory-startup-recurse-no-op"
+args = ["-rR", "-w", "FIRST:=$(info before)$(file >>seen,first)", "MID:=$(warning middle)", "-Orecurse", "LAST:=$(info after)$(file >>seen,last)", "all"]
+output = "merged"
+expected_seen_template_hex = "66697273740a6c6173740a"
+modules = []
+
+[models.files]
+"Makefile" = "616c6c3a203b20403a0a"
+
+[models.environment]
+"GNUMAKEFLAGS" = "-Oline"
+
+[models.expected]
+"exit_code" = 0
+"stdout_template_hex" = "6265666f72650a6d616b653a206d6964646c650a61667465720a"
+"stderr_template_hex" = ""
+
+[models.expected_file_updates]
+
+[[models]]
+id = "directory-startup-version-none"
+args = ["-rR", "-w", "FIRST:=$(info before)$(file >>seen,first)", "MID:=$(warning middle)", "-Onone", "--version", "LAST:=$(info after)$(file >>seen,last)"]
+output = "merged"
+expected_seen_template_hex = "66697273740a6c6173740a"
+modules = []
+
+[models.files]
+"Makefile" = "24286572726f7220756e6578706563746564206d616b6566696c652072656164290a"
+
+[models.environment]
+"MAKEFLAGS" = "-Otarget"
+
+[models.expected]
+"exit_code" = 0
+"stdout_template_hex" = "4056455253494f4e406d616b653a20456e746572696e6720616e20756e6b6e6f776e206469726563746f72790a6265666f72650a6d616b653a206d6964646c650a61667465720a6d616b653a204c656176696e6720616e20756e6b6e6f776e206469726563746f72790a"
+"stderr_template_hex" = ""
+
+[models.expected_file_updates]
+
+[[models]]
+id = "directory-startup-help-recurse"
+args = ["-rR", "-w", "FIRST:=$(info before)$(file >>seen,first)", "MID:=$(warning middle)", "-Orecurse", "--help", "LAST:=$(info after)$(file >>seen,last)"]
+output = "merged"
+expected_seen_template_hex = "66697273740a6c6173740a"
+modules = []
+
+[models.files]
+"Makefile" = "24286572726f7220756e6578706563746564206d616b6566696c652072656164290a"
+
+[models.environment]
+"MAKEFLAGS" = "-Oline"
+
+[models.expected]
+"exit_code" = 0
+"stdout_template_hex" = "4048454c50406265666f72650a6d616b653a206d6964646c650a61667465720a"
+"stderr_template_hex" = ""
+
+[models.expected_file_updates]

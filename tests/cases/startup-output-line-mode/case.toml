@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "startup-output-line-mode"
+requirement = "options.startup-output-errors"
+candidate = "required"
+args = ["-rR", "-w", "FIRST:=$(info before)$(file >>seen,first)", "MID:=$(warning middle)", "--output-sync=bad", "LAST:=$(info after)$(file >>seen,last)", "all"]
+output = "separate"
+timeout_seconds = 5
+
+[environment]
+GNUMAKEFLAGS = "-Oline"
+
+[expected]
+exit_code = 2
+stdout = "make: Entering an unknown directory\nbefore\nafter\nmake: Leaving an unknown directory\n"
+stderr = "make: middle\nmake: *** unknown output-sync type 'bad'.  Stop.\n"

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "startup-output-gnu-target-make-mode"
+requirement = "options.startup-output-errors"
+candidate = "required"
+args = ["-rR", "FORBIDDEN:=$(info unexpected argv)"]
+output = "merged"
+timeout_seconds = 5
+
+[environment]
+GNUMAKEFLAGS = "-w -Otarget"
+MAKEFLAGS = "$(info expand) -Onone --output-sync=bad"
+
+[expected]
+exit_code = 2
+stdout = "expand\nmake: *** unknown output-sync type 'bad'.  Stop.\n"
+stderr = ""
