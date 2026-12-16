@@ -20390,11 +20390,16 @@ impl Engine {
                     (state.next..end)
                         .map(|position| state.order.get(position).copied().unwrap_or(position)),
                 );
+                self.defer_unvisited_query_intermediates(&mut state, end);
                 state.next = end;
             } else if child.fatal
                 || (((child.failed && !deferred) || child.question_outdated)
                     && !self.options.keep_going)
             {
+                if child.question_outdated && !child.fatal && !self.forced_query_stop {
+                    let end = state.rule.dependencies.len();
+                    self.defer_unvisited_query_intermediates(&mut state, end);
+                }
                 state.stopped = true;
             }
         }
@@ -20671,9 +20676,10 @@ impl Engine {
                     }
                     merge_child(&mut state.outcome, child);
                     waiting |= pending;
-                    // A pending child can still have a recursive command
-                    // running in question mode. Its verdict is provisional.
-                    if !pending && child.question_outdated && !self.options.keep_going {
+                    // Inspection may already have answered the query. Stop
+                    // after the first settled intermediate in that case. A
+                    // recursive command can still be running under -q.
+                    if !pending && state.outcome.question_outdated && !self.options.keep_going {
                         break;
                     }
                 }
@@ -20700,6 +20706,31 @@ impl Engine {
             return outcome;
         }
         self.finish_rule(target, state)
+    }
+
+    // The first query verdict ends prerequisite inspection. A stale parent
+    // still makes a second pass over its intermediates, including those
+    // beyond the verdict. Do not inspect the intervening ordinary inputs.
+    fn defer_unvisited_query_intermediates(&self, state: &mut RuleState, end: usize) {
+        if !self.options.question || self.remaking {
+            return;
+        }
+        for position in state.next..end {
+            let index = state.order.get(position).copied().unwrap_or(position);
+            let dep = &state.rule.dependencies[index];
+            if !dep.is_wait_barrier()
+                && !state.dropped.contains(&dep.name)
+                && !self.visiting.contains(&dep.name)
+                && self.intermediate(&dep.name)
+            {
+                state
+                    .deferred_intermediates
+                    .push(DeferredIntermediate::Build {
+                        name: dep.name.clone(),
+                        index,
+                    });
+            }
+        }
     }
 
     fn ready_intermediate_goal(&self, state: &RuleState) -> bool {

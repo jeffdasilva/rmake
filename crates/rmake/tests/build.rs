@@ -5468,6 +5468,30 @@ fn a_query_records_the_missing_intermediate_and_its_inferred_peer() {
 }
 
 #[test]
+fn a_query_checks_skipped_intermediates_only_for_a_stale_parent() {
+    let source = b".SECONDARY: middle later\n\
+                   trigger ordinary middle later: ; @$(file >>effects,$@):\n\
+                   all: | trigger ordinary .WAIT middle later ; @:\n";
+    for (existing, expected) in [
+        (None, b"trigger\nmiddle\n".as_slice()),
+        (Some("all"), b"trigger\n"),
+        (Some("middle"), b"trigger\n"),
+    ] {
+        let project = Project::new(source);
+        if let Some(name) = existing {
+            project.file(name, b"prior", 1_600_000_010, 0);
+        }
+        let output = project.command().args(["-q", "all"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty());
+        assert_eq!(fs::read(project.0.join("effects")).unwrap(), expected);
+        if let Some(name) = existing {
+            assert_eq!(fs::read(project.0.join(name)).unwrap(), b"prior");
+        }
+    }
+}
+
+#[test]
 fn secondary_markers_follow_the_initial_file_observation() {
     for policy in [".SECONDARY: item.mid", ".SECONDARY:"] {
         for rule in ["item.mid:", "item.mid::", "%.mid:", "item.mid peer.mid &:"] {

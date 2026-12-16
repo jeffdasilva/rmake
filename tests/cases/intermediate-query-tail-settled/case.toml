@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-query-tail-settled"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A current first intermediate settles the deferred pass without expanding the next intermediate recipe."
+provenance = "Original intermediate query fixture checked twice against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = '''
+visited=[trigger]
+'''
+stderr = ""
