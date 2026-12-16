@@ -5226,6 +5226,99 @@ fn local_implicit_history_binds_each_resolved_child_input_once() {
 }
 
 #[test]
+fn grouped_implicit_children_record_each_local_input_and_peer_once() {
+    for (parent, nested, child, late, history, strings) in [
+        ("%.mid", "", "%.mid %.peer:", false, "3/36", 38),
+        (
+            "%.next",
+            "%.next: %.mid ; @:\n",
+            "%.mid %.peer &:",
+            false,
+            "3/43",
+            44,
+        ),
+        (
+            "gate %.mid",
+            "",
+            "%.mid %.peer %.extra &:",
+            true,
+            "3/42",
+            48,
+        ),
+    ] {
+        let enable = if late { "$(eval MAKEFLAGS += -p)" } else { "" };
+        let source = format!(
+            ".SECONDEXPANSION:\nbundle.mid: LABEL := kept\n\
+             %.out: {parent} ; @{enable}:\n\
+             {nested}{child} %.src $$(EMPTY) | %.stamp ; @$(info seen=[$@|$(LABEL)|$+|$|]):\n\
+             gate bundle.src bundle.stamp: ; @:\n"
+        );
+        let project = Project::new(source.as_bytes());
+        let mut command = project.command();
+        if !late {
+            command.arg("-p");
+        }
+        let output = command.args(["-j1", "bundle.out"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.starts_with("seen=[bundle.mid|kept|bundle.src|bundle.stamp]\n"));
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert!(
+            stats
+                .lines()
+                .next()
+                .unwrap()
+                .contains(&format!("Collisions={history}=")),
+            "{stats}"
+        );
+        assert!(
+            stats.contains(&format!("# strcache performance: lookups = {strings} /")),
+            "{stats}"
+        );
+    }
+}
+
+#[test]
+fn a_rejected_parent_keeps_grouped_child_records_without_running_the_recipe() {
+    let project = Project::new(
+        b".SECONDEXPANSION:\nbundle.mid: LABEL := kept\n\
+          %.out: %.mid %.missing ; @:\n\
+          %.out: %.alt ; @$(info fallback):\n%.alt: %.src ; @:\n\
+          %.mid %.peer &: %.src $$(EMPTY) | %.stamp ; @$(info seen=[$@|$(LABEL)|$+|$|]):\n\
+          gate bundle.src bundle.stamp: ; @:\n\
+          all: bundle.out .WAIT bundle.peer ; @:\n",
+    );
+    for (goal, prefix) in [
+        ("bundle.out", "fallback\n# GNU Make"),
+        (
+            "all",
+            "fallback\nseen=[bundle.peer||bundle.src|bundle.stamp]\n# GNU Make",
+        ),
+    ] {
+        let output = project
+            .command()
+            .args(["-p", "-j1", goal])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.starts_with(prefix), "{stdout}");
+        assert!(stdout.contains("\nbundle.peer:"), "{stdout}");
+        assert!(!stdout.contains("# Not a target:\nbundle.peer:"));
+        let (_, mid) = stdout.split_once("\nbundle.mid:\n").unwrap();
+        assert!(
+            mid.split("\n\n")
+                .next()
+                .unwrap()
+                .contains("#  File is an intermediate prerequisite."),
+            "{mid}"
+        );
+    }
+}
+
+#[test]
 fn secondary_markers_follow_the_initial_file_observation() {
     for policy in [".SECONDARY: item.mid", ".SECONDARY:"] {
         for rule in ["item.mid:", "item.mid::", "%.mid:", "item.mid peer.mid &:"] {
