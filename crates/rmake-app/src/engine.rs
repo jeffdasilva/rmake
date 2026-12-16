@@ -5538,6 +5538,28 @@ impl Engine {
                             }
                         }
                         if !makefile.optional
+                            && visit_modes.question
+                            && self.has_optional_remake_failure(name)
+                            && self.file_traversals.outcome(name).is_some_and(|outcome| {
+                                outcome.question_outdated && !outcome.failed && !outcome.fatal
+                            })
+                        {
+                            // A required read exposes a query deferred on the
+                            // optional read before ordinary goals are visited.
+                            use crate::debug::{Event, emit};
+                            self.debug_consider(name, name, 1);
+                            emit(&self.output, Event::RecentlyFailed(name, 1));
+                            let mut open_error =
+                                first.get().1.as_ref().and_then(|error| error.take());
+                            if self.replay_makefile_failure(name, &mut open_error)
+                                && !self.options.keep_going
+                            {
+                                stopped = true;
+                                break;
+                            }
+                            continue;
+                        }
+                        if !makefile.optional
                             && let Some(failure) = optional_failures.get_mut(name)
                         {
                             let replayed = if let Some(context) = context {
@@ -5592,7 +5614,17 @@ impl Engine {
                                         && !outcome.question_outdated
                                         && outcome.time == before
                                 });
-                            if !makefile.optional || unchanged {
+                            // A repeated single-colon source can prune in the
+                            // same pass even if its first visit was simulated.
+                            let considered = self.debug_was_considered(source)
+                                && self
+                                    .file_traversals
+                                    .outcome(source)
+                                    .is_some_and(|outcome| !outcome.failed && !outcome.fatal)
+                                && self.database.rules.get(source).is_some_and(|rule| {
+                                    rule.double_colon.is_none() && rule.group.is_none()
+                                });
+                            if !makefile.optional || unchanged || considered {
                                 // An unchanged source revisits every cached
                                 // declaration, including any grouped entries.
                                 let declarations = if unchanged {
@@ -5628,7 +5660,12 @@ impl Engine {
                                 && cached.completion == CompletionTime::Unchanged
                                 && self.debug_was_considered(name)
                                 && self.parallel_remake_debug_declarations(name);
-                            self.debug_cached_prerequisite_visit(name, 1, cached);
+                            self.debug_cached_prerequisite_visit_with_question(
+                                name,
+                                1,
+                                cached,
+                                visit_modes.question,
+                            );
                             if extra_prunes {
                                 self.debug_double_colon_goal_prunes(name, cached);
                             }
@@ -5812,12 +5849,13 @@ impl Engine {
                             detail: detail.clone(),
                         })
                 };
-                let first_open_error =
-                    if !optional || (self.parallel_makefile_remakes && may_replay) {
-                        pending_open_error().map(|error| Rc::new(Cell::new(Some(error))))
-                    } else {
-                        None
-                    };
+                let first_open_error = if !optional
+                    || (may_replay && (self.parallel_makefile_remakes || visit_modes.question))
+                {
+                    pending_open_error().map(|error| Rc::new(Cell::new(Some(error))))
+                } else {
+                    None
+                };
                 self.active_makefile_remake = Some(MakefileRemake {
                     optional,
                     retain_failure: optional,
@@ -16729,10 +16767,7 @@ impl Engine {
                 use crate::debug::{Event, emit};
 
                 let debug_depth = depth + usize::from(self.remaking);
-                emit(
-                    &self.output,
-                    Event::Considering(considering_name, debug_depth),
-                );
+                self.debug_consider(target, considering_name, debug_depth);
                 emit(&self.output, Event::RecentlyFailed(target, debug_depth));
                 traced_optional_failure = true;
             } else if !self.remaking
@@ -16921,10 +16956,7 @@ impl Engine {
                     if outcome.question_outdated && self.makefile_names.contains(target) {
                         use crate::debug::{Event, emit};
 
-                        emit(
-                            &self.output,
-                            Event::Considering(considering_name, debug_depth),
-                        );
+                        self.debug_consider(target, considering_name, debug_depth);
                         emit(&self.output, Event::RecentlyFailed(target, debug_depth));
                     } else if visit == BuildVisit::PrerequisiteAfterRecipe
                         || outcome.debug_serial_group_peer

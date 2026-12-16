@@ -791,6 +791,10 @@ An optional include that revisits a [named stale source](../tests/cases/named-ca
 also preserves its earlier query verdict. A blocked optional goal can replay
 the [last prerequisite edge](../tests/cases/named-cached-query-last-edge/Makefile)
 even when the queried leaf itself has no deferred diagnostic.
+A required duplicate now reports the [first missing read](../tests/cases/named-query-revisit-required-missing/Makefile)
+before ordinary goals expand. Verbose visits cover [repeated optional reads](../tests/cases/named-query-revisit-repeat/Makefile)
+and a [later goal prerequisite](../tests/cases/named-query-revisit-goal-pipe/Makefile)
+with a pipe jobserver.
 Serial remakes now preserve the completed timestamp of a [named touch goal](../tests/cases/named-touch-prerequisite/Makefile)
 updated as an earlier prerequisite. The controls cover an implicit recipe,
 a single double-colon branch and a [logical age on the prerequisite](../tests/cases/named-touch-new-seed/Makefile).

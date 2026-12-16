@@ -32,6 +32,12 @@ can defer a missing-rule diagnostic until a required visit. The message
 names the [latest prerequisite edge](../tests/cases/named-cached-query-two-replays/Makefile)
 even when a blocked parent replays it after the child’s own diagnostic.
 The inherited variable scope still follows the original parent.
+A [required duplicate](../tests/cases/named-query-revisit-required/Makefile)
+can expose the deferred query before ordinary goals expand. For a missing
+file, the [open error](../tests/cases/named-query-revisit-required-missing/Makefile)
+still points to the first read. Verbose output distinguishes the first
+cached query report from a [later prune](../tests/cases/named-query-revisit-goal/Makefile)
+in the same pass.
 
 A recipe can also enable dry-run mode while updating an include. When a
 later read of the same file returns to ordinary mode, it can see the
