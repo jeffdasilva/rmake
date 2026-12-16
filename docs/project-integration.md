@@ -149,6 +149,32 @@ The native AArch64 glibc and x86-64 dynamic musl jobs run the staged shared
 zlib profile with their optimized Make engines and retain the raw comparison
 records. The host C compiler builds the staged library.
 
+### Staged installation failure and retry
+
+Run `make test-integration-install-retry` for a separate check of
+`zlib-1.3.2-staged-shared`. The target writes
+`artifacts/integration/install-retry-development.json`. Use
+`INTEGRATION_INSTALL_RETRY_REPORT` to change the path. This check is opt-in.
+For a direct run, use `python3 tools/integration.py --install-retry` and
+add `--candidate PATH` to compare rmake. To try a different compiler, also
+pass `--case zlib-1.3.2-staged-shared --cc PATH`.
+
+After uninstall, the runner replaces the empty `stage/usr/include` directory
+with an ordinary file. The next install copies six entries before reaching
+the headers. The upstream recipe ignores the failed `mkdir`, then stops at
+the failed `cp`. The gate requires Make status 2, the normal library install
+output and the exact C-locale diagnostics from GNU coreutils and Make. It
+compares the full partial installation, including the untouched blocking
+file and the unrelated file under `stage/usr/lib`. An unexpected GNU result
+stops the comparison before another phase or engine runs.
+
+Removing only the blocker must let the same install restore all eight
+entries. A subsequent `all` must preserve the bytes, modes, identities and
+timestamps of the recovered files and links. The final smoke check loads the
+staged shared object and verifies its changed version and compression round
+trip. The report includes the failed install's full filesystem, the blocker's
+metadata and the staged payload's metadata before and after the no-op.
+
 ### bzip2
 
 The [bzip2 1.0.8 release](https://www.sourceware.org/bzip2/downloads.html)
