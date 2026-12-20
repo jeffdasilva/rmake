@@ -244,6 +244,65 @@ def configuration_stdout_matches(profile, stdout):
     return hashlib.sha256(stdout).hexdigest() == profile['stdout_sha256']
 
 
+XXHASH_ALIASES = ('xxh32sum', 'xxh64sum', 'xxh128sum', 'xxh3sum')
+XXHASH_ALIAS_STDOUT = (b'02cc5d05  empty.input\n'
+                       b'ef46db3751d8e999  empty.input\n'
+                       b'99aa06d3014798d86001c324468d497f  empty.input\n'
+                       b'XXH3_2d06800538d394c2  empty.input\n')
+XXHASH_ALIAS_ERROR = (b'ln: xxh64sum/xxhsum: cannot overwrite directory\n'
+                      b'make: *** [Makefile:137: xxh64sum] Error 1\n'
+                      b"make: Target 'xxhsum_and_links' not remade because of errors.\n")
+
+
+def xxhash_alias_recovery(step, work, files, command, watched):
+    failed_name = 'xxh64sum'
+    obstruction = work / failed_name
+    nested = obstruction / 'xxhsum'
+    nested.mkdir(parents=True)
+    marker = nested / 'keep'
+    marker.write_bytes(b'owned xxHash alias obstruction\n')
+    os.utime(obstruction, ns=(SOURCE_TIME, SOURCE_TIME))
+    blocker = h.snapshot({'work/' + failed_name: obstruction})
+    blocker_stat = obstruction.stat()
+    protected = retained_file_metadata(work, watched)
+    marker_before = retained_file_metadata(work, ('xxh64sum/xxhsum/keep',))
+    links = {'work/' + name: {'mode': 0o777, 'type': 'symlink', 'target': 'xxhsum'} for name in XXHASH_ALIASES}
+    siblings = tuple(name for name in XXHASH_ALIASES if name != failed_name)
+    created_on_failure = {'work/' + name: links['work/' + name] for name in siblings}
+    alias_command = [*command[:-1], 'xxhsum_and_links']
+    failed = step('alias-failed', [*alias_command[:-1], '-k', alias_command[-1]], expected_status=2)
+    recipes = b''.join(os.fsencode(f'ln -sf xxhsum {name}\n') for name in XXHASH_ALIASES)
+    retained_obstruction = obstruction.stat()
+    if (failed.stdout != recipes or failed.stderr != XXHASH_ALIAS_ERROR
+            or failed.filesystem != files | blocker | created_on_failure
+            or not os.path.samestat(blocker_stat, retained_obstruction)
+            or retained_obstruction.st_mtime_ns != blocker_stat.st_mtime_ns
+            or retained_file_metadata(work, marker_before) != marker_before
+            or retained_file_metadata(work, watched) != protected):
+        raise h.HarnessError('alias failure must preserve the blocker and executable while linking each sibling')
+    retained = retained_file_metadata(work, siblings, allow_symlinks=True)
+    marker.unlink()
+    nested.rmdir()
+    obstruction.rmdir()
+
+    retried = step('alias-retry', alias_command)
+    if (retried.stdout != b'ln -sf xxhsum xxh64sum\n' or retried.stderr
+            or retried.filesystem != files | links
+            or retained_file_metadata(work, siblings, allow_symlinks=True) != retained
+            or retained_file_metadata(work, watched) != protected):
+        raise h.HarnessError('alias retry must create only the missing link')
+    after = retained_file_metadata(work, (*XXHASH_ALIASES, *watched), allow_symlinks=True)
+    noop = step('alias-noop', alias_command)
+    smoke = step('alias-smoke', ['/bin/sh', '-ec', '\n'.join(f'./{name} empty.input' for name in XXHASH_ALIASES)], 10)
+    if (noop.stdout != b"make: Nothing to be done for 'xxhsum_and_links'.\n" or noop.stderr
+            or not validate_smoke(smoke, XXHASH_ALIAS_STDOUT)
+            or noop.filesystem != retried.filesystem or smoke.filesystem != retried.filesystem
+            or retained_file_metadata(work, after, allow_symlinks=True) != after):
+        raise h.HarnessError('recovered aliases must preserve their files and select the expected checksums')
+    return {'obstruction_inode': blocker_stat.st_ino, 'retained_after_failure': protected | retained,
+            'retained_after_recovery': after}
+
+
 def validate_smoke(value, expected):
     return successful(value) and value.stdout == expected and not value.stderr
 
@@ -539,6 +598,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         expected_stderr.update(dict.fromkeys(
             ('fresh', 'noop', 'rebuild'), bytes.fromhex(project['expected_build_stderr_hex'])))
     clean_rebuild = project.get('clean_rebuild')
+    alias_recovery = (clean_rebuild or {}).get('cli_alias_recovery')
+    if alias_recovery:
+        expected_steps += 4
     if clean_rebuild is not None:
         expected_steps += 3
         stdout = ('\n'.join(clean_rebuild['stdout_lines']) + '\n').encode()
@@ -683,6 +745,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             if install_command is not None:
                 step('install', install_command)
             smoke = step('smoke', smoke_command, 10)
+            if alias_recovery and validate_smoke(smoke, bytes.fromhex(project['smoke_stdout_hex'])):
+                run['cli_alias_recovery'] = xxhash_alias_recovery(
+                    step, runtime / 'work', smoke.filesystem, command, project['watched'])
             expected_smoke = bytes.fromhex(project['smoke_stdout_hex'])
             if not validate_smoke(smoke, expected_smoke):
                 check(['independent executable smoke bytes'])

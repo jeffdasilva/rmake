@@ -16,6 +16,7 @@
       ],
       "smoke_stdout_hex": "30326363356430352020656d7074792e696e7075740a",
       "clean_rebuild": {
+        "cli_alias_recovery": true,
         "stdout_lines": [
           "@MAKE@ -C tests clean",
           "@MAKE@ -C tests/bench clean",
