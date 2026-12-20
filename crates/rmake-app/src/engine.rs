@@ -10078,17 +10078,25 @@ impl Engine {
                     CompletionTime::AssumeNew | CompletionTime::AssumeNewPhony
                 )
             });
-        // A previously requested goal can already occupy its permanent
-        // GPATH name when another target inspects the secondary.
-        let completed_gpath = !modes.active()
+        // A permanent GPATH name can already carry a clock from a goal
+        // update or an earlier prerequisite inspection.
+        let observed_gpath = !modes.active()
             && !self.gpath_dirs.is_empty()
             && searched != target
-            && self.file_traversals.has_outcome(searched);
+            && (self.file_traversals.has_outcome(searched)
+                || (self
+                    .file_traversals
+                    .visit(searched)
+                    .is_some_and(|visit| visit.existing_intermediate == Some(true))
+                    && self
+                        .path_observations
+                        .get(searched)
+                        .is_some_and(|observation| matches!(observation, Some((None, Some(_)))))));
         // An idle parallel pass observes searched clocks before admitting
         // updates. A pending scan keeps its existing scheduler state.
         let searched_query = modes.question && !modes.touch;
         let idle_parallel =
-            (searched_query || self.parallel_searched_secondary_input(target) || completed_gpath)
+            (searched_query || self.parallel_searched_secondary_input(target) || observed_gpath)
                 && !self.remaking
                 && self.update_queue_is_idle();
         let serial = self.serial_goal_execution();
