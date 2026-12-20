@@ -9608,12 +9608,16 @@ impl Engine {
     // a sibling may create an input that makes a pattern match later.
     fn inspected_source(&self, name: &[u8]) -> Option<Outcome> {
         let time = self.inspected_local_time(name)??;
-        (self.no_remake_recipe_fallback() && !self.database.rules.contains_key(name)).then_some(
-            Outcome {
-                time: Some(time),
-                ..Outcome::default()
-            },
-        )
+        let no_recipe = !self.database.rules.contains_key(name)
+            && (self.no_remake_recipe_fallback()
+                || (self.local_implicit_history_allowed()
+                    && self.plain_implicit_basename(name)
+                    && !self.database.rules.contains_key(b".DEFAULT".as_slice())
+                    && self.database.implicit_candidates(name).is_empty()));
+        no_recipe.then_some(Outcome {
+            time: Some(time),
+            ..Outcome::default()
+        })
     }
 
     fn intermediate_time(&mut self, target: &[u8]) -> Result<Option<SystemTime>, ()> {

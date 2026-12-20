@@ -224,14 +224,21 @@ def revisited_source_models() -> list[Model]:
     )
     args = ('-rR', '--no-print-directory', '--debug=v', 'a', 'b')
     result = []
-    for suffix, stamp, trace, seen in (
-        ('current', 14, current, b'anchor\n'), ('stale', 6, stale, b'anchor\nother\nb\n'),
+    for suffix, stamp, trace, seen, pattern in (
+        ('current', 14, current, b'anchor\n', b''),
+        ('stale', 6, stale, b'anchor\nother\nb\n', b''),
+        ('empty-stem-current', 14, current, b'anchor\n', b'h%: ; @$(file >>seen,unexpected):\n'),
+        ('unrelated-pattern-stale', 6, stale, b'anchor\nother\nb\n',
+         b'%.out: ; @$(file >>seen,unexpected):\n'),
     ):
         seconds = {'Makefile': 0, 'a': 20, 'b': stamp, 'h': 10, 'seen': 0}
         clocks = {name: (1_600_000_000 + age) * 1_000_000_000 for name, age in seconds.items()}
-        expected_mtimes = {name: clock for name, clock in clocks.items() if name != 'seen' or suffix == 'current'}
+        expected_mtimes = {
+            name: clock for name, clock in clocks.items() if name != 'seen' or seen == files['seen']
+        }
+        inputs = {**files, 'Makefile': files['Makefile'] + pattern}
         result.append(Model(
-            'debug-revisited-source-' + suffix, files, args, {},
+            'debug-revisited-source-' + suffix, inputs, args, {},
             {'exit_code': 0, 'stdout_template_hex': (start + trace).hex(), 'stderr_template_hex': ''},
             seen, mtimes_ns=clocks, expected_mtimes_ns=expected_mtimes,
         ))
