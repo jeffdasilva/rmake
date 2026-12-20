@@ -2224,6 +2224,10 @@ version in the executable check. Verification restored and hash-checked 16 raw
 records for the FIFO profile and 60 across xxHash and both Lua profiles.
 [Hosted dynamic musl Lua FIFO run](https://github.com/jeffdasilva/rmake/actions/runs/46874814009/job/143438100054)
 
+The dynamic musl job also exercises mixed GNU Make and rmake recursion
+on both Lua jobservers. It retains the actual engine handoffs through
+the link rejection and retry, upstream test, clean and rebuild phases.
+
 The hosted AArch64 release build also runs GNU gzip 1.14 under a two-slot
 FIFO jobserver. The 17 restored records cover recursive builds, a no-op
 with unchanged files and timestamps, and a header-driven rebuild. The
