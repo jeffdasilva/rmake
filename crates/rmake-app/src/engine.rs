@@ -9958,10 +9958,17 @@ impl Engine {
     ) -> Inspection {
         let searched = self.aliases.resolve(target);
         let modes = MakefileModes::from_options(&self.options);
+        // A previously requested goal can already occupy its permanent
+        // GPATH name when another target inspects the secondary.
+        let completed_gpath = !modes.active()
+            && !self.gpath_dirs.is_empty()
+            && searched != target
+            && self.file_traversals.has_outcome(searched);
         // An idle parallel pass observes searched clocks before admitting
         // updates. A pending scan keeps its existing scheduler state.
         let idle_parallel = (modes.only_question()
-            || self.parallel_searched_secondary_input(target))
+            || self.parallel_searched_secondary_input(target)
+            || completed_gpath)
             && !self.remaking
             && self.parallel_jobs.is_empty()
             && self.pending_rules.is_empty()

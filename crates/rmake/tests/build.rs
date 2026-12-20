@@ -1458,9 +1458,10 @@ fn nested_vpath_secondary_is_inspected_before_its_first_ordinary_visit() {
 
 #[test]
 fn parallel_searched_secondaries_settle_before_their_consumers() {
-    for (route, first_clock, leaf) in [
-        ("VPATH = src\n", 20, "leaf"),
-        ("VPATH = src\nGPATH = src\n", 16, "src/leaf"),
+    for (route, first_clock, leaf, first_goal) in [
+        ("VPATH = src\n", 20, "leaf", None),
+        ("VPATH = src\nGPATH = src\n", 16, "src/leaf", None),
+        ("VPATH = src\nGPATH = src\n", 16, "src/leaf", Some("leaf")),
     ] {
         let makefile = format!(
             "{route}.SECONDARY: x y leaf\n\
@@ -1473,8 +1474,8 @@ fn parallel_searched_secondaries_settle_before_their_consumers() {
             "leaf={leaf} seed seed\nmid=x {leaf} {leaf}\nmid=y {leaf} {leaf}\nout x y \nother y \n"
         );
         for args in [
-            ["-j2", "--jobserver-style=pipe", "out", "other"],
-            ["-j3", "--jobserver-style=fifo", "out", "other"],
+            ["-j2", "--jobserver-style=pipe"],
+            ["-j3", "--jobserver-style=fifo"],
         ] {
             let project = Project::new(makefile.as_bytes());
             fs::create_dir(project.0.join("src")).unwrap();
@@ -1486,7 +1487,13 @@ fn parallel_searched_secondaries_settle_before_their_consumers() {
             ] {
                 project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
             }
-            let result = project.command().args(args).output().unwrap();
+            let result = project
+                .command()
+                .args(args)
+                .args(first_goal)
+                .args(["out", "other"])
+                .output()
+                .unwrap();
             assert_eq!(result.status.code(), Some(0), "{result:?}");
             assert!(
                 result.stdout.is_empty() && result.stderr.is_empty(),
