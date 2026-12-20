@@ -9977,6 +9977,16 @@ impl Engine {
     ) -> Inspection {
         let searched = self.aliases.resolve(target);
         let modes = MakefileModes::from_options(&self.options);
+        let dry_search = modes.dry_run
+            && !modes.question
+            && !modes.touch
+            && !self.gpath_dirs.is_empty()
+            && self.file_traversals.outcome(searched).is_none_or(|child| {
+                !matches!(
+                    child.completion,
+                    CompletionTime::AssumeNew | CompletionTime::AssumeNewPhony
+                )
+            });
         // A previously requested goal can already occupy its permanent
         // GPATH name when another target inspects the secondary.
         let completed_gpath = !modes.active()
@@ -9994,7 +10004,7 @@ impl Engine {
             && self.pending_double_colon.is_empty();
         let searched_secondary = (self.serial_goal_execution() || idle_parallel)
             && self.active_makefile_remake.is_none()
-            && (!modes.active() || modes.only_question())
+            && (!modes.active() || modes.only_question() || dry_search)
             && !self.always_make()
             && self.options.no_rules
             && self.assumptions.is_none()

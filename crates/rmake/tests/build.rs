@@ -1590,6 +1590,48 @@ fn a_gpath_secondary_expands_under_its_permanent_name() {
 }
 
 #[test]
+fn a_dry_run_keeps_the_actual_and_simulated_gpath_secondary_clocks() {
+    let makefile = b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf\n.SECONDEXPANSION:\n\
+        scope = GLOBAL\nx: scope = X\ny: scope = Y\n\
+        out: x y ; @$(file >>events,out $^ $?):\n\
+        other: y ; @$(file >>events,other $^ $?):\n\
+        x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+        leaf: seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n";
+    for (args, leaf, stdout, events) in [
+        (
+            ["-n", "out", "other"],
+            15,
+            "rmake: 'out' is up to date.\n:\n:\n",
+            "mid=y Y src/leaf src/leaf\nother y y\n",
+        ),
+        (
+            ["-n", "leaf", "out"],
+            5,
+            ":\n:\n:\n:\n",
+            "leaf=src/leaf GLOBAL seed seed\nmid=x X src/leaf src/leaf\nmid=y Y src/leaf src/leaf\nout x y x y\n",
+        ),
+    ] {
+        let project = Project::new(makefile);
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [("out", 20), ("other", 12), ("src/leaf", leaf), ("seed", 10)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let leaf = project.0.join("src/leaf");
+        let clock = fs::metadata(&leaf).unwrap().modified().unwrap();
+        let result = project.command().args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes()
+        );
+        assert_eq!(fs::read(&leaf).unwrap(), b"src/leaf");
+        assert_eq!(fs::metadata(&leaf).unwrap().modified().unwrap(), clock);
+    }
+}
+
+#[test]
 fn nested_vpath_secondary_is_inspected_before_its_first_ordinary_visit() {
     for (prerequisites, stdout, events) in [
         (
