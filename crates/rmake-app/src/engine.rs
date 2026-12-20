@@ -9697,7 +9697,7 @@ impl Engine {
         !self.parallel_graph() && self.ordinary_implicit_update() && self.secondary_input(target)
     }
 
-    fn explicit_searched_recipe(&self, target: &[u8]) -> bool {
+    fn has_explicit_recipe(&self, target: &[u8]) -> bool {
         self.database.rules.get(target).is_some_and(|rule| {
             !rule.record_only
                 && rule.implicit_pattern.is_none()
@@ -9708,7 +9708,7 @@ impl Engine {
 
     fn searched_secondary_rule_allowed(&self, target: &[u8]) -> bool {
         // An explicit recipe settles rule selection even with built-ins enabled.
-        self.options.no_rules || self.explicit_searched_recipe(target)
+        self.options.no_rules || self.has_explicit_recipe(target)
     }
 
     fn parallel_searched_secondary_input(&self, target: &[u8]) -> bool {
@@ -9723,7 +9723,7 @@ impl Engine {
             // through a consuming edge while no other update is pending.
             && (!self.has_requested_goal_name(target)
                 || (self.gpath_dirs.is_empty()
-                    && self.explicit_searched_recipe(target)
+                    && self.has_explicit_recipe(target)
                     && self.update_queue_is_idle()
                     && self.assumptions.is_none()
                     && !self.always_make()
@@ -9749,7 +9749,7 @@ impl Engine {
                 && self.options.touch
                 && !self.remaking
                 && self.active_makefile_remake.is_none()
-                && self.options.no_rules
+                && (self.options.no_rules || self.has_explicit_recipe(target))
                 && self.no_implicit_search_paths()
                 && self.shuffle.preserves_order()
                 && self.plain_intermediate_input(target)
@@ -9939,14 +9939,16 @@ impl Engine {
     fn missing_requested_secondary(&self, target: &[u8]) -> bool {
         self.has_requested_goal_name(target)
             && !self.options.touch
-            && self.options.no_rules
             && self.local_implicit_context()
             && !self.remaking
             && self.active_makefile_remake.is_none()
             && (self.serial_goal_execution() || self.idle_query())
             && self.secondary_input(target)
             && self.database.rules.get(target).is_some_and(|rule| {
-                !rule.record_only && rule.implicit_pattern.is_none() && rule.recipes.is_some()
+                !rule.record_only
+                    && rule.implicit_pattern.is_none()
+                    && rule.recipes.is_some()
+                    && (self.options.no_rules || !rule.default_recipe)
             })
             && self.modified(target).is_none()
     }
