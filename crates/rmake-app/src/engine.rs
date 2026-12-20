@@ -7106,6 +7106,16 @@ impl Engine {
                         } else {
                             self.modified(&makefile.name)
                         };
+                        if !parallel_remakes
+                            && !self.aliases.contains_source_or_destination(name)
+                            && self.database.rules.get(name).is_some_and(|rule| {
+                                rule.double_colon.is_none() && rule.group.is_none()
+                            })
+                        {
+                            // The required source's refresh resolves the clock
+                            // invalidated by its failed command.
+                            self.database_unchecked_times.get_mut().remove(name);
+                        }
                         let before = grouped_before.or(*before);
                         changed |= after.is_some() && after != before;
                         *refresh_timestamp = false;
