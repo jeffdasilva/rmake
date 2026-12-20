@@ -61,6 +61,61 @@ seen_hex = "76616c7565735b6e5d5b6e5d5b6e5d5b6e5d5b676174655d0a76616c7565735b6f6c
 explicit_goal = false
 
 [[case]]
+id = "parallel-query-records-stop-after-forced-command"
+makefile = '''
+all:
+	+@printf 'forced\n' >seen
+	@false
+'''
+records = ["all:"]
+seen_hex = "666f726365640a"
+flags = ["-p", "-q", "-j2", "--jobserver-style=pipe"]
+status = 1
+
+[[case]]
+id = "parallel-query-records-simulated-clock-after-real-write"
+makefile = '''
+seen:
+	+@printf 'forced\n' >$@; touch -d @1600000002 $@
+	@false
+'''
+records = []
+flags = ["-p", "-nq", "-j2", "--jobserver-style=pipe"]
+status = 1
+stderr = "make: *** Deleting file 'seen'\n"
+explicit_goal = false
+
+[[case]]
+id = "parallel-query-keeps-stop-after-ignored-forced-failure"
+makefile = '''
+all:
+	+-@false
+	@false
+'''
+records = ["all:"]
+flags = ["-p", "-kq", "-j2", "--jobserver-style=pipe"]
+status = 1
+
+[[case]]
+id = "parallel-query-before-forced-command-control"
+makefile = '''
+all:
+	@false
+	+@printf 'not reached\n' >seen
+'''
+records = ["all:"]
+flags = ["-p", "-q", "-j2", "--jobserver-style=pipe"]
+status = 1
+
+[[case]]
+id = "parallel-query-all-forced-completion-control"
+makefile = "seen: ; +@printf 'forced\\n' >$@; touch -d @1600000002 $@\n"
+records = []
+seen_hex = "666f726365640a"
+flags = ["-p", "-q", "-j2", "--jobserver-style=pipe"]
+explicit_goal = false
+
+[[case]]
 id = "empty-recipe"
 makefile = '''
 all: n | n gate ;

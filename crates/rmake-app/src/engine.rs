@@ -11467,6 +11467,9 @@ impl Engine {
             failed |= matches!(execution.status, Status::Failure | Status::Fatal);
             outcome.fatal |= execution.status == Status::Fatal;
             outcome.question_outdated |= execution.status == Status::Question;
+            if execution.simulated_completion_time {
+                outcome.database_result = DatabaseResult::SimulatedRecipeCompletion;
+            }
             all_recursive = execution.all_recursive;
             if self.cleanup_target(&target, job.before, job.phony, execution.cleanup) {
                 failed = true;
@@ -24952,7 +24955,6 @@ impl Engine {
                 let simulated_completion_time = (previous_executable.is_some()
                     || failed_executable_attempt)
                     && !phony
-                    && !parallel
                     && !self.remaking
                     && remake.is_none()
                     && branch.is_none()
