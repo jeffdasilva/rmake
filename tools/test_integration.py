@@ -456,13 +456,28 @@ class IntegrationTests(unittest.TestCase):
                     self.assertEqual(errors, [])
                     self.assertEqual(witness['before'], witness['after'])
 
-    def test_clean_rebuild_is_opt_in_for_the_pinned_xxhash_profile(self):
+    def test_clean_rebuild_runs_for_only_the_reviewed_profiles(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))
         enabled = {name: profile['clean_rebuild']
                    for name, (profile, _) in cases.items() if 'clean_rebuild' in profile}
-        self.assertEqual(set(enabled), {'xxhash-0.8.3'})
+        self.assertEqual(set(enabled), {'xxhash-0.8.3', 'gnu-make-4.4.1-parallel-fifo'})
         self.assertEqual(enabled['xxhash-0.8.3']['stdout_lines'][-1], 'cleaning completed')
         self.assertIn('@MAKE@ -C tests/collisions clean', enabled['xxhash-0.8.3']['stdout_lines'])
+        gnu = enabled['gnu-make-4.4.1-parallel-fifo']
+        self.assertEqual(gnu['stdout_lines'], ['Making clean in lib', 'Making clean in po', 'Making clean in doc'])
+        self.assertIn('src/.deps/*.Po', gnu['retain_build_files'])
+
+    def test_clean_retention_matches_anchored_regular_files(self):
+        files = {'work/src/.deps/first.Po': {'type': 'file'},
+                 'work/src/.deps/.dirstamp': {'type': 'file'},
+                 'work/src/other/second.Po': {'type': 'file'},
+                 'work/sub/work/src/.deps/third.Po': {'type': 'file'},
+                 'work/src/.deps/link': {'type': 'symlink'}}
+        self.assertEqual(i.clean_retained_paths(files, ['src/.deps/*.Po', 'src/.deps/.dirstamp']),
+                         {'work/src/.deps/first.Po', 'work/src/.deps/.dirstamp'})
+        for pattern in ('src/.deps/missing', 'src/.deps/link', '../outside'):
+            with self.subTest(pattern=pattern), self.assertRaises(h.HarnessError):
+                i.clean_retained_paths(files, [pattern])
 
     def test_shared_zlib_profile_uses_the_pinned_archive_and_safe_install(self):
         plan = json.loads(i.MANIFEST.read_text())
