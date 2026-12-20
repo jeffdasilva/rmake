@@ -1,0 +1,20 @@
+id = "database-double-colon-stopped-prerequisite-clock-current-head"
+requirement = "diagnostics.double-colon-stopped-prerequisite-clock"
+candidate = "required"
+description = "Both records retain the observation when the head was current."
+provenance = "Original rmake fixed-clock fixture checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 8
+
+[expected]
+exit_code = 0
+stdout = '''
+child status=2
+all:: older
+#  Last modified 2020-09-13 12:26:42
+#  File has been updated.
+all:: missing
+#  Last modified 2020-09-13 12:26:42
+#  File has not been updated.
+'''
+stderr = "make[1]: *** No rule to make target 'missing', needed by 'all'.  Stop.\n"
