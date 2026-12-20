@@ -9697,10 +9697,22 @@ impl Engine {
         !self.parallel_graph() && self.ordinary_implicit_update() && self.secondary_input(target)
     }
 
+    fn searched_secondary_rule_allowed(&self, target: &[u8]) -> bool {
+        // An explicit recipe settles rule selection even with built-ins enabled.
+        self.options.no_rules
+            || (self.gpath_dirs.is_empty()
+                && self.database.rules.get(target).is_some_and(|rule| {
+                    !rule.record_only
+                        && rule.implicit_pattern.is_none()
+                        && !rule.default_recipe
+                        && rule.recipes.is_some()
+                }))
+    }
+
     fn parallel_searched_secondary_input(&self, target: &[u8]) -> bool {
         self.parallel_graph()
             && self.ordinary_implicit_update()
-            && self.options.no_rules
+            && self.searched_secondary_rule_allowed(target)
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
             && self.single_global_vpath_route()
@@ -10073,7 +10085,7 @@ impl Engine {
             && self.active_makefile_remake.is_none()
             && (!modes.active() || searched_query || dry_search || searched_touch)
             && !self.always_make()
-            && self.options.no_rules
+            && self.searched_secondary_rule_allowed(searched)
             && self.assumptions.is_none()
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
@@ -17896,7 +17908,7 @@ impl Engine {
                 && (!self.parallel_graph() || self.idle_query() || idle_search)
                 && !self.remaking
                 && self.active_makefile_remake.is_none()
-                && self.options.no_rules
+                && self.searched_secondary_rule_allowed(target)
                 && self.assumptions.is_none()
                 && !self.options.check_symlink_times
                 && self.shuffle.preserves_order()

@@ -31,6 +31,12 @@ impl Project {
     }
 
     fn command(&self) -> Command {
+        let mut command = self.command_with_builtins();
+        command.arg("-rR");
+        command
+    }
+
+    fn command_with_builtins(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rmake"));
         command
             .current_dir(&self.0)
@@ -38,7 +44,7 @@ impl Project {
             .env("PATH", "/usr/bin:/bin")
             .env("LC_ALL", "C")
             .env("HOME", &self.0)
-            .args(["-rR", "--no-print-directory"]);
+            .arg("--no-print-directory");
         command
     }
 
@@ -2067,6 +2073,55 @@ fn parallel_updates_use_tentative_vpath_scope_while_workers_are_idle() {
                 assert!(!project.0.join("leaf").exists());
             }
         }
+    }
+}
+
+#[test]
+fn explicit_vpath_secondaries_keep_their_scope_with_builtin_rules_enabled() {
+    for (options, status, events) in [
+        (
+            &[][..],
+            0,
+            "leaf=leaf.o Y seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \n",
+        ),
+        (
+            &["-j2", "--jobserver-style=pipe"][..],
+            0,
+            "leaf=leaf.o Y seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \n",
+        ),
+        (
+            &["-j3", "--jobserver-style=fifo", "-q"][..],
+            1,
+            "leaf=leaf.o Y seed seed\n",
+        ),
+    ] {
+        let project = Project::new(
+            b"VPATH = src\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+               x: scope = X\n\
+               y: scope = Y\n\
+               out: x y ; @$(file >>events,out $^ $?):\n\
+               x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+               leaf.o: $$(info expanded $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [("out", 20), ("seed", 10), ("src/leaf.o", 5)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+
+        let result = project
+            .command_with_builtins()
+            .args(options)
+            .arg("out")
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, b"expanded leaf.o-X\n");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes()
+        );
+        assert!(!project.0.join("leaf.o").exists());
     }
 }
 
