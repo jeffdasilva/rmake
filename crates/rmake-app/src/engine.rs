@@ -9954,7 +9954,7 @@ impl Engine {
     }
 
     fn inspected_gpath_goal_can_rebind(&self, target: &[u8]) -> bool {
-        self.serial_goal_execution()
+        (self.serial_goal_execution() || self.idle_query())
             && !self.remaking
             && self.active_makefile_remake.is_none()
             && !self.options.touch
@@ -10000,7 +10000,7 @@ impl Engine {
                 || self.has_requested_goal_name(parent.target));
         let inspected_permanent = existing
             && !self.gpath_dirs.is_empty()
-            && self.serial_goal_execution()
+            && (self.serial_goal_execution() || self.idle_query())
             && self.searched_secondary_rule_allowed(target)
             && self.single_global_vpath_route()
             && self.aliases.contains_source_or_destination(target)
@@ -10124,7 +10124,7 @@ impl Engine {
         let serial = self.serial_goal_execution();
         let searched_touch = serial && modes.touch;
         let inspect_named_gpath = !self.gpath_dirs.is_empty()
-            && serial
+            && (serial || self.idle_query())
             && !modes.touch
             && searched == target
             && self.has_requested_goal_name(target)
