@@ -154,7 +154,7 @@ def models() -> list[Model]:
               + _model_file('held-dispatch-failure.toml')
               + _model_file('remake-cache-phase.toml') + stem_limit_models() + assumed_old_models()
               + phony_assumption_models() + newer_query_models() + nested_source_models()
-              + revisited_source_models())
+              + revisited_source_models() + reconsidered_source_models())
     if len({model.id for model in result}) != len(result):
         raise h.HarnessError('duplicate debug profile ID across model files')
     return result
@@ -248,6 +248,62 @@ def revisited_source_models() -> list[Model]:
         result.append(Model(
             'debug-revisited-source-' + suffix, inputs, model_args, {},
             {'exit_code': 0, 'stdout_template_hex': stdout, 'stderr_template_hex': ''},
+            seen, mtimes_ns=clocks, expected_mtimes_ns=expected_mtimes,
+        ))
+    return result
+
+
+def reconsidered_source_models() -> list[Model]:
+    """A newer source makes both consumers stale through a recipe-less file."""
+    makefile = (
+        b'.SECONDARY:\na: mid ; @$(file >>seen,a):\nb: other ; @$(file >>seen,b):\n'
+        b'mid other: h ; @$(file >>seen,$@):\nh: seed\n'
+    )
+    files = {
+        'Makefile': makefile, 'a': b'first\n', 'b': b'second\n',
+        'h': b'header\n', 'seed': b'input\n', 'seen': b'anchor\n',
+    }
+    start = (
+        GNU_HEADER + b"Reading makefiles...\nReading makefile 'Makefile'...\n"
+        b"Updating makefiles....\nUpdating goal targets....\nConsidering target file 'a'.\n"
+        b" Considering target file 'mid'.\n  File 'mid' does not exist.\n"
+        b"  Considering target file 'h'.\n   Considering target file 'seed'.\n"
+        b"   Finished prerequisites of target file 'seed'.\n   No need to remake target 'seed'.\n"
+        b"  Finished prerequisites of target file 'h'.\n   Prerequisite 'seed' is newer than target 'h'.\n"
+        b"  No recipe for 'h' and no prerequisites actually changed.\n  No need to remake target 'h'.\n"
+        b" Finished prerequisites of target file 'mid'.\n Must remake target 'mid'.\n"
+    )
+    middle = (
+        b"Considering target file 'b'.\n Considering target file 'other'.\n  File 'other' does not exist.\n"
+        b"  Considering target file 'h'.\n  File 'h' was considered already.\n"
+        b" Finished prerequisites of target file 'other'.\n Must remake target 'other'.\n"
+    )
+    ordinary = (
+        start + b" Successfully remade target file 'mid'.\nFinished prerequisites of target file 'a'.\n"
+        b" Prerequisite 'mid' of target 'a' does not exist.\nMust remake target 'a'.\n"
+        b"Successfully remade target file 'a'.\n" + middle
+        + b" Successfully remade target file 'other'.\nFinished prerequisites of target file 'b'.\n"
+        b" Prerequisite 'other' of target 'b' does not exist.\nMust remake target 'b'.\n"
+        b"Successfully remade target file 'b'.\n"
+    )
+    question = (
+        start + b" Target file 'mid' needs to be remade under -q.\nFinished prerequisites of target file 'a'.\n"
+        b"Giving up on target file 'a'.\n" + middle
+        + b" Target file 'other' needs to be remade under -q.\nFinished prerequisites of target file 'b'.\n"
+        b"Giving up on target file 'b'.\n"
+    )
+    seconds = {'Makefile': 0, 'a': 20, 'b': 14, 'h': 10, 'seed': 25, 'seen': 0}
+    clocks = {name: (1_600_000_000 + age) * 1_000_000_000 for name, age in seconds.items()}
+    expected_mtimes = {name: clock for name, clock in clocks.items() if name != 'seen'}
+    result = []
+    for suffix, mode, status, trace, seen in (
+        ('ordinary', (), 0, ordinary, b'anchor\nmid\na\nother\nb\n'),
+        ('question', ('-q',), 1, question, b'anchor\nmid\nother\n'),
+    ):
+        args = ('-rR', '--no-print-directory', '--debug=v', *mode, 'a', 'b')
+        result.append(Model(
+            'debug-reconsidered-source-' + suffix, files, args, {},
+            {'exit_code': status, 'stdout_template_hex': trace.hex(), 'stderr_template_hex': ''},
             seen, mtimes_ns=clocks, expected_mtimes_ns=expected_mtimes,
         ))
     return result

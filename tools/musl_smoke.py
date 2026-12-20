@@ -674,7 +674,8 @@ def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest
     return results
 
 
-def project_case(case, root, reference, candidate, report, verify_reference, *, stop_on_unexpected_gnu=False):
+def project_case(case, root, reference, candidate, report, verify_reference, *,
+                 stop_on_unexpected_gnu=False, zlib_consumer=False):
     cache = root / 'integration-cache'
     if case == GNU_MAKE_FIFO_CASE:
         # The integration driver verifies the same pinned archive under its project cache name.
@@ -687,11 +688,13 @@ def project_case(case, root, reference, candidate, report, verify_reference, *, 
                  '--cache', str(cache), '--report', str(report)]
     if stop_on_unexpected_gnu:
         arguments.append('--stop-on-unexpected-gnu')
+    if zlib_consumer:
+        arguments.append('--zlib-consumer')
     return integration.main(arguments, verify_reference=verify_reference) == 0
 
 
 def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None,
-        zlib_staged_shared_report=None,
+        zlib_staged_shared_report=None, zlib_consumer_report=None,
         gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None,
         developer_flows_report=None, busybox_report=None, gnu_make_fifo_report=None,
         gnu_patch_fifo_report=None, startup_database_short_fraction=False, native_stdio=False):
@@ -750,7 +753,8 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         ('xxhash', 'xxhash-0.8.3', xxhash_report, False),
         ('lua', 'lua-5.4.9', lua_report, False),
         ('lua_fifo', 'lua-5.4.9-parallel-fifo', lua_fifo_report, True),
-        ('zlib_staged_shared', 'zlib-1.3.2-staged-shared', zlib_staged_shared_report, True),
+        ('zlib_staged_shared', integration.ZLIB_SHARED, zlib_staged_shared_report, True),
+        ('zlib_consumer', integration.ZLIB_SHARED, zlib_consumer_report, True),
         ('gzip_fifo', 'gzip-1.14-parallel-fifo', gzip_fifo_report, True),
         ('zstd_pipe', 'zstd-1.5.7-pipe-fallback', zstd_pipe_report, True),
         ('bzip2', 'bzip2-1.0.8', bzip2_report, True),
@@ -766,7 +770,7 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         project = {'report': str(destination), 'passed': False}
         try:
             project['passed'] = project_case(case, root, reference, candidate, destination, verify_reference,
-                                             stop_on_unexpected_gnu=guarded)
+                                             stop_on_unexpected_gnu=guarded, zlib_consumer=name == 'zlib_consumer')
         except (OSError, conformance.HarnessError) as error:
             project['error'] = str(error)
             print('FAIL', case, error, flush=True)
@@ -814,6 +818,7 @@ def main():
         '--lua-report': f'also compare pinned Lua pipe {host_tools}',
         '--lua-fifo-report': f'also compare pinned parallel Lua FIFO {host_tools}',
         '--zlib-staged-shared-report': f'also compare pinned staged shared zlib {host_tools}',
+        '--zlib-consumer-report': f'also compare a client built against installed zlib {host_tools}',
         '--gzip-fifo-report': f'also compare pinned parallel gzip FIFO {host_tools}',
         '--zstd-pipe-report': f'also compare pinned Zstandard pipe fallback {host_tools}',
         '--bzip2-report': f'also compare pinned serial bzip2 {host_tools}',
