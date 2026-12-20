@@ -164,6 +164,17 @@ the trace explains that the header needs rebuilding on timestamp grounds
 even without the flag. The [nested source cases](../tests/debug-output/README.md)
 check both traces and all file times.
 
+When two missing intermediates share a source with no rule, a second
+current consumer also uses the inspected timestamp without a visible source
+visit. If that timestamp is newer than the second consumer, the trace visits
+the source inside the middle's update and both recipes run. Unrelated
+pattern rules leave this behavior intact. A matching pattern can change it
+when an earlier recipe creates a prerequisite for that rule. A shared
+intermediate with prerequisites and no recipe passes newer normal inputs
+to each consumer's freshness check. Order-only inputs affect ordering.
+When a later consumer needs an update, the trace shows the completed
+intermediate as already considered inside the later middle's update.
+
 ## Enable verbose output during a build
 
 A Makefile can append `--debug=v` to `MAKEFLAGS` while expanding a recipe or

@@ -2450,3 +2450,67 @@ directory_identity = true
 implicit_intermediate = "missing"
 implicit_vpath = true
 implicit_target_directory = "café"
+
+[[case]]
+id = "grouped-two-suffix-conversion"
+makefile = '''
+.SUFFIXES: .src .out
+all: demo.out .src.out suffix-peer
+.src.out suffix-peer &: ; @$(file >>seen,$@|$<):
+demo.src: ;
+'''
+records = ["all: demo.out .src.out suffix-peer"]
+seen_hex = "64656d6f2e6f75747c64656d6f2e7372630a2e7372632e6f75747c0a"
+flags = ["-p"]
+directory_identity = true
+
+[[case]]
+id = "grouped-single-suffix-conversion"
+makefile = '''
+.SUFFIXES: .src
+all: demo .src
+.src &: ; @$(file >>seen,$@|$<):
+demo.src: ;
+MAKEFLAGS += -p
+'''
+records = ["all: demo .src"]
+seen_hex = "64656d6f7c64656d6f2e7372630a2e7372637c0a"
+directory_identity = true
+
+[[case]]
+id = "archive-member-enters-container-name"
+makefile = '''
+lib.a(item.o): ; @$(file >>seen,$@($%)):
+'''
+records = []
+seen_hex = "6c69622e61286974656d2e6f290a"
+flags = ["-p"]
+explicit_goal = false
+
+[[case]]
+id = "archive-member-enters-container-name-late"
+makefile = '''
+lib.a(item.o): ; @$(eval MAKEFLAGS += -p)$(file >>seen,$@($%)):
+'''
+records = []
+seen_hex = "6c69622e61286974656d2e6f290a"
+explicit_goal = false
+
+[[case]]
+id = "archive-member-query-unchecked-container"
+makefile = '''
+lib.a(item.o): ; @printf '%s\n' ran > seen
+'''
+records = []
+flags = ["-q", "-p"]
+status = 1
+explicit_goal = false
+
+[[case]]
+id = "archive-member-dry-run-unchecked-container-control"
+makefile = '''
+lib.a(item.o): ; @printf '%s\n' ran > seen
+'''
+records = []
+flags = ["-n", "-p"]
+explicit_goal = false

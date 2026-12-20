@@ -184,6 +184,10 @@ Run `make test-integration-zlib-consumer` for an additional check of
 compiler, run the integration tool with `--zlib-consumer`,
 `--case zlib-1.3.2-staged-shared` and `--cc PATH`.
 
+The x86-64 dynamic musl job also runs this campaign and retains a separate
+report. The Make engines use the verified musl profile, and the host C
+compiler builds the staged library and client.
+
 The [client Makefile](../tests/integration/zlib-consumer/Makefile) runs in
 its own directory with the project's compiler and two-slot pipe jobserver.
 It links the installed `libz.a` by path. The compiler generates `check.d`,
@@ -198,6 +202,10 @@ checks that the installed archive, object and executable changed, then
 requires a silent no-op with identical workspace contents and unchanged
 input and output metadata. This separate campaign stops on the first
 unexpected GNU observation.
+
+The native AArch64 glibc job runs the client campaign with both the
+development and optimized Make engines and retains a separate report for each
+build. The host C compiler builds the staged library and client.
 
 ### bzip2
 

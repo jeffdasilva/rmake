@@ -55,6 +55,18 @@ output with the same target and prerequisite names blocks insertion. A group
 can coexist with that conversion. A wait marker separates inputs without
 adding filename or file-table lookups during implicit search.
 
+A suffix recipe declared with `&:` keeps its peer list on the explicit
+declaration. The converted pattern has one output. Using that pattern
+leaves the original suffix target available for an explicit build.
+
+When the first archive-member visit enters its container in the file table,
+the string cache records the container spelling. Later visits reuse that record.
+
+After a successful archive-member recipe, the database leaves the member's
+timestamp unchecked if the archive still does not exist. A question verdict
+that skips the recipe keeps the unchecked timestamp. If the archive exists
+and has no matching member, the database reports the member missing.
+
 GNU Make 4.4.1's `-p` output exposes execution history as well as final values.
 Recording starts during invocation. The renderer uses retained variables,
 rules, file records, directory observations, scope identity, update outcomes,
