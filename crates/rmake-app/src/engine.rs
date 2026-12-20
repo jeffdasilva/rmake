@@ -17279,9 +17279,11 @@ impl Engine {
                 RuleDiagnosticParent::Query(parent.target.to_vec()),
             );
         }
+        // A waiting optional owner can expose a provisional query answer.
+        // Let its finishing pass retain the prerequisite that answered it.
         if self.optional_remake()
             && !reused_outcome
-            && (outcome.failed || outcome.question_outdated)
+            && (outcome.failed || (outcome.question_outdated && !self.pending(target)))
             && !outcome.fatal
         {
             self.optional_remake_failures
