@@ -313,6 +313,12 @@ The `tailor.h` change replaces the compressed frame's Linux OS byte `3` with
 `255`. Executable checks verify both values and a nonempty round trip. The
 parallel profile also requires the exact upstream recursive announcements.
 
+The serial gzip profile also rebuilds `zgrep` and `zdiff` through the upstream
+`.in` suffix rule. A blocked `zgrep-t` makes the recipe remove the stale
+script and fail while keep-going regenerates `zdiff`. Retry must create only
+`zgrep`. Both generated scripts must report the updated version and run
+against compressed input with the existing gzip executable.
+
 [GNU Patch 2.8](https://lists.gnu.org/archive/html/info-gnu/2025-03/msg00014.html)
 configures once per profile and builds through `lib`, `src` and `tests`. It watches
 `src/version.o` and `src/patch`. A version definition in `config.h` changes before
