@@ -4739,6 +4739,97 @@ fn explicit_secondary_search_observes_the_new_key_when_its_turn_arrives() {
 }
 
 #[test]
+fn queried_secondary_inputs_rejoin_the_previously_visited_search_record() {
+    let cases = [
+        (
+            "VPATH := inputs",
+            "spare: inputs/scan",
+            "scan",
+            "$$(KEY)",
+            "inputs/scan",
+            8,
+            36,
+        ),
+        (
+            "VPATH := inputs\nGPATH := inputs",
+            "inputs/scan:",
+            "scan",
+            "| $$(KEY)",
+            "| inputs/scan",
+            7,
+            34,
+        ),
+        (
+            "vpath scan inputs",
+            "inputs/scan: VALUE := configured",
+            "first",
+            "inputs/scan $$(KEY)",
+            "inputs/scan inputs/scan",
+            7,
+            35,
+        ),
+        (
+            "vpath scan inputs\nGPATH := inputs",
+            "inputs/scan:",
+            "first",
+            "$$(KEY) inputs/scan",
+            "inputs/scan inputs/scan",
+            7,
+            34,
+        ),
+        (
+            "VPATH := inputs",
+            "inputs/scan:",
+            "first",
+            "scan\nleft: $$(KEY)",
+            "inputs/scan inputs/scan",
+            7,
+            39,
+        ),
+        (
+            "VPATH := inputs\nGPATH := inputs",
+            "spare: inputs/scan",
+            "scan",
+            "scan $$(KEY)",
+            "inputs/scan inputs/scan",
+            8,
+            37,
+        ),
+    ];
+    for (route, destination, goal, words, prerequisites, files, lookups) in cases {
+        let source = format!(
+            "{route}\n{destination}\n.SECONDEXPANSION:\nKEY := scan\nfirst: scan\n\
+             left: {words} ; @printf ran >made\n"
+        );
+        let project = Project::new(source.as_bytes());
+        fs::create_dir(project.0.join("inputs")).unwrap();
+        project.file("inputs/scan", b"searched", 1_234_567_890, 0);
+        let result = project
+            .command()
+            .args(["-j1", "-p", "-q", goal, "left"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert!(!project.0.join("made").exists());
+        assert!(!project.0.join("scan").exists());
+
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("\nleft: {prerequisites}\n")),
+            "{stdout}"
+        );
+        assert_eq!(stdout.matches("\ninputs/scan:\n").count(), 1, "{stdout}");
+        assert!(
+            stdout.contains(&format!(
+                "\n# files hash-table stats:\n# Load={files}/1024=1%, Rehash=0, Collisions=0/{lookups}=0%\n"
+            )),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\

@@ -9577,11 +9577,16 @@ impl Engine {
         // A permanent GPATH result is already an alias. A tentative
         // VPATH result still needs a new lookup, even when another
         // directory on the search path is permanent.
+        // Question mode also expands explicit prerequisites even though
+        // it skips the recipe, so a fresh word must still run its lookup.
         self.assumptions.is_none()
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
             && !self.parallel_graph()
-            && self.search_update()
+            && (self.search_update()
+                || (!self.remaking
+                    && self.active_makefile_remake.is_none()
+                    && MakefileModes::from_options(&self.options).only_question()))
             && self.simple_search_routes()
     }
 
