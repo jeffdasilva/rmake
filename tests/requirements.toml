@@ -96,6 +96,22 @@ fixture_count = 9
 cases = ["debug-live-verbose-recipe", "debug-live-verbose-secondary-touch", "debug-live-verbose-earlier-leaf", "debug-live-verbose-earlier-phony", "debug-live-verbose-unvisited-leaf", "debug-live-verbose-re-enabled", "debug-live-verbose-double-colon", "debug-live-verbose-query-goals", "debug-live-verbose-already-enabled"]
 
 [[requirements]]
+id = "debug.recipe-less-intermediate-inspection"
+title = "Verbose change summaries for recipe-less intermediate consumers"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+reference = "docs/debug-output.md"
+candidate_required = 5
+fixture_count = 5
+cases = [
+  "debug-recipe-less-intermediate-current",
+  "debug-recipe-less-intermediate-order-only",
+  "debug-recipe-less-intermediate-present",
+  "debug-recipe-less-intermediate-secondary-query",
+  "debug-recipe-less-intermediate-stale-leaf",
+]
+
+[[requirements]]
 id = "debug.shuffle-mode-announcement"
 title = "Announce the requested shuffle mode after reading makefiles"
 status = "fixture-ready"
