@@ -2008,12 +2008,20 @@ fn a_later_named_secondary_uses_the_last_inspected_recipe_scope() {
 }
 
 #[test]
-fn parallel_queries_keep_tentative_vpath_scope_while_workers_are_idle() {
+fn parallel_updates_use_tentative_vpath_scope_while_workers_are_idle() {
     for (jobs, style) in [
         ("-j2", "--jobserver-style=pipe"),
         ("-j3", "--jobserver-style=fifo"),
     ] {
-        for flags in ["-q", "-nq"] {
+        for (options, status, events) in [
+            (
+                &[][..],
+                0,
+                "leaf=leaf Y seed seed\nmid=x X leaf leaf\nmid=y Y leaf leaf\nout x y \n",
+            ),
+            (&["-q"][..], 1, "leaf=leaf Y seed seed\n"),
+            (&["-nq"][..], 1, "leaf=leaf Y seed seed\n"),
+        ] {
             for (leaf_time, seed_time, expansion_scope) in [(5, 10, "X"), (25, 30, "Y")] {
                 let project = Project::new(
                     b"VPATH = src\n.SECONDARY: x y leaf\n.SECONDEXPANSION:\n\
@@ -2034,10 +2042,12 @@ fn parallel_queries_keep_tentative_vpath_scope_while_workers_are_idle() {
 
                 let result = project
                     .command()
-                    .args([jobs, style, flags, "out"])
+                    .args([jobs, style])
+                    .args(options)
+                    .arg("out")
                     .output()
                     .unwrap();
-                assert_eq!(result.status.code(), Some(1), "{result:?}");
+                assert_eq!(result.status.code(), Some(status), "{result:?}");
                 assert!(result.stderr.is_empty(), "{result:?}");
                 assert_eq!(
                     result.stdout,
@@ -2045,7 +2055,7 @@ fn parallel_queries_keep_tentative_vpath_scope_while_workers_are_idle() {
                 );
                 assert_eq!(
                     fs::read(project.0.join("events")).unwrap(),
-                    b"leaf=leaf Y seed seed\n"
+                    events.as_bytes()
                 );
                 assert_eq!(
                     fs::metadata(project.0.join("src/leaf"))
