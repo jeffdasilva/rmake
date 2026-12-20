@@ -175,7 +175,9 @@ A query can report a stale consumer while the secondary itself stays
 current. A local file created after the inspection leaves that permanent
 name in place. A tentative `VPATH` name receives an ordinary visit
 during inspection. If that visit keeps the searched file current, later
-consumers use its recorded timestamp for their own comparisons.
+consumers use its recorded timestamp for their own comparisons. A
+parallel question pass makes that same observation while its job queue
+and suspended updates are idle.
 
 ## Original coverage
 
