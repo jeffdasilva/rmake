@@ -1,0 +1,12 @@
+id = "include-remake-named-optional-inferred-query-after-forced-failure"
+requirement = "includes.remake"
+candidate = "required"
+description = "The first inferred prerequisite gets a query visit after a forced failure in a serial optional include."
+provenance = "Original fixture using a real forced failure and an expansion effect, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j1", "-q", "x.config", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "read []\n"
+stderr = "make: *** No rule to make target 'x.mid', needed by 'x.config'.  Stop.\n"

@@ -21258,6 +21258,17 @@ impl Engine {
                 && !state.outcome.fatal
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
+            // A named query can also reach the first deferred input of a
+            // missing implicit makefile after a real optional worker fails.
+            let finish_named_query = !self.parallel_makefile_remakes
+                && !self.forced_query_stop
+                && state.depth == 0
+                && state.before.is_none()
+                && state.branch.is_none()
+                && state.group.is_none()
+                && state.rule.implicit_pattern.is_some()
+                && self.makefile_names.contains(target)
+                && state.outcome.ran;
             // A serial optional remake can reach its first deferred
             // prerequisite after a prerequisite failure stops inspection.
             let finish_optional_pass = self.remaking
@@ -21267,7 +21278,7 @@ impl Engine {
                 && state.outcome.failed
                 && !state.outcome.fatal
                 && !self.options.keep_going
-                && !self.options.question
+                && (!self.options.question || finish_named_query)
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
             if finish_optional_pass {
