@@ -1,0 +1,12 @@
+id = "intermediate-parallel-inferred-before-wait-success"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A running prerequisite without a previous timestamp lets an earlier inferred prerequisite start for an existing parent."
+provenance = "Original fixture using bounded worker coordination, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 0
+stdout = "done\nrm x.mid\n"
+stderr = ""
