@@ -1,0 +1,12 @@
+id = "secondary-scope-recipeless-sibling-dry-run"
+requirement = "scope.secondary-retained"
+candidate = "required"
+description = "Dry-run expands a recipe-less secondary input in the scope of the later sibling."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-n", "first", "second"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "seed seed-RIGHT\n:\n:\n:\n:\n"
+stderr = ""

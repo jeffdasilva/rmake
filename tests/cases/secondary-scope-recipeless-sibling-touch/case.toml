@@ -1,0 +1,12 @@
+id = "secondary-scope-recipeless-sibling-touch"
+requirement = "scope.secondary-retained"
+candidate = "required"
+description = "Touch mode keeps the later sibling scope when it checks the inputs of an existing recipe-less secondary."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-t", "-k", "first", "second"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "seed seed-RIGHT\ntouch left\ntouch right\ntouch first\ntouch second\n"
+stderr = ""
