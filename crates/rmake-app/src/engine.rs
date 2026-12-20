@@ -21249,8 +21249,10 @@ impl Engine {
         // A stale parent can launch its intermediate while a sibling
         // is running. A later request for that same file then shares
         // the parent's update and retains its own goal summary.
-        let ready_deferred = waiting && self.ready_parallel_intermediates(&state);
-        if !waiting || self.ready_intermediate_goal(&state) || ready_deferred {
+        let early_deferred_end = waiting
+            .then(|| self.early_intermediate_end(&state))
+            .flatten();
+        if !waiting || self.ready_intermediate_goal(&state) || early_deferred_end.is_some() {
             self.apply_graph_abort(&mut state.outcome);
             // In question mode a stale parent still revisits its deferred
             // intermediates. This publishes their verdicts and expands any
@@ -21274,7 +21276,7 @@ impl Engine {
                 && !self.remaking
                 && self.assumptions.is_some()
                 && self.output.debug_mask().has(crate::debug::Mask::VERBOSE);
-            if (state.stale || ready_deferred)
+            if (state.stale || early_deferred_end.is_some())
                 && !state.deferred_intermediates.is_empty()
                 && (can_build || trace_old)
             {
@@ -21306,6 +21308,9 @@ impl Engine {
                 for deferred in &state.deferred_intermediates {
                     if deferred_barrier.is_some_and(|barrier| deferred.index() > barrier) {
                         break;
+                    }
+                    if early_deferred_end.is_some_and(|end| deferred.index() >= end) {
+                        continue;
                     }
                     let (dependency, index, visit) = match deferred {
                         DeferredIntermediate::Build { .. } if !can_build => continue,
@@ -21583,8 +21588,9 @@ impl Engine {
 
     // Once inspections finish, use the running worker's starting timestamp
     // to decide readiness without committing the parent's final age.
-    fn ready_parallel_intermediates(&self, state: &RuleState) -> bool {
-        !state.waited_for_prerequisites
+    fn early_intermediate_end(&self, state: &RuleState) -> Option<usize> {
+        let inspected = !state.deferred_intermediates.is_empty()
+            && !state.waited_for_prerequisites
             && (!state.stopped || (state.outcome.question_outdated && !self.forced_query_stop))
             && (state.next == state.rule.dependencies.len()
                 || (state.order.is_empty()
@@ -21593,56 +21599,65 @@ impl Engine {
             && state
                 .group
                 .as_ref()
-                .is_none_or(|group| group.wait_frontiers.is_empty())
-            && (self.named_parallel_updates(state) || self.ready_inferred_update(state))
-            && (state.stale
+                .is_none_or(|group| group.wait_frontiers.is_empty());
+        if !inspected {
+            return None;
+        }
+        let end = if self.named_parallel_updates(state) {
+            state.rule.dependencies.len()
+        } else {
+            self.early_inferred_end(state)?
+        };
+        let stale =
+            state.stale
                 || state.rule.normal_prerequisites().any(|name| {
                     !state.dropped.contains(name)
                         && self.parallel_jobs.primary.get(name).is_some_and(|job| {
                             job.before.is_none() || job.before > state.comparison
                         })
-                }))
+                });
+        stale.then_some(end)
     }
 
-    fn ready_inferred_update(&self, state: &RuleState) -> bool {
-        // The deferred update belongs to the recipe owner's prerequisites.
-        // A grouped peer can have an independently inspected input list.
-        let has_peer_inputs = state.group.as_ref().is_some_and(|group| {
-            group.recipe_rule.dependencies.len() != state.rule.dependencies.len()
-        });
+    fn early_inferred_end(&self, state: &RuleState) -> Option<usize> {
         if !self.parallel_graph()
             || self.remaking
             || self.active_makefile_remake.is_some()
             || MakefileModes::from_options(&self.options).active()
             || !self.no_implicit_search_paths()
-            || has_peer_inputs
             || state.rule.implicit_pattern.is_none()
         {
-            return false;
+            return None;
         }
-        // If inspection crossed a barrier before starting a worker, only
-        // the inferred updates before that barrier can join the worker.
-        let end = match state
-            .rule
-            .dependencies
+        // Keep the early inferred updates inside the recipe owner's
+        // prerequisites, even when inspection has already reached a peer.
+        let deps = &state.rule.dependencies;
+        let owner_end = state.group.as_ref().map_or(deps.len(), |group| {
+            group.recipe_rule.dependencies.len().min(deps.len())
+        });
+        let end = match deps[..owner_end]
             .iter()
             .position(Dependency::is_wait_barrier)
         {
             Some(barrier) if state.order.is_empty() && barrier < state.next => barrier,
-            Some(_) => return false,
-            None => state.rule.dependencies.len(),
+            Some(_) => return None,
+            None => owner_end,
         };
-        state.deferred_intermediates.iter().any(|entry| {
-            let DeferredIntermediate::Build { name, index, .. } = entry else {
-                return false;
-            };
-            *index < end
-                && self
-                    .database
-                    .rules
-                    .get(name)
-                    .is_some_and(|rule| rule.implicit_pattern.is_some())
-        })
+        state
+            .deferred_intermediates
+            .iter()
+            .any(|entry| {
+                let DeferredIntermediate::Build { name, index, .. } = entry else {
+                    return false;
+                };
+                *index < end
+                    && self
+                        .database
+                        .rules
+                        .get(name)
+                        .is_some_and(|rule| rule.implicit_pattern.is_some())
+            })
+            .then_some(end)
     }
 
     fn ready_intermediate_goal(&self, state: &RuleState) -> bool {
