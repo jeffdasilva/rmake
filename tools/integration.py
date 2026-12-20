@@ -32,7 +32,8 @@ SOURCE_TIME = 1600000000000000000
 IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9._-]*')
 LUA_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
 ZLIB_SHARED = 'zlib-1.3.2-staged-shared'
-ZLIB_PROFILES = ('zlib-1.3.2', 'zlib-1.3.2-parallel-relink', ZLIB_SHARED)
+ZLIB_OUT_OF_TREE = 'zlib-1.3.2-out-of-tree'
+ZLIB_PROFILES = ('zlib-1.3.2', 'zlib-1.3.2-parallel-relink', ZLIB_OUT_OF_TREE, ZLIB_SHARED)
 ALTERNATE_CC_PROFILES = ('xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo',
                          *LUA_PROFILES, *ZLIB_PROFILES)
 STAGED_INSTALL_ARGS = ('DESTDIR=stage', 'LDCONFIG=:', 'install')
@@ -526,6 +527,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 or relink.intersection([recovery_name, *recovery['preserve']])):
             raise h.HarnessError('archive recovery requires distinct watched link targets')
         expected_steps += 3 if relink else 2
+    if project['id'] == ZLIB_OUT_OF_TREE:
+        expected_steps += 6
     if configuration is not None:
         expected_steps += 1
         row['configuration_command'] = [str(runtime / 'bin/make'), *configuration['args']]
@@ -676,10 +679,13 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 clean_input[key] = dict(clean_input[key], size=len(expected_header),
                                         sha256=hashlib.sha256(expected_header).hexdigest(),
                                         content=base64.b64encode(expected_header).decode('ascii'))
-            step('rebuild', command)
+            rebuilt_observation = step('rebuild', command)
             rebuilt = {name: (runtime / 'work' / name).stat().st_mtime_ns for name in project['watched']}
             run['mtime_witness'] = {'fresh': fresh, 'noop': noop, 'header': stamp, 'rebuilt': rebuilt}
             check(freshness_errors(fresh, noop, rebuilt))
+            if project['id'] == ZLIB_OUT_OF_TREE:
+                run['relative_source_retry'] = zlib_relative_source_retry(
+                    step, runtime / 'work', rebuilt_observation.filesystem, command, project['watched'])
             if install_command is not None:
                 step('install', install_command)
             smoke = step('smoke', smoke_command, 10)
@@ -948,6 +954,53 @@ def configuration_campaign(project, fixture, runtime, binaries, parts, *, stop_o
     return row
 
 
+def zlib_relative_source_retry(step, work, files, command, watched):
+    source = work / 'adler32.c'
+    build = work / 'build'
+    before = retained_file_metadata(work, [str(path.relative_to(work)) for path in build.iterdir()])
+    target = command[-1]
+    explicit_source = ['-W', '../adler32.c']
+    query = step('relative-source-query', [*command[:-1], '-q', *explicit_source, target], expected_status=1)
+    local = step('build-directory-query', [*command[:-1], '-q', '-W', 'adler32.c', target])
+    plan = step('relative-source-plan', [*command[:-1], '-n', *explicit_source, target])
+    expected_recipes = (b' -c -o adler32.o ../adler32.c', b'ar rcsD libz.a ', b'(ranlib libz.a || true)',
+                        b' -o example ', b' -o minigzip ')
+    recipes = plan.stdout.splitlines(keepends=True)
+    if (any(value.stdout or value.stderr or value.filesystem != files for value in (query, local))
+            or plan.stderr or plan.filesystem != files or len(recipes) != len(expected_recipes)
+            or any(part not in recipe for part, recipe in zip(expected_recipes, recipes))
+            or retained_file_metadata(work, before) != before):
+        raise h.HarnessError('what-if must select one relative object and its archive and executable recipes')
+
+    source_mode = stat.S_IMODE(source.stat().st_mode)
+    contents = source.read_bytes()
+    source.unlink()
+    missing = dict(files)
+    del missing['work/adler32.c']
+    failed = step('relative-source-missing', command, expected_status=2)
+    if (failed.stdout or failed.stderr != b"make: *** No rule to make target '../adler32.c', needed by 'adler32.o'.  Stop.\n"
+            or failed.filesystem != missing or retained_file_metadata(work, before) != before):
+        raise h.HarnessError('missing relative source must report the actual dependency and preserve all outputs')
+    source.write_bytes(contents)
+    source.chmod(source_mode)
+
+    retried = step('relative-source-retry', command)
+    after = retained_file_metadata(work, before)
+    watched = set(watched)
+    stale = sorted(name for name in watched if after[name]['mtime_ns'] <= before[name]['mtime_ns'])
+    changed = sorted(name for name in before.keys() - watched if after[name] != before[name])
+    # The archive's ranlib recipe is printed only by dry-run.
+    visible_recipes = b''.join(recipes[:2] + recipes[3:])
+    if retried.stdout != visible_recipes or retried.stderr or retried.filesystem != files or stale or changed:
+        raise h.HarnessError(f'restored relative source must rebuild only the planned outputs: {stale=}, {changed=}')
+    warm = step('relative-source-noop', command)
+    if (warm.stdout != b"make: Nothing to be done for 'static'.\n" or warm.stderr
+            or warm.filesystem != files
+            or retained_file_metadata(work, after) != after):
+        raise h.HarnessError('recovered out-of-tree build must remain unchanged through no-op')
+    return {'before': before, 'after': after, 'rebuilt': sorted(watched)}
+
+
 def main(argv=None, *, verify_reference=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle', type=Path, default=ROOT / '.tools/oracle/bin/make')
@@ -1073,6 +1126,10 @@ def main(argv=None, *, verify_reference=None):
             report['runtime_root'] = str(runtime)
             for project, source in selected:
                 fixture = extract(source, archives[source['id']], root / (project['id'] + '-source'))
+                configure_root = fixture
+                if project['id'] == ZLIB_OUT_OF_TREE:
+                    configure_root = fixture / 'build'
+                    configure_root.mkdir()
                 prepare = root / (project['id'] + '-prepare'); prepare.mkdir()
                 for name in ('home', 'tmp'): (prepare / name).mkdir()
                 configure_env = {**plan['environment'], 'CC': str(compiler), 'CFLAGS': '-O1 -g0'}
@@ -1081,7 +1138,7 @@ def main(argv=None, *, verify_reference=None):
                 environment = h.clean_environment(prepare, configure_env)
                 preparation = None
                 if project.get('configure'):
-                    out, err, status, limit, leftovers = h.capture(project['configure'], fixture, environment, 60)
+                    out, err, status, limit, leftovers = h.capture(project['configure'], configure_root, environment, 60)
                     preparation = persist_part(parts, project['id'] + '-prepare',
                                                {'stdout_hex': out.hex(), 'stderr_hex': err.hex(), 'status': status,
                                                 'limit': limit, 'leftovers': leftovers})
@@ -1089,7 +1146,7 @@ def main(argv=None, *, verify_reference=None):
                     if (status, limit, leftovers) != (0, None, False):
                         error = 'common configure preparation failed'
                     elif args.cc is not None and project['id'] in ZLIB_PROFILES and not zlib_compiler_matches(
-                            fixture / 'Makefile', compiler, shared='staged_install' in project):
+                            configure_root / 'Makefile', compiler, shared='staged_install' in project):
                         error = 'zlib configure did not select the requested compiler and link command'
                     if error:
                         report['projects'].append({'id': project['id'], 'preparation': preparation,
