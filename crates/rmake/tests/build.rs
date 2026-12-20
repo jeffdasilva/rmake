@@ -1950,6 +1950,37 @@ fn serial_touch_defers_a_named_intermediate_until_its_goal() {
 }
 
 #[test]
+fn a_later_named_secondary_uses_the_last_inspected_recipe_scope() {
+    for secondary in [".SECONDARY: x y leaf", ".SECONDARY:"] {
+        let source = format!(
+            "{secondary}\n.SECONDEXPANSION:\n\
+             x: scope = X\n\
+             y: scope = Y\n\
+             out: x y ; @$(file >>events,out $^ $?):\n\
+             x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+             leaf: $$(info expansion $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file("out", b"out", 1_600_000_020, 0);
+        project.file("seed", b"seed", 1_600_000_010, 0);
+
+        let result = project.command().args(["out", "leaf"]).output().unwrap();
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(
+            result.stdout,
+            b"expansion leaf-X\nrmake: 'out' is up to date.\n"
+        );
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            b"leaf=leaf Y seed seed\n"
+        );
+        assert!(!project.0.join("x").exists());
+        assert!(!project.0.join("y").exists());
+    }
+}
+
+#[test]
 fn parallel_searched_secondaries_settle_before_their_consumers() {
     for (route, first_clock, leaf, first_goal) in [
         ("VPATH = src\n", 20, "leaf", None),
