@@ -23013,6 +23013,10 @@ impl Engine {
             && !outcome.failed
             && !outcome.question_outdated
         {
+            let observe_missing_ordinary = branch.is_none()
+                && group.is_none()
+                && self.ordinary_implicit_update()
+                && self.local_implicit_context();
             // A deferred intermediate can still be missing when its parent
             // is current. Its inspection did not produce a completion record.
             let deferred: HashMap<_, _> = deferred_intermediates
@@ -23069,16 +23073,27 @@ impl Engine {
                 if let Some(child) = child
                     && !occurrence.order_only
                 {
-                    // A phony prerequisite has no timestamp. Its first missing
-                    // observation counts as a change even if it is still missing
-                    // after the update. A second intermediate pass compares only
-                    // the two timestamps.
-                    dependencies_changed |= changed
-                        || (rule.recipes.is_none()
-                            && !always_make
-                            && child.time.is_none()
-                            && self.special(b".PHONY", dependency, false)
-                            && !self.marked_intermediate(self.aliases.resolve(dependency)));
+                    // The ordinary pass counts an absent prerequisite as
+                    // changed even if it stays absent. A deferred intermediate
+                    // update compares the two ages instead.
+                    dependencies_changed |= changed;
+                    if rule.recipes.is_none()
+                        && !always_make
+                        && child.time.is_none()
+                        && !self.marked_intermediate(self.aliases.resolve(dependency))
+                    {
+                        let checked_ordinary = observe_missing_ordinary
+                            && matches!(
+                                child.completion,
+                                CompletionTime::Unchanged | CompletionTime::Refresh
+                            )
+                            && !child.search_after_update
+                            && !dependency.starts_with(b"-l")
+                            && rmake_core::filenames::archive_parts(dependency).is_none()
+                            && !deferred.contains_key(dependency.as_slice());
+                        dependencies_changed |=
+                            checked_ordinary || self.special(b".PHONY", dependency, false);
+                    }
                     if always_make {
                         // The decision to build a missing intermediate precedes
                         // its recipe. Its final clock only affects $? and the
