@@ -987,7 +987,7 @@ def main(argv=None, *, verify_reference=None):
         raise h.HarnessError('unknown integration manifest schema')
     cases = project_profiles(plan)
     if args.link_retry or args.mixed_lua:
-        if args.bootstrap_only or args.cc is not None:
+        if args.bootstrap_only or (args.mixed_lua and args.cc is not None):
             option = '--mixed-lua' if args.mixed_lua else '--link-retry'
             parser.error(f'{option} requires the pinned Lua build tools and inputs')
         cases = {name: cases[name] for name in LUA_PROFILES}
