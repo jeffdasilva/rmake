@@ -9717,10 +9717,21 @@ impl Engine {
 
     // A separate goal does not force a secondary file to be built during
     // the parent's freshness check, even after a permanent search rename.
-    // Cleanup still protects requested files.
+    // In serial touch mode, a later explicit goal still compares as an
+    // intermediate for earlier consumers. Cleanup protects requested files.
     fn inspect_as_intermediate(&self, target: &[u8]) -> bool {
         self.intermediate(target)
             || self.serial_secondary_input(target)
+            || (self.serial_goal_execution()
+                && self.options.touch
+                && !self.remaking
+                && self.active_makefile_remake.is_none()
+                && self.options.no_rules
+                && self.no_implicit_search_paths()
+                && self.shuffle.preserves_order()
+                && self.plain_intermediate_input(target)
+                && self.marked_intermediate(target)
+                && self.has_requested_goal_name(target))
             || (self.ignores_file_rules(target)
                 && self.marked_intermediate(self.aliases.resolve(target)))
             || (self.intermediates.contains(target)
