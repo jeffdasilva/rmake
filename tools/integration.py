@@ -33,7 +33,9 @@ IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9._-]*')
 LUA_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
 ZLIB_SHARED = 'zlib-1.3.2-staged-shared'
 ZLIB_PROFILES = ('zlib-1.3.2', 'zlib-1.3.2-parallel-relink', ZLIB_SHARED)
-PATCH_PROFILES = ('patch-2.8', 'patch-2.8-parallel-fifo')
+PATCH_SERIAL = 'patch-2.8'
+PATCH_PROFILES = (PATCH_SERIAL, 'patch-2.8-parallel-fifo')
+PATCH_STRIP = '/usr/bin/strip'
 ALTERNATE_CC_PROFILES = ('xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo',
                          *LUA_PROFILES, *ZLIB_PROFILES, *PATCH_PROFILES)
 STAGED_INSTALL_ARGS = ('DESTDIR=stage', 'LDCONFIG=:', 'install')
@@ -492,6 +494,86 @@ def build_snapshot_limits(project):
     return limits
 
 
+PATCH_STRIP_ERROR = (
+    b'controlled strip failure after copy\n'
+    b'make[4]: *** [Makefile:1665: install-binPROGRAMS] Error 1\n'
+    b'make[3]: *** [Makefile:1843: install-am] Error 2\n'
+    b'make[2]: *** [Makefile:1798: install-recursive] Error 1\n'
+    b'make[1]: *** [Makefile:2104: install] Error 2\n'
+    b'make: *** [Makefile:2115: install-strip] Error 2\n'
+)
+
+
+def patch_install_strip_retry(step, project, work, baseline, noop_baseline, command):
+    files = baseline.filesystem
+    if 'work/stage' in files:
+        raise h.HarnessError('Patch install-strip requires an unused stage')
+    program = 'stage/usr/local/bin/patch'
+    manual = 'stage/usr/local/share/man/man1/patch.1'
+    original = dict(files['work/src/patch'], mode=0o755)
+    payload = {'work/' + program: original, 'work/' + manual: dict(files['work/patch.man'], mode=0o644)}
+    directories = {str(parent): {'type': 'directory', 'mode': 0o755}
+                   for name in payload for parent in PurePosixPath(name).parents
+                   if parent.is_relative_to('work/stage')}
+    build = set(project['watched']) | {'patch.man'}
+    build.update(name.removeprefix('work/') for name, entry in files.items()
+                 if name.startswith('work/') and name.endswith('.o') and entry['type'] == 'file')
+    source = retained_file_metadata(work, build)
+    install = [*command[:-1], '-s', f'DESTDIR={work / "stage"}']
+    staged = step('patch-strip-install-original', [*install, 'install'])
+    if (staged.stderr or staged.filesystem != files | directories | payload
+            or retained_file_metadata(work, source) != source):
+        raise h.HarnessError('Patch install must stage its original executable and manual')
+
+    marker = (work / program).with_name('keep')
+    marker.write_bytes(b'unowned Patch binary directory file\n')
+    wrapper = work / '.rmake-failing-strip'
+    with wrapper.open('x', encoding='ascii') as script:
+        script.write('#!/bin/sh\n'
+                     'test "$#" -eq 1 && test -f "$1" && cmp -s -- patch "$1" || exit 3\n'
+                     'printf "%s\\n" "controlled strip failure after copy" >&2\n'
+                     'exit 1\n')
+    wrapper.chmod(0o755)
+    witnesses = (str(marker.relative_to(work)), wrapper.name)
+    before = source | retained_file_metadata(work, witnesses + (program, manual))
+    expected = staged.filesystem | h.snapshot({'work/' + name: work / name for name in witnesses})
+
+    failed = step('patch-strip-failed', [*install, f'STRIP={wrapper}', 'install-strip'], expected_status=2)
+    if (failed.stderr != PATCH_STRIP_ERROR or failed.filesystem != expected
+            or retained_file_metadata(work, before) != before):
+        raise h.HarnessError('failed Patch strip must preserve the staged package and clean up its temporary file')
+
+    retry = step('patch-strip-retry', [*install, 'STRIP=' + PATCH_STRIP, 'install-strip'])
+    product = retry.filesystem.get('work/' + program, {})
+    preserved = source | {name: before[name] for name in witnesses}
+    if (retry.stderr or product.get('type') != 'file' or product['mode'] != 0o755
+            or product['size'] >= original['size'] or retry.filesystem != expected | {'work/' + program: product}
+            or retained_file_metadata(work, preserved) != preserved):
+        raise h.HarnessError('Patch install-strip retry must change only the staged executable bytes')
+    after = preserved | retained_file_metadata(work, (program, manual))
+
+    smoke = list(project['smoke'])
+    smoke[-1] = ('test ! -e .rmake-strip-expected\n'
+                 "trap 'rm -f -- .rmake-strip-expected' EXIT\n"
+                 f'{PATCH_STRIP} -o .rmake-strip-expected src/patch\n'
+                 f'cmp -s -- .rmake-strip-expected {program}\n'
+                 + smoke[-1].replace('./src/patch', './' + program))
+    checked = step('patch-strip-smoke', smoke, 10)
+    if (not validate_smoke(checked, baseline.stdout) or checked.filesystem != retry.filesystem
+            or retained_file_metadata(work, after) != after):
+        raise h.HarnessError('installed Patch must match independent strip output and apply the test diff')
+
+    noop = step('patch-strip-build-noop', command)
+    if (noop.stdout != noop_baseline.stdout or noop.stderr != noop_baseline.stderr
+            or noop.filesystem != retry.filesystem or retained_file_metadata(work, after) != after):
+        raise h.HarnessError('Patch build no-op must preserve the source build and staged release')
+    return {'original_sha256': original['sha256'], 'stripped_sha256': product['sha256'],
+            'original_bytes': original['size'], 'stripped_bytes': product['size'],
+            'staging_before_strip': {name: before[name] for name in (program, manual)},
+            'staging_after_retry': {name: after[name] for name in (program, manual)},
+            'retained_build': source}
+
+
 def configuration_errors(profile, value):
     errors = []
     if value.stderr or not configuration_stdout_matches(profile, value.stdout):
@@ -530,6 +612,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     comparisons = []
     change = project.get('header_rebuild')
     expected_steps = 5 if change is not None else 4
+    patch_strip = project['id'] == PATCH_SERIAL
+    if patch_strip:
+        expected_steps += 5
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -738,6 +823,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 clean_smoke = step('clean-rebuild-smoke', smoke_command, 10)
                 if not validate_smoke(clean_smoke, expected_smoke):
                     check(['independent clean rebuild executable smoke bytes'])
+            if patch_strip:
+                run['install_strip_recovery'] = patch_install_strip_retry(
+                    step, project, runtime / 'work', smoke, noop_observation, command)
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:
@@ -1045,6 +1133,8 @@ def main(argv=None, *, verify_reference=None):
         compiler_identity = h.executable_identity(compiler)
         build_tools = {name: h.executable_identity(Path('/usr/bin') / name)
                        for name in ('cc', 'as', 'ar', 'ld')}
+        if any(project['id'] == PATCH_SERIAL for project, _ in selected):
+            build_tools['strip'] = h.executable_identity(Path(PATCH_STRIP))
     except (h.HarnessError, oracle.OracleError, OSError, ValueError) as error:
         if not args.bootstrap_only:
             # Keep the preflight error if the previous report is unwritable.

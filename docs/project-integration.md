@@ -327,6 +327,14 @@ exact directory announcements. The x86-64 dynamic musl job runs this FIFO
 profile with musl GNU Make and rmake and retains the full comparison report.
 The project executable uses the host compiler, and recipes use the host shell.
 
+The serial GNU Patch profile also exercises the upstream `install-strip`
+release target. A controlled strip failure after the executable is copied to
+its temporary destination must preserve the working staged package and clean
+up the temporary copy. Retrying with the host strip tool must produce the
+same executable bytes as an independent strip of the built program. The
+staged executable then applies the original smoke-test patch, and a normal
+build no-op preserves the source build and stage.
+
 Both GNU Patch profiles accept an explicitly selected compiler. The runner
 passes the compiler to `configure` and checks the generated `CC` setting in
 the top-level, library, source and test Makefiles before starting either
