@@ -8765,11 +8765,16 @@ impl Engine {
                             })
                     }
                     && (!file.optional
-                        || self
-                            .database
-                            .rules
-                            .get(name)
-                            .map_or(no_recipe_fallback, |rule| {
+                        || self.database.rules.get(name).map_or_else(
+                            || {
+                                no_recipe_fallback
+                                    || self.unnamed_optional_implicit_remake(
+                                        file,
+                                        name,
+                                        named_sources,
+                                    )
+                            },
+                            |rule| {
                                 (rule.secondary.is_none()
                                     || (rule.group.is_none()
                                         && self.options.load_limit.is_none()
@@ -8782,8 +8787,28 @@ impl Engine {
                                         no_recipe_fallback
                                     })
                                     && (rule.group.is_none() || self.options.load_limit.is_none())
-                            })))
+                            },
+                        )))
         })
+    }
+
+    fn unnamed_optional_implicit_remake(
+        &self,
+        file: &Makefile,
+        name: &[u8],
+        named_sources: Option<&HashSet<&[u8]>>,
+    ) -> bool {
+        // An optional include outside the goal list still remakes in ordinary
+        // execution mode. Its local implicit worker can run beside the owner.
+        file.missing
+            && file.location.is_some()
+            && self.options.load_limit.is_none()
+            && !self.is_makefile_goal(name, named_sources)
+            && !self.database.rules.contains_key(b".DEFAULT".as_slice())
+            && matches!(self.database.implicit_candidates(name).as_slice(), [candidate]
+                if candidate.rule.secondary.is_none()
+                    && !candidate.rule.terminal
+                    && candidate.rule.recipes.is_some())
     }
 
     fn grouped_remake_comparison_times<'a>(
