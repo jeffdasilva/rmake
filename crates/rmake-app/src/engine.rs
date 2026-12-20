@@ -1689,6 +1689,7 @@ enum DeferredIntermediate {
         name: Vec<u8>,
         index: usize,
         visit: BuildVisit,
+        initially_missing: bool,
     },
     // A completed input needs only the owner's verbose update visit.
     Reconsider(usize),
@@ -21380,9 +21381,9 @@ impl Engine {
                     }
                     let (dependency, index, visit) = match deferred {
                         DeferredIntermediate::Build { .. } if !can_build => continue,
-                        DeferredIntermediate::Build { name, index, visit } => {
-                            (name, *index, *visit)
-                        }
+                        DeferredIntermediate::Build {
+                            name, index, visit, ..
+                        } => (name, *index, *visit),
                         DeferredIntermediate::Reconsider(index) => {
                             // An old file has already completed. Its diagnostic
                             // visit survives a query or a kept input failure.
@@ -21629,6 +21630,7 @@ impl Engine {
                         name: dep.name.clone(),
                         index,
                         visit: BuildVisit::Ordinary,
+                        initially_missing: false,
                     });
             }
         }
@@ -22100,6 +22102,7 @@ impl Engine {
                     } else {
                         BuildVisit::DeferredQuery
                     },
+                    initially_missing: false,
                 }
             });
             return (
@@ -22124,6 +22127,7 @@ impl Engine {
                     name: dependency.clone(),
                     index,
                     visit: BuildVisit::Ordinary,
+                    initially_missing: false,
                 });
             return (source, false);
         }
@@ -22264,6 +22268,7 @@ impl Engine {
                             } else {
                                 BuildVisit::Ordinary
                             },
+                            initially_missing: missing_middle,
                         });
                 }
                 if !occurrence.order_only && (child.time.is_none() || child.time > state.comparison)
@@ -23018,9 +23023,12 @@ impl Engine {
             let deferred: HashMap<_, _> = deferred_intermediates
                 .iter()
                 .filter_map(|item| match item {
-                    DeferredIntermediate::Build { name, visit, .. } => {
-                        Some((self.aliases.resolve(name), *visit))
-                    }
+                    DeferredIntermediate::Build {
+                        name,
+                        visit,
+                        initially_missing,
+                        ..
+                    } => Some((self.aliases.resolve(name), (*visit, *initially_missing))),
                     DeferredIntermediate::Reconsider(_) => None,
                 })
                 .collect();
@@ -23045,10 +23053,16 @@ impl Engine {
                 let child = match self.file_traversals.outcome(dependency) {
                     Some(child) => Some(*child),
                     None => {
-                        let Some(visit) = deferred.get(dependency.as_slice()) else {
+                        let Some(&(visit, initially_missing)) = deferred.get(dependency.as_slice())
+                        else {
                             continue;
                         };
-                        if *visit == BuildVisit::IntermediateInput {
+                        // A current target skips the update pass, leaving the
+                        // first inspection's change bit on a missing input.
+                        if !stale && !occurrence.order_only {
+                            dependencies_changed |= initially_missing;
+                        }
+                        if visit == BuildVisit::IntermediateInput {
                             self.inspected_implicit_input_time(dependency)
                                 .map(|time| Outcome {
                                     time: Some(time),
