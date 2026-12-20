@@ -581,6 +581,83 @@ flags = ["-p", "-q"]
 status = 1
 
 [[case]]
+id = "global-secondary-nested-leaf-skipped"
+makefile = '''
+all: child ; @:
+child: n ; @:
+.SECONDARY:
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "global-secondary-nested-leaf-updated"
+makefile = '''
+all: child ; @:
+child: n ; @:
+.SECONDARY:
+'''
+records = ["all: child"]
+flags = ["-p"]
+
+[[case]]
+id = "global-secondary-nested-declared-leaf-query"
+makefile = '''
+all: child ; @:
+child: n ; @:
+n:
+.SECONDARY:
+'''
+records = ["all: child"]
+flags = ["-p", "-q"]
+existing = true
+
+[[case]]
+id = "named-secondary-nested-leaf-skipped"
+makefile = '''
+all: child ; @:
+child: n ; @:
+.SECONDARY: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "global-secondary-direct-leaf"
+makefile = '''
+all: n ; @:
+.SECONDARY:
+'''
+records = ["all: n"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "global-secondary-nested-leaf-with-recipe"
+makefile = '''
+all: child ; @:
+child: n ; @:
+n: ; @:
+.SECONDARY:
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-secondary-nested-ordinary-leaf"
+makefile = '''
+all: child ; @:
+child: n ; @:
+.SECONDARY: child
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
 id = "implicit-known-stem-skips-suffix-fallback"
 makefile = '''
 al%: ; @:
