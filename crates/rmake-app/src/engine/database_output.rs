@@ -566,10 +566,17 @@ impl Engine {
             };
             (result, cached)
         };
+        // A successful recipe can leave the archive container absent. The
+        // member's timestamp is still unchecked until the container is found.
+        let archive_unchecked = database_result == DatabaseResult::Outcome
+            && cached.is_none()
+            && timestamp_outcome
+                .is_some_and(|outcome| outcome.completion == CompletionTime::ArchiveUnknown);
         // Invocation-only ages live outside the filesystem timestamp range.
         // Print their logical GNU representation without passing those wide
         // sentinels through libc calendar conversion.
-        let unchecked = matches!(peer_time, Some(GroupPeerTime::Unchecked))
+        let unchecked = archive_unchecked
+            || matches!(peer_time, Some(GroupPeerTime::Unchecked))
             || (!matches!(
                 database_result,
                 DatabaseResult::ObservedGroup
