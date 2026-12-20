@@ -1,0 +1,11 @@
+id = "include-remake-stop-optional-intermediate-query"
+requirement = "includes.remake"
+candidate = "required"
+description = "A stopped optional remake under query mode still creates its first intermediate during real remake execution."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs. The differential snapshot compares file effects."
+args = ["-rR", "--no-print-directory", "-q"]
+
+[expected]
+exit_code = 1
+stdout = ""
+stderr = ""

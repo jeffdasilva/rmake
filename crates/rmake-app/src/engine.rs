@@ -21125,7 +21125,9 @@ impl Engine {
                     (state.next..end)
                         .map(|position| state.order.get(position).copied().unwrap_or(position)),
                 );
-                self.defer_unvisited_query_intermediates(&mut state, end);
+                if self.options.question && !self.remaking {
+                    self.defer_unvisited_intermediates(&mut state, end);
+                }
                 state.next = end;
             } else if child.fatal
                 || (((child.failed && !deferred) || child.question_outdated)
@@ -21256,7 +21258,24 @@ impl Engine {
                 && !state.outcome.fatal
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
+            // A serial optional remake can reach its first deferred
+            // prerequisite after a prerequisite failure stops inspection.
+            let finish_optional_pass = self.remaking
+                && self.optional_remake()
+                && !self.parallel_graph()
+                && state.stopped
+                && state.outcome.failed
+                && !state.outcome.fatal
+                && !self.options.keep_going
+                && !self.options.question
+                && self.graph_abort.is_none()
+                && self.shutdown.get() == Shutdown::Running;
+            if finish_optional_pass {
+                let end = state.rule.dependencies.len();
+                self.defer_unvisited_intermediates(&mut state, end);
+            }
             let can_build = (!state.outcome.failed
+                || finish_optional_pass
                 || (continuing
                     && (query || (!self.options.question && self.named_parallel_updates(&state)))))
                 && (!state.outcome.question_outdated || query);
@@ -21318,10 +21337,11 @@ impl Engine {
                             // A cached visit can settle a stopping query just
                             // like a newly built intermediate. A later recursive
                             // line must not run after that verdict.
-                            if query
-                                && state.outcome.question_outdated
-                                && !self.options.keep_going
-                                && !self.pending(name)
+                            if finish_optional_pass
+                                || (query
+                                    && state.outcome.question_outdated
+                                    && !self.options.keep_going
+                                    && !self.pending(name))
                             {
                                 break;
                             }
@@ -21487,7 +21507,9 @@ impl Engine {
                     // recursive line can replace the error with a query result.
                     let stop_on_failure =
                         query && (child.fatal || (child.failed && !self.options.keep_going));
-                    if answered || stop_on_failure {
+                    let stop_optional =
+                        finish_optional_pass && (child.fatal || !self.options.keep_going);
+                    if answered || stop_on_failure || stop_optional {
                         break;
                     }
                 }
@@ -21524,19 +21546,20 @@ impl Engine {
     }
 
     fn stop_prerequisite_scan(&self, state: &mut RuleState) {
-        if state.outcome.question_outdated && !state.outcome.fatal && !self.forced_query_stop {
-            self.defer_unvisited_query_intermediates(state, state.rule.dependencies.len());
+        if self.options.question
+            && !self.remaking
+            && state.outcome.question_outdated
+            && !state.outcome.fatal
+            && !self.forced_query_stop
+        {
+            self.defer_unvisited_intermediates(state, state.rule.dependencies.len());
         }
         state.stopped = true;
     }
 
-    // The first query verdict ends prerequisite inspection. A stale parent
-    // still makes a second pass over its intermediates, including those
-    // beyond the verdict. Do not inspect the intervening ordinary inputs.
-    fn defer_unvisited_query_intermediates(&self, state: &mut RuleState, end: usize) {
-        if !self.options.question || self.remaking {
-            return;
-        }
+    // A stopped inspection can still make a second pass over intermediate
+    // prerequisites beyond the verdict. Skip unvisited ordinary inputs.
+    fn defer_unvisited_intermediates(&self, state: &mut RuleState, end: usize) {
         for position in state.next..end {
             let index = state.order.get(position).copied().unwrap_or(position);
             let dep = &state.rule.dependencies[index];
