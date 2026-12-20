@@ -9809,12 +9809,36 @@ impl Engine {
         self.file_traversals.visit(name).is_some_and(|visit| {
             visit.existing_intermediate == Some(true) && visit.parent.is_some()
         }) && self.database.rules.get(name).is_some_and(|rule| {
-            !rule.record_only && rule.recipes.is_none() && rule.secondary.is_none()
+            !rule.record_only
+                && rule.recipes.is_none()
+                && rule.secondary.is_none()
+                && (self.local_implicit_history_allowed()
+                    || (self.secondary_input(name)
+                        && rule.dependencies.iter().any(|input| {
+                            !input.order_only
+                                && self.unruled_what_if_source_time(&input.name).is_some()
+                        })))
         }) && self.plain_intermediate_input(name)
-            && self.local_implicit_history_allowed()
             && !self.parallel_graph()
             && !self.always_make()
             && self.no_remake_recipe_fallback()
+    }
+
+    fn unruled_what_if_source_time(&self, target: &[u8]) -> Option<SystemTime> {
+        let files = self.assumptions.as_ref()?;
+        let time = files.published_age(target)?;
+        (files.is_new_time(Some(time))
+            && self.ordinary_implicit_update()
+            && !self.parallel_graph()
+            && self.no_implicit_search_paths()
+            && self.shuffle.preserves_order()
+            && !self.options.check_symlink_times
+            && self.options.old_files.is_empty()
+            && self.options.new_files.len() == 1
+            && self.plain_implicit_basename(target)
+            && !self.database.rules.contains_key(target)
+            && !self.special(b".PHONY", target, false))
+        .then_some(time)
     }
 
     fn remember_inspection(&mut self, target: &[u8], parent: ScopeParent<&[u8]>, existing: bool) {
@@ -9927,6 +9951,21 @@ impl Engine {
                 outcome: *child,
                 pending: false,
                 needs_rebuild: true,
+            };
+        }
+        // A what-if input supplies its logical age on each inspection.
+        // A recipe-less middle's update can make the source visit visible.
+        if let Some(stamp) = self.unruled_what_if_source_time(target)
+            && self.marked_intermediate(target)
+            && self.reinspects_recipe_less_intermediate(parent.target)
+        {
+            return Inspection {
+                outcome: Outcome {
+                    time: Some(stamp),
+                    ..Outcome::default()
+                },
+                pending: false,
+                needs_rebuild: Some(stamp) > time,
             };
         }
         let direct = depth >= 512
