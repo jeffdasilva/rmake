@@ -21138,19 +21138,38 @@ impl Engine {
                         .insert(state.next - 1);
                 }
                 self.warn_circular_dependency(target, dependency);
-                if let Some(segment) = state.group.as_ref().and_then(|group| {
-                    group
+                if let Some(group) = &state.group
+                    && let Some(segment) = group
                         .peer_segments
                         .iter()
                         .rev()
                         .find(|segment| segment.start < state.next)
-                }) {
-                    self.drop_group_dependency(
-                        &segment.target,
-                        state.rule.grouped_double_id(),
-                        segment.ordinal,
-                        dependency,
-                    );
+                {
+                    // GNU drops the active owner's leading cycle while
+                    // its peers retain their shared declaration.
+                    let retained_peer_head = group.ordinary_explicit()
+                        && !group.frontiers_enabled
+                        && !self.shuffle.enabled()
+                        && segment.target != target
+                        && group.recipe_rule.secondary.is_none()
+                        && state.rule.dependencies[segment.start..index]
+                            .iter()
+                            .all(|prior| prior.name == *dependency)
+                        && self
+                            .database
+                            .rules
+                            .get(&segment.target)
+                            .is_some_and(|peer| {
+                                peer.dependencies == group.recipe_rule.dependencies
+                            });
+                    if !retained_peer_head {
+                        self.drop_group_dependency(
+                            &segment.target,
+                            state.rule.grouped_double_id(),
+                            segment.ordinal,
+                            dependency,
+                        );
+                    }
                 }
                 state.dropped.insert(dependency.clone());
                 continue;
