@@ -9913,6 +9913,20 @@ impl Engine {
             || !(self.inspect_as_intermediate(target)
                 || (recheck && self.marked_intermediate(self.aliases.resolve(target))))
             || self.special(b".PHONY", target, false);
+        // A shared source already inspected under another intermediate can
+        // answer this freshness check without a visible update. The update
+        // pass still visits it if the consumer needs the intermediate.
+        if !direct
+            && !recheck
+            && !self.always_make()
+            && let Some(source) = self.inspected_source(target)
+        {
+            return Inspection {
+                needs_rebuild: source.time > time,
+                outcome: source,
+                pending: false,
+            };
+        }
         let mut inspected_existing = false;
         let present = if direct || (recheck && self.file_traversals.has_outcome(target)) {
             false

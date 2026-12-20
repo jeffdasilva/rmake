@@ -153,7 +153,8 @@ def models() -> list[Model]:
               + _model_file('recursive-question.toml')
               + _model_file('held-dispatch-failure.toml')
               + _model_file('remake-cache-phase.toml') + stem_limit_models() + assumed_old_models()
-              + phony_assumption_models() + newer_query_models() + nested_source_models())
+              + phony_assumption_models() + newer_query_models() + nested_source_models()
+              + revisited_source_models())
     if len({model.id for model in result}) != len(result):
         raise h.HarnessError('duplicate debug profile ID across model files')
     return result
@@ -193,6 +194,47 @@ def nested_source_models() -> list[Model]:
                             ('-rR', '--no-print-directory', '--debug=v', '-q', *args), {},
                             {'exit_code': status, 'stdout_template_hex': stdout.hex(), 'stderr_template_hex': ''},
                             files['seen'], mtimes_ns=clocks, expected_mtimes_ns=clocks))
+    return result
+
+
+def revisited_source_models() -> list[Model]:
+    """Two consumers reach the same unruled source through different middles."""
+    files = {
+        'Makefile': (b'.SECONDARY:\na: mid ; @$(file >>seen,a):\n'
+                     b'b: other ; @$(file >>seen,b):\nmid other: h ; @$(file >>seen,$@):\n'),
+        'a': b'first\n', 'b': b'second\n', 'h': b'source\n', 'seen': b'anchor\n',
+    }
+    start = (
+        GNU_HEADER + b"Reading makefiles...\nReading makefile 'Makefile'...\n"
+        b"Updating makefiles....\nUpdating goal targets....\nConsidering target file 'a'.\n"
+        b"Finished prerequisites of target file 'a'.\n Prerequisite 'mid' of target 'a' does not exist.\n"
+        b"No need to remake target 'a'.\nmake: 'a' is up to date.\nConsidering target file 'b'.\n"
+    )
+    current = (
+        b"Finished prerequisites of target file 'b'.\n Prerequisite 'other' of target 'b' does not exist.\n"
+        b"No need to remake target 'b'.\nmake: 'b' is up to date.\n"
+    )
+    stale = (
+        b" Considering target file 'other'.\n  File 'other' does not exist.\n"
+        b"  Considering target file 'h'.\n  Finished prerequisites of target file 'h'.\n"
+        b"  No need to remake target 'h'.\n Finished prerequisites of target file 'other'.\n"
+        b" Must remake target 'other'.\n Successfully remade target file 'other'.\n"
+        b"Finished prerequisites of target file 'b'.\n Prerequisite 'other' of target 'b' does not exist.\n"
+        b"Must remake target 'b'.\nSuccessfully remade target file 'b'.\n"
+    )
+    args = ('-rR', '--no-print-directory', '--debug=v', 'a', 'b')
+    result = []
+    for suffix, stamp, trace, seen in (
+        ('current', 14, current, b'anchor\n'), ('stale', 6, stale, b'anchor\nother\nb\n'),
+    ):
+        seconds = {'Makefile': 0, 'a': 20, 'b': stamp, 'h': 10, 'seen': 0}
+        clocks = {name: (1_600_000_000 + age) * 1_000_000_000 for name, age in seconds.items()}
+        expected_mtimes = {name: clock for name, clock in clocks.items() if name != 'seen' or suffix == 'current'}
+        result.append(Model(
+            'debug-revisited-source-' + suffix, files, args, {},
+            {'exit_code': 0, 'stdout_template_hex': (start + trace).hex(), 'stderr_template_hex': ''},
+            seen, mtimes_ns=clocks, expected_mtimes_ns=expected_mtimes,
+        ))
     return result
 
 
