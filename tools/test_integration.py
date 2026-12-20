@@ -377,12 +377,53 @@ class IntegrationTests(unittest.TestCase):
                     for part in run['parts']:
                         self.assertIn('filesystem', json.loads(records.restore(part)))
 
-    def test_link_retry_excludes_unreviewed_projects_and_compilers(self):
-        for extra in (['--case', 'xxhash-0.8.3'], ['--bootstrap-only'], ['--cc', '/usr/bin/cc']):
+    def test_link_retry_limits_compiler_overrides_to_explicit_lua_profiles(self):
+        for extra in (
+            ['--case', 'xxhash-0.8.3'],
+            ['--bootstrap-only'],
+            ['--cc', '/usr/bin/cc'],
+            ['--cc', '/usr/bin/cc', '--case', 'lua-5.4.9', '--case', 'xxhash-0.8.3'],
+        ):
             with self.subTest(extra=extra), patch.object(i, 'archive_for') as archive, \
                     patch('sys.stderr', new_callable=io.StringIO), self.assertRaises(SystemExit):
                 i.main(['--link-retry', *extra])
             archive.assert_not_called()
+
+    def test_link_retry_routes_the_explicit_compiler_to_both_lua_profiles(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        profiles = i.project_profiles(plan)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            compiler = root / 'compiler $tool'
+            compiler.touch(mode=0o755)
+            report = root / 'report.json'
+
+            def extract(_source, _archive, destination):
+                destination.mkdir(parents=True)
+                return destination
+
+            with (
+                patch.object(i, 'archive_for', return_value=root / 'source.tar.gz') as archive,
+                patch.object(i, 'extract', side_effect=extract),
+                patch.object(i, 'link_retry_campaign',
+                             side_effect=lambda p, *a, **kw: {'id': p['id'], 'passed': True}) as retry,
+                patch.object(h, 'executable_identity', side_effect=lambda path: {'path': str(path)}),
+            ):
+                selection = [arg for name in i.LUA_PROFILES for arg in ('--case', name)]
+                status = i.main(['--link-retry', *selection, '--cc', str(compiler), '--report', str(report)],
+                                verify_reference=lambda _path: {'profile_id': 'test'})
+
+            self.assertEqual(status, 0)
+            archive.assert_called_once_with(profiles[i.LUA_PROFILES[0]][1], i.ROOT / '.tools/integration')
+            for name, call in zip(i.LUA_PROFILES, retry.call_args_list, strict=True):
+                project = profiles[name][0]
+                command = [f"CC='{root}/compiler $$tool' -std=gnu99" if arg.startswith('CC=') else arg
+                           for arg in project['args']]
+                self.assertEqual(call.args[0], dict(project, args=command))
+                self.assertFalse(call.kwargs['mixed'])
+            saved = json.loads(report.read_text())
+            self.assertEqual(saved['compiler'], {'path': str(compiler)})
+            self.assertEqual([row['id'] for row in saved['projects']], list(i.LUA_PROFILES))
 
     def test_missing_output_recovery_selects_only_the_reviewed_profiles(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))
