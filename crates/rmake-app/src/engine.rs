@@ -8094,7 +8094,7 @@ impl Engine {
             && matches!(implicit.dependencies.as_slice(), [dep]
                 if !dep.order_only
                     && !dep.name.contains(&b'%')
-                    && self.simple_remake_prerequisite(dep, &[]))
+                    && self.simple_remake_prerequisite(dep, &[], false))
             && implicit.recipes.as_ref().is_some_and(|recipes| {
                 recipes
                     .iter()
@@ -8105,7 +8105,7 @@ impl Engine {
                     if branch.group.is_none()
                         && branch.secondary.is_none()
                         && matches!(branch.dependencies.as_slice(), [dep]
-                            if dep.order_only && self.simple_remake_prerequisite(dep, &[]))
+                            if dep.order_only && self.simple_remake_prerequisite(dep, &[], false))
                         && matches!(branch.recipes.as_deref(), Some([recipe])
                             if !recipe_is_recursive(recipe)))
             })
@@ -8180,7 +8180,7 @@ impl Engine {
                 && matches!(rule.dependencies.as_slice(), [dep]
                     if !dep.order_only
                         && assumed != Some(dep.name.as_slice())
-                        && self.simple_remake_prerequisite(dep, &[]))
+                        && self.simple_remake_prerequisite(dep, &[], false))
                 && rule.recipes.as_ref().is_some_and(|recipes| {
                     (1..=2).contains(&recipes.len())
                         && recipes.iter().all(|recipe| {
@@ -8402,7 +8402,14 @@ impl Engine {
                                         && rule.group.is_none()
                                         && !dep.hidden
                                         && dep.is_wait_barrier())
-                                    || self.simple_remake_prerequisite(dep, earlier_sources)
+                                    || self.simple_remake_prerequisite(
+                                        dep,
+                                        earlier_sources,
+                                        !primary
+                                            && modes.question
+                                            && !modes.dry_run
+                                            && !modes.touch,
+                                    )
                             })))
                     && rule.recipes.is_some()
             })
@@ -8606,7 +8613,7 @@ impl Engine {
                             && branch.secondary.is_none()
                             && matches!(branch.dependencies.as_slice(),
                                 [dep] if !dep.order_only
-                                    && self.simple_remake_prerequisite(dep, &[]))
+                                    && self.simple_remake_prerequisite(dep, &[], false))
                             && matches!(branch.recipes.as_deref(),
                                 Some([recipe]) if !recipe_is_recursive(recipe)))
                 })
@@ -8616,6 +8623,7 @@ impl Engine {
         &self,
         dependency: &Dependency,
         earlier_sources: &[(Makefile, bool)],
+        simulate_missing: bool,
     ) -> bool {
         use rmake_core::filenames::{archive_parts, without_dot_prefix};
 
@@ -8654,12 +8662,27 @@ impl Engine {
                     && source.location.is_some()
                     && without_dot_prefix(&source.name) == name
             });
-        earlier_source
-            || (!self.always_make()
-                && !self.options.check_symlink_times
-                && self.assumed_time(name).is_none()
-                && (ordinary || (!self.makefile_names.contains(name) && !self.pending(name)))
-                && fs::metadata(os(name)).is_ok_and(|metadata| metadata.is_file()))
+        if earlier_source {
+            return true;
+        }
+        if self.always_make()
+            || self.options.check_symlink_times
+            || self.assumed_time(name).is_some()
+        {
+            return false;
+        }
+        let local_leaf = !self.makefile_names.contains(name) && !self.pending(name);
+        match fs::metadata(os(name)) {
+            Ok(metadata) => metadata.is_file() && (ordinary || local_leaf),
+            Err(error) => {
+                // The named query can visit a missing ordinary leaf without
+                // starting its recipe. Keep the expansion in the graph visit.
+                simulate_missing
+                    && ordinary
+                    && local_leaf
+                    && error.kind() == io::ErrorKind::NotFound
+            }
+        }
     }
 
     fn no_remake_recipe_fallback(&self) -> bool {
