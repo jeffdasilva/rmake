@@ -1,0 +1,12 @@
+id = "intermediate-parallel-inferred-dry-active-worker"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Dry run expands the inferred recipe while a forced worker is still running."
+provenance = "Original fixture using bounded worker coordination, checked against independent GNU Make 4.4.1 runs. The differential snapshot compares the mode-specific file effects."
+args = ["-rR", "--no-print-directory", "-j2", "-n"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 0
+stdout = "for attempt in $(seq 1 100); do test -e started && exit 0; sleep 0.01; done; exit 3\ncp search/x.source x.mid\ncp x.mid x.end\necho done\nrm x.mid\n"
+stderr = ""
