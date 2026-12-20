@@ -21357,6 +21357,10 @@ impl Engine {
                 && state.group.is_none()
                 && state.rule.implicit_pattern.is_some()
                 && self.makefile_names.contains(target);
+            if idle_remake_query && state.stopped {
+                let end = state.rule.dependencies.len();
+                self.defer_unvisited_intermediates(&mut state, end);
+            }
             // With -k a failed input can coexist with other deferred work.
             // A parallel update pass may have yielded at .WAIT with
             // independent named intermediates still left to run.
@@ -21651,13 +21655,15 @@ impl Engine {
         state.stopped = true;
     }
 
-    // The first query verdict ends prerequisite inspection. A stale parent
-    // still makes a second pass over its intermediates, including those
-    // beyond the verdict. Do not inspect the intervening ordinary inputs.
     fn defer_unvisited_query_intermediates(&self, state: &mut RuleState, end: usize) {
-        if !self.options.question || self.remaking {
-            return;
+        if self.options.question && !self.remaking {
+            self.defer_unvisited_intermediates(state, end);
         }
+    }
+
+    // A stopped inspection can still make a second pass over intermediate
+    // prerequisites beyond the verdict. Skip unvisited ordinary inputs.
+    fn defer_unvisited_intermediates(&self, state: &mut RuleState, end: usize) {
         for position in state.next..end {
             let index = state.order.get(position).copied().unwrap_or(position);
             let dep = &state.rule.dependencies[index];
