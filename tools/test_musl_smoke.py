@@ -1221,6 +1221,11 @@ class MuslProjectReportsTests(unittest.TestCase):
                     phases = ('fresh', 'fresh-smoke', *phases[1:])
                 prepare = ('configure',) if 'configure' in project else ()
                 prior_run = phases if failing_run == 2 else ()
+                document_stamp = profile_id == smoke.GNU_MAKE_FIFO_CASE
+                doc_phases = ('docstamp-warm-query', 'docstamp-stale-query', 'docstamp-failed',
+                              'docstamp-retry', 'docstamp-recovered-query', 'docstamp-noop')
+                if document_stamp and failing_run == 2:
+                    prior_run += doc_phases
                 scheduled = (*prepare, *prior_run, 'failure')
                 pending = iter(scheduled)
 
@@ -1229,12 +1234,28 @@ class MuslProjectReportsTests(unittest.TestCase):
                     header = fixture / project['header']
                     header.parent.mkdir(parents=True)
                     header.write_bytes(bytes.fromhex(semantic_change['before_hex']) if semantic_change else b'/* source */\n')
+                    if document_stamp:
+                        (fixture / 'doc').mkdir(exist_ok=True)
+                        for name in ('doc/Makefile', 'doc/make.texi', 'doc/version.texi', 'doc/stamp-vti',
+                                     *integration.GNU_DOC_INFO):
+                            (fixture / name).write_bytes(b'original documentation\n')
                     return fixture
 
                 def capture(_command, cwd, _environment, _timeout):
                     phase = next(pending)
                     if phase == 'failure':
                         return failure
+                    if document_stamp and phase in doc_phases:
+                        if phase == 'docstamp-stale-query':
+                            return b'', b'', 1, None, False
+                        if phase == 'docstamp-failed':
+                            self.assertTrue((cwd / 'doc/stamp-vti/version.texi/keep').is_file())
+                            (cwd / 'doc/version.texi').write_bytes(integration.GNU_DOC_VERSION)
+                            return b'Updating ./version.texi\n', integration.GNU_DOC_STAMP_ERROR, 2, None, False
+                        if phase == 'docstamp-retry':
+                            self.assertFalse((cwd / 'doc/stamp-vti').exists())
+                            (cwd / 'doc/stamp-vti').write_bytes(integration.GNU_DOC_VERSION)
+                        return b'', b'', 0, None, False
                     if phase in ('fresh', 'rebuild'):
                         stamp = integration.SOURCE_TIME + (1 if phase == 'fresh' else 3)
                         for name in project['watched']:
@@ -1295,7 +1316,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                                                        'limit': None, 'leftovers': False})
                 else:
                     self.assertIsNone(row['preparation'])
-                self.assertEqual([len(run['parts']) for run in row['runs']], [len(phases)] * (failing_run - 1) + [1])
+                self.assertEqual([len(run['parts']) for run in row['runs']], [len(prior_run)] * (failing_run - 1) + [1])
                 [part] = row['runs'][-1]['parts']
                 observed = json.loads(integration.integration_records.restore(part, base=destination.parent))
                 self.assertEqual(observed, {'stdout_hex': failure[0].hex(), 'stderr_hex': failure[1].hex(),

@@ -332,6 +332,13 @@ profile also compares the `lib`, `po` and `doc` announcements.
 The native AArch64 glibc job runs that FIFO profile with the optimized
 rmake build and retains the full comparison report.
 
+In the GNU Make FIFO profile, the upstream documentation recipe also updates
+`version.texi` from a controlled source date. A directory blocks the final
+`stamp-vti` copy. The failed recipe must leave the generated version file and
+remove its temporary files. Retry must create the stamp without rewriting the
+version file. Subsequent query and build invocations must preserve both files
+and the shipped Info manual.
+
 ### GNU sed
 
 [GNU sed 4.10](https://lists.gnu.org/archive/html/info-gnu/2026-04/msg00009.html)
