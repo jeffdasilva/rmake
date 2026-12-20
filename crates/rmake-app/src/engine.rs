@@ -10025,6 +10025,9 @@ impl Engine {
                 !rule.record_only
                     && rule.implicit_pattern.is_none()
                     && (rule.secondary.is_none()
+                        // The searched clock can settle an inspection before
+                        // the first expansion binds the prerequisite scope.
+                        || (dry_search && self.gpath_dirs.is_empty())
                         || (!self.gpath_dirs.is_empty()
                             && if searched == target {
                                 !self.has_requested_goal_name(target)
@@ -17824,8 +17827,21 @@ impl Engine {
         // A later update can inherit a different scope even though an
         // earlier inspection already expanded this file's prerequisites.
         let rebind_variables = parent.is_some_and(|parent| {
-            self.ordinary_implicit_update()
-                && self.local_implicit_history_allowed()
+            let tentative_dry_scope = MakefileModes::from_options(&self.options).only_dry_run()
+                && !self.remaking
+                && self.active_makefile_remake.is_none()
+                && self.options.no_rules
+                && self.assumptions.is_none()
+                && !self.options.check_symlink_times
+                && self.shuffle.preserves_order()
+                && self.gpath_dirs.is_empty()
+                && self.single_global_vpath_route()
+                && matches!(
+                    self.path_observations.get(target),
+                    Some(Some((Some(_), Some(_))))
+                );
+            ((self.ordinary_implicit_update() && self.local_implicit_history_allowed())
+                || tentative_dry_scope)
                 && !self.parallel_graph()
                 && !self.always_make()
                 && self.secondary_input(target)

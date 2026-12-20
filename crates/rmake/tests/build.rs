@@ -1763,6 +1763,36 @@ fn dry_run_inspects_a_tentative_vpath_secondary_before_updating_consumers() {
 }
 
 #[test]
+fn dry_run_binds_vpath_secondary_prerequisites_and_recipe_at_their_own_visits() {
+    for (leaf_time, seed_time, expansion_scope) in [(5, 10, "X"), (25, 30, "Y")] {
+        let project = Project::new(
+            b"VPATH = src\n.SECONDARY: x y leaf\n.SECONDEXPANSION:\n\
+               x: scope = X\n\
+               y: scope = Y\n\
+               out: x y ; @$(file >>events,out $^ $?):\n\
+               x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+               leaf: $$(info expansion $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [("out", 20), ("seed", seed_time), ("src/leaf", leaf_time)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+
+        let result = project.command().args(["-n", "out"]).output().unwrap();
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(
+            result.stdout,
+            format!("expansion leaf-{expansion_scope}\n:\n:\n:\n:\n").as_bytes()
+        );
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            b"leaf=leaf Y seed seed\nmid=x X leaf leaf\nmid=y Y leaf leaf\nout x y x y\n"
+        );
+    }
+}
+
+#[test]
 fn parallel_searched_secondaries_settle_before_their_consumers() {
     for (route, first_clock, leaf, first_goal) in [
         ("VPATH = src\n", 20, "leaf", None),
