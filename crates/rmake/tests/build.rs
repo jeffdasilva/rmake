@@ -1960,23 +1960,40 @@ fn a_later_named_secondary_uses_the_last_inspected_recipe_scope() {
              x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
              leaf: $$(info expansion $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
         );
-        let project = Project::new(source.as_bytes());
-        project.file("out", b"out", 1_600_000_020, 0);
-        project.file("seed", b"seed", 1_600_000_010, 0);
+        for (options, status, stdout) in [
+            (
+                &[][..],
+                0,
+                "expansion leaf-X\nrmake: 'out' is up to date.\n",
+            ),
+            (
+                &["-n"][..],
+                0,
+                "expansion leaf-X\nrmake: 'out' is up to date.\n:\n",
+            ),
+            (&["-q"][..], 1, "expansion leaf-X\n"),
+            (&["-nq"][..], 1, "expansion leaf-X\n"),
+        ] {
+            let project = Project::new(source.as_bytes());
+            project.file("out", b"out", 1_600_000_020, 0);
+            project.file("seed", b"seed", 1_600_000_010, 0);
 
-        let result = project.command().args(["out", "leaf"]).output().unwrap();
-        assert_eq!(result.status.code(), Some(0), "{result:?}");
-        assert!(result.stderr.is_empty(), "{result:?}");
-        assert_eq!(
-            result.stdout,
-            b"expansion leaf-X\nrmake: 'out' is up to date.\n"
-        );
-        assert_eq!(
-            fs::read(project.0.join("events")).unwrap(),
-            b"leaf=leaf Y seed seed\n"
-        );
-        assert!(!project.0.join("x").exists());
-        assert!(!project.0.join("y").exists());
+            let result = project
+                .command()
+                .args(options)
+                .args(["out", "leaf"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(status), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                b"leaf=leaf Y seed seed\n"
+            );
+            assert!(!project.0.join("x").exists());
+            assert!(!project.0.join("y").exists());
+        }
     }
 }
 
