@@ -9988,10 +9988,7 @@ impl Engine {
     ) -> Inspection {
         let searched = self.aliases.resolve(target);
         let modes = MakefileModes::from_options(&self.options);
-        let dry_search = modes.dry_run
-            && !modes.question
-            && !modes.touch
-            && !self.gpath_dirs.is_empty()
+        let dry_search = modes.only_dry_run()
             && self.file_traversals.outcome(searched).is_none_or(|child| {
                 !matches!(
                     child.completion,

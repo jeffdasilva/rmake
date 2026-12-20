@@ -180,6 +180,8 @@ current. A local file created after the inspection leaves that permanent
 name in place. The first nested freshness inspection of a tentative
 `VPATH` secondary compares its searched timestamp and prerequisites
 before an ordinary visit chooses the file's final name and timestamp.
+A serial dry run makes the same choice for automatic variables and later
+consumers without changing the file on disk.
 Later consumers use that recorded timestamp for their own comparisons.
 Parallel updates can observe searched clocks while the job queue and
 suspended updates are idle. In an ordinary parallel build, a consumer
