@@ -12,7 +12,7 @@ DEVELOPER_FLOW_REPORT ?= artifacts/developer-flows/development.json
 CONFORMANCE_REPORT_VARIANT ?= development
 OUTPUT_LOCK_REPORT ?= artifacts/output-lock-completion/development.json
 
-.PHONY: bootstrap-integration test-integration test-integration-retry test-integration-install-retry test-integration-mixed-lua test-integration-zlib-consumer
+.PHONY: bootstrap-integration test-integration test-integration-retry test-integration-install-retry test-integration-mixed-lua test-integration-zlib-consumer test-integration-zlib-shared-consumer
 .PHONY: test-database-output test-database-search test-database-numeric test-database-order-roles test-database-dry-run-time test-database-branch-metadata test-database-double-dry-run test-database-grouped test-database-implicit-grouped test-database-grouped-double
 .PHONY: test-database-lifecycle test-database-nls test-database-nls-release
 .PHONY: test-locales bootstrap-locale-data test-locale-collation
@@ -47,6 +47,7 @@ INTEGRATION_REPORT ?= artifacts/integration/development.json
 INTEGRATION_RETRY_REPORT ?= artifacts/integration/retry-development.json
 INTEGRATION_INSTALL_RETRY_REPORT ?= artifacts/integration/install-retry-development.json
 INTEGRATION_ZLIB_CONSUMER_REPORT ?= artifacts/integration/zlib-consumer-development.json
+INTEGRATION_ZLIB_SHARED_CONSUMER_REPORT ?= artifacts/integration/zlib-shared-consumer-development.json
 INTEGRATION_MIXED_LUA_REPORT ?= artifacts/integration/mixed-lua-development.json
 STDIN_CASE ?=
 RESOURCE_FILE_SIZE_CASE ?=
@@ -170,6 +171,7 @@ help:
 		'  test-integration-retry Check recursive Lua link failures and retries' \
 		'  test-integration-install-retry Check a blocked zlib staged install and retry' \
 		'  test-integration-zlib-consumer Build a static client against staged zlib headers and archive' \
+		'  test-integration-zlib-shared-consumer Build a dynamic client against staged zlib' \
 		'  test-integration-mixed-lua Alternate GNU Make and rmake for Lua builds, retries and cleanup' \
 		'' \
 		'Check Makefile language and rule behavior' \
@@ -623,6 +625,9 @@ test-integration-install-retry: build oracle-verify
 
 test-integration-zlib-consumer: build oracle-verify
 	$(PYTHON) tools/integration.py --zlib-consumer --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_ZLIB_CONSUMER_REPORT)"
+
+test-integration-zlib-shared-consumer: build oracle-verify
+	$(PYTHON) tools/integration.py --zlib-shared-consumer --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_ZLIB_SHARED_CONSUMER_REPORT)"
 
 test-integration-mixed-lua: build oracle-verify
 	$(PYTHON) tools/integration.py --mixed-lua --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_MIXED_LUA_REPORT)"
