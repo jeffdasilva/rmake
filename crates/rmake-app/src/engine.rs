@@ -21624,7 +21624,6 @@ impl Engine {
             || self.remaking
             || self.active_makefile_remake.is_some()
             || MakefileModes::from_options(&self.options).active()
-            || !self.no_implicit_search_paths()
             || state.rule.implicit_pattern.is_none()
         {
             return None;

@@ -1,0 +1,12 @@
+id = "intermediate-parallel-inferred-vpath-selective"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Selective directory search admits the inferred update and leaves the unselected searched intermediate in place."
+provenance = "Original fixture using bounded worker coordination, checked against independent GNU Make 4.4.1 runs. The differential snapshot compares the selected output paths."
+args = ["-rR", "--no-print-directory", "-j2", "--shuffle=reverse"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 0
+stdout = "done\nrm x.mid\n"
+stderr = ""
