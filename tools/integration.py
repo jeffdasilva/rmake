@@ -492,6 +492,101 @@ def build_snapshot_limits(project):
     return limits
 
 
+GZIP_ALIAS_BIN = 'alias-stage/usr/local/bin'
+GZIP_ALIAS_COMMANDS = ('gzip', 'gunzip', 'gzexe', 'zcat', 'zcmp', 'zdiff', 'zegrep',
+                       'zfgrep', 'zforce', 'zgrep', 'zless', 'zmore', 'znew')
+GZIP_ALIAS_TRACE = (
+    b'+ cd alias-stage/usr/local/bin\n'
+    b'+ rm -f uncompress\n'
+    b'+ case remove-installed-links in\n'
+    b'+ cd alias-stage/usr/local/bin\n'
+    b'+ rm -f uncompress\n'
+    b'+ case install-exec-hook in\n'
+    b'+ ln gunzip uncompress\n'
+)
+GZIP_ALIAS_FALLBACK_TRACE = GZIP_ALIAS_TRACE + b'controlled gzip hard-link rejection\n+ ln -s gunzip uncompress\n'
+GZIP_ALIAS_SMOKE = (
+    'test ! -e .rmake-gzip-alias-frame\n'
+    'trap \'rm -f -- .rmake-gzip-alias-frame\' EXIT\n'
+    'PATH="$PWD/alias-stage/usr/local/bin:$PATH"; export PATH\n'
+    'test "$(command -v gzip)" = "$PWD/alias-stage/usr/local/bin/gzip"\n'
+    'printf "%s\\n" "installed gzip alias" | gzip -n -c > .rmake-gzip-alias-frame\n'
+    'od -An -t u1 -j 9 -N 1 .rmake-gzip-alias-frame | tr -d " "\n'
+    'uncompress -c -- .rmake-gzip-alias-frame\n'
+)
+GZIP_ALIAS_OUTPUT = b'255\ninstalled gzip alias\n'
+
+
+def gzip_installed_alias_fallback(step, work, files, command, noop_baseline, watched, search_path):
+    if any('work/' + path in files for path in ('alias-stage', 'alias-tools')):
+        raise h.HarnessError('gzip alias install requires fresh staging and tool directories')
+    program = GZIP_ALIAS_BIN + '/gunzip'
+    alias = GZIP_ALIAS_BIN + '/uncompress'
+    program_key, alias_key = 'work/' + program, 'work/' + alias
+    commands = {GZIP_ALIAS_BIN + '/' + name: dict(files['work/' + name], mode=0o755) for name in GZIP_ALIAS_COMMANDS}
+    hardlink = dict(commands[program], hardlinks=[program_key, alias_key])
+    directories = {str(parent): {'type': 'directory', 'mode': 0o755}
+                   for parent in PurePosixPath(program_key).parents if parent.is_relative_to('work/alias-stage')}
+    expected_install = files | directories | {'work/' + path: entry for path, entry in commands.items()}
+    expected_install |= {program_key: hardlink, alias_key: hardlink}
+    build = set(watched) | {path.name for path in work.glob('*.o')}
+    original = retained_file_metadata(work, build)
+
+    install = [*command[:-1], '-s', 'DESTDIR=alias-stage']
+    staged = step('gzip-alias-install-exec', [*install, 'install-exec'])
+    if (staged.stderr != GZIP_ALIAS_TRACE or staged.filesystem != expected_install
+            or retained_file_metadata(work, original) != original):
+        raise h.HarnessError('gzip install-exec must stage its commands and hard-linked uncompress')
+
+    def gunzip_links():
+        receipt = (work / program).stat()
+        # Adding or removing the hard link updates ctime on the retained inode.
+        return (receipt.st_dev, receipt.st_ino, receipt.st_mtime_ns), receipt.st_nlink
+
+    identity, initial_links = gunzip_links()
+    tool = work / 'alias-tools/ln'
+    tool.parent.mkdir()
+    tool.write_text('#!/bin/sh\n'
+                    'if test "$#" -eq 2 && test "$1" = gunzip && test "$2" = uncompress; then\n'
+                    '    test -f gunzip && test ! -e uncompress || exit 3\n'
+                    '    printf "%s\\n" "controlled gzip hard-link rejection" >&2\n'
+                    '    exit 1\n'
+                    'fi\n'
+                    'exec /usr/bin/ln "$@"\n')
+    tool.chmod(0o755)
+    expected_install |= h.snapshot({'work/alias-tools': tool.parent})
+    preserved = original | retained_file_metadata(work, (commands.keys() - {program}) | {'alias-tools/ln'})
+    expected_fallback = expected_install | {
+        program_key: commands[program],
+        alias_key: {'type': 'symlink', 'mode': 0o777, 'target': 'gunzip'},
+    }
+
+    fallback = step('gzip-alias-link-fallback', [*install, f'PATH={tool.parent}:{search_path}', 'install-exec-hook'])
+    if (fallback.stdout or fallback.stderr != GZIP_ALIAS_FALLBACK_TRACE or initial_links != 2
+            or fallback.filesystem != expected_fallback or gunzip_links() != (identity, 1)
+            or retained_file_metadata(work, preserved) != preserved):
+        raise h.HarnessError('gzip hook must fall back to a symbolic link while retaining the installed gunzip')
+    smoke_command = ['/bin/sh', '-ec', GZIP_ALIAS_SMOKE]
+    smoke = step('gzip-alias-fallback-smoke', smoke_command, 10)
+    if (not validate_smoke(smoke, GZIP_ALIAS_OUTPUT) or smoke.filesystem != expected_fallback
+            or gunzip_links() != (identity, 1) or retained_file_metadata(work, preserved) != preserved):
+        raise h.HarnessError('installed gzip symbolic alias must decompress with the staged program')
+
+    restored = step('gzip-alias-link-retry', [*install, 'install-exec-hook'])
+    if (restored.stdout or restored.stderr != GZIP_ALIAS_TRACE or restored.filesystem != expected_install
+            or gunzip_links() != (identity, 2) or retained_file_metadata(work, preserved) != preserved):
+        raise h.HarnessError('gzip hook retry must restore the hard link on the original gunzip inode')
+    final = preserved | retained_file_metadata(work, (program, alias))
+    smoke = step('gzip-alias-restored-smoke', smoke_command, 10)
+    noop = step('gzip-alias-build-noop', command)
+    if (not validate_smoke(smoke, GZIP_ALIAS_OUTPUT) or smoke.filesystem != expected_install
+            or noop.stdout != noop_baseline.stdout or noop.stderr != noop_baseline.stderr
+            or noop.filesystem != expected_install or retained_file_metadata(work, final) != final):
+        raise h.HarnessError('restored gzip alias and build no-op must preserve the installed commands')
+    return {'gunzip_device': identity[0], 'gunzip_inode': identity[1], 'gunzip_mtime_ns': identity[2],
+            'link_counts': [initial_links, 1, 2], 'retained_files': final}
+
+
 def configuration_errors(profile, value):
     errors = []
     if value.stderr or not configuration_stdout_matches(profile, value.stdout):
@@ -530,6 +625,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     comparisons = []
     change = project.get('header_rebuild')
     expected_steps = 5 if change is not None else 4
+    gzip_alias = project['id'] == 'gzip-1.14'
+    if gzip_alias:
+        expected_steps += 6
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -738,6 +836,10 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 clean_smoke = step('clean-rebuild-smoke', smoke_command, 10)
                 if not validate_smoke(clean_smoke, expected_smoke):
                     check(['independent clean rebuild executable smoke bytes'])
+            if gzip_alias:
+                run['installed_alias_fallback'] = gzip_installed_alias_fallback(
+                    step, runtime / 'work', steps[-1].filesystem, command, noop_observation,
+                    project['watched'], environment['PATH'])
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:
@@ -1045,6 +1147,8 @@ def main(argv=None, *, verify_reference=None):
         compiler_identity = h.executable_identity(compiler)
         build_tools = {name: h.executable_identity(Path('/usr/bin') / name)
                        for name in ('cc', 'as', 'ar', 'ld')}
+        if any(project['id'] == 'gzip-1.14' for project, _ in selected):
+            build_tools['ln'] = h.executable_identity(Path('/usr/bin/ln'))
     except (h.HarnessError, oracle.OracleError, OSError, ValueError) as error:
         if not args.bootstrap_only:
             # Keep the preflight error if the previous report is unwritable.
