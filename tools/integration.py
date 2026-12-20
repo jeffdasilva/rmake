@@ -492,6 +492,88 @@ def build_snapshot_limits(project):
     return limits
 
 
+BZIP2_STAGE_COPIES = {
+    'bin/bzip2': 'bzip2', 'bin/bunzip2': 'bzip2', 'bin/bzcat': 'bzip2', 'bin/bzip2recover': 'bzip2recover',
+    'bin/bzgrep': 'bzgrep', 'bin/bzmore': 'bzmore', 'bin/bzdiff': 'bzdiff',
+    'include/bzlib.h': 'bzlib.h', 'lib/libbz2.a': 'libbz2.a',
+    'man/man1/bzip2.1': 'bzip2.1', 'man/man1/bzgrep.1': 'bzgrep.1',
+    'man/man1/bzmore.1': 'bzmore.1', 'man/man1/bzdiff.1': 'bzdiff.1',
+}
+BZIP2_STAGE_ALIASES = {'bzegrep': 'bzgrep', 'bzfgrep': 'bzgrep', 'bzless': 'bzmore', 'bzcmp': 'bzdiff'}
+BZIP2_INSTALLED_SMOKE = (
+    'test ! -e .rmake-bzip2-package-input && test ! -e .rmake-bzip2-package-input.bz2\n'
+    'trap \'rm -f -- .rmake-bzip2-package-input .rmake-bzip2-package-input.bz2\' EXIT\n'
+    'printf "%s\\n" "[stage] bzip2 payload" > .rmake-bzip2-package-input\n'
+    './stage/bin/bzip2 -c .rmake-bzip2-package-input > .rmake-bzip2-package-input.bz2\n'
+    './stage/bin/bunzip2 -c .rmake-bzip2-package-input.bz2 | cmp - .rmake-bzip2-package-input\n'
+    './stage/bin/bzcat .rmake-bzip2-package-input.bz2\n'
+    'FGREP="grep -F" ./stage/bin/bzfgrep -x "[stage] bzip2 payload" .rmake-bzip2-package-input.bz2\n'
+    './stage/bin/bzcmp -s .rmake-bzip2-package-input.bz2 .rmake-bzip2-package-input\n'
+)
+
+
+def bzip2_staged_install_retry(step, work, files, command, watched):
+    recovery_tool = ('bzip2recover', 'bzip2recover.o')
+    if any('work/' + name in files for name in ('stage', *recovery_tool)):
+        raise h.HarnessError('bzip2 install requires a fresh stage and unbuilt recovery tool')
+    stage = work / 'stage'
+    blocker = stage / 'man/man1/bzcmp.1'
+    blocker.mkdir(parents=True)
+    marker = blocker / 'keep'
+    marker.write_bytes(b'owned bzip2 manual obstruction\n')
+    unrelated = blocker.with_name('keep')
+    unrelated.write_bytes(b'unowned bzip2 manual directory file\n')
+    unrelated_name, marker_name, blocker_name = (str(path.relative_to(work)) for path in (unrelated, marker, blocker))
+    preserved_names = set(watched) | {path.name for path in work.glob('*.o')} | {unrelated_name}
+    retained = retained_file_metadata(work, preserved_names)
+    blocked = h.snapshot({'work/' + blocker_name: blocker})
+    before = retained | retained_file_metadata(work, (marker_name,))
+
+    install = [*command[:-1], '-s', 'PREFIX=' + shlex.quote(str(stage)), 'install']
+    failed = step('bzip2-stage-install-failed', install, expected_status=2)
+    built = {'work/' + name: failed.filesystem.get('work/' + name, {}) for name in recovery_tool}
+    if any(entry.get('type') != 'file' or not base64.b64decode(entry['content']).startswith(b'\x7fELF')
+           for entry in built.values()) or not built['work/bzip2recover']['mode'] & 0o111:
+        raise h.HarnessError('bzip2 install did not build the recovery tool')
+    inputs = files | built
+    payload = {'work/stage/' + name: dict(inputs['work/' + source], mode=0o755 if name.startswith('bin/') else 0o644)
+               for name, source in BZIP2_STAGE_COPIES.items()}
+    for name, source in BZIP2_STAGE_ALIASES.items():
+        payload['work/stage/bin/' + name] = {'type': 'symlink', 'mode': 0o777, 'target': str(stage / 'bin' / source)}
+        text = f'.so man1/{source}.1\n'.encode('ascii')
+        payload[f'work/stage/man/man1/{name}.1'] = {'type': 'file', 'mode': 0o644, 'size': len(text),
+                                                   'sha256': hashlib.sha256(text).hexdigest(),
+                                                   'content': base64.b64encode(text).decode('ascii')}
+    directories = {str(parent): {'type': 'directory', 'mode': 0o755}
+                   for name in payload for parent in PurePosixPath(name).parents
+                   if parent.is_relative_to('work/stage')}
+    expected = inputs | directories | payload | h.snapshot({'work/' + unrelated_name: unrelated})
+    diagnostic = failed.stderr.splitlines()
+    if (failed.stdout or len(diagnostic) != 2
+            or not diagnostic[0].endswith(os.fsencode(blocker) + b': Is a directory')
+            or diagnostic[1] != b'make: *** [Makefile:109: install] Error 2'
+            or failed.filesystem != expected | blocked or retained_file_metadata(work, before) != before):
+        raise h.HarnessError('bzip2 staged install must reach the last manual alias and preserve earlier files')
+
+    retained |= retained_file_metadata(work, recovery_tool)
+    marker.unlink()
+    blocker.rmdir()
+    retried = step('bzip2-stage-install-retry', install)
+    if (not validate_smoke(retried, b'') or retried.filesystem != expected
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('bzip2 staged install retry must complete the original package and preserve the build')
+
+    installed = retained | retained_file_metadata(work, [name.removeprefix('work/') for name, entry in payload.items()
+                                                        if entry['type'] == 'file'])
+    smoke = step('bzip2-stage-installed-smoke', ['/bin/sh', '-ec', BZIP2_INSTALLED_SMOKE], 10)
+    noop = step('bzip2-stage-build-noop', [*command[:-1], '-s', 'bzip2', 'bzip2recover'])
+    if (not validate_smoke(smoke, b'[stage] bzip2 payload\n[stage] bzip2 payload\n')
+            or not validate_smoke(noop, b'') or smoke.filesystem != expected or noop.filesystem != expected
+            or retained_file_metadata(work, installed) != installed):
+        raise h.HarnessError('installed bzip2 commands and build no-op must preserve the package and build')
+    return {'installed': sorted(payload), 'recovered_manual': blocker_name, 'retained_build': retained}
+
+
 def configuration_errors(profile, value):
     errors = []
     if value.stderr or not configuration_stdout_matches(profile, value.stdout):
@@ -530,6 +612,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     comparisons = []
     change = project.get('header_rebuild')
     expected_steps = 5 if change is not None else 4
+    bzip2_stage = project['id'] == 'bzip2-1.0.8'
+    if bzip2_stage:
+        expected_steps += 4
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -738,6 +823,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 clean_smoke = step('clean-rebuild-smoke', smoke_command, 10)
                 if not validate_smoke(clean_smoke, expected_smoke):
                     check(['independent clean rebuild executable smoke bytes'])
+            if bzip2_stage:
+                run['staged_install_recovery'] = bzip2_staged_install_retry(
+                    step, runtime / 'work', steps[-1].filesystem, command, project['watched'])
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:

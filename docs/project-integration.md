@@ -216,6 +216,14 @@ and `bzip2`. An edit to `bzlib.c` must rebuild all three, and a separate
 smoke command compresses and decompresses known text. The source archive was
 verified against the publisher key `EC3CFE88F6CA0788774F5C1D1AA44BE649DE760A`.
 
+The serial bzip2 profile also runs upstream `make install` with a private
+absolute `PREFIX`. A directory blocks the last generated manual alias,
+`bzcmp.1`, after the executables, shell aliases, archive, headers, and earlier
+manuals have been installed. The retry must complete the same staged package.
+The installed compression tools and shell aliases then check a round trip,
+a literal search, and a comparison. A build no-op preserves the package,
+the original binaries and objects, and an unrelated staged file.
+
 ### Lua
 
 Both [Lua 5.4.9](https://www.lua.org/ftp/) profiles build through the original
