@@ -169,6 +169,12 @@ All policy and alias data are local to a Makefile read. Metadata observations
 retain the existing effect timing and restart boundaries. This slice adds no
 persistent cache and does not cache filesystem timestamps across invocations.
 
+When an existing secondary is found through `GPATH` during an intermediate
+inspection, its searched name and observed age carry into later consumers.
+A query can report a stale consumer while the secondary itself stays
+current. A local file created after the inspection leaves that permanent
+name in place.
+
 ## Original coverage
 
 The slice adds 160 required cases under `resolution.vpath-records`. The preceding

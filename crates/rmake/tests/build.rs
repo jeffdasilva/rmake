@@ -1350,6 +1350,62 @@ fn a_later_consumer_can_bind_an_unbuilt_inferred_intermediate() {
 }
 
 #[test]
+fn a_visited_gpath_secondary_supplies_its_clock_to_later_consumers() {
+    let source = b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf\n\
+        out: x y ; @$(file >>events,out):\nother: y ; @$(file >>events,other):\n\
+        x y: leaf ; @$(file >>events,mid=$@ $^ $?):\nleaf: seed ; @$(file >>events,leaf=$@):\n\
+        writer: ; @$(file >leaf,local):\n";
+    let cases = [
+        (
+            &["-q", "out", "other"][..],
+            12,
+            1,
+            "",
+            Some("mid=y src/leaf src/leaf\n"),
+            false,
+        ),
+        (&["-q", "out", "other"][..], 21, 0, "", None, false),
+        (
+            &["out", "writer", "other"][..],
+            12,
+            0,
+            "rmake: 'out' is up to date.\n",
+            Some("mid=y src/leaf src/leaf\nother\n"),
+            true,
+        ),
+    ];
+    for (args, other_time, status, stdout, events, writer) in cases {
+        let project = Project::new(source);
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [
+            ("out", 20),
+            ("other", other_time),
+            ("src/leaf", 15),
+            ("seed", 10),
+        ] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project.command().args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        let seen = project.0.join("events");
+        if let Some(events) = events {
+            assert_eq!(fs::read(&seen).unwrap(), events.as_bytes());
+        } else {
+            assert!(!seen.exists());
+        }
+        assert_eq!(fs::read(project.0.join("src/leaf")).unwrap(), b"src/leaf");
+        let local = project.0.join("leaf");
+        if writer {
+            assert_eq!(fs::read(&local).unwrap(), b"local\n");
+        } else {
+            assert!(!local.exists());
+        }
+    }
+}
+
+#[test]
 fn repeated_intermediate_inputs_prune_the_original_record_during_inspection() {
     for (search, name) in [
         ("VPATH = src", "leaf"),
