@@ -10004,7 +10004,20 @@ impl Engine {
             && (!self.gpath_dirs.is_empty() || modified(target).is_none())
             && (self.secondary_input(target) || self.secondary_input(searched))
             && self.database.rules.get(searched).is_some_and(|rule| {
-                !rule.record_only && rule.implicit_pattern.is_none() && rule.secondary.is_none()
+                !rule.record_only
+                    && rule.implicit_pattern.is_none()
+                    && (rule.secondary.is_none()
+                        || (!self.gpath_dirs.is_empty()
+                            && if searched == target {
+                                !self.has_requested_goal_name(target)
+                                    && !self.file_traversals.has_outcome(searched)
+                            } else {
+                                // A settled alias can answer this edge by
+                                // its clock before expanding anything again.
+                                self.file_traversals.outcome(searched).is_some_and(|child| {
+                                    !child.failed && !child.question_outdated && child.time > time
+                                })
+                            }))
             });
         let first_nested_search = first_parent_inspection
             && searched_secondary

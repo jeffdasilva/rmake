@@ -1546,6 +1546,50 @@ fn a_searched_secondary_supplies_its_clock_to_later_consumers() {
 }
 
 #[test]
+fn a_gpath_secondary_expands_under_its_permanent_name() {
+    let makefile = b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf\n.SECONDEXPANSION:\n\
+        scope = GLOBAL\nout: scope = OUT\nother: scope = OTHER\nx: scope = X\ny: scope = Y\n\
+        out: x y ; @$(file >>events,out $^ $?):\n\
+        other: y ; @$(file >>events,other $^ $?):\n\
+        x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+        leaf: $$(info pass $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n";
+    for (args, status, stdout, events) in [
+        (
+            &["out", "other"][..],
+            0,
+            "pass src/leaf-X\n",
+            "leaf=src/leaf X seed seed\nmid=x X src/leaf src/leaf\nmid=y Y src/leaf src/leaf\nout x y \nother y \n",
+        ),
+        (
+            &["-q", "out", "other"][..],
+            1,
+            "pass src/leaf-X\n",
+            "leaf=src/leaf X seed seed\n",
+        ),
+        (
+            &["-q", "leaf", "out"][..],
+            1,
+            "pass src/leaf-GLOBAL\n",
+            "leaf=src/leaf GLOBAL seed seed\n",
+        ),
+    ] {
+        let project = Project::new(makefile);
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [("out", 20), ("other", 12), ("src/leaf", 25), ("seed", 30)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project.command().args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes()
+        );
+    }
+}
+
+#[test]
 fn nested_vpath_secondary_is_inspected_before_its_first_ordinary_visit() {
     for (prerequisites, stdout, events) in [
         (
