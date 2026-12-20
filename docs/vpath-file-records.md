@@ -107,6 +107,11 @@ arrives. If VPATH merges into a previously declared destination or GPATH keeps
 the searched name, a repeated lookup of the same file reuses the visited
 record. The database shows one physical file record and retains both resolved
 prerequisite occurrences when a rule names the file twice.
+When the destination has plain double-colon declarations, the query keeps
+those branches on their searched record. A parent can retain an out-of-date
+verdict from a searched branch whose recipe the query skips.
+If expansion creates a local file, the local and physical words can select
+separate records while the double-colon branches stay with the searched file.
 
 For a merge into an existing VPATH record, [secondary automatic variables](../tests/cases/vpath-secondary-reentry-automatics/Makefile)
 still show the original spelling on an immediate prerequisite. With

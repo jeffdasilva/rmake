@@ -13733,15 +13733,18 @@ impl Engine {
 
     fn reentered_search_alias(&self, input: &[u8]) -> Option<&[u8]> {
         let searched = self.aliases.leaf_destination(input)?;
+        // A serial query can revisit a settled plain double-colon head.
+        // Its branches stay with the searched record when the spelling is used again.
         (!input.starts_with(b"-l")
             && !self.database.file_records.contains(input)
             && self.database.file_records.contains(searched)
             && !self.special(b".PHONY", searched, false)
-            && self
-                .database
-                .rules
-                .get(searched)
-                .is_none_or(|rule| rule.group.is_none() && rule.double_colon.is_none())
+            && self.database.rules.get(searched).is_none_or(|rule| {
+                rule.group.is_none()
+                    && (rule.double_colon.is_none()
+                        || (MakefileModes::from_options(&self.options).only_question()
+                            && self.database.has_plain_double_colon_rules(searched)))
+            })
             && self
                 .file_traversals
                 .outcome(searched)
