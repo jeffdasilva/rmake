@@ -9834,7 +9834,7 @@ impl Engine {
                     })
             })
             && !self.parallel_graph()
-            && !self.always_make()
+            && (!self.always_make() || self.local_implicit_update())
             && self.plain_intermediate_input(target)
             && self.no_remake_recipe_fallback()
             && self.database.rules.get(target).is_some_and(|rule| {
@@ -10200,7 +10200,8 @@ impl Engine {
                 .is_some_and(|remake| std::mem::take(&mut remake.optional));
             let recheck = self.recheck_intermediate(&dep.name, time)
                 || self.inspect_nested_input(&dep.name)
-                || (self.simulated_intermediate_scope()
+                || ((self.simulated_intermediate_scope()
+                    || (self.always_make() && self.local_implicit_update()))
                     && self.sibling_recipe_less_inspection(&dep.name, child_parent));
             let Inspection {
                 outcome: mut child,
