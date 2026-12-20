@@ -7813,6 +7813,19 @@ impl Engine {
         )
     }
 
+    fn has_requested_goal_file(&self, target: &[u8]) -> bool {
+        if let Some(goals) = &self.requested_goal_names {
+            goals.contains(target) || self.requested_goal_aliases.contains(target)
+        } else if self.aliases.is_empty() {
+            self.has_requested_goal_name(target)
+        } else {
+            self.options
+                .goals
+                .iter()
+                .any(|goal| self.aliases.resolve(goal) == target)
+        }
+    }
+
     fn index_named_remake_sources<'files>(
         &self,
         read_files: &'files [(Makefile, bool)],
@@ -9400,18 +9413,7 @@ impl Engine {
     fn intermediate(&self, target: &[u8]) -> bool {
         let target = self.aliases.resolve(target);
         let eligible = || self.marked_intermediate(target);
-        let explicitly_requested = || {
-            if let Some(goals) = &self.requested_goal_names {
-                goals.contains(target) || self.requested_goal_aliases.contains(target)
-            } else if self.aliases.is_empty() {
-                self.has_requested_goal_name(target)
-            } else {
-                self.options
-                    .goals
-                    .iter()
-                    .any(|goal| self.aliases.resolve(goal) == target)
-            }
-        };
+        let explicitly_requested = || self.has_requested_goal_file(target);
         if self.intermediate_policy.all_secondary || !self.aliases.is_empty() {
             // Broad eligibility and live aliases can make the policy check
             // more expensive than finding a requested goal.
@@ -9898,8 +9900,17 @@ impl Engine {
             && (rebind_inferred
                 || !self.marked_intermediate(parent.target)
                 || self.has_requested_goal_name(parent.target));
-        if inspected_inferred
-            && self.has_requested_goal_name(target)
+        let inspected_permanent = existing
+            && !self.gpath_dirs.is_empty()
+            && self.serial_goal_execution()
+            && self.options.no_rules
+            && self.single_global_vpath_route()
+            && self.aliases.contains_source_or_destination(target)
+            && self.secondary_input(target)
+            && parent.branch.is_none()
+            && self.marked_intermediate(parent.target);
+        if (inspected_inferred || inspected_permanent)
+            && self.has_requested_goal_file(target)
             && !self.target_contexts.contains_key(target)
             && !self.database_contexts.contains_key(target)
         {
@@ -9977,6 +9988,16 @@ impl Engine {
     ) -> Inspection {
         let searched = self.aliases.resolve(target);
         let modes = MakefileModes::from_options(&self.options);
+        let dry_search = modes.dry_run
+            && !modes.question
+            && !modes.touch
+            && !self.gpath_dirs.is_empty()
+            && self.file_traversals.outcome(searched).is_none_or(|child| {
+                !matches!(
+                    child.completion,
+                    CompletionTime::AssumeNew | CompletionTime::AssumeNewPhony
+                )
+            });
         // A previously requested goal can already occupy its permanent
         // GPATH name when another target inspects the secondary.
         let completed_gpath = !modes.active()
@@ -9994,7 +10015,7 @@ impl Engine {
             && self.pending_double_colon.is_empty();
         let searched_secondary = (self.serial_goal_execution() || idle_parallel)
             && self.active_makefile_remake.is_none()
-            && (!modes.active() || modes.only_question())
+            && (!modes.active() || modes.only_question() || dry_search)
             && !self.always_make()
             && self.options.no_rules
             && self.assumptions.is_none()
@@ -17182,21 +17203,28 @@ impl Engine {
         visit: BuildVisit,
         goal_started_command: Option<&mut bool>,
     ) -> Outcome {
-        if parent.is_none()
-            && let Some(owner) = self.inspected_goal_parents.remove(target)
-            && !self.target_contexts.contains_key(target)
-            && !self.database_contexts.contains_key(target)
-            && let Some(record) = self.file_traversals.record_mut(target)
-            && record.outcome.is_none()
-            && let Some(visit) = record.visit.as_mut()
-        {
-            visit.parent = Some(owner);
+        let goal_clock = parent.is_none();
+        if goal_clock && !self.inspected_goal_parents.is_empty() {
+            let requested = self.aliases.resolve(target);
+            let named_permanent_file = !self.gpath_dirs.is_empty()
+                && self.aliases.contains_source_or_destination(requested)
+                && self.has_requested_goal_name(requested);
+            if let Some(owner) = self.inspected_goal_parents.remove(requested)
+                && !self.target_contexts.contains_key(requested)
+                && !self.database_contexts.contains_key(requested)
+                && let Some(record) = self.file_traversals.record_mut(requested)
+                && record.outcome.is_none()
+                && let Some(visit) = record.visit.as_mut()
+            {
+                // An explicit operand for the permanent file already
+                // owns its scope even when another operand uses an alias.
+                visit.parent = (!named_permanent_file).then_some(owner);
+            }
         }
         self.invalidate_phony_names(target);
         let known_alias = self.aliases.contains(target);
         // Goal search preparation can observe a timestamp before the graph
         // visit. Its warning belongs after that goal's consideration line.
-        let goal_clock = parent.is_none();
         // A goal or the direct input of a missing intermediate reaches
         // directory search after its consideration line. A normal parent
         // already looked up its prerequisite before visiting it.
