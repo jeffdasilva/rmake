@@ -1,0 +1,13 @@
+id = "trace-deferred-absent-no-trace"
+requirement = "diagnostics.trace-deferred-absent"
+candidate = "required"
+description = "Recipe automatic variables omit the unchanged intermediate with trace disabled."
+provenance = "Original rmake fixed-clock fixture checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "--trace", "-j2", "--jobserver-style=pipe", "--debug=none"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+'''
+stderr = ""
