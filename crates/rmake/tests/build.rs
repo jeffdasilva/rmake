@@ -2287,6 +2287,43 @@ fn a_later_named_local_secondary_keeps_prerequisite_scope_with_builtins() {
 }
 
 #[test]
+fn a_named_gpath_secondary_inherits_the_later_inspection_scope_with_builtins() {
+    for (options, status, stdout) in [
+        (&[][..], 0, "rmake: 'out' is up to date.\n"),
+        (&["-n"][..], 0, "rmake: 'out' is up to date.\n:\n"),
+        (&["-q"][..], 1, ""),
+    ] {
+        let project = Project::new(
+            b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf.o\n\
+               x: scope = X\n\
+               y: scope = Y\n\
+               out: x y ; @$(file >>events,out $^ $?):\n\
+               x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+               leaf.o: seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [("out", 20), ("seed", 10), ("src/leaf.o", 5)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+
+        let result = project
+            .command_with_builtins()
+            .args(options)
+            .args(["out", "leaf.o"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            b"leaf=src/leaf.o Y seed seed\n"
+        );
+        assert!(!project.0.join("leaf.o").exists());
+    }
+}
+
+#[test]
 fn a_completed_named_secondary_keeps_its_expansion_on_a_later_check() {
     for (command, seed_time, rebuilt) in [
         (":", 10, false),
