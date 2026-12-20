@@ -20466,6 +20466,50 @@ impl Engine {
         }
     }
 
+    fn shuffled_group_head_drop(
+        &self,
+        target: &[u8],
+        state: &RuleState,
+        index: usize,
+    ) -> Option<usize> {
+        let group = state.group.as_ref()?;
+        if !group.ordinary_explicit()
+            || group.frontiers_enabled
+            || self.shuffle.preserves_order()
+            || !self.shuffle.has_plan(target)
+            || group.recipe_rule.secondary.is_some()
+            || self.aliases.contains_source_or_destination(target)
+        {
+            return None;
+        }
+        let segment = group
+            .peer_segments
+            .iter()
+            .rev()
+            .find(|segment| segment.start <= index)?;
+        if segment.target == target
+            || self.shuffle.has_plan(&segment.target)
+            || self.aliases.contains_source_or_destination(&segment.target)
+        {
+            return None;
+        }
+        let peer = self.database.rules.get(&segment.target)?;
+        if peer.dependencies != group.recipe_rule.dependencies {
+            return None;
+        }
+        let prefix = peer
+            .dependencies
+            .iter()
+            .take_while(|prerequisite| prerequisite.name == target)
+            .count();
+        let position = index - segment.start;
+        (position < prefix
+            && !peer.dependencies[prefix..]
+                .iter()
+                .any(|prerequisite| prerequisite.name == target))
+        .then_some(position + 1)
+    }
+
     fn drop_group_dependency(
         &mut self,
         owner: &[u8],
@@ -21147,6 +21191,18 @@ impl Engine {
                 continue;
             }
             if !visited && self.visiting.contains(dependency) {
+                if let Some(prefix) = self.shuffled_group_head_drop(target, &state, index) {
+                    // The unshuffled peer supplies the owner's new head.
+                    // Its declaration stays intact for the peer's record.
+                    let positions = state
+                        .presentation_drops
+                        .get_or_insert_with(Default::default);
+                    positions.clear();
+                    positions.extend(0..prefix);
+                    self.warn_circular_dependency(target, dependency);
+                    state.dropped.insert(dependency.clone());
+                    continue;
+                }
                 if self.shuffle.enabled() {
                     state
                         .presentation_drops
