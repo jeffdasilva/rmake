@@ -3919,6 +3919,7 @@ impl Engine {
                     let filename = self
                         .database
                         .enter_makefile_source(resolved_name.as_deref().unwrap_or(name));
+                    self.database.record_makefile_open(filename, false);
                     self.database.makefiles.push(Makefile {
                         name: filename.to_vec(),
                         optional: true,
@@ -3935,6 +3936,7 @@ impl Engine {
                 }
             };
             let filename = self.database.enter_makefile_source(&file.name);
+            self.database.record_makefile_open(filename, true);
             self.database.makefiles.push(Makefile {
                 name: filename.to_vec(),
                 optional: true,
@@ -4397,6 +4399,7 @@ impl Engine {
                 } else {
                     spelling
                 };
+                self.database.record_makefile_open(name, input.is_ok());
                 let input = match input {
                     Ok(input) => input,
                     Err(err) => {

@@ -611,9 +611,17 @@ impl Engine {
         } else {
             cached.map(rmake_linux::clock::file_time).transpose()?
         };
+        // A reader failure can dump the database before a makefile remake
+        // installs the source-open observation in the graph.
+        let missing_source =
+            self.makefile_names.is_empty() && self.database.makefile_open_missing(name);
         if !unchecked
             && !matches!(view.time, FileTime::Old)
-            && (outcome.is_some() || observed.is_some() || times.contains_key(name) || view.phony)
+            && (outcome.is_some()
+                || observed.is_some()
+                || times.contains_key(name)
+                || view.phony
+                || missing_source)
         {
             view.time = FileTime::Missing;
         }
@@ -751,6 +759,9 @@ pub(super) fn print_startup(host: &startup_exit::Host) {
                 let name = entry.logical_name;
                 let mut view = FileView::unchecked(name, host.database.rules.get(name));
                 view.command_line = host.command_goals.contains(&entry.id);
+                if host.database.makefile_open_missing(name) {
+                    view.time = FileTime::Missing;
+                }
                 view
             })
             .collect();
