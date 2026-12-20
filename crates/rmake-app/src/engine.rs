@@ -9697,16 +9697,19 @@ impl Engine {
         !self.parallel_graph() && self.ordinary_implicit_update() && self.secondary_input(target)
     }
 
+    fn explicit_temporary_vpath_recipe(&self, target: &[u8]) -> bool {
+        self.gpath_dirs.is_empty()
+            && self.database.rules.get(target).is_some_and(|rule| {
+                !rule.record_only
+                    && rule.implicit_pattern.is_none()
+                    && !rule.default_recipe
+                    && rule.recipes.is_some()
+            })
+    }
+
     fn searched_secondary_rule_allowed(&self, target: &[u8]) -> bool {
         // An explicit recipe settles rule selection even with built-ins enabled.
-        self.options.no_rules
-            || (self.gpath_dirs.is_empty()
-                && self.database.rules.get(target).is_some_and(|rule| {
-                    !rule.record_only
-                        && rule.implicit_pattern.is_none()
-                        && !rule.default_recipe
-                        && rule.recipes.is_some()
-                }))
+        self.options.no_rules || self.explicit_temporary_vpath_recipe(target)
     }
 
     fn parallel_searched_secondary_input(&self, target: &[u8]) -> bool {
@@ -9717,7 +9720,14 @@ impl Engine {
             && self.shuffle.preserves_order()
             && self.single_global_vpath_route()
             && self.secondary_input(target)
-            && !self.has_requested_goal_name(target)
+            // Before its own goal pass, an explicit secondary can be inspected
+            // through a consuming edge while no other update is pending.
+            && (!self.has_requested_goal_name(target)
+                || (self.explicit_temporary_vpath_recipe(target)
+                    && self.update_queue_is_idle()
+                    && self.assumptions.is_none()
+                    && !self.always_make()
+                    && !self.file_traversals.has_outcome(target)))
     }
 
     fn phony_secondary(&self, name: &[u8]) -> bool {
