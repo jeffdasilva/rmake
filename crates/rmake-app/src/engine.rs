@@ -9807,14 +9807,39 @@ impl Engine {
     }
 
     fn remember_inspection(&mut self, target: &[u8], parent: ScopeParent<&[u8]>, existing: bool) {
+        let previous = self.file_traversals.visit(target);
+        let previous_parent = previous.and_then(|visit| visit.parent.as_ref());
+        let rebind_recipe_less = existing
+            && parent.branch.is_none()
+            && previous.is_some_and(|visit| visit.existing_intermediate == Some(true))
+            && previous_parent.is_some_and(|previous| {
+                let consumer = |middle| {
+                    self.file_traversals
+                        .visit(middle)
+                        .and_then(|visit| visit.parent.as_ref())
+                };
+                previous.target != parent.target
+                    && previous.branch().is_none()
+                    && consumer(&previous.target)
+                        .zip(consumer(parent.target))
+                        .is_some_and(|(left, right)| {
+                            left.target == right.target && left.branch() == right.branch()
+                        })
+            })
+            && self.local_implicit_update()
+            && !self.parallel_graph()
+            && !self.always_make()
+            && self.plain_intermediate_input(target)
+            && self.no_remake_recipe_fallback()
+            && self.database.rules.get(target).is_some_and(|rule| {
+                !rule.record_only && rule.recipes.is_none() && rule.secondary.is_none()
+            });
         let records = &self.database.file_records;
-        let rebind = self
-            .file_traversals
-            .visit(target)
-            .and_then(|visit| visit.parent.as_ref())
-            .is_some_and(|owner| owner.target != parent.target || owner.branch() != parent.branch)
-            && (!self.marked_intermediate(parent.target)
-                || self.has_requested_goal_name(parent.target));
+        let rebind = rebind_recipe_less
+            || (previous_parent.is_some_and(|owner| {
+                owner.target != parent.target || owner.branch() != parent.branch
+            }) && (!self.marked_intermediate(parent.target)
+                || self.has_requested_goal_name(parent.target)));
         let visit = self.file_traversals.remember_visit(target, || FileVisit {
             parent: Some(OwnedScopeParent::new(parent, records.id(parent.target))),
             quiet_consideration: None,
@@ -9823,11 +9848,12 @@ impl Engine {
         // A nested recipe can start during a later inspection, before
         // the missing parent is built. An ordinary consumer supplies its
         // own scope when the first inspection did not bind variables.
-        // Keep the original lookup when crossing another intermediate.
+        // A later sibling inspection can supply that scope for a
+        // recipe-less file whose implicit search had no recipes to try.
         if rebind
             && !self.target_contexts.contains_key(target)
             && !self.database_contexts.contains_key(target)
-            && !self.database_implicit.contains(target)
+            && (rebind_recipe_less || !self.database_implicit.contains(target))
         {
             visit.parent = Some(OwnedScopeParent::new(parent, records.id(parent.target)));
         }
