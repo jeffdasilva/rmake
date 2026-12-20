@@ -544,6 +544,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     if configuration is not None:
         expected_steps += 1
         row['configuration_command'] = [str(runtime / 'bin/make'), *configuration['args']]
+    lua_local_sdk = project['id'] == 'lua-5.4.9'
+    if lua_local_sdk:
+        expected_steps += 7
     expected_stdout = {}
     if 'expected_build_stdout_hex' in project:
         expected_stdout.update(dict.fromkeys(
@@ -722,6 +725,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 recovered_smoke = step('recovered-smoke', smoke_command, 10)
                 if not validate_smoke(recovered_smoke, expected_smoke):
                     check(['independent recovered executable smoke bytes'])
+            if lua_local_sdk:
+                run['lua_local_sdk_retry'] = lua_local_sdk_retry(
+                    step, runtime / 'work', steps[-1].filesystem, command, project['watched'])
             if clean_input is not None:
                 cleaned = step('clean', [*command[:-1], 'clean'])
                 absent = {name: not os.path.lexists(runtime / 'work' / safe_name(name))
@@ -914,6 +920,103 @@ def link_retry_campaign(project, fixture, runtime, binaries, plan, parts, *, mix
             return row
     row['passed'] = True
     return row
+
+
+LUA_LOCAL_ERROR = (b"install: cannot overwrite directory '../install/lib/liblua.a' with non-directory\n"
+                   b'make[1]: *** [Makefile:61: install] Error 1\n'
+                   b'make: *** [Makefile:71: local] Error 2\n')
+LUA_LOCAL_PLAN = (
+    b' install INSTALL_TOP=../install\n'
+    b'cd src && mkdir -p ../install/bin ../install/include ../install/lib ../install/man/man1 '
+    b'../install/share/lua/5.4 ../install/lib/lua/5.4\n'
+    b'cd src && install -p -m 0755 lua luac ../install/bin\n'
+    b'cd src && install -p -m 0644 lua.h luaconf.h lualib.h lauxlib.h lua.hpp ../install/include\n'
+    b'cd src && install -p -m 0644 liblua.a ../install/lib\n'
+    b'cd doc && install -p -m 0644 lua.1 luac.1 ../install/man/man1\n'
+)
+LUA_LOCAL_CLIENT_STDOUT = b'Lua 5.4-rmake.9\n1:2:3\n'
+
+
+def lua_local_sdk_retry(step, work, files, command, watched):
+    sdk = work / 'lua-local-sdk'
+    sdk.mkdir()
+    for name in ('Makefile', 'client.c'):
+        fixture = MANIFEST.parent / 'lua-local-sdk' / name
+        (sdk / name).write_bytes(fixture.read_bytes())
+    inputs = files | h.snapshot({'work/lua-local-sdk': sdk})
+    archive = work / 'install/lib/liblua.a'
+    archive.mkdir(parents=True)
+    marker = archive / 'keep'
+    marker.write_bytes(b'owned Lua SDK archive obstruction\n')
+    obstruction = h.snapshot({'work/install': work / 'install'})
+    blocker = retained_file_metadata(work, ('install/lib/liblua.a/keep',))
+    original = retained_file_metadata(work, watched)
+
+    local = [*command[:-1], f'INSTALL_TOP={work / "unselected-prefix"}']
+    planned = step('lua-local-plan', [*local, '-n', 'local'])
+    if (planned.stdout != os.fsencode(command[0]) + LUA_LOCAL_PLAN or planned.stderr
+            or planned.filesystem != inputs | obstruction or retained_file_metadata(work, blocker) != blocker):
+        raise h.HarnessError('Lua local dry-run must use the recursive destination and preserve the tree')
+
+    installed = {
+        f'work/install/bin/{name}': dict(files[f'work/src/{name}'], mode=0o755) for name in ('lua', 'luac')
+    }
+    installed.update(
+        {f'work/install/include/{name}': dict(files[f'work/src/{name}'], mode=0o644)
+         for name in ('lua.h', 'luaconf.h', 'lualib.h', 'lauxlib.h', 'lua.hpp')}
+    )
+    directories = {
+        'work/install' + ('/' + name if name else ''): {'type': 'directory', 'mode': 0o755}
+        for name in ('', 'bin', 'include', 'lib', 'lib/lua', 'lib/lua/5.4', 'man', 'man/man1',
+                     'share', 'share/lua', 'share/lua/5.4')
+    }
+    failed = step('lua-local-failed', [*local, 'local'], expected_status=2)
+    if (failed.stdout or failed.stderr != LUA_LOCAL_ERROR
+            or failed.filesystem != inputs | directories | obstruction | installed
+            or retained_file_metadata(work, blocker) != blocker or retained_file_metadata(work, original) != original):
+        raise h.HarnessError('failed Lua local install must stop after staging its binaries and headers')
+    marker.unlink()
+    archive.rmdir()
+
+    installed['work/install/lib/liblua.a'] = dict(files['work/src/liblua.a'], mode=0o644)
+    for name in ('lua.1', 'luac.1'):
+        installed[f'work/install/man/man1/{name}'] = dict(files[f'work/doc/{name}'], mode=0o644)
+    expected_install = inputs | directories | installed
+    retried = step('lua-local-retry', [*local, 'local'])
+    if (retried.stdout or retried.stderr or retried.filesystem != expected_install
+            or retained_file_metadata(work, original) != original):
+        raise h.HarnessError('Lua local retry must stage the complete SDK without modifying the build')
+    installed_metadata = retained_file_metadata(work, (name.removeprefix('work/') for name in installed))
+
+    compile_client = step('lua-local-client-build', [*command[:-1], '-C', 'lua-local-sdk', 'client'])
+    client = sdk / 'client'
+    client_object = sdk / 'client.o'
+    products = h.snapshot({'work/lua-local-sdk/client': client, 'work/lua-local-sdk/client.o': client_object})
+    expected_client = expected_install | products
+    if (compile_client.stdout or compile_client.stderr or compile_client.filesystem != expected_client
+            or not client.read_bytes().startswith(b'\x7fELF')
+            or retained_file_metadata(work, installed_metadata) != installed_metadata
+            or retained_file_metadata(work, original) != original):
+        raise h.HarnessError('downstream Lua client must build against the staged SDK')
+    client_identity = retained_file_metadata(work, ('lua-local-sdk/client', 'lua-local-sdk/client.o'))
+
+    checked = step('lua-local-smoke', [
+        '/bin/sh', '-ec', './install/bin/lua -e "print(_VERSION)"\n./lua-local-sdk/client',
+    ], 10)
+    if (not validate_smoke(checked, b'Lua 5.4-rmake\n' + LUA_LOCAL_CLIENT_STDOUT)
+            or checked.filesystem != expected_client or retained_file_metadata(work, client_identity) != client_identity):
+        raise h.HarnessError('installed Lua and the downstream static client must pass their runtime checks')
+
+    removed = step('lua-local-uninstall', [*command[:-1], 'INSTALL_TOP=../install', 'uninstall'])
+    expected_uninstall = inputs | directories | products
+    retained = step('lua-local-retained-client', ['./lua-local-sdk/client'], 10)
+    if (removed.stdout or removed.stderr or removed.filesystem != expected_uninstall
+            or not validate_smoke(retained, LUA_LOCAL_CLIENT_STDOUT) or retained.filesystem != expected_uninstall
+            or retained_file_metadata(work, client_identity | original) != client_identity | original):
+        raise h.HarnessError('Lua uninstall must preserve the source build and linked downstream client')
+    return {'installed_archive_sha256': installed['work/install/lib/liblua.a']['sha256'],
+            'linked_client_sha256': products['work/lua-local-sdk/client']['sha256'],
+            'source_outputs': original, 'retained_client': client_identity}
 
 
 def configuration_campaign(project, fixture, runtime, binaries, parts, *, stop_on_unexpected_gnu=False):
