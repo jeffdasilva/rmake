@@ -36,10 +36,15 @@ existing directory observations before replay. The shared preparation routine
 keeps the existing cancellation, shell, output and include boundaries. No unsafe
 code, persistent semantic cache or GNU execution fallback is added.
 
-This remains an in-process restart. Complete process replacement, stdin lifetime,
-raw option and directory timing, inherited option expansion, native/Guile state,
-profiles and locale behavior retain their [M3/M6 audit](m3-m6-audit.md). This slice
-does not establish full milestone completion or general performance parity.
+The original implementation used an in-process restart. The current
+[process-image restart](restart-state.md#understand-the-rmake-restart-path)
+replays inherited include operands and reconstructs startup search before
+opening a preload. The [reader search reset](../tests/cases/startup-replay-preload-reader-include-reset/Makefile)
+checks both passes with different HOME values for startup and the reader.
+A [preload failure after restart](../tests/cases/startup-replay-preload-error-after-reader-reset/Makefile)
+keeps earlier output and reports the original preload operand before the
+reader starts. The [M3/M6 audit](m3-m6-audit.md) tracks broader phase and profile
+combinations.
 
 ## Independent evidence
 
