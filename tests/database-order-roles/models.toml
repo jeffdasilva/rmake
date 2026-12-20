@@ -658,6 +658,63 @@ flags = ["-p"]
 existing = true
 
 [[case]]
+id = "named-intermediate-nested-leaf-skipped"
+makefile = '''
+all: child ; @:
+child: n ; @touch -r n child
+.INTERMEDIATE: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-intermediate-nested-leaf-updated"
+makefile = '''
+all: child ; @:
+child: n ; @touch -r n child; printf built > seen
+.INTERMEDIATE: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+seen_hex = "6275696c74"
+
+[[case]]
+id = "named-intermediate-nested-declared-leaf-query"
+makefile = '''
+all: child ; @:
+child: n ; @:
+n:
+.SECONDARY: child
+.INTERMEDIATE: n
+'''
+records = ["all: child"]
+flags = ["-p", "-q"]
+existing = true
+
+[[case]]
+id = "named-intermediate-direct-leaf"
+makefile = '''
+all: n ; @:
+.INTERMEDIATE: n
+'''
+records = ["all: n"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-intermediate-nested-leaf-with-recipe"
+makefile = '''
+all: child ; @:
+child: n ; @touch -r n child
+n: ; @:
+.INTERMEDIATE: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
 id = "implicit-known-stem-skips-suffix-fallback"
 makefile = '''
 al%: ; @:
