@@ -17588,16 +17588,38 @@ impl Engine {
         visit.quiet_consideration = quiet_consideration;
         // An inspection can read an existing file's clock without using
         // its variables. Keep an activated scope, otherwise inherit from
-        // the edge that actually requests the update. A later command
-        // goal supplies no replacement parent.
-        if parent.is_some()
-            && visit.existing_intermediate == Some(true)
-            && !self.target_contexts.contains_key(target)
-            && !self.database_contexts.contains_key(target)
-            && !self.database_implicit.contains(target)
-        {
-            visit.parent =
-                parent.map(|parent| OwnedScopeParent::new(parent, records.id(parent.target)));
+        // the edge that actually requests the update.
+        if let Some(parent) = parent.filter(|_| {
+            visit.existing_intermediate == Some(true)
+                && !self.target_contexts.contains_key(target)
+                && !self.database_contexts.contains_key(target)
+        }) {
+            if !self.database_implicit.contains(target) {
+                visit.parent = Some(OwnedScopeParent::new(parent, records.id(parent.target)));
+            } else if parent.branch.is_none()
+                && (depth == 1
+                    || self.has_requested_goal_name(parent.target)
+                    || !self.marked_intermediate(parent.target))
+                && !self.parallel_graph()
+                && !self.always_make()
+                && self.options.no_rules
+                && self.local_implicit_update()
+                && self.secondary_input(target)
+                && !self.database.rules.contains_key(b".DEFAULT".as_slice())
+                && self.database.rules.get(target).is_some_and(|rule| {
+                    !rule.record_only && rule.recipes.is_none() && rule.secondary.is_none()
+                })
+                && self.database.implicit_candidates(target).is_empty()
+            {
+                // An empty implicit search records a visit without fixing
+                // the scope of a recipe-less source's inputs.
+                let visit = self
+                    .file_traversals
+                    .record_mut(target)
+                    .and_then(|record| record.visit.as_mut())
+                    .expect("previously inspected file");
+                visit.parent = Some(OwnedScopeParent::new(parent, records.id(parent.target)));
+            }
         }
         let phony = self.special(b".PHONY", target, false);
         let reopened_phony =
