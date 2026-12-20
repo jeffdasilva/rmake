@@ -180,6 +180,7 @@ current. A local file created after the inspection leaves that permanent
 name in place. The first nested freshness inspection of a tentative
 `VPATH` secondary compares its searched timestamp and prerequisites
 before an ordinary visit chooses the file's final name and timestamp.
+Serial builds and queries use the same sequence of scope decisions.
 A serial dry run makes the same choice for automatic variables and later
 consumers without changing the file on disk. Comparing the searched clock
 can defer secondary expansion until a later edge requests the recipe. If an
