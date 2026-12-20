@@ -133,6 +133,14 @@ must keep their device, inode and timestamps. Another build must leave these
 files, the archive and both programs untouched. The recovered program then
 repeats the compression round trip.
 
+The parallel static profile also builds the bundled MiniZip tools from their
+upstream Makefile. A directory blocks the `minizip` link while keep-going
+completes `miniunz` and the object files. Retry must link the missing tool while
+preserving the completed tools and zlib build. The tools then create, list,
+and extract a ZIP with a fixed input timestamp. The runner independently
+checks the archive entry and payload, and a build no-op preserves the tools,
+archive, and extracted file.
+
 The shared zlib profile prepares a common `--shared --prefix=/usr` configuration.
 It watches `adler32.lo`, `libz.a`, `libz.so.1.3.2` and `minigzipsh`. All installs
 use the upstream target with `DESTDIR=stage LDCONFIG=:` inside the disposable
