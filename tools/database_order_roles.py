@@ -58,6 +58,7 @@ class Model:
     implicit_vpath_absolute: bool = False
     implicit_vpath_states: tuple[tuple[str, str], ...] = ()
     implicit_target_directory: str = ''
+    stderr: bytes = b''
 
     @property
     def intermediate_directory(self) -> Path:
@@ -90,7 +91,7 @@ def models() -> list[Model]:
                     row.get('implicit_vpath_directory', 'source'),
                     row.get('implicit_vpath_absolute', False),
                     tuple(row.get('implicit_vpath_states', {}).items()),
-                    row.get('implicit_target_directory', ''))
+                    row.get('implicit_target_directory', ''), row.get('stderr', '').encode())
               for row in raw['case']]
     ids = [model.id for model in result]
     if len(set(ids)) != len(ids) or any(not re.fullmatch(r'[a-z0-9-]+', name) for name in ids):
@@ -313,7 +314,7 @@ def observe(model: Model, case: harness.Case, runtime: Path, executable: Path) -
               'libc_time_window': [start, end]}
     stable = None
     try:
-        if (status, error, limit, leftovers, filesystem) != (model.status, b'', None, False, expected):
+        if (status, error, limit, leftovers, filesystem) != (model.status, model.stderr, None, False, expected):
             raise harness.HarnessError('unexpected status, stderr, process bound, or recipe effect')
         if directory is not None:
             after = work.stat()
