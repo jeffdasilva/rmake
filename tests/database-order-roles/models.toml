@@ -2495,3 +2495,22 @@ lib.a(item.o): ; @$(eval MAKEFLAGS += -p)$(file >>seen,$@($%)):
 records = []
 seen_hex = "6c69622e61286974656d2e6f290a"
 explicit_goal = false
+
+[[case]]
+id = "archive-member-query-unchecked-container"
+makefile = '''
+lib.a(item.o): ; @printf '%s\n' ran > seen
+'''
+records = []
+flags = ["-q", "-p"]
+status = 1
+explicit_goal = false
+
+[[case]]
+id = "archive-member-dry-run-unchecked-container-control"
+makefile = '''
+lib.a(item.o): ; @printf '%s\n' ran > seen
+'''
+records = []
+flags = ["-n", "-p"]
+explicit_goal = false
