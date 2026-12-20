@@ -147,6 +147,9 @@ impl Database {
         };
         converted.secondary = None;
         converted.double_colon = None;
+        // The converted pattern has one output. The explicit suffix
+        // declaration keeps its own grouped peers.
+        converted.group = None;
         self.append_pattern(Pattern::new(&[b"%", destination].concat()), converted);
     }
 
@@ -216,6 +219,7 @@ impl Database {
                         }];
                         archive.secondary = None;
                         archive.double_colon = None;
+                        archive.group = None;
                         self.append_pattern(Pattern::new(b"(%.o)"), archive);
                     }
                     self.append_suffix(source, destination, &rule);
