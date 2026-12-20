@@ -21341,6 +21341,22 @@ impl Engine {
             // intermediates. This publishes their verdicts and expands any
             // grouped peers even when an input already answered the query.
             let query = self.options.question && !self.remaking && !self.forced_query_stop;
+            // A named makefile queried with parallel remakes can still have no
+            // running worker. Visit its inferred input after the ordinary verdict.
+            let idle_remake_query = self.parallel_makefile_remakes
+                && self.remaking
+                && self.options.question
+                && !self.forced_query_stop
+                && !waiting
+                && self.parallel_jobs.is_empty()
+                && state.outcome.question_outdated
+                && !state.outcome.failed
+                && !state.outcome.ran
+                && state.depth == 0
+                && state.branch.is_none()
+                && state.group.is_none()
+                && state.rule.implicit_pattern.is_some()
+                && self.makefile_names.contains(target);
             // With -k a failed input can coexist with other deferred work.
             // A parallel update pass may have yielded at .WAIT with
             // independent named intermediates still left to run.
@@ -21361,7 +21377,7 @@ impl Engine {
                 && self.output.debug_mask().has(crate::debug::Mask::VERBOSE);
             if (state.stale || early_deferred_end.is_some())
                 && !state.deferred_intermediates.is_empty()
-                && (can_build || trace_old)
+                && (can_build || trace_old || idle_remake_query)
             {
                 let observe_intermediate = !self.remaking
                     && self.active_makefile_remake.is_none()
@@ -21396,7 +21412,17 @@ impl Engine {
                         continue;
                     }
                     let (dependency, index, visit) = match deferred {
-                        DeferredIntermediate::Build { .. } if !can_build => continue,
+                        DeferredIntermediate::Build { name, .. }
+                            if !(can_build
+                                || (idle_remake_query
+                                    && self
+                                        .database
+                                        .rules
+                                        .get(name)
+                                        .is_some_and(|rule| rule.implicit_pattern.is_some()))) =>
+                        {
+                            continue;
+                        }
                         DeferredIntermediate::Build { name, index, visit } => {
                             (name, *index, *visit)
                         }

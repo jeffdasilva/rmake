@@ -1,0 +1,12 @@
+id = "include-remake-named-inferred-query-idle-worker"
+requirement = "includes.remake"
+candidate = "required"
+description = "A required named implicit include expands its earlier input after an ordinary query verdict when its forced prerequisite is current."
+provenance = "Original fixture with fixed initial clocks and an inferred recipe expansion observation, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-q", "x.config"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = "read []\n"
+stderr = ""
