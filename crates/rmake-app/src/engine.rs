@@ -20867,6 +20867,55 @@ impl Engine {
         })
     }
 
+    fn repeat_grouped_peer_cycle_warning(&self, target: &[u8], state: &RuleState) {
+        let Some(group) = &state.group else {
+            return;
+        };
+        if !state.waited_for_prerequisites
+            || state.stopped
+            || state.depth != 0
+            || self.options.goals.len() > 1
+            || !self.parallel_graph()
+            || self.shuffle.enabled()
+            || MakefileModes::from_options(&self.options).active()
+            || !group.ordinary_explicit()
+            || group.frontiers_enabled
+            || group.run.members.len() != 2
+            || !state.dropped.contains(target)
+        {
+            return;
+        }
+        let Some((ordinal, segment)) = group
+            .peer_segments
+            .iter()
+            .enumerate()
+            .find(|(_, segment)| segment.target != target)
+        else {
+            return;
+        };
+        let end = group
+            .peer_segments
+            .get(ordinal + 1)
+            .map_or(state.rule.dependencies.len(), |next| next.start);
+        let [cycle, prerequisite] = &state.rule.dependencies[segment.start..end] else {
+            return;
+        };
+        if segment.start == 0
+            && cycle.name == target
+            && !self.pending(&prerequisite.name)
+            && self
+                .file_traversals
+                .outcome(&prerequisite.name)
+                .is_some_and(|outcome| {
+                    outcome.ran_refresh() && (!outcome.failed || self.options.keep_going)
+                })
+        {
+            // GNU revisits the retained peer declaration after its job
+            // settles. The suspended frame already visited the live edge.
+            self.warn_circular_dependency(target, target);
+        }
+    }
+
     fn resume_rule_state(&mut self, target: &[u8], mut state: RuleState) -> Outcome {
         // The cached prefix can publish its next goal pass before opening
         // a .WAIT barrier or finishing the dependency traversal.
@@ -20915,6 +20964,7 @@ impl Engine {
         state.last_epoch = Some(self.graph_epoch);
         self.apply_graph_abort(&mut state.outcome);
         state.stopped |= self.graph_abort.is_some() || self.remake_stopped();
+        self.repeat_grouped_peer_cycle_warning(target, &state);
         if !state.stopped
             && state.waited_for_prerequisites
             && state
