@@ -9859,13 +9859,36 @@ impl Engine {
     }
 
     fn remember_inspection(&mut self, target: &[u8], parent: ScopeParent<&[u8]>, existing: bool) {
-        let records = &self.database.file_records;
-        let rebind = self
+        let previous_parent = self
             .file_traversals
             .visit(target)
-            .and_then(|visit| visit.parent.as_ref())
+            .and_then(|visit| visit.parent.as_ref());
+        let rebind_inferred = existing
+            && self.local_implicit_history_allowed()
+            && !self.parallel_graph()
+            && parent.branch.is_none()
+            && self.marked_intermediate(parent.target)
+            && self.inspected_implicit_input_time(target).is_some()
+            && previous_parent.is_some_and(|previous| {
+                // A later consumer can bind an inferred input that earlier
+                // freshness checks left unbuilt. Sibling checks for one
+                // consumer still leave the first parent's scope in place.
+                let consumer = |middle| {
+                    self.file_traversals
+                        .visit(middle)
+                        .and_then(|visit| visit.parent.as_ref())
+                };
+                consumer(&previous.target)
+                    .zip(consumer(parent.target))
+                    .is_some_and(|(earlier, later)| {
+                        earlier.target != later.target || earlier.branch() != later.branch()
+                    })
+            });
+        let records = &self.database.file_records;
+        let rebind = previous_parent
             .is_some_and(|owner| owner.target != parent.target || owner.branch() != parent.branch)
-            && (!self.marked_intermediate(parent.target)
+            && (rebind_inferred
+                || !self.marked_intermediate(parent.target)
                 || self.has_requested_goal_name(parent.target));
         let visit = self.file_traversals.remember_visit(target, || FileVisit {
             parent: Some(OwnedScopeParent::new(parent, records.id(parent.target))),
@@ -9875,11 +9898,11 @@ impl Engine {
         // A nested recipe can start during a later inspection, before
         // the missing parent is built. An ordinary consumer supplies its
         // own scope when the first inspection did not bind variables.
-        // Keep the original lookup when crossing another intermediate.
+        // Preserve stores already observed by earlier expansions.
         if rebind
             && !self.target_contexts.contains_key(target)
             && !self.database_contexts.contains_key(target)
-            && !self.database_implicit.contains(target)
+            && (rebind_inferred || !self.database_implicit.contains(target))
         {
             visit.parent = Some(OwnedScopeParent::new(parent, records.id(parent.target)));
         }
