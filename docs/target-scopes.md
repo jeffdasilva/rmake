@@ -71,6 +71,11 @@ been bound, subsequent visits reuse that scope. A consumer with two stale
 intermediate prerequisites still follows their declaration order and uses the
 first parent's scope for a shared inferred recipe.
 
+A secondary expansion can prepare prerequisites under one parent before
+another consumer triggers the recipe. The recipe can inherit the later
+parent's scope while using the saved prerequisites, file-local bindings,
+and activated pattern declarations.
+
 ## Assignment timing and stored values
 
 | Form | Observed behavior |

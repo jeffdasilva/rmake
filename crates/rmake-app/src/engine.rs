@@ -1090,6 +1090,7 @@ struct FileVisit {
     // Ordinary pass plus one, recorded when verbose output was disabled.
     quiet_consideration: Option<NonZeroU64>,
     existing_intermediate: Option<bool>,
+    rebind_variables: bool,
 }
 
 // Scope is established before expansion. An update result can be
@@ -9858,6 +9859,19 @@ impl Engine {
         .then_some(time)
     }
 
+    fn different_intermediate_consumers(&self, previous: &[u8], current: &[u8]) -> bool {
+        let consumer = |middle| {
+            self.file_traversals
+                .visit(middle)
+                .and_then(|visit| visit.parent.as_ref())
+        };
+        consumer(previous)
+            .zip(consumer(current))
+            .is_some_and(|(earlier, later)| {
+                earlier.target != later.target || earlier.branch() != later.branch()
+            })
+    }
+
     fn remember_inspection(&mut self, target: &[u8], parent: ScopeParent<&[u8]>, existing: bool) {
         let previous_parent = self
             .file_traversals
@@ -9873,16 +9887,7 @@ impl Engine {
                 // A later consumer can bind an inferred input that earlier
                 // freshness checks left unbuilt. Sibling checks for one
                 // consumer still leave the first parent's scope in place.
-                let consumer = |middle| {
-                    self.file_traversals
-                        .visit(middle)
-                        .and_then(|visit| visit.parent.as_ref())
-                };
-                consumer(&previous.target)
-                    .zip(consumer(parent.target))
-                    .is_some_and(|(earlier, later)| {
-                        earlier.target != later.target || earlier.branch() != later.branch()
-                    })
+                self.different_intermediate_consumers(&previous.target, parent.target)
             });
         let records = &self.database.file_records;
         let rebind = previous_parent
@@ -9894,6 +9899,7 @@ impl Engine {
             parent: Some(OwnedScopeParent::new(parent, records.id(parent.target))),
             quiet_consideration: None,
             existing_intermediate: existing.then_some(true),
+            rebind_variables: false,
         });
         // A nested recipe can start during a later inspection, before
         // the missing parent is built. An ordinary consumer supplies its
@@ -17754,25 +17760,55 @@ impl Engine {
             } else {
                 NonZeroU64::new(self.debug_pass.wrapping_add(1))
             };
+        // A later update can inherit a different scope even though an
+        // earlier inspection already expanded this file's prerequisites.
+        let rebind_variables = parent.is_some_and(|parent| {
+            self.ordinary_implicit_update()
+                && self.local_implicit_history_allowed()
+                && !self.parallel_graph()
+                && !self.always_make()
+                && self.secondary_input(target)
+                && parent.branch.is_none()
+                && self.marked_intermediate(parent.target)
+                && self.target_contexts.contains_key(target)
+                && self.file_traversals.visit(target).is_some_and(|visit| {
+                    visit.existing_intermediate == Some(true)
+                        && visit.parent.as_ref().is_some_and(|previous| {
+                            previous.target != parent.target
+                                && (self
+                                    .database
+                                    .rules
+                                    .get(target)
+                                    .is_some_and(|rule| rule.implicit_pattern.is_none())
+                                    || self.different_intermediate_consumers(
+                                        &previous.target,
+                                        parent.target,
+                                    ))
+                        })
+                })
+        });
         let records = &self.database.file_records;
         let visit = self.file_traversals.remember_visit(target, || FileVisit {
             parent: parent.map(|parent| OwnedScopeParent::new(parent, records.id(parent.target))),
             quiet_consideration,
             existing_intermediate: None,
+            rebind_variables: false,
         });
         visit.quiet_consideration = quiet_consideration;
         // An inspection can read an existing file's clock without using
         // its variables. Keep an activated scope, otherwise inherit from
         // the edge that actually requests the update. A later command
         // goal supplies no replacement parent.
-        if parent.is_some()
-            && visit.existing_intermediate == Some(true)
-            && !self.target_contexts.contains_key(target)
-            && !self.database_contexts.contains_key(target)
-            && !self.database_implicit.contains(target)
+        if rebind_variables
+            || (parent.is_some()
+                && visit.existing_intermediate == Some(true)
+                && !self.target_contexts.contains_key(target)
+                && !self.database_contexts.contains_key(target)
+                && !self.database_implicit.contains(target))
         {
             visit.parent =
                 parent.map(|parent| OwnedScopeParent::new(parent, records.id(parent.target)));
+            visit.rebind_variables |= rebind_variables;
         }
         let phony = self.special(b".PHONY", target, false);
         let reopened_phony =
@@ -24072,7 +24108,16 @@ impl Engine {
             .contains(target)
             .then(|| self.aliases.resolve(target).to_vec());
         let target = alias.as_deref().unwrap_or(target);
-        if let Some(variables) = self.target_contexts.get(target) {
+        let rebind_variables = self
+            .file_traversals
+            .record_mut(target)
+            .is_some_and(|record| {
+                record
+                    .visit
+                    .as_mut()
+                    .is_some_and(|visit| std::mem::take(&mut visit.rebind_variables))
+            });
+        if !rebind_variables && let Some(variables) = self.target_contexts.get(target) {
             let mut variables = variables.clone();
             self.database.refresh_scoped_variables(&mut variables);
             return Ok(variables);
@@ -24091,7 +24136,17 @@ impl Engine {
         } else {
             self.database.variables.clone()
         };
-        let variables = if let Some(scope) = self.implicit_scopes.remove(target) {
+        let variables = if rebind_variables
+            && let Some(mut scope) = self.target_contexts.get(target).cloned()
+        {
+            scope.replace_parent_scope(&inherited);
+            self.database.refresh_scoped_variables(&mut scope);
+            if let Some(read) = self.database_contexts.get_mut(target) {
+                read.replace_parent_scope(&inherited);
+                self.database.refresh_scoped_variables(read);
+            }
+            scope
+        } else if let Some(scope) = self.implicit_scopes.remove(target) {
             let mut variables = self.database.variables_for_target_prepared(
                 target,
                 &inherited,
@@ -26129,6 +26184,7 @@ mod tests {
             )),
             quiet_consideration: NonZeroU64::new(2),
             existing_intermediate: None,
+            rebind_variables: false,
         });
         assert!(files.remove_outcome(name).expect("initial outcome").ran);
         assert!(files.visit(name).is_some());
@@ -26439,6 +26495,7 @@ mod tests {
             )),
             quiet_consideration: None,
             existing_intermediate: None,
+            rebind_variables: false,
         });
         engine.file_traversals.set_outcome(
             leaf,
