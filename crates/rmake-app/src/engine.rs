@@ -8633,29 +8633,33 @@ impl Engine {
         let Some(rule) = self.database.rules.get(name) else {
             return fs::metadata(os(name)).is_ok_and(|metadata| metadata.is_file());
         };
+        let Some(recipes) = &rule.recipes else {
+            return false;
+        };
         if self.database.loaded_modules.contains_key(name)
             || !rule.dependencies.is_empty()
             || rule.secondary.is_some()
             || rule.group.is_some()
             || rule.double_colon.is_some()
-            || rule
-                .recipes
-                .as_ref()
-                .is_none_or(|recipes| recipes.iter().any(recipe_is_recursive))
         {
             return false;
         }
-        // A direct earlier include can already be running when the named
-        // primary reaches it. An existing declared leaf is also current.
-        earlier_sources.iter().any(|(source, skip)| {
-            !*skip
-                && !source.optional
-                && source.location.is_some()
-                && without_dot_prefix(&source.name) == name
-        }) || (!self.always_make()
-            && !self.options.check_symlink_times
-            && self.assumed_time(name).is_none()
-            && fs::metadata(os(name)).is_ok_and(|metadata| metadata.is_file()))
+        let ordinary = recipes.iter().all(|recipe| !recipe_is_recursive(recipe));
+        // An earlier include can already have a running recipe. The clock
+        // of a current local leaf suffices for overlap admission.
+        let earlier_source = ordinary
+            && earlier_sources.iter().any(|(source, skip)| {
+                !*skip
+                    && !source.optional
+                    && source.location.is_some()
+                    && without_dot_prefix(&source.name) == name
+            });
+        earlier_source
+            || (!self.always_make()
+                && !self.options.check_symlink_times
+                && self.assumed_time(name).is_none()
+                && (ordinary || (!self.makefile_names.contains(name) && !self.pending(name)))
+                && fs::metadata(os(name)).is_ok_and(|metadata| metadata.is_file()))
     }
 
     fn no_remake_recipe_fallback(&self) -> bool {
