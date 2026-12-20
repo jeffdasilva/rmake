@@ -22,6 +22,44 @@ records = ["all: n z n | n gate n gate"]
 existing = true
 
 [[case]]
+id = "parallel-touch-records-physical-completion"
+makefile = "seen: ; @false\n"
+records = []
+seen_hex = ""
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+explicit_goal = false
+
+[[case]]
+id = "parallel-touch-records-simulated-completion"
+makefile = "all: ; @false\n"
+records = ["all:"]
+flags = ["-p", "-nt", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
+id = "parallel-touch-records-completion-after-forced-command"
+makefile = '''
+seen:
+	+@printf 'forced\n' >seen
+	@false
+'''
+records = []
+seen_hex = "666f726365640a"
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+explicit_goal = false
+
+[[case]]
+id = "parallel-touch-all-recursive-control"
+makefile = "all: ; +@printf 'recursive\\n'\n"
+records = ["all:"]
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
+id = "parallel-touch-phony-control"
+makefile = ".PHONY: all\nall: ; @false\n"
+records = ["all:"]
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
 id = "order-first"
 makefile = '''
 all: | n gate n gate ; @printf '%s\n' 'values[$<][$+][$^][$?][$|]' > seen
