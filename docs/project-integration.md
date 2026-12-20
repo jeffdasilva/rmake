@@ -57,10 +57,11 @@ python3 tools/integration.py --case xxhash-0.8.3 --cc /usr/bin/clang-19 \
 
 The runner replaces the compiler in the single `CC` operand for each selected
 profile. Lua keeps its `-std=gnu99` flag through the recursive build under
-both pipe and FIFO jobservers. The separate `--link-retry` and `--mixed-lua`
-campaigns require the pinned compiler. The runner records the chosen executable's
-identity alongside the host tools and preserves the original manifest in
-the report. Each comparison uses the same compiler for both GNU runs and
+both pipe and FIFO jobservers. The `--link-retry` campaign also accepts
+an alternate compiler with explicit Lua profile selections. The `--mixed-lua`
+campaign uses the pinned compiler. The report records the identity of the
+chosen compiler and host tools and retains the original manifest.
+Each comparison uses the same compiler for both GNU runs and
 rmake. The xxHash profile retains its recursive clean and checksum checks.
 Both bzip2 builds must pass the source rebuild and compression round trip,
 including the four-slot FIFO build with target output synchronization.
@@ -240,15 +241,23 @@ gate. It writes `artifacts/integration/retry-development.json` or
 `artifacts/integration/retry-optimized.json`. To select one profile, run
 `python3 tools/integration.py --link-retry --case lua-5.4.9 --candidate target/debug/rmake`.
 
+To check both retry profiles with a different compiler, name both explicitly.
+
+```sh
+python3 tools/integration.py --link-retry --cc /usr/bin/clang-19 \
+  --case lua-5.4.9 --case lua-5.4.9-parallel-fifo \
+  --candidate target/release/rmake --report artifacts/integration/lua-clang-retry.json
+```
+
 After a successful build, the runner removes only `src/lua` in its disposable
 workspace and repeats the recursive build with `CC=/usr/bin/false`. The link
 must fail with status 2, empty stdout and the exact three diagnostics from
 the nested makes. The executable must remain absent. The retry uses the
-original compiler and must restore the complete build. All objects, the
-library and `luac` must keep their identities and timestamps through both
-attempts. A no-op and a Lua sorting and version check follow. Each phase
-records the full filesystem and process result. An unexpected GNU result
-stops the comparison before another engine runs.
+compiler selected for the initial build and must restore the complete build.
+All objects, the library and `luac` must keep their identities and
+timestamps through both attempts. A no-op and a sorting and version check follow.
+Each phase records the full filesystem and process result. An unexpected GNU
+result stops the comparison before another engine runs.
 
 ### Mixed recursive Lua builds
 
