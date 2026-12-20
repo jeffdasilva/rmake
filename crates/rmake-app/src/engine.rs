@@ -20492,6 +20492,39 @@ impl Engine {
         }
     }
 
+    fn peer_only_cycle_tail(
+        &self,
+        target: &[u8],
+        state: &RuleState,
+        index: usize,
+    ) -> Option<&[Dependency]> {
+        let group = state.group.as_ref()?;
+        if !group.ordinary_explicit()
+            || group.frontiers_enabled
+            || self.shuffle.enabled()
+            || group.run.members.len() != 2
+            || group.recipe_rule.secondary.is_some()
+            || !group.recipe_rule.dependencies.is_empty()
+            || self.aliases.contains_source_or_destination(target)
+        {
+            return None;
+        }
+        let segment = group.peer_segments.last()?;
+        if segment.start != index
+            || segment.target == target
+            || self.aliases.contains_source_or_destination(&segment.target)
+        {
+            return None;
+        }
+        let peer = self.database.rules.get(&segment.target)?;
+        let (head, tail) = peer.dependencies.split_first()?;
+        (peer.secondary.is_none()
+            && head.name == target
+            && peer.dependencies == state.rule.dependencies[index..]
+            && !tail.iter().any(|prerequisite| prerequisite.name == target))
+        .then_some(tail)
+    }
+
     /// An inspection updates just the head record, preserving the later
     /// double-colon branches for their own expansion and command contexts.
     fn store_inspected_rule(&mut self, target: &[u8], double_colon: bool, rule: Rule) {
@@ -21152,6 +21185,19 @@ impl Engine {
                         .presentation_drops
                         .get_or_insert_with(Default::default)
                         .insert(state.next - 1);
+                }
+                if let Some(tail) = self
+                    .peer_only_cycle_tail(target, &state, index)
+                    .map(<[Dependency]>::to_vec)
+                {
+                    self.warn_circular_dependency(target, dependency);
+                    // A leading peer cycle advances the active owner's
+                    // prerequisite list to the remaining peer declarations.
+                    let group = state.group.as_mut().expect("peer cycle belongs to a group");
+                    group.recipe_rule.dependencies = tail;
+                    self.store_expanded_rule(target, group.recipe_rule.clone());
+                    state.dropped.insert(dependency.clone());
+                    continue;
                 }
                 self.warn_circular_dependency(target, dependency);
                 if let Some(segment) = state.group.as_ref().and_then(|group| {
