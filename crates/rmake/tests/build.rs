@@ -4876,6 +4876,112 @@ fn queried_secondary_inputs_rejoin_the_previously_visited_search_record() {
 }
 
 #[test]
+fn queried_secondary_inputs_reuse_searched_double_colon_branches() {
+    let cases = [
+        (
+            "VPATH := inputs",
+            "inputs/scan::",
+            "-q scan next",
+            "$$(KEY)",
+            "inputs/scan",
+            1,
+            (8, 36),
+            None,
+        ),
+        (
+            "VPATH := inputs\nGPATH := inputs",
+            "inputs/scan::\ninputs/scan::",
+            "-q scan next",
+            "| $$(KEY)",
+            "| inputs/scan",
+            2,
+            (8, 38),
+            None,
+        ),
+        (
+            "vpath scan inputs",
+            "inputs/scan:: seed ; @printf rebuilt >made\ninputs/scan::",
+            "-q --debug=v first next",
+            "inputs/scan $$(KEY)",
+            "inputs/scan inputs/scan",
+            2,
+            (9, 40),
+            None,
+        ),
+        (
+            "vpath scan inputs\nGPATH := inputs",
+            "inputs/scan: STATE := mapped\ninputs/scan:: seed\ninputs/scan::",
+            "-q inputs/scan first next",
+            "$$(KEY) inputs/scan",
+            "inputs/scan inputs/scan",
+            2,
+            (9, 42),
+            None,
+        ),
+        (
+            "VPATH := inputs\nGPATH := inputs",
+            "inputs/scan:: force ; @printf rebuilt >made\ninputs/scan::\n.PHONY: force",
+            "-q first next",
+            "$$(KEY)",
+            "inputs/scan",
+            2,
+            (10, 46),
+            None,
+        ),
+        (
+            "vpath scan inputs\nGPATH := inputs",
+            "inputs/scan: STATE := mapped\ninputs/scan:: seed\ninputs/scan::",
+            "-q first next",
+            "$$(file >scan,local)$$(shell touch -d @1234567891 scan)$$(KEY) inputs/scan",
+            "scan inputs/scan",
+            2,
+            (10, 38),
+            Some(b"local\n".as_slice()),
+        ),
+    ];
+    for (route, declaration, args, words, inputs, branches, (files, lookups), local) in cases {
+        let source = format!(
+            "{route}\n{declaration}\n.SECONDEXPANSION:\nKEY := scan\nfirst: scan\n\
+             next: {words} ; @printf made >made\nlater: $$(KEY)\n"
+        );
+        let project = Project::new(source.as_bytes());
+        fs::create_dir(project.0.join("inputs")).unwrap();
+        project.file("inputs/scan", b"searched", 1_234_567_890, 0);
+        project.file("seed", b"prerequisite", 1_234_567_890, 0);
+        let result = project
+            .command()
+            .args(["-j1", "-p"])
+            .args(args.split_ascii_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert!(!project.0.join("made").exists());
+        let local_path = project.0.join("scan");
+        if let Some(contents) = local {
+            assert_eq!(fs::read(local_path).unwrap(), contents);
+        } else {
+            assert!(!local_path.exists());
+        }
+
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(stdout.contains(&format!("\nnext: {inputs}\n")), "{stdout}");
+        assert_eq!(
+            stdout.matches("\ninputs/scan::").count(),
+            branches,
+            "{stdout}"
+        );
+        assert!(!stdout.contains("\ninputs/scan:\n"), "{stdout}");
+        assert!(
+            stdout.contains(&format!(
+                "\n# files hash-table stats:\n# Load={files}/1024=1%, Rehash=0, Collisions=0/{lookups}=0%\n"
+            )),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
 fn database_records_global_not_intermediate_at_the_read_and_implicit_phases() {
     let project = Project::new(
         b".NOTINTERMEDIATE:\n.SECONDEXPANSION:\n.SECONDARY: keep\n\
