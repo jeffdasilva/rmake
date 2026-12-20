@@ -17829,19 +17829,17 @@ impl Engine {
             }
             let optional = self.optional_remake();
             let keep_going = self.options.keep_going;
-            let required_source_missing_rule =
-                self.required_source_remake().is_some_and(|remake| {
-                    if let Some(parent) = parent {
-                        parent.branch.is_none()
-                            && rmake_core::filenames::archive_parts(parent.target).is_none()
-                            && self
-                                .database
-                                .rules
-                                .get(parent.target)
-                                .is_some_and(|rule| rule.grouped_targets().is_none())
-                    } else {
-                        remake.open_error.is_some()
-                    }
+            // An unbuildable required source stops before its update is
+            // finished, even when the reader already reported the open error.
+            let required_source_missing_rule = self.required_source_remake().is_some()
+                && parent.is_none_or(|parent| {
+                    parent.branch.is_none()
+                        && rmake_core::filenames::archive_parts(parent.target).is_none()
+                        && self
+                            .database
+                            .rules
+                            .get(parent.target)
+                            .is_some_and(|rule| rule.grouped_targets().is_none())
                 });
             let source_or_archive_stop = !optional
                 && !keep_going
