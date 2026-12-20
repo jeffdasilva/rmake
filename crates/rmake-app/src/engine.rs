@@ -9692,6 +9692,17 @@ impl Engine {
         !self.parallel_graph() && self.ordinary_implicit_update() && self.secondary_input(target)
     }
 
+    fn parallel_searched_secondary_input(&self, target: &[u8]) -> bool {
+        self.parallel_graph()
+            && self.ordinary_implicit_update()
+            && self.options.no_rules
+            && !self.options.check_symlink_times
+            && self.shuffle.preserves_order()
+            && self.single_global_vpath_route()
+            && self.secondary_input(target)
+            && !self.has_requested_goal_name(target)
+    }
+
     fn phony_secondary(&self, name: &[u8]) -> bool {
         !self.remaking
             && self.active_makefile_remake.is_none()
@@ -9726,14 +9737,15 @@ impl Engine {
     // A file absent at the initial observation keeps its
     // intermediate status whether or not its recipe creates it. Reuse the
     // completed inputs without repeating secondary expansion or search.
-    fn completed_serial_intermediate(&self, name: &[u8]) -> bool {
+    fn completed_intermediate(&self, name: &[u8]) -> bool {
         self.file_traversals.outcome(name).is_some_and(|child| {
             !child.failed
                 && child.ran_refresh()
                 && !child.search_after_update
                 && (child.time.is_some() || !self.special(b".PHONY", name, false))
                 && (self.serial_secondary_input(name)
-                    || self.serial_missing_intermediate(name, *child))
+                    || self.serial_missing_intermediate(name, *child)
+                    || self.parallel_searched_secondary_input(name))
         }) && self
             .file_traversals
             .visit(name)
@@ -9769,7 +9781,7 @@ impl Engine {
     }
 
     fn recheck_intermediate(&self, name: &[u8], comparison: Option<SystemTime>) -> bool {
-        self.completed_serial_intermediate(name)
+        self.completed_intermediate(name)
             || (comparison.is_some()
                 && self
                     .assumptions
@@ -9946,14 +9958,15 @@ impl Engine {
     ) -> Inspection {
         let searched = self.aliases.resolve(target);
         let modes = MakefileModes::from_options(&self.options);
-        // A question pass with no work pending can observe the same
-        // searched clocks before admitting any updates.
-        let idle_query = modes.only_question()
+        // An idle parallel pass observes searched clocks before admitting
+        // updates. A pending scan keeps its existing scheduler state.
+        let idle_parallel = (modes.only_question()
+            || self.parallel_searched_secondary_input(target))
             && !self.remaking
             && self.parallel_jobs.is_empty()
             && self.pending_rules.is_empty()
             && self.pending_double_colon.is_empty();
-        let searched_secondary = (self.serial_goal_execution() || idle_query)
+        let searched_secondary = (self.serial_goal_execution() || idle_parallel)
             && self.active_makefile_remake.is_none()
             && (!modes.active() || modes.only_question())
             && !self.always_make()
@@ -21469,15 +21482,18 @@ impl Engine {
                     }
                     // An absent local output can now be found in a search
                     // directory. Settle the search before another inspection.
-                    let secondary =
-                        state.group.is_none() && self.serial_secondary_input(dependency);
+                    let parallel_secondary = state.group.is_none()
+                        && state.branch.is_none()
+                        && self.parallel_searched_secondary_input(dependency);
+                    let secondary = parallel_secondary
+                        || (state.group.is_none() && self.serial_secondary_input(dependency));
                     let settle = secondary
                         || (state.group.is_none()
                             && child.search_after_update
                             && self.serial_missing_intermediate(dependency, child));
                     let search_missing =
                         secondary && child.time.is_none() && child.search_after_update;
-                    if observe_intermediate
+                    if (observe_intermediate || parallel_secondary)
                         && !pending
                         && child.ran
                         && !child.failed
@@ -22636,7 +22652,7 @@ impl Engine {
         // A successful intermediate recipe may leave its output absent. Its
         // inspected inputs decide freshness, and the absent file neither
         // gained a timestamp nor changed on this visit.
-        if before.is_some() && child.time.is_none() && self.completed_serial_intermediate(name) {
+        if before.is_some() && child.time.is_none() && self.completed_intermediate(name) {
             return false;
         }
         if (child.completion == CompletionTime::AssumeNew

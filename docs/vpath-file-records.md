@@ -177,8 +177,11 @@ name in place. The first nested freshness inspection of a tentative
 `VPATH` secondary compares its searched timestamp and prerequisites
 before an ordinary visit chooses the file's final name and timestamp.
 Later consumers use that recorded timestamp for their own comparisons.
-A parallel question pass can observe a searched clock while its job
-queue and suspended updates are idle.
+Parallel updates can observe searched clocks while the job queue and
+suspended updates are idle. In an ordinary parallel build, a consumer
+settles the clock of an intermediate secondary after its deferred
+recipe completes. A secondary that remains absent makes no timestamp
+change for that consumer's `$?` list.
 
 ## Original coverage
 
