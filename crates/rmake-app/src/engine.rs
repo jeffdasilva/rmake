@@ -22999,7 +22999,14 @@ impl Engine {
         // freshness decision even when prerequisite diagnostics are disabled.
         let forced_recipe_less = always_make
             && !self.remaking
-            && branch.is_none()
+            // A double-colon declaration without prerequisites is
+            // unconditional. A what-if input can lose its original age
+            // during a forced intermediate update.
+            && (branch.is_none()
+                || (self.options.new_files.is_empty()
+                    && rule.dependencies.iter().any(|dependency| {
+                        !dependency.is_wait_barrier() && !dropped.contains(&dependency.name)
+                    })))
             && group.is_none()
             && before.is_some()
             && (!phony || assumed_phony || reopened_phony)

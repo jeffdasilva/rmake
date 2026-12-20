@@ -3308,6 +3308,25 @@ cases = [
 ]
 
 [[requirements]]
+id = "diagnostics.double-colon-forced-current"
+title = "Current recipe-less double-colon declarations under always-make"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+reference = "docs/debug-output.md"
+candidate_required = 8
+fixture_count = 8
+cases = [
+  "debug-double-colon-forced-current-first-older",
+  "debug-double-colon-forced-current-last-equal",
+  "debug-double-colon-forced-current-order-only",
+  "debug-double-colon-forced-current-newer-normal",
+  "debug-double-colon-forced-current-unconditional",
+  "debug-double-colon-forced-current-query-current",
+  "debug-double-colon-forced-current-what-if-deferred",
+  "debug-double-colon-forced-current-database",
+]
+
+[[requirements]]
 id = "diagnostics.double-colon-branch-missing"
 title = "Report the initial missing target for each visited double-colon declaration"
 status = "fixture-ready"
