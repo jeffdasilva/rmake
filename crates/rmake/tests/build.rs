@@ -75,6 +75,52 @@ fn executable_fixture(path: &Path, contents: &str, mode: u32) {
 }
 
 #[test]
+fn database_distinguishes_absent_archives_from_their_missing_members() {
+    for (present, expected) in [
+        (false, "#  Modification time never checked."),
+        (true, "#  File does not exist."),
+    ] {
+        for parallel in [false, true] {
+            for late in [false, true] {
+                let enable_database = if late { "$(eval MAKEFLAGS += -p)" } else { "" };
+                let makefile = format!(
+                    "all: lib.a(item.o) ; @:\nlib.a(item.o): ; @{enable_database}printf '%s\\n' '$@($%)' > seen\n"
+                );
+                let project = Project::new(makefile.as_bytes());
+                let archive = project.0.join("lib.a");
+                if present {
+                    fs::write(&archive, b"!<arch>\n").unwrap();
+                }
+                let mut command = project.command();
+                if parallel {
+                    command.args(["-j2", "--jobserver-style=pipe"]);
+                }
+                if !late {
+                    command.arg("-p");
+                }
+                let output = command.output().unwrap();
+                assert!(output.status.success(), "{:?}", output.stderr);
+                assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+                let stdout = String::from_utf8(output.stdout).unwrap();
+                let (_, record) = stdout.split_once("\nlib.a(item.o):\n").unwrap();
+                let (record, _) = record.split_once("\n\n").unwrap();
+                assert!(record.lines().any(|line| line == expected), "{record}");
+                assert!(record.contains("#  Successfully updated."), "{record}");
+                assert_eq!(
+                    fs::read(project.0.join("seen")).unwrap(),
+                    b"lib.a(item.o)\n"
+                );
+                if present {
+                    assert_eq!(fs::read(archive).unwrap(), b"!<arch>\n");
+                } else {
+                    assert!(!archive.exists());
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn database_clocks_follow_timezone_changed_by_a_loaded_module() {
     let project = Project::new(b"load ./clock_shift.so\ntarget:\nsource:\n");
     fs::write(
