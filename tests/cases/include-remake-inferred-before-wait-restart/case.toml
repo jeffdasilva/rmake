@@ -1,0 +1,12 @@
+id = "include-remake-inferred-before-wait-restart"
+requirement = "includes.remake"
+candidate = "required"
+description = "A parallel required include starts its inferred intermediate before the later worker and restarts after writing the include."
+provenance = "Original fixture using bounded worker coordination and fixed remake timestamps, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 0
+stdout = "read []\nrm x.mid\nread [1]\ngoal yes\n"
+stderr = ""
