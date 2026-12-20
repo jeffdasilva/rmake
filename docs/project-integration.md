@@ -295,6 +295,12 @@ stops the campaign before another engine starts.
 [GNU gzip 1.14](https://lists.gnu.org/archive/html/info-gnu/2025-04/msg00007.html)
 uses a common configure preparation with dependency tracking. The profiles build
 through `lib` and the top-level executable targets and watch `zip.o` and `gzip`.
+Both GNU gzip profiles accept `--cc` with an explicit case selection. A private
+compiler launcher lets configure use the selected executable even if its path
+has spaces. The build uses the generated compiler binding, including any C
+dialect option selected by configure. The report records that binding and
+requires it to agree in the root, library, and tests Makefiles.
+
 The `tailor.h` change replaces the compressed frame's Linux OS byte `3` with
 `255`. Executable checks verify both values and a nonempty round trip. The
 parallel profile also requires the exact upstream recursive announcements.
