@@ -22711,19 +22711,29 @@ impl Engine {
             display
         });
         let recipe_rule = display_rule.as_ref().unwrap_or(recipe_rule);
-        if group.is_none()
-            && !dropped.is_empty()
-            && let Some(captured) = self.expanded_prerequisites_mut(target, branch)
-        {
-            if let Some(positions) = &presentation_drops {
-                let mut index = 0;
-                captured.retain(|_| {
-                    let retain = !positions.contains(&index);
-                    index += 1;
-                    retain
-                });
-            } else {
-                captured.retain(|dependency| !dropped.contains(&dependency.name));
+        if group.is_none() && !dropped.is_empty() {
+            if rule.secondary.is_none() && self.expanded_prerequisites_mut(target, branch).is_none()
+            {
+                // Ordinary declarations need a separate display list only
+                // when traversal changed their prerequisites.
+                self.retain_expanded_prerequisites(
+                    target,
+                    branch,
+                    Some(&rule.dependencies),
+                    self.database_stem_prepared(target, branch),
+                );
+            }
+            if let Some(captured) = self.expanded_prerequisites_mut(target, branch) {
+                if let Some(positions) = &presentation_drops {
+                    let mut index = 0;
+                    captured.retain(|_| {
+                        let retain = !positions.contains(&index);
+                        index += 1;
+                        retain
+                    });
+                } else {
+                    captured.retain(|dependency| !dropped.contains(&dependency.name));
+                }
             }
         }
         let automatic_drops = display_rule.is_none().then_some(&dropped);

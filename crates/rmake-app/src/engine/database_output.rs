@@ -366,13 +366,16 @@ impl Engine {
             // Borrowing .DEFAULT's commands does not declare this file.
             view.is_target = false;
         }
-        if rule.is_some_and(|rule| rule.secondary.is_some())
-            && let Some(captured) = &self.database_expanded_prerequisites
-        {
+        if let Some(captured) = &self.database_expanded_prerequisites {
             view.expanded_prerequisites = captured
                 .get(name, branch)
                 .and_then(|record| record.dependencies.as_deref());
-        } else if let Some(leaves) = &self.prebound_leaves
+        }
+        let secondary_snapshot = rule.is_some_and(|rule| rule.secondary.is_some())
+            && self.database_expanded_prerequisites.is_some();
+        if view.expanded_prerequisites.is_none()
+            && !secondary_snapshot
+            && let Some(leaves) = &self.prebound_leaves
             && !leaves.unvisited.is_empty()
             && self.file_traversals.visit(name).is_none()
             && !self.file_traversals.has_outcome(name)
