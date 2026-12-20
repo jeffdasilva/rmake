@@ -1221,6 +1221,10 @@ class MuslProjectReportsTests(unittest.TestCase):
                     phases = ('fresh', 'fresh-smoke', *phases[1:])
                 prepare = ('configure',) if 'configure' in project else ()
                 prior_run = phases if failing_run == 2 else ()
+                patch_stage = profile_id == 'patch-2.8-parallel-fifo'
+                stage_phases = ('patch-install-failed', 'patch-install-exec', 'patch-install-smoke', 'patch-uninstall')
+                if patch_stage and failing_run == 2:
+                    prior_run += stage_phases
                 scheduled = (*prepare, *prior_run, 'failure')
                 pending = iter(scheduled)
 
@@ -1247,6 +1251,33 @@ class MuslProjectReportsTests(unittest.TestCase):
                     expected['smoke'] = project['smoke_stdout_hex']
                     if semantic_change is not None:
                         expected['fresh-smoke'] = semantic_change['fresh_smoke_stdout_hex']
+                    if patch_stage and phase == 'configure':
+                        (cwd / 'patch.man').write_bytes(b'patch manual\\n')
+                    if patch_stage and phase in stage_phases:
+                        failed_out, failed_err, exec_out, uninstall_out = integration.patch_stage_streams(cwd)
+                        manual = cwd / integration.PATCH_STAGE_MANUAL
+                        bin_dir = cwd / integration.PATCH_STAGE_BIN
+                        installed = bin_dir / 'patch'
+                        if phase == 'patch-install-failed':
+                            self.assertTrue(bin_dir.is_file())
+                            manual.parent.mkdir(parents=True)
+                            manual.write_bytes((cwd / 'patch.man').read_bytes())
+                            manual.chmod(0o644)
+                            return failed_out, failed_err, 2, None, False
+                        if phase == 'patch-install-exec':
+                            self.assertFalse(bin_dir.exists())
+                            bin_dir.mkdir()
+                            installed.write_bytes((cwd / 'src/patch').read_bytes())
+                            installed.chmod(0o755)
+                            return exec_out, b'', 0, None, False
+                        if phase == 'patch-install-smoke':
+                            self.assertTrue(installed.exists())
+                            expected = (semantic_change['fresh_smoke_stdout_hex']
+                                        if project.get('recover_config_header') else project['smoke_stdout_hex'])
+                            return bytes.fromhex(expected), b'', 0, None, False
+                        installed.unlink()
+                        manual.unlink()
+                        return uninstall_out, b'', 0, None, False
                     stderr = project.get('expected_build_stderr_hex', '') if phase in build_phases else ''
                     return bytes.fromhex(expected.get(phase, '')), bytes.fromhex(stderr), 0, None, False
 
@@ -1295,7 +1326,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                                                        'limit': None, 'leftovers': False})
                 else:
                     self.assertIsNone(row['preparation'])
-                self.assertEqual([len(run['parts']) for run in row['runs']], [len(phases)] * (failing_run - 1) + [1])
+                self.assertEqual([len(run['parts']) for run in row['runs']], [len(prior_run)] * (failing_run - 1) + [1])
                 [part] = row['runs'][-1]['parts']
                 observed = json.loads(integration.integration_records.restore(part, base=destination.parent))
                 self.assertEqual(observed, {'stdout_hex': failure[0].hex(), 'stderr_hex': failure[1].hex(),

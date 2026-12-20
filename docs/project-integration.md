@@ -322,6 +322,12 @@ exact directory announcements. The x86-64 dynamic musl job runs this FIFO
 profile with musl GNU Make and rmake and retains the full comparison report.
 The project executable uses the host compiler, and recipes use the host shell.
 
+The Patch FIFO build also installs into an absolute `DESTDIR` containing a
+space. A file blocks the staged `bin` directory, so recursive `make -k install`
+must report the error and still install the manual. An `install-exec` retry
+must stage the executable and retain the manual's identity. The staged
+executable applies the same patch before `uninstall` removes both staged files.
+
 The GNU Make profiles use the same release archive as the pinned reference,
 with their own dependency-tracking configuration and Guile/NLS disabled.
 They watch `src/version.o` and `make`. Changing `PACKAGE_VERSION` in `src/config.h`
