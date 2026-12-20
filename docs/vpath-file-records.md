@@ -102,6 +102,12 @@ same target](../tests/cases/vpath-dry-reentry-producer/Makefile) creates it.
 The [verbose trace](../tests/cases/vpath-dry-reentry-invalidation/Makefile)
 announces the target before checking the search directory again.
 
+A serial query also resolves a newly expanded prerequisite when its turn
+arrives. If VPATH merges into a previously declared destination or GPATH keeps
+the searched name, a repeated lookup of the same file reuses the visited
+record. The database shows one physical file record and retains both resolved
+prerequisite occurrences when a rule names the file twice.
+
 For a merge into an existing VPATH record, [secondary automatic variables](../tests/cases/vpath-secondary-reentry-automatics/Makefile)
 still show the original spelling on an immediate prerequisite. With
 [GPATH](../tests/cases/gpath-secondary-reentry-permanent/Makefile) that
