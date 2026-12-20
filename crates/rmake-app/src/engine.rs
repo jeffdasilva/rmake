@@ -23288,9 +23288,11 @@ impl Engine {
                 outcome.failed |= matches!(execution.status, Status::Failure | Status::Fatal);
                 outcome.fatal |= execution.status == Status::Fatal;
                 outcome.question_outdated |= execution.status == Status::Question;
+                // A fatal expansion can write the target before its
+                // recipe starts. Cleanup belongs to the recipe's update.
                 if self.intermediate(target)
                     && before.is_none()
-                    && (!implicit_group || !outcome.fatal || outcome.ran)
+                    && (execution.status != Status::Fatal || execution.ran)
                 {
                     self.cleanup_candidates.push(target.to_vec());
                 }
