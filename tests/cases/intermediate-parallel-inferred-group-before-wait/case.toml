@@ -1,0 +1,12 @@
+id = "intermediate-parallel-inferred-group-before-wait"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A grouped pattern rule starts an inferred prerequisite before the later worker crosses its wait barrier."
+provenance = "Original fixture using bounded worker coordination, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 0
+stdout = "done\nrm x.mid\n"
+stderr = ""

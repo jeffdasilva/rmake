@@ -1,0 +1,12 @@
+id = "intermediate-parallel-inferred-group-unbarred"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A grouped pattern owner admits its inferred prerequisite while another prerequisite is running under reverse shuffle."
+provenance = "Original fixture using bounded worker coordination, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "--shuffle=reverse"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 0
+stdout = "done\nrm x.mid\n"
+stderr = ""
