@@ -2476,3 +2476,22 @@ MAKEFLAGS += -p
 records = ["all: demo .src"]
 seen_hex = "64656d6f7c64656d6f2e7372630a2e7372637c0a"
 directory_identity = true
+
+[[case]]
+id = "archive-member-enters-container-name"
+makefile = '''
+lib.a(item.o): ; @$(file >>seen,$@($%)):
+'''
+records = []
+seen_hex = "6c69622e61286974656d2e6f290a"
+flags = ["-p"]
+explicit_goal = false
+
+[[case]]
+id = "archive-member-enters-container-name-late"
+makefile = '''
+lib.a(item.o): ; @$(eval MAKEFLAGS += -p)$(file >>seen,$@($%)):
+'''
+records = []
+seen_hex = "6c69622e61286974656d2e6f290a"
+explicit_goal = false
