@@ -21349,12 +21349,20 @@ impl Engine {
                 && !state.deferred_intermediates.is_empty()
                 && (can_build || trace_old)
             {
-                let observe_intermediate = !self.remaking
+                let serial_goal_update = !self.remaking
                     && self.active_makefile_remake.is_none()
                     && !self.parallel_graph()
-                    && state.branch.is_none()
+                    && state.branch.is_none();
+                let observe_intermediate = serial_goal_update
                     && self.ordinary_queries.first_verdict.is_none()
                     && !MakefileModes::from_options(&self.options).active();
+                let observe_recipe_less = serial_goal_update
+                    && state.before.is_some()
+                    && !state.phony
+                    && state.group.is_none()
+                    && !state.rule.record_only
+                    && state.rule.recipes.is_none()
+                    && self.local_implicit_context();
                 if state.waited_for_prerequisites && state.order.is_empty() {
                     // A suspended inspection may have finished after a
                     // later input was queued. Visit the earlier edge first.
@@ -21422,8 +21430,11 @@ impl Engine {
                     // A forced update can change a prerequisite of a recipe-less
                     // target too. Only its first occurrence observes that change.
                     let trace_query = visit == BuildVisit::DeferredQuery;
+                    // A recipe-less parent still reports a remake when a
+                    // deferred normal input changes during its update pass.
                     let observe_debug = (trace_query
-                        || (observe_intermediate && self.always_make()))
+                        || (observe_intermediate && self.always_make())
+                        || (observe_recipe_less && !state.rule.dependencies[index].order_only))
                         && self.output.debug_mask().has(crate::debug::Mask::BASIC);
                     let cached = observe_debug && self.file_traversals.has_outcome(dependency);
                     if observe && let Some(considered) = &mut self.debug_considered {

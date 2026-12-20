@@ -135,6 +135,24 @@ cases = [
 ]
 
 [[requirements]]
+id = "debug.recipe-less-intermediate-completion"
+title = "Verbose recipe-less decisions after deferred intermediate updates"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+reference = "docs/debug-output.md"
+candidate_required = 7
+fixture_count = 7
+cases = [
+  "debug-recipe-less-intermediate-completion-older",
+  "debug-recipe-less-intermediate-completion-equal",
+  "debug-recipe-less-intermediate-completion-newer-basic",
+  "debug-recipe-less-intermediate-completion-no-output",
+  "debug-recipe-less-intermediate-completion-dry",
+  "debug-recipe-less-intermediate-completion-touch",
+  "debug-recipe-less-intermediate-completion-query",
+]
+
+[[requirements]]
 id = "functions.eval"
 title = "Dynamic evaluation and double expansion"
 status = "fixture-ready"
