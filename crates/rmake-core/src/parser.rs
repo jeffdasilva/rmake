@@ -4715,13 +4715,16 @@ impl Database {
                     })
             });
             let destination = (!matches!(owner, ConditionalFlagBinding::Current)).then_some(target);
+            // A named conditional can retain the global canonical binding.
+            // Replay its existing command assignments at the declaration's origin.
+            let source = if matches!(owner, ConditionalFlagBinding::Global) {
+                FlagResetSource::RetainedCanonicalConditional
+            } else {
+                FlagResetSource::Other
+            };
             database.evaluation_scope = Some(std::mem::take(read));
-            let result = database.reset_assigned_flags(
-                assignment.origin,
-                destination,
-                FlagResetSource::Other,
-                context,
-            );
+            let result =
+                database.reset_assigned_flags(assignment.origin, destination, source, context);
             *read = database.evaluation_scope.take().expect("named flag scope");
             let extent = result?;
             read.qualify_named_flags(owner, assignment.private, assignment.export);
