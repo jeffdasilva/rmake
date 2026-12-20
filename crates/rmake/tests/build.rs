@@ -1845,6 +1845,67 @@ fn combining_query_and_dry_run_preserves_a_later_gpath_consumer() {
 }
 
 #[test]
+fn serial_touch_uses_searched_secondary_clocks_before_choosing_targets() {
+    for (route, input_clock, goals, stdout, created, touched) in [
+        (
+            "",
+            5,
+            &["out"][..],
+            "touch leaf\ntouch x\ntouch y\ntouch out\n",
+            &["leaf", "x", "y"][..],
+            "out",
+        ),
+        (
+            "GPATH = src\n",
+            15,
+            &["out", "other"][..],
+            "touch y\ntouch other\n",
+            &["y"][..],
+            "other",
+        ),
+    ] {
+        for (flags, physical) in [("-qt", true), ("-qnt", false)] {
+            let source = format!(
+                "VPATH = src\n{route}.SECONDARY: x y leaf\n\
+                 out: x y ; @$(file >>events,out $^ $?):\n\
+                 other: y ; @$(file >>events,other $^ $?):\n\
+                 x y: leaf ; @$(file >>events,mid=$@ $^ $?):\n\
+                 leaf: seed ; @$(file >>events,leaf=$@ $^ $?):\n"
+            );
+            let project = Project::new(source.as_bytes());
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [
+                ("out", 20),
+                ("other", 12),
+                ("seed", 10),
+                ("src/leaf", input_clock),
+            ] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+            let time = |name| {
+                fs::metadata(project.0.join(name))
+                    .unwrap()
+                    .modified()
+                    .unwrap()
+            };
+            let source_clock = time("src/leaf");
+            let output_clock = time(touched);
+
+            let result = project.command().arg(flags).args(goals).output().unwrap();
+            assert_eq!(result.status.code(), Some(0), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert!(!project.0.join("events").exists());
+            assert_eq!(time("src/leaf"), source_clock);
+            assert_eq!(time(touched) > output_clock, physical);
+            for target in created {
+                assert_eq!(project.0.join(target).exists(), physical);
+            }
+        }
+    }
+}
+
+#[test]
 fn parallel_searched_secondaries_settle_before_their_consumers() {
     for (route, first_clock, leaf, first_goal) in [
         ("VPATH = src\n", 20, "leaf", None),
