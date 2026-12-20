@@ -167,7 +167,9 @@ check both traces and all file times.
 When two missing intermediates share a source with no rule, a second
 current consumer also uses the inspected timestamp without a visible source
 visit. If that timestamp is newer than the second consumer, the trace visits
-the source inside the middle's update and both recipes run.
+the source inside the middle's update and both recipes run. Unrelated
+pattern rules leave this behavior intact. A matching pattern can change it
+when an earlier recipe creates a prerequisite for that rule.
 
 ## Enable verbose output during a build
 
