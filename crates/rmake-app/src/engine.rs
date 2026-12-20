@@ -9826,7 +9826,7 @@ impl Engine {
                             left.target == right.target && left.branch() == right.branch()
                         })
             })
-            && self.local_implicit_update()
+            && self.local_implicit_history_allowed()
             && !self.parallel_graph()
             && !self.always_make()
             && self.plain_intermediate_input(target)
