@@ -2078,50 +2078,53 @@ fn parallel_updates_use_tentative_vpath_scope_while_workers_are_idle() {
 
 #[test]
 fn explicit_vpath_secondaries_keep_their_scope_with_builtin_rules_enabled() {
-    for (options, status, events) in [
-        (
-            &[][..],
-            0,
-            "leaf=leaf.o Y seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \n",
-        ),
-        (
-            &["-j2", "--jobserver-style=pipe"][..],
-            0,
-            "leaf=leaf.o Y seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \n",
-        ),
-        (
-            &["-j3", "--jobserver-style=fifo", "-q"][..],
-            1,
-            "leaf=leaf.o Y seed seed\n",
-        ),
-    ] {
-        let project = Project::new(
-            b"VPATH = src\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
-               x: scope = X\n\
-               y: scope = Y\n\
-               out: x y ; @$(file >>events,out $^ $?):\n\
-               x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
-               leaf.o: $$(info expanded $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
-        );
-        fs::create_dir(project.0.join("src")).unwrap();
-        for (name, clock) in [("out", 20), ("seed", 10), ("src/leaf.o", 5)] {
-            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
-        }
+    for search in ["VPATH = src", "vpath %.o src", "vpath leaf.o src"] {
+        for (options, status, events) in [
+            (
+                &[][..],
+                0,
+                "leaf=leaf.o Y seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \n",
+            ),
+            (
+                &["-j2", "--jobserver-style=pipe"][..],
+                0,
+                "leaf=leaf.o Y seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \n",
+            ),
+            (
+                &["-j3", "--jobserver-style=fifo", "-q"][..],
+                1,
+                "leaf=leaf.o Y seed seed\n",
+            ),
+        ] {
+            let source = format!(
+                "{search}\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+                   x: scope = X\n\
+                   y: scope = Y\n\
+                   out: x y ; @$(file >>events,out $^ $?):\n\
+                   x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+                   leaf.o: $$(info expanded $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+            );
+            let project = Project::new(source.as_bytes());
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [("out", 20), ("seed", 10), ("src/leaf.o", 5)] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
 
-        let result = project
-            .command_with_builtins()
-            .args(options)
-            .arg("out")
-            .output()
-            .unwrap();
-        assert_eq!(result.status.code(), Some(status), "{result:?}");
-        assert!(result.stderr.is_empty(), "{result:?}");
-        assert_eq!(result.stdout, b"expanded leaf.o-X\n");
-        assert_eq!(
-            fs::read(project.0.join("events")).unwrap(),
-            events.as_bytes()
-        );
-        assert!(!project.0.join("leaf.o").exists());
+            let result = project
+                .command_with_builtins()
+                .args(options)
+                .arg("out")
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(status), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, b"expanded leaf.o-X\n");
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes()
+            );
+            assert!(!project.0.join("leaf.o").exists());
+        }
     }
 }
 
@@ -2174,55 +2177,58 @@ fn idle_parallel_vpath_inspection_uses_a_named_secondary_as_a_prerequisite_first
 
 #[test]
 fn explicit_gpath_secondaries_keep_search_names_with_builtin_rules_enabled() {
-    for (options, status, stdout, events) in [
-        (
-            &[][..],
-            0,
-            "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
-            "mid=y Y src/leaf.o src/leaf.o\nother y \n",
-        ),
-        (
-            &["-j2", "-q", "--jobserver-style=pipe"][..],
-            1,
-            "expand src/leaf.o-X\n",
-            "mid=y Y src/leaf.o src/leaf.o\n",
-        ),
-    ] {
-        let project = Project::new(
-            b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
-               x: scope = X\n\
-               y: scope = Y\n\
-               out: x y ; @$(file >>events,out $^ $?):\n\
-               other: y ; @$(file >>events,other $^ $?):\n\
-               x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
-               leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
-        );
-        fs::create_dir(project.0.join("src")).unwrap();
-        for (name, clock) in [("out", 20), ("other", 12), ("seed", 10), ("src/leaf.o", 15)] {
-            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
-        }
+    for search in ["VPATH = src", "vpath %.o src", "vpath leaf.o src"] {
+        for (options, status, stdout, events) in [
+            (
+                &[][..],
+                0,
+                "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
+                "mid=y Y src/leaf.o src/leaf.o\nother y \n",
+            ),
+            (
+                &["-j2", "-q", "--jobserver-style=pipe"][..],
+                1,
+                "expand src/leaf.o-X\n",
+                "mid=y Y src/leaf.o src/leaf.o\n",
+            ),
+        ] {
+            let source = format!(
+                "{search}\nGPATH = src\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+                   x: scope = X\n\
+                   y: scope = Y\n\
+                   out: x y ; @$(file >>events,out $^ $?):\n\
+                   other: y ; @$(file >>events,other $^ $?):\n\
+                   x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+                   leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+            );
+            let project = Project::new(source.as_bytes());
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [("out", 20), ("other", 12), ("seed", 10), ("src/leaf.o", 15)] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
 
-        let result = project
-            .command_with_builtins()
-            .args(options)
-            .args(["out", "other"])
-            .output()
-            .unwrap();
-        assert_eq!(result.status.code(), Some(status), "{result:?}");
-        assert!(result.stderr.is_empty(), "{result:?}");
-        assert_eq!(result.stdout, stdout.as_bytes());
-        assert_eq!(
-            fs::read(project.0.join("events")).unwrap(),
-            events.as_bytes()
-        );
-        assert_eq!(
-            fs::metadata(project.0.join("src/leaf.o"))
-                .unwrap()
-                .modified()
-                .unwrap(),
-            SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_015)
-        );
-        assert!(!project.0.join("leaf.o").exists());
+            let result = project
+                .command_with_builtins()
+                .args(options)
+                .args(["out", "other"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(status), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes()
+            );
+            assert_eq!(
+                fs::metadata(project.0.join("src/leaf.o"))
+                    .unwrap()
+                    .modified()
+                    .unwrap(),
+                SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_015)
+            );
+            assert!(!project.0.join("leaf.o").exists());
+        }
     }
 }
 
