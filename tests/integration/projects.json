@@ -525,7 +525,9 @@
         "MYLDFLAGS=-Wl,--build-id=none",
         "AR=ar rcsD"
       ],
-      "expected_build_stdout_hex": ""
+      "expected_build_stdout_hex": "",
+      "bytecode_smoke": "lua-bytecode-smoke.py",
+      "smoke_stdout_hex": "4c756120352e342d726d616b657c312c322c330a4c756120352e347c312c322c330a"
     },
     {
       "id": "patch-2.8-parallel-fifo",

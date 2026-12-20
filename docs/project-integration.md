@@ -229,6 +229,12 @@ recreated with the same bytes and mode and passes the same smoke test. The
 library, companion `luac` executable and existing object files must retain
 their identity and timestamps.
 
+The FIFO smoke also uses the two built `luac` executables to compile the
+same original script into stripped bytecode. Their chunks must be identical.
+The rebuilt Lua runs the stock chunk, and a retained stock interpreter runs
+the rebuilt chunk. Each load checks the sorted values and the version of
+the interpreter that ran it.
+
 The native AArch64 glibc job runs both Lua profiles with the optimized rmake
 build and uploads the reports for the pipe and FIFO comparisons.
 
