@@ -9953,6 +9953,25 @@ impl Engine {
             && self.modified(target).is_none()
     }
 
+    fn inspected_gpath_goal_can_rebind(&self, target: &[u8]) -> bool {
+        self.serial_goal_execution()
+            && self.ordinary_implicit_update()
+            && !self.always_make()
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && self.shuffle.preserves_order()
+            && !self.gpath_dirs.is_empty()
+            && self.single_global_vpath_route()
+            && self.aliases.contains_source_or_destination(target)
+            && self.has_requested_goal_file(target)
+            && !self.has_requested_goal_name(target)
+            && self.has_explicit_recipe(target)
+            && self
+                .file_traversals
+                .visit(target)
+                .is_some_and(|visit| visit.existing_intermediate == Some(true))
+    }
+
     fn remember_inspection(&mut self, target: &[u8], parent: ScopeParent<&[u8]>, existing: bool) {
         let previous_parent = self
             .file_traversals
@@ -9993,8 +10012,9 @@ impl Engine {
         if inspected_named_local
             || ((inspected_inferred || inspected_permanent)
                 && self.has_requested_goal_file(target)
-                && !self.target_contexts.contains_key(target)
-                && !self.database_contexts.contains_key(target))
+                && ((inspected_permanent && self.inspected_gpath_goal_can_rebind(target))
+                    || (!self.target_contexts.contains_key(target)
+                        && !self.database_contexts.contains_key(target))))
         {
             // A later goal can inherit the last inspection's parent before
             // a recipe runs. A missing local secondary may already have
@@ -10121,8 +10141,13 @@ impl Engine {
                         || self.gpath_dirs.is_empty()
                         || (!self.gpath_dirs.is_empty()
                             && if searched == target {
-                                !self.has_requested_goal_name(target)
-                                    && !self.file_traversals.has_outcome(searched)
+                                !self.file_traversals.has_outcome(searched)
+                                    && (!self.has_requested_goal_name(target)
+                                        || (serial
+                                            && !modes.active()
+                                            && parent.branch.is_none()
+                                            && self.marked_intermediate(parent.target)
+                                            && self.has_explicit_recipe(target)))
                             } else {
                                 // A settled alias can answer this edge by
                                 // its clock before expanding anything again.
@@ -17300,7 +17325,8 @@ impl Engine {
             let named_permanent_file = !self.gpath_dirs.is_empty()
                 && self.aliases.contains_source_or_destination(requested)
                 && self.has_requested_goal_name(requested);
-            let rebind_cached = self.missing_requested_secondary(requested);
+            let rebind_cached = self.missing_requested_secondary(requested)
+                || self.inspected_gpath_goal_can_rebind(requested);
             if let Some(owner) = self.inspected_goal_parents.remove(requested)
                 && (rebind_cached
                     || (!self.target_contexts.contains_key(requested)
