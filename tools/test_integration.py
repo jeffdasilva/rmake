@@ -405,6 +405,16 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(parallel['expected_build_stdout_hex'], '')
         self.assertEqual(parallel['expected_build_stderr_hex'], '')
 
+    def test_only_fifo_gnu_patch_recovers_the_generated_configuration_header(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        self.assertEqual([name for name, (project, _) in cases.items() if project.get('recover_config_header')],
+                         ['patch-2.8-parallel-fifo'])
+        fifo, serial = cases['patch-2.8-parallel-fifo']
+        self.assertIs(serial, cases['patch-2.8'][0])
+        self.assertEqual(fifo['header'], 'config.h')
+        self.assertEqual(fifo['watched'], ['src/version.o', 'src/patch'])
+
     def test_archive_recovery_requires_relinked_consumers_and_unmodified_objects(self):
         action = {'output': 'libx.a', 'relink': ['left', 'right'], 'preserve': ['one.o']}
         for fault in ('none', 'unchanged', 'older', 'object', 'content', 'noop'):
