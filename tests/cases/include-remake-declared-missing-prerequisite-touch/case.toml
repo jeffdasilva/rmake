@@ -1,0 +1,12 @@
+id = "include-remake-declared-missing-prerequisite-touch"
+requirement = "includes.remake"
+candidate = "required"
+description = "A named touch creates a missing ordinary prerequisite and rereads its include after another named source overlaps a worker."
+provenance = "Original fixture with fixed clocks and bounded worker coordination, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-k", "-t", "one.cfg", "x.config"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 0
+stdout = "read []\ntouch simulated\ntouch x.mid\ntouch ready\ntouch one.cfg\nread [1]\nmake: Nothing to be done for 'one.cfg'.\nmake: Nothing to be done for 'x.config'.\n"
+stderr = "make: *** [Makefile:13: partner] Error 3\nMakefile:5: Failed to remake makefile 'x.config'.\n"

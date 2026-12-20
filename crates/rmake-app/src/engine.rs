@@ -8405,10 +8405,7 @@ impl Engine {
                                     || self.simple_remake_prerequisite(
                                         dep,
                                         earlier_sources,
-                                        !primary
-                                            && modes.question
-                                            && !modes.dry_run
-                                            && !modes.touch,
+                                        !primary && modes.active(),
                                     )
                             })))
                     && rule.recipes.is_some()
@@ -8623,7 +8620,7 @@ impl Engine {
         &self,
         dependency: &Dependency,
         earlier_sources: &[(Makefile, bool)],
-        simulate_missing: bool,
+        allow_missing_leaf: bool,
     ) -> bool {
         use rmake_core::filenames::{archive_parts, without_dot_prefix};
 
@@ -8675,9 +8672,9 @@ impl Engine {
         match fs::metadata(os(name)) {
             Ok(metadata) => metadata.is_file() && (ordinary || local_leaf),
             Err(error) => {
-                // The named query can visit a missing ordinary leaf without
-                // starting its recipe. Keep the expansion in the graph visit.
-                simulate_missing
+                // The active mode handles this missing ordinary input.
+                // Recipe expansion stays in the graph visit.
+                allow_missing_leaf
                     && ordinary
                     && local_leaf
                     && error.kind() == io::ErrorKind::NotFound
