@@ -1299,6 +1299,57 @@ fn assumed_new_phony_goal_compares_inputs_before_skipping_its_recipe() {
 }
 
 #[test]
+fn a_later_consumer_can_bind_an_unbuilt_inferred_intermediate() {
+    let cases = [
+        (
+            "left",
+            20,
+            8,
+            &["first", "second"][..],
+            "rmake: 'first' is up to date.\n",
+            "leaf RIGHT\nright\nsecond\n",
+        ),
+        (
+            "left",
+            20,
+            20,
+            &["first", "second", "leaf"][..],
+            "rmake: 'first' is up to date.\nrmake: 'second' is up to date.\n",
+            "leaf RIGHT\n",
+        ),
+        (
+            "left right",
+            8,
+            20,
+            &["first", "second"][..],
+            "rmake: 'second' is up to date.\n",
+            "leaf LEFT\nleft\nright\nfirst\n",
+        ),
+    ];
+    for (first_list, first_time, second_time, goals, stdout, seen) in cases {
+        let source = format!(
+            ".SECONDARY: left right leaf\nleft: SCOPE = LEFT\nright: SCOPE = RIGHT\n\
+             first: {first_list} ; @$(file >>events,$@):\nsecond: right ; @$(file >>events,$@):\n\
+             left right: leaf ; @$(file >>events,$@):\nl%: seed ; @$(file >>events,$@ $(SCOPE)):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for (name, clock) in [
+            ("first", first_time),
+            ("second", second_time),
+            ("leaf", 5),
+            ("seed", 10),
+        ] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project.command().args(goals).output().unwrap();
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(fs::read(project.0.join("events")).unwrap(), seen.as_bytes());
+    }
+}
+
+#[test]
 fn repeated_intermediate_inputs_prune_the_original_record_during_inspection() {
     for (search, name) in [
         ("VPATH = src", "leaf"),
