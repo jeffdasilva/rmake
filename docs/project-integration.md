@@ -176,6 +176,13 @@ staged shared object and verifies its changed version and compression round
 trip. The report includes the failed install's full filesystem, the blocker's
 metadata and the staged payload's metadata before and after the no-op.
 
+The default shared profile also runs zlib's upstream static and shared tests
+after staged reinstall. A truncated `libz.so.1` entry remains in place on an
+ordinary build. With keep-going enabled, the shared test reports the loader
+failure and the static test succeeds. Rebuilding the versioned library must
+restore both library links and both shared executables. The recovered shared
+test must pass with the static build and staged files preserved.
+
 ### Build a client with the installed zlib archive
 
 Run `make test-integration-zlib-consumer` for an additional check of

@@ -319,6 +319,73 @@ def recover_missing_output(step, work, files, recovery, command, witness):
     return errors
 
 
+ZLIB_TEST_STDOUT = (
+    b'hello world\n'
+    b'zlib version 1.3.2-rmake = 0x1320, compile flags = 0xa9\n'
+    b'uncompress(): hello, hello!\n'
+    b'gzread(): hello, hello!\n'
+    b'gzgets() after gzseek:  hello!\n'
+    b'inflate(): hello, hello!\n'
+    b'large_inflate(): OK\n'
+    b'after inflateSync(): hello, hello!\n'
+    b'inflate with dictionary: hello, hello!\n'
+)
+
+
+def zlib_shared_alias_retry(step, work, files, command):
+    alias = work / 'libz.so.1'
+    library = work / 'libz.so.1.3.2'
+    alias_key = 'work/libz.so.1'
+    if (files.get(alias_key, {}).get('target') != library.name
+            or files.get('work/libz.so', {}).get('target') != library.name):
+        raise h.HarnessError('shared zlib build must start with both links to the versioned library')
+    objects = [path.name for pattern in ('*.o', '*.lo') for path in work.glob(pattern)]
+    staged = [name.removeprefix('work/') for name, entry in files.items()
+              if name.startswith('work/stage/') and entry['type'] in ('file', 'symlink')]
+    retained = retained_file_metadata(work, (*objects, *staged, 'libz.a', 'example', 'minigzip'),
+                                      allow_symlinks=True)
+    shared = ('libz.so.1.3.2', 'examplesh', 'minigzipsh')
+    before = retained_file_metadata(work, shared)
+    alias.unlink()
+    alias.write_bytes(b'owned invalid zlib loader alias\n')
+    malformed = files | h.snapshot({alias_key: alias})
+    driver = [*command[:-1], '-j1']
+    noop = step('shared-alias-noop', [*driver, 'shared'])
+    if (noop.stdout or noop.stderr or noop.filesystem != malformed
+            or retained_file_metadata(work, before) != before
+            or retained_file_metadata(work, retained, allow_symlinks=True) != retained):
+        raise h.HarnessError('the ordinary shared target must preserve the undeclared loader alias')
+
+    failed = step('shared-test-failed', [*driver, '-k', 'testshared', 'teststatic'], expected_status=2)
+    loader_error = (b'./minigzipsh: error while loading shared libraries: '
+                    + os.fsencode(alias) + b': file too short\n')
+    expected_failure = b'\t\t*** zlib shared test FAILED ***\n' + ZLIB_TEST_STDOUT + b'\t\t*** zlib test OK ***\n'
+    if (failed.stdout != expected_failure
+            or failed.stderr != loader_error * 2 + b'make: *** [Makefile:97: testshared] Error 1\n'
+            or failed.filesystem != malformed or retained_file_metadata(work, before) != before
+            or retained_file_metadata(work, retained, allow_symlinks=True) != retained):
+        raise h.HarnessError('shared loader failure must leave the static test running and preserve the build')
+
+    alias.unlink()
+    library.unlink()
+    retried = step('shared-alias-retry', [*driver, 'shared'])
+    recovered = retained_file_metadata(work, shared)
+    if (retried.stdout or retried.stderr != b"rmdir: failed to remove 'objs': No such file or directory\n"
+            or retried.filesystem != files
+            or any(recovered[name]['mtime_ns'] <= before[name]['mtime_ns'] for name in shared)
+            or retained_file_metadata(work, retained, allow_symlinks=True) != retained):
+        raise h.HarnessError('rebuilding the versioned library must restore its links and relink only shared clients')
+
+    tested = step('shared-test-retry', [*driver, 'testshared'])
+    final = step('shared-alias-recovered-noop', [*driver, 'shared'])
+    if (tested.stdout != ZLIB_TEST_STDOUT + b'\t\t*** zlib shared test OK ***\n' or tested.stderr
+            or final.stdout or final.stderr or tested.filesystem != files or final.filesystem != files
+            or retained_file_metadata(work, recovered) != recovered
+            or retained_file_metadata(work, retained, allow_symlinks=True) != retained):
+        raise h.HarnessError('repaired shared library and clients must pass the upstream test and remain unchanged')
+    return {'shared_before': before, 'shared_after': recovered, 'retained': retained}
+
+
 def blocked_install(step, work, files, install_command, retained):
     # zlib installs libraries and metadata first. A file at the empty header
     # directory makes the ignored mkdir and the subsequent copy both fail.
@@ -545,6 +612,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         expected_stdout['clean'] = stdout.replace(b'@MAKE@', os.fsencode(runtime / 'bin/make'))
     staged = project.get('staged_install')
     uninstall = None
+    alias_retry = project['id'] == ZLIB_SHARED and not (install_retry or zlib_consumer)
+    if alias_retry:
+        expected_steps += 5
     smoke_command = project['smoke']
     if staged is not None:
         if change is None:
@@ -695,6 +765,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                     check(['reinstalled shared library smoke changed the recovered tree'])
                 if not validate_smoke(reinstall_smoke, expected_smoke):
                     check(['independent reinstalled shared library smoke bytes'])
+                if alias_retry:
+                    run['shared_alias_retry'] = zlib_shared_alias_retry(
+                        step, runtime / 'work', reinstall_smoke.filesystem, command)
                 if zlib_consumer:
                     run['consumer_rebuilt'] = staged_consumer(
                         step, runtime / 'work', reinstall_smoke.filesystem, consumer_command,
