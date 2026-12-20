@@ -1,0 +1,11 @@
+id = "intermediate-serial-keep-secondary"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Serial keep-going updates a named secondary prerequisite after a shell failure."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-k"]
+
+[expected]
+exit_code = 2
+stdout = "resumed\n"
+stderr = "make: *** [Makefile:3: broken] Error 1\nmake: Target 'all' not remade because of errors.\n"
