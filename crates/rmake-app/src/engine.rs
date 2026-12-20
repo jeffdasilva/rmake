@@ -12838,12 +12838,12 @@ impl Engine {
         } else {
             None
         };
+        if let Some(history) = self.database.database_history()
+            && !self.database.file_records.contains(archive)
+        {
+            history.intern(archive);
+        }
         if rebuilt_from.is_some() {
-            if !self.database.file_records.contains(archive)
-                && let Some(history) = self.database.database_history()
-            {
-                history.intern(archive);
-            }
             self.database.file_records.enter_prerequisite(archive);
         } else {
             self.database.file_records.insert(archive);

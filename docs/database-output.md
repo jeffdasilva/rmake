@@ -59,6 +59,9 @@ A suffix recipe declared with `&:` keeps its peer list on the explicit
 declaration. The converted pattern has one output. Using that pattern
 leaves the original suffix target available for an explicit build.
 
+When the first archive-member visit enters its container in the file table,
+the string cache records the container spelling. Later visits reuse that record.
+
 After a successful archive-member recipe, the database leaves the member's
 timestamp unchecked if the archive still does not exist. If the archive
 exists and has no matching member, the database reports the member missing.
