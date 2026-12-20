@@ -352,6 +352,43 @@ records = ["all: n | n z"]
 flags = ["-p", "-t"]
 
 [[case]]
+id = "explicit-group-touch-existing-owner"
+makefile = '''
+all peer &: n ; @$(file >seen,unexpected):
+'''
+records = ["all: n"]
+flags = ["-p", "-t", "-B"]
+existing = true
+
+[[case]]
+id = "implicit-group-touch-existing-owner"
+makefile = '''
+a% peer% &: n ; @$(file >seen,unexpected):
+'''
+records = ["all: n"]
+flags = ["-p", "-t", "-B"]
+existing = true
+directory_identity = true
+
+[[case]]
+id = "explicit-group-dry-touch-existing-owner"
+makefile = '''
+all peer &: n ; @$(file >seen,unexpected):
+'''
+records = ["all: n"]
+flags = ["-p", "-t", "-n", "-B"]
+existing = true
+
+[[case]]
+id = "explicit-group-current-touch-control"
+makefile = '''
+all n &: z ; @$(file >seen,unexpected):
+'''
+records = ["all: z"]
+flags = ["-p", "-t"]
+existing = true
+
+[[case]]
 id = "secondary-waits-stop-at-partition-boundaries"
 makefile = '''
 .SECONDEXPANSION:

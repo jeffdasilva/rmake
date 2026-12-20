@@ -23146,7 +23146,6 @@ impl Engine {
                     && !self.remaking
                     && !self.parallel_graph()
                     && branch.is_none()
-                    && rule.grouped_targets().is_none()
                     && execution.status == Status::Success
                     && outcome.completion == CompletionTime::AssumeNew
                 {
