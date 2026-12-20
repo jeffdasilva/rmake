@@ -2051,6 +2051,42 @@ fn parallel_queries_keep_tentative_vpath_scope_while_workers_are_idle() {
 }
 
 #[test]
+fn a_completed_named_secondary_keeps_its_expansion_on_a_later_check() {
+    for (command, seed_time, rebuilt) in [
+        (":", 10, false),
+        (":", 30, true),
+        ("printf saved >leaf", 10, true),
+    ] {
+        let source = format!(
+            ".SECONDARY: x y leaf\n.SECONDEXPANSION:\n\
+             out: x y ; @$(file >>events,out):\n\
+             x y: leaf ; @$(file >>events,$@):\n\
+             leaf: $$(info expanded-$$@) seed ; @$(file >>events,leaf){command}\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file("out", b"out", 1_600_000_020, 0);
+        project.file("seed", b"seed", 1_600_000_000 + seed_time, 0);
+
+        let result = project.command().args(["leaf", "out"]).output().unwrap();
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        if rebuilt {
+            assert_eq!(result.stdout, b"expanded-leaf\n");
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                b"leaf\nx\ny\nout\n"
+            );
+        } else {
+            assert_eq!(
+                result.stdout,
+                b"expanded-leaf\nrmake: 'out' is up to date.\n"
+            );
+            assert_eq!(fs::read(project.0.join("events")).unwrap(), b"leaf\n");
+        }
+    }
+}
+
+#[test]
 fn parallel_searched_secondaries_settle_before_their_consumers() {
     for (route, first_clock, leaf, first_goal) in [
         ("VPATH = src\n", 20, "leaf", None),
