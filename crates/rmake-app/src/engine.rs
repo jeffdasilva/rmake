@@ -23246,9 +23246,12 @@ impl Engine {
                     } else {
                         CompletionTime::Refresh
                     };
+                // A worker may execute every line despite dry-run mode.
+                // Its reap decides whether any command was only printed.
                 if self.options.dry_run
                     && !self.options.question
                     && !self.options.touch
+                    && !execution.pending
                     && (rule.grouped_targets().is_none() || implicit_group)
                     && (outcome.completion == CompletionTime::AssumeNew
                         || (implicit_group

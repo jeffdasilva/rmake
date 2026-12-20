@@ -89,6 +89,52 @@ records = ["all: n z n n n | gate gate"]
 flags = ["-n"]
 
 [[case]]
+id = "parallel-dry-run-forced-recipe-retains-absent-clock"
+makefile = "all: ; +@printf 'forced\\n' >seen\n"
+records = ["all:"]
+seen_hex = "666f726365640a"
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
+id = "parallel-dry-run-forced-recipe-retains-written-clock"
+makefile = "seen: ; +@printf 'forced\\n' >$@; touch -d @1600000002 $@\n"
+records = []
+seen_hex = "666f726365640a"
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe"]
+explicit_goal = false
+
+[[case]]
+id = "parallel-dry-run-forced-and-printed-recipe-control"
+makefile = '''
+all:
+	+@printf 'forced\n' >seen
+	@false
+'''
+records = ["all:"]
+seen_hex = "666f726365640a"
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
+id = "parallel-dry-run-forced-grouped-recipe-control"
+makefile = '''
+all: group peer
+group peer &: ; +@printf 'forced\n' >seen
+'''
+records = ["all: group peer"]
+seen_hex = "666f726365640a"
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
+id = "parallel-dry-run-forced-double-colon-recipe-control"
+makefile = '''
+all:: ; +@printf 'forced\n' >seen
+all:: ; @false
+'''
+records = ["all::", "all::"]
+seen_hex = "666f726365640a"
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
 id = "touch-bypasses-preparation"
 makefile = '''
 .PHONY: all
