@@ -233,6 +233,14 @@ their identity and timestamps.
 The native AArch64 glibc job runs both Lua profiles with the optimized rmake
 build and uploads the reports for the pipe and FIFO comparisons.
 
+The FIFO profile stages the stock Lua package using upstream `make install`.
+After the version rebuild, `install TO_BIN=luac` updates the staged compiler
+while preserving the stock interpreter and a user module. The refreshed
+compiler generates a chunk that the stock interpreter must still load.
+`install TO_BIN=lua` then updates the interpreter while preserving the
+compiler and generated chunk. The new interpreter loads the same user module
+from the staged path, and a build no-op preserves the package.
+
 ### Recursive link failure and retry
 
 Run `make test-integration-retry` to exercise a failed link under both Lua

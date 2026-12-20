@@ -492,6 +492,104 @@ def build_snapshot_limits(project):
     return limits
 
 
+LUA_PACKAGE_FILES = {
+    'bin/lua': 'src/lua', 'bin/luac': 'src/luac',
+    'include/lua.h': 'src/lua.h', 'include/luaconf.h': 'src/luaconf.h',
+    'include/lualib.h': 'src/lualib.h', 'include/lauxlib.h': 'src/lauxlib.h', 'include/lua.hpp': 'src/lua.hpp',
+    'lib/liblua.a': 'src/liblua.a', 'man/man1/lua.1': 'doc/lua.1', 'man/man1/luac.1': 'doc/luac.1',
+}
+LUA_PACKAGE_DIRS = ('work/stage/share/lua/5.4', 'work/stage/lib/lua/5.4')
+LUA_PACKAGE_SOURCE = 'stage/share/lua/5.4/rmake_stage.lua'
+LUA_PACKAGE_CHUNK = 'stage/share/lua/5.4/rmake_stage.luac'
+LUA_PACKAGE_LOAD = [
+    './stage/bin/lua', '-E', '-e',
+    'package.path = "stage/share/lua/5.4/?.luac"; package.cpath = ""; '
+    'local m = require("rmake_stage"); table.sort(m.values); '
+    'io.write(_VERSION, "|", m.message, "|", table.concat(m.values, ","), "\\n")',
+]
+LUA_PACKAGE_MIXED = (b'Lua 5.4-rmake.9  Copyright (C) 1994-2026 Lua.org, PUC-Rio\n'
+                     b'Lua 5.4|installed package|1,2,3\n')
+LUA_PACKAGE_REFRESHED = b'Lua 5.4-rmake|installed package|1,2,3\n'
+
+
+def lua_package_files(files):
+    return {'work/stage/' + name: dict(files['work/' + source], mode=0o755 if name.startswith('bin/') else 0o644)
+            for name, source in LUA_PACKAGE_FILES.items()}
+
+
+def stage_stock_lua(step, work, files, command):
+    if 'work/stage' in files:
+        raise h.HarnessError('stock Lua install requires a fresh stage')
+    payload = lua_package_files(files)
+    directories = set(LUA_PACKAGE_DIRS)
+    directories.update(str(parent) for name in (*payload, *LUA_PACKAGE_DIRS) for parent in PurePosixPath(name).parents
+                       if parent.is_relative_to('work/stage'))
+    stage = payload | {name: {'type': 'directory', 'mode': 0o755} for name in directories}
+    stock = step('lua-stage-stock', [*command[:-1], 'INSTALL_TOP=../stage', 'install'])
+    if not validate_smoke(stock, b'') or stock.filesystem != files | stage:
+        raise h.HarnessError('stock Lua install must stage exactly the SDK and interpreter package')
+
+    module = work / LUA_PACKAGE_SOURCE
+    module.write_bytes(b"return {message = 'installed package', values = {3, 1, 2}}\n")
+    stage |= h.snapshot({'work/' + LUA_PACKAGE_SOURCE: module})
+    paths = (*('stage/' + name for name in LUA_PACKAGE_FILES), LUA_PACKAGE_SOURCE)
+    return {'files': stage, 'retained': retained_file_metadata(work, paths)}
+
+
+def refresh_staged_lua(step, work, files, command, watched, stock):
+    prefix = 'work/stage'
+    if ({name: entry for name, entry in files.items() if name == prefix or name.startswith(prefix + '/')}
+            != stock['files'] or retained_file_metadata(work, stock['retained']) != stock['retained']):
+        raise h.HarnessError('rebuilt Lua must preserve the stock installed package')
+    payload = lua_package_files(files)
+    for name in ('work/stage/bin/lua', 'work/stage/bin/luac'):
+        if payload[name]['sha256'] == stock['files'][name]['sha256']:
+            raise h.HarnessError('Lua package refresh requires rebuilt interpreter and compiler bytes')
+    build = set(watched) | {str(path.relative_to(work)) for path in (work / 'src').glob('*.o')}
+    preserved = retained_file_metadata(work, build)
+    preserved.update({LUA_PACKAGE_SOURCE: stock['retained'][LUA_PACKAGE_SOURCE]})
+
+    install = [*command[:-1], 'INSTALL_TOP=../stage']
+    compiler = step('lua-stage-install-luac', [*install, 'TO_BIN=luac', 'install'])
+    lua = 'stage/bin/lua'
+    luac = 'stage/bin/luac'
+    mixed = files | payload | {'work/' + lua: stock['files']['work/' + lua]}
+    original_lua = preserved | {lua: stock['retained'][lua]}
+    if (not validate_smoke(compiler, b'') or compiler.filesystem != mixed
+            or retained_file_metadata(work, original_lua) != original_lua):
+        raise h.HarnessError('selective Lua compiler install must retain the stock interpreter and user module')
+    mixed_products = original_lua | retained_file_metadata(work, ('stage/' + name for name in LUA_PACKAGE_FILES))
+
+    mixed_script = (shlex.join(['./' + luac, '-s', '-o', LUA_PACKAGE_CHUNK, LUA_PACKAGE_SOURCE]) + '\n'
+                    + shlex.join(['./' + luac, '-v']) + '\n' + shlex.join(LUA_PACKAGE_LOAD))
+    compiled = step('lua-stage-mixed-load', ['/bin/sh', '-ec', mixed_script], 10)
+    chunk_key = 'work/' + LUA_PACKAGE_CHUNK
+    chunk = compiled.filesystem.get(chunk_key, {})
+    if (not validate_smoke(compiled, LUA_PACKAGE_MIXED) or chunk.get('type') != 'file'
+            or not base64.b64decode(chunk['content']).startswith(b'\x1bLua')
+            or compiled.filesystem != mixed | {chunk_key: chunk}
+            or retained_file_metadata(work, mixed_products) != mixed_products):
+        raise h.HarnessError('stock installed Lua must load the refreshed installed compiler chunk')
+
+    preserve_after_compile = preserved | retained_file_metadata(work, (luac, LUA_PACKAGE_CHUNK))
+    interpreter = step('lua-stage-install-lua', [*install, 'TO_BIN=lua', 'install'])
+    expected = files | payload | {chunk_key: chunk}
+    if (not validate_smoke(interpreter, b'') or interpreter.filesystem != expected
+            or retained_file_metadata(work, preserve_after_compile) != preserve_after_compile):
+        raise h.HarnessError('selective Lua interpreter install must retain the staged compiler and its chunk')
+    refreshed = preserve_after_compile | retained_file_metadata(work, ('stage/' + name for name in LUA_PACKAGE_FILES))
+
+    smoke = step('lua-stage-refreshed-load', LUA_PACKAGE_LOAD, 10)
+    noop = step('lua-stage-build-noop', command)
+    if (not validate_smoke(smoke, LUA_PACKAGE_REFRESHED) or not validate_smoke(noop, b'')
+            or smoke.filesystem != expected or noop.filesystem != expected
+            or retained_file_metadata(work, refreshed) != refreshed):
+        raise h.HarnessError('refreshed installed Lua must run the retained chunk and preserve the complete package')
+    return {'stock_interpreter': stock['retained'][lua], 'refreshed_interpreter': refreshed[lua],
+            'retained_compiler': refreshed[luac], 'chunk_sha256': chunk['sha256'],
+            'preserved_package': refreshed}
+
+
 def configuration_errors(profile, value):
     errors = []
     if value.stderr or not configuration_stdout_matches(profile, value.stdout):
@@ -530,6 +628,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     comparisons = []
     change = project.get('header_rebuild')
     expected_steps = 5 if change is not None else 4
+    lua_stage_refresh = project['id'] == 'lua-5.4.9-parallel-fifo'
+    if lua_stage_refresh:
+        expected_steps += 6
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -680,6 +781,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 consumer_command = [*command[:-1], '-rR', '-C', 'consumer', 'check']
                 run['consumer_fresh'] = staged_consumer(
                     step, runtime / 'work', noop_observation.filesystem, consumer_command)
+            if lua_stage_refresh:
+                stock_package = stage_stock_lua(step, runtime / 'work', steps[-1].filesystem, command)
             header_name = safe_name(project['header'])
             header = runtime / 'work' / header_name
             header.write_bytes(rebuilt_header(project, header.read_bytes()))
@@ -738,6 +841,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 clean_smoke = step('clean-rebuild-smoke', smoke_command, 10)
                 if not validate_smoke(clean_smoke, expected_smoke):
                     check(['independent clean rebuild executable smoke bytes'])
+            if lua_stage_refresh:
+                run['staged_package_refresh'] = refresh_staged_lua(
+                    step, runtime / 'work', steps[-1].filesystem, command, project['watched'], stock_package)
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:
