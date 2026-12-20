@@ -5544,10 +5544,14 @@ impl Engine {
                             stopped: None,
                             // The diagnostic uses the first read's saved error,
                             // selected by the current occurrence's policy.
-                            open_error: if report_include_error {
+                            open_error: if makefile.optional {
+                                None
+                            } else if report_include_error {
                                 first.get().1.clone()
                             } else {
-                                None
+                                // Keep the visit's failed-open state. Its
+                                // diagnostic was handled by the named reader.
+                                first.get().1.as_ref().map(|_| Rc::new(Cell::new(None)))
                             },
                         });
                         if let Some(context) = &context {
