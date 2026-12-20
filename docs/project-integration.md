@@ -119,6 +119,13 @@ the edited input tree and the watched outputs must be absent. Rebuilding
 must restore the same file bytes and modes and pass the checksum smoke
 again. The set of compiler objects can vary with the host architecture.
 
+After its clean rebuild, the xxHash profile also stages the upstream static
+SDK in a disposable `DESTDIR`. A directory blocks installation of `libxxhash.pc`.
+Keep-going must still stage the archive and public headers. Once the blocker is
+removed, retrying only the pkg-config install target must preserve the generated
+metadata, the built CLI, and the other staged files. A native client then
+reports the versions from both the installed header and the staged archive.
+
 The serial [zlib 1.3.2](https://zlib.net/) profile watches `adler32.o`, `libz.a`
 and `minigzip`, then checks a compression/decompression round trip. Both serial
 profiles append an original comment to their watched header to trigger a rebuild.
