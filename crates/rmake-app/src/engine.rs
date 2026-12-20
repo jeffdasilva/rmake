@@ -9956,28 +9956,49 @@ impl Engine {
         recheck: bool,
         first_parent_inspection: bool,
     ) -> Inspection {
-        let prepared = if rmake_core::filenames::archive_parts(target).is_some() {
-            match self.prepare_search_name(target) {
-                Ok(prepared) => prepared,
-                Err(()) => {
-                    return Inspection {
-                        outcome: Outcome {
-                            failed: true,
-                            fatal: true,
-                            ..Outcome::default()
-                        },
-                        pending: false,
-                        needs_rebuild: false,
-                    };
+        let searched = self.aliases.resolve(target);
+        let modes = MakefileModes::from_options(&self.options);
+        // Retain the permanent search name while comparing a secondary
+        // against the ultimate consumer. Its update still happens later.
+        let permanent_secondary = !self.gpath_dirs.is_empty()
+            && self.serial_goal_execution()
+            && self.active_makefile_remake.is_none()
+            && (!modes.active() || modes.only_question())
+            && !self.always_make()
+            && self.options.no_rules
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && self.shuffle.preserves_order()
+            && self.single_global_vpath_route()
+            && (self.secondary_input(target) || self.secondary_input(searched))
+            && self.database.rules.get(searched).is_some_and(|rule| {
+                !rule.record_only && rule.implicit_pattern.is_none() && rule.secondary.is_none()
+            });
+        let prepared =
+            if permanent_secondary || rmake_core::filenames::archive_parts(target).is_some() {
+                match self.prepare_search_name(target) {
+                    Ok(prepared) => prepared,
+                    Err(()) => {
+                        return Inspection {
+                            outcome: Outcome {
+                                failed: true,
+                                fatal: true,
+                                ..Outcome::default()
+                            },
+                            pending: false,
+                            needs_rebuild: false,
+                        };
+                    }
                 }
-            }
-        } else {
-            None
-        };
+            } else {
+                None
+            };
+        let permanent_secondary = permanent_secondary && prepared.is_some();
         let target = prepared.as_deref().unwrap_or(target);
         // The input of an assumed-old intermediate may itself be
         // intermediate. Only its age and its own inputs matter here.
         let recheck = recheck
+            || permanent_secondary
             || (self.ignores_file_rules(parent.target)
                 && self.inspect_as_intermediate(target)
                 && !self.special(b".PHONY", target, false));
@@ -10014,6 +10035,7 @@ impl Engine {
                     || self.file_traversals.has_outcome(target)))
             || self.pending(target)
             || !(self.inspect_as_intermediate(target)
+                || permanent_secondary
                 || (recheck && self.marked_intermediate(self.aliases.resolve(target))))
             || self.special(b".PHONY", target, false);
         // A shared source already inspected under another intermediate can
