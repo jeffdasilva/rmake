@@ -566,12 +566,19 @@ impl Engine {
             };
             (result, cached)
         };
-        // A successful recipe can leave the archive container absent. The
-        // member's timestamp is still unchecked until the container is found.
+        // An absent archive leaves its member's timestamp unchecked. A
+        // question verdict that skipped the recipe keeps that observation.
         let archive_unchecked = database_result == DatabaseResult::Outcome
             && cached.is_none()
-            && timestamp_outcome
-                .is_some_and(|outcome| outcome.completion == CompletionTime::ArchiveUnknown);
+            && timestamp_outcome.is_some_and(|outcome| match outcome.completion {
+                CompletionTime::ArchiveUnknown => true,
+                CompletionTime::AssumeNew if outcome.question_outdated && !outcome.ran => self
+                    .archive_reads
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|reads| reads.unchecked_member_times.contains(name)),
+                _ => false,
+            });
         // Invocation-only ages live outside the filesystem timestamp range.
         // Print their logical GNU representation without passing those wide
         // sentinels through libc calendar conversion.
