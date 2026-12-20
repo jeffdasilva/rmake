@@ -102,6 +102,17 @@ same target](../tests/cases/vpath-dry-reentry-producer/Makefile) creates it.
 The [verbose trace](../tests/cases/vpath-dry-reentry-invalidation/Makefile)
 announces the target before checking the search directory again.
 
+A serial query also resolves a newly expanded prerequisite when its turn
+arrives. If VPATH merges into a previously declared destination or GPATH keeps
+the searched name, a repeated lookup of the same file reuses the visited
+record. The database shows one physical file record and retains both resolved
+prerequisite occurrences when a rule names the file twice.
+When the destination has plain double-colon declarations, the query keeps
+those branches on their searched record. A parent can retain an out-of-date
+verdict from a searched branch whose recipe the query skips.
+If expansion creates a local file, the local and physical words can select
+separate records while the double-colon branches stay with the searched file.
+
 For a merge into an existing VPATH record, [secondary automatic variables](../tests/cases/vpath-secondary-reentry-automatics/Makefile)
 still show the original spelling on an immediate prerequisite. With
 [GPATH](../tests/cases/gpath-secondary-reentry-permanent/Makefile) that
@@ -168,6 +179,12 @@ leaves the basename intact.
 All policy and alias data are local to a Makefile read. Metadata observations
 retain the existing effect timing and restart boundaries. This slice adds no
 persistent cache and does not cache filesystem timestamps across invocations.
+
+When an existing secondary is found through `GPATH` during an intermediate
+inspection, its searched name and observed age carry into later consumers.
+A query can report a stale consumer while the secondary itself stays
+current. A local file created after the inspection leaves that permanent
+name in place.
 
 ## Original coverage
 

@@ -2,6 +2,7 @@
 # Copyright 2026 Jeff DaSilva
 
 from contextlib import redirect_stdout
+from hashlib import sha256
 import io
 import json
 import os
@@ -63,6 +64,28 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
         subject = self.subject(X86, profile_path=selected)
         self.assertEqual((subject.profile / "profile.json").read_bytes(), selected.read_bytes())
         self.assertEqual(self.profile.read_bytes(), b"{}\n")
+
+    def test_cold_bootstrap_preserves_paths_outside_the_logged_build_directory(self):
+        self.installed_tools(X86)
+        subject = self.subject(X86)
+        tools = subject.work / '.tools'
+        source = os.fsencode(tools / '.oracle-build-abcd1234')
+        unrelated = os.fsencode(tools / '.oracle-build-keepthis')
+        context = b'\x00/source/' + unrelated
+        original = source + context
+        log = tools / 'oracle-build.log'
+        log.write_bytes(b'$ ' + source + b'/source/make-4.4.1/configure --prefix=/tmp/oracle\n')
+
+        def without_linker_note(argv, work, environment, timeout):
+            self.assertEqual(argv[:4], ['/usr/bin/objcopy', '--remove-section',
+                                       '.note.gnu.build-id', str(self.binary)])
+            self.assertEqual(work, subject.work)
+            Path(argv[4]).write_bytes(original)
+            return b'', b'', 0, None, False
+
+        expected = os.fsencode(tools / '.oracle-build-XXXXXXXX') + context
+        with mock.patch.object(developer_flows.h, 'capture', side_effect=without_linker_note):
+            self.assertEqual(subject.cold_bootstrap_binary(self.binary, log), sha256(expected).hexdigest())
 
     def test_fixture_cargo_owner_matches_native_bootstrap_layout(self):
         installed = {host: self.installed_tools(host) for host in (X86, ARM)}

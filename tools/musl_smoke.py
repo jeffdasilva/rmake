@@ -674,7 +674,8 @@ def native_stdio_cases(reference, candidate, compiler, profile, candidate_digest
     return results
 
 
-def project_case(case, root, reference, candidate, report, verify_reference, *, stop_on_unexpected_gnu=False):
+def project_case(case, root, reference, candidate, report, verify_reference, *,
+                 stop_on_unexpected_gnu=False, zlib_consumer=False):
     cache = root / 'integration-cache'
     if case == GNU_MAKE_FIFO_CASE:
         # The integration driver verifies the same pinned archive under its project cache name.
@@ -687,14 +688,17 @@ def project_case(case, root, reference, candidate, report, verify_reference, *, 
                  '--cache', str(cache), '--report', str(report)]
     if stop_on_unexpected_gnu:
         arguments.append('--stop-on-unexpected-gnu')
+    if zlib_consumer:
+        arguments.append('--zlib-consumer')
     return integration.main(arguments, verify_reference=verify_reference) == 0
 
 
 def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo_report=None,
-        zlib_staged_shared_report=None,
+        zlib_staged_shared_report=None, zlib_consumer_report=None,
         gzip_fifo_report=None, zstd_pipe_report=None, bzip2_report=None, sed_report=None,
         developer_flows_report=None, busybox_report=None, gnu_make_fifo_report=None,
-        gnu_patch_fifo_report=None, startup_database_short_fraction=False, native_stdio=False):
+        gnu_patch_fifo_report=None, startup_database_short_fraction=False, native_stdio=False,
+        lua_mixed_report=None):
     env = oracle.clean_environment()
     loader, compiler, sources = build_sysroot(root, env)
     ucontext, sources['libucontext'] = build_ucontext(root, compiler, loader, env)
@@ -750,7 +754,8 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         ('xxhash', 'xxhash-0.8.3', xxhash_report, False),
         ('lua', 'lua-5.4.9', lua_report, False),
         ('lua_fifo', 'lua-5.4.9-parallel-fifo', lua_fifo_report, True),
-        ('zlib_staged_shared', 'zlib-1.3.2-staged-shared', zlib_staged_shared_report, True),
+        ('zlib_staged_shared', integration.ZLIB_SHARED, zlib_staged_shared_report, True),
+        ('zlib_consumer', integration.ZLIB_SHARED, zlib_consumer_report, True),
         ('gzip_fifo', 'gzip-1.14-parallel-fifo', gzip_fifo_report, True),
         ('zstd_pipe', 'zstd-1.5.7-pipe-fallback', zstd_pipe_report, True),
         ('bzip2', 'bzip2-1.0.8', bzip2_report, True),
@@ -766,7 +771,7 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         project = {'report': str(destination), 'passed': False}
         try:
             project['passed'] = project_case(case, root, reference, candidate, destination, verify_reference,
-                                             stop_on_unexpected_gnu=guarded)
+                                             stop_on_unexpected_gnu=guarded, zlib_consumer=name == 'zlib_consumer')
         except (OSError, conformance.HarnessError) as error:
             project['error'] = str(error)
             print('FAIL', case, error, flush=True)
@@ -776,8 +781,20 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
         if guarded and not project['passed']:
             break
     else:
-        flows_passed = True
-        if developer_flows_report is not None:
+        optional_passed = True
+        if lua_mixed_report is not None:
+            mixed = {'report': str(lua_mixed_report), 'passed': False}
+            arguments = ('--mixed-lua', '--oracle', str(reference), '--candidate', str(candidate),
+                         '--cache', str(root / 'integration-cache'), '--report', str(lua_mixed_report))
+            try:
+                mixed['passed'] = integration.main(arguments, verify_reference=verify_reference) == 0
+            except (OSError, conformance.HarnessError, oracle.OracleError) as error:
+                mixed['error'] = str(error)
+                print('FAIL mixed Lua', error, flush=True)
+            optional_passed = mixed['passed']
+            observations['lua_mixed'] = mixed
+            observations['passed'] = observations['passed'] and optional_passed
+        if optional_passed and developer_flows_report is not None:
             flow = {'report': str(developer_flows_report), 'passed': False}
             arguments = ('--oracle', str(reference), '--candidate', str(candidate),
                          '--report', str(developer_flows_report),
@@ -789,10 +806,10 @@ def run(root, report, revision, *, xxhash_report=None, lua_report=None, lua_fifo
             except (OSError, conformance.HarnessError, oracle.OracleError) as error:
                 flow['error'] = str(error)
                 print('FAIL developer flows', error, flush=True)
-            flows_passed = flow['passed']
+            optional_passed = flow['passed']
             observations['developer_flows'] = flow
-            observations['passed'] = observations['passed'] and flows_passed
-        if flows_passed:
+            observations['passed'] = observations['passed'] and optional_passed
+        if optional_passed:
             verify_reference(reference)
             if oracle.sha256_file(candidate) != digest or observe_runtime(candidate, loader=loader, libraries=libraries) != observed:
                 raise oracle.OracleError('musl candidate or runtime changed during observation')
@@ -814,6 +831,7 @@ def main():
         '--lua-report': f'also compare pinned Lua pipe {host_tools}',
         '--lua-fifo-report': f'also compare pinned parallel Lua FIFO {host_tools}',
         '--zlib-staged-shared-report': f'also compare pinned staged shared zlib {host_tools}',
+        '--zlib-consumer-report': f'also compare a client built against installed zlib {host_tools}',
         '--gzip-fifo-report': f'also compare pinned parallel gzip FIFO {host_tools}',
         '--zstd-pipe-report': f'also compare pinned Zstandard pipe fallback {host_tools}',
         '--bzip2-report': f'also compare pinned serial bzip2 {host_tools}',
@@ -822,6 +840,7 @@ def main():
         '--busybox-report': f'also compare the pinned BusyBox executable profile {host_tools}',
         '--gnu-make-fifo-report': f'also compare the pinned GNU Make parallel FIFO profile {host_tools}',
         '--gnu-patch-fifo-report': f'also compare the pinned GNU Patch parallel FIFO profile {host_tools}',
+        '--lua-mixed-report': f'also compare mixed recursive Lua pipe and FIFO builds {host_tools}',
     }
     for option, description in report_options.items():
         parser.add_argument(option, type=Path, help=description)

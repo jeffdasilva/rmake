@@ -43,7 +43,7 @@ with `--oracle PATH` and its verified profile with `--oracle-profile PATH`.
 Without the profile option, the runner uses the current checkout's profile.
 
 To compare an alternate C compiler, select any combination of xxHash, zlib,
-bzip2 and Lua profiles. Supply the compiler executable and name each profile
+bzip2, Lua and GNU Patch profiles. Supply the compiler executable and name each profile
 explicitly.
 
 ```sh
@@ -57,10 +57,11 @@ python3 tools/integration.py --case xxhash-0.8.3 --cc /usr/bin/clang-19 \
 
 The runner replaces the compiler in the single `CC` operand for each selected
 profile. Lua keeps its `-std=gnu99` flag through the recursive build under
-both pipe and FIFO jobservers. The separate `--link-retry` and `--mixed-lua`
-campaigns require the pinned compiler. The runner records the chosen executable's
-identity alongside the host tools and preserves the original manifest in
-the report. Each comparison uses the same compiler for both GNU runs and
+both pipe and FIFO jobservers. The `--link-retry` campaign also accepts
+an alternate compiler with explicit Lua profile selections. The `--mixed-lua`
+campaign uses the pinned compiler. The report records the identity of the
+chosen compiler and host tools and retains the original manifest.
+Each comparison uses the same compiler for both GNU runs and
 rmake. The xxHash profile retains its recursive clean and checksum checks.
 Both bzip2 builds must pass the source rebuild and compression round trip,
 including the four-slot FIFO build with target output synchronization.
@@ -184,6 +185,10 @@ Run `make test-integration-zlib-consumer` for an additional check of
 compiler, run the integration tool with `--zlib-consumer`,
 `--case zlib-1.3.2-staged-shared` and `--cc PATH`.
 
+The x86-64 dynamic musl job also runs this campaign and retains a separate
+report. The Make engines use the verified musl profile, and the host C
+compiler builds the staged library and client.
+
 The [client Makefile](../tests/integration/zlib-consumer/Makefile) runs in
 its own directory with the project's compiler and two-slot pipe jobserver.
 It links the installed `libz.a` by path. The compiler generates `check.d`,
@@ -198,6 +203,10 @@ checks that the installed archive, object and executable changed, then
 requires a silent no-op with identical workspace contents and unchanged
 input and output metadata. This separate campaign stops on the first
 unexpected GNU observation.
+
+The native AArch64 glibc job runs the client campaign with both the
+development and optimized Make engines and retains a separate report for each
+build. The host C compiler builds the staged library and client.
 
 ### bzip2
 
@@ -232,15 +241,23 @@ gate. It writes `artifacts/integration/retry-development.json` or
 `artifacts/integration/retry-optimized.json`. To select one profile, run
 `python3 tools/integration.py --link-retry --case lua-5.4.9 --candidate target/debug/rmake`.
 
+To check both retry profiles with a different compiler, name both explicitly.
+
+```sh
+python3 tools/integration.py --link-retry --cc /usr/bin/clang-19 \
+  --case lua-5.4.9 --case lua-5.4.9-parallel-fifo \
+  --candidate target/release/rmake --report artifacts/integration/lua-clang-retry.json
+```
+
 After a successful build, the runner removes only `src/lua` in its disposable
 workspace and repeats the recursive build with `CC=/usr/bin/false`. The link
 must fail with status 2, empty stdout and the exact three diagnostics from
 the nested makes. The executable must remain absent. The retry uses the
-original compiler and must restore the complete build. All objects, the
-library and `luac` must keep their identities and timestamps through both
-attempts. A no-op and a Lua sorting and version check follow. Each phase
-records the full filesystem and process result. An unexpected GNU result
-stops the comparison before another engine runs.
+compiler selected for the initial build and must restore the complete build.
+All objects, the library and `luac` must keep their identities and
+timestamps through both attempts. A no-op and a sorting and version check follow.
+Each phase records the full filesystem and process result. An unexpected GNU
+result stops the comparison before another engine runs.
 
 ### Mixed recursive Lua builds
 
@@ -254,6 +271,11 @@ FIFO profile with an existing optimized candidate, run
 python3 tools/integration.py --mixed-lua --case lua-5.4.9-parallel-fifo \
   --candidate target/release/rmake --report artifacts/integration/mixed-lua-fifo.json
 ```
+
+The x86-64 dynamic musl job runs this campaign with its verified GNU Make
+and rmake executables. The Lua programs use the host C compiler, and the
+recursive probe uses the host Python interpreter. The job retains the
+mixed comparison separately from the ordinary Lua reports.
 
 Both the two-slot pipe profile and four-slot FIFO profile run by default
 in this separate campaign. The runner compares two all-GNU runs, a GNU
@@ -282,6 +304,11 @@ including their identities and timestamps. The rebuilt interpreter must
 pass the version and sorting check again. An unexpected GNU observation
 stops the campaign before another engine starts.
 
+The native AArch64 glibc job runs both jobserver profiles with the development
+and optimized Make engines using a temporary directory with spaces in its
+name. Its reports capture the FIFO path and its escaped spelling in
+`MAKEFLAGS` at both recursive levels.
+
 ### GNU gzip, Patch and Make
 
 [GNU gzip 1.14](https://lists.gnu.org/archive/html/info-gnu/2025-04/msg00007.html)
@@ -299,6 +326,18 @@ apply a unified diff to produce the expected file. The parallel profile retains
 exact directory announcements. The x86-64 dynamic musl job runs this FIFO
 profile with musl GNU Make and rmake and retains the full comparison report.
 The project executable uses the host compiler, and recipes use the host shell.
+
+Both GNU Patch profiles accept an explicitly selected compiler. The runner
+passes the compiler to `configure` and checks the generated `CC` setting in
+the top-level, library, source and test Makefiles before starting either
+Make engine. The compiler path uses the same character set as zlib.
+
+```sh
+python3 tools/integration.py --cc /usr/bin/clang-19 \
+  --case patch-2.8 --case patch-2.8-parallel-fifo \
+  --candidate target/release/rmake --stop-on-unexpected-gnu \
+  --report artifacts/integration/patch-clang.json
+```
 
 The GNU Make profiles use the same release archive as the pinned reference,
 with their own dependency-tracking configuration and Guile/NLS disabled.
