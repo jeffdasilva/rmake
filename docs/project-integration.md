@@ -312,6 +312,13 @@ through `lib` and the top-level executable targets and watch `zip.o` and `gzip`.
 The `tailor.h` change replaces the compressed frame's Linux OS byte `3` with
 `255`. Executable checks verify both values and a nonempty round trip. The
 parallel profile also requires the exact upstream recursive announcements.
+After the versioned executable check, the FIFO build edits the root Makefile
+template. A query must regenerate the Makefile and report stale ordinary goals.
+The dry-run must plan the version source and executable rebuild without writing
+either. A directory then blocks the version source, and touch mode must report
+the failure while preserving the build. A normal retry must recreate the
+version source and relink gzip. The following query and executable check must
+leave the recovered build unchanged.
 
 [GNU Patch 2.8](https://lists.gnu.org/archive/html/info-gnu/2025-03/msg00014.html)
 configures once per profile and builds through `lib`, `src` and `tests`. It watches

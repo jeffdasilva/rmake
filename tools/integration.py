@@ -131,7 +131,7 @@ def project_profiles(plan):
         source = sources.get(profile['project'])
         if source is None:
             raise h.HarnessError('integration profile does not name a pinned source')
-        fields = ('args', 'expected_build_stdout_hex', 'expected_build_stderr_hex',
+        fields = ('configure_mode_recovery', 'args', 'expected_build_stdout_hex', 'expected_build_stderr_hex',
                   'configure', 'target', 'watched', 'header', 'header_rebuild',
                   'smoke', 'smoke_stdout_hex', 'staged_install',
                   'configuration', 'snapshot', *opt_in_workflows)
@@ -488,6 +488,77 @@ def configuration_errors(profile, value):
     return errors
 
 
+GZIP_TEMPLATE_MARKER = b'\n# owned gzip Makefile template remake witness\n'
+GZIP_CONFIG_QUERY = (b' cd . && /bin/bash ./config.status Makefile depfiles\n'
+                     b'config.status: creating Makefile\n'
+                     b'config.status: executing depfiles commands\n')
+GZIP_TOUCH_ERROR = b'make: touch: open: version.c: Is a directory\n'
+
+
+def gzip_configure_modes(step, project, work, files, command):
+    makefile = work / 'Makefile'
+    template = work / 'Makefile.in'
+    version = work / 'version.c'
+    log = work / 'config.log'
+    protected = ('config.status', 'version.h', *project['watched'])
+    build_files = ('version.c', *protected)
+    before = retained_file_metadata(work, build_files)
+    generated_makefile = makefile.read_bytes()
+    log_before = log.read_bytes()
+    template.write_bytes(template.read_bytes() + GZIP_TEMPLATE_MARKER)
+
+    queried = step('configure-query', [*command[:-1], '-q', command[-1]], expected_status=1)
+    changed = {name for name in (files.keys() | queried.filesystem.keys())
+               if files.get(name) != queried.filesystem.get(name)}
+    log_after = log.read_bytes()
+    if (queried.stdout != GZIP_CONFIG_QUERY or queried.stderr
+            or changed != {'work/Makefile', 'work/Makefile.in', 'work/config.log'}
+            or makefile.read_bytes() != generated_makefile + GZIP_TEMPLATE_MARKER
+            or not log_after.startswith(log_before)
+            or log_after[len(log_before):].count(b': creating Makefile\n') != 1
+            or retained_file_metadata(work, build_files) != before):
+        raise h.HarnessError('query must remake only the gzip configuration')
+
+    planned = step('configure-dry-run', [*command[:-1], '-n', command[-1]])
+    if (planned.filesystem != queried.filesystem or planned.stderr
+            or not planned.stdout.startswith(b'rm -f version.c\n')
+            or b' -o gzip ' not in planned.stdout or retained_file_metadata(work, build_files) != before):
+        raise h.HarnessError('dry-run must plan the version and executable rebuild without writing it')
+
+    version.unlink()
+    version.mkdir()
+    marker = version / 'keep'
+    marker.write_bytes(b'owned gzip version obstruction\n')
+    timestamp = before['version.c']['mtime_ns']
+    os.utime(version, ns=(timestamp, timestamp))
+    identity = version.stat()
+    kept = retained_file_metadata(work, ('version.c/keep', *protected))
+    obstructed = queried.filesystem | h.snapshot({'work/version.c': version})
+    failed = step('configure-touch-failed', [*command[:-1], '-t', command[-1]], expected_status=2)
+    after = version.stat()
+    if (failed.stdout or failed.stderr != GZIP_TOUCH_ERROR or failed.filesystem != obstructed
+            or not os.path.samestat(identity, after) or after.st_mtime_ns != identity.st_mtime_ns
+            or retained_file_metadata(work, kept) != kept):
+        raise h.HarnessError('touch must report the version obstruction without changing retained files')
+    marker.unlink()
+    version.rmdir()
+
+    retry = step('configure-retry', command)
+    restored = retained_file_metadata(work, build_files)
+    expected_out = bytes.fromhex(project['expected_build_stdout_hex'])
+    if (retry.stdout != expected_out or retry.stderr or retry.filesystem != queried.filesystem
+            or any(restored[name]['mtime_ns'] <= before[name]['mtime_ns'] for name in ('version.c', 'gzip'))):
+        raise h.HarnessError('normal retry must recreate the version source and gzip executable')
+    warm = step('configure-warm-query', [*command[:-1], '-q', command[-1]])
+    smoke = step('configure-retry-smoke', project['smoke'], 10)
+    if (warm.stdout != expected_out or warm.stderr or warm.filesystem != retry.filesystem
+            or not validate_smoke(smoke, bytes.fromhex(project['smoke_stdout_hex']))
+            or smoke.filesystem != retry.filesystem or retained_file_metadata(work, build_files) != restored):
+        raise h.HarnessError('recovered gzip build must remain unchanged through query and smoke')
+    return {'build_outputs_before': before, 'retained_during_failed_touch': kept, 'build_outputs_after': restored,
+            'obstruction_inode': identity.st_ino, 'remade_makefile_sha256': queried.filesystem['work/Makefile']['sha256']}
+
+
 def edit_configuration(work, build):
     path = work / safe_name(build['path'])
     if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(work):
@@ -515,6 +586,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     comparisons = []
     change = project.get('header_rebuild')
     expected_steps = 5 if change is not None else 4
+    gzip_modes = project.get('configure_mode_recovery')
+    if gzip_modes:
+        expected_steps += 6
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -707,6 +781,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 recovered_smoke = step('recovered-smoke', smoke_command, 10)
                 if not validate_smoke(recovered_smoke, expected_smoke):
                     check(['independent recovered executable smoke bytes'])
+            if gzip_modes:
+                run['configure_mode_recovery'] = gzip_configure_modes(
+                    step, project, runtime / 'work', smoke.filesystem, command)
             if clean_input is not None:
                 cleaned = step('clean', [*command[:-1], 'clean'])
                 absent = {name: not os.path.lexists(runtime / 'work' / safe_name(name))

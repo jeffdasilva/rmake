@@ -405,7 +405,8 @@
         "LDFLAGS=-Wl,--build-id=none",
         "ARFLAGS=crD"
       ],
-      "expected_build_stdout_hex": "4d616b696e6720616c6c20696e206c69620a4d616b696e6720616c6c20696e202e0a"
+      "expected_build_stdout_hex": "4d616b696e6720616c6c20696e206c69620a4d616b696e6720616c6c20696e202e0a",
+      "configure_mode_recovery": true
     },
     {
       "id": "zlib-1.3.2-parallel-relink",
