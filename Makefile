@@ -479,6 +479,7 @@ endif
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=clean-parallel-pipe DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost.json test-developer-flows
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=clean-invalid-manifest-retry DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-clean-retry.json test-developer-flows
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=catalog-install-staged DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-catalog-install.json test-developer-flows
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=cold-bootstrap-oracle-archive-retry DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-cold-oracle-retry.json test-developer-flows
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=doctor DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-doctor.json test-developer-flows
 	+"$(CANDIDATE)" -rR --no-print-directory build check-core
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" "LOCALE_DATA_ROOT=$(LOCALE_DATA_ROOT)" NLS_CASE=nls-private-messages-warning CONFORMANCE_REPORT_VARIANT=selfhost test-nls
