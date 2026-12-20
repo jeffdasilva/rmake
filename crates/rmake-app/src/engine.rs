@@ -5399,6 +5399,25 @@ impl Engine {
                     outcome.failed = false;
                     outcome.first_branch_verdict = None;
                 }
+                // The worker's failure decides this required source even
+                // if another input already answered its query.
+                if outcome.question_outdated
+                    && outcome.failed
+                    && !outcome.fatal
+                    && outcome.blocked
+                    && outcome.ran
+                    && engine.options.keep_going
+                    && !source.optional
+                    && source.location.is_some()
+                    && prior_visits.is_some_and(|(_, request)| request.modes.question)
+                    && engine
+                        .database
+                        .rules
+                        .get(engine.aliases.resolve(&source.name))
+                        .is_some_and(|rule| rule.implicit_pattern.is_some() && rule.group.is_none())
+                {
+                    outcome.question_outdated = false;
+                }
                 (outcome, retained_worker_restart)
             };
             let mut loaded_prerequisite_times = HashMap::new();
