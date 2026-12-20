@@ -1,0 +1,15 @@
+id = "include-remake-settled-opened-named-control"
+requirement = "includes.remake"
+candidate = "required"
+description = "Without a named remake visit the settled optional failure leaves the value from the opened preload usable."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-k", "-j2", "-f", "Makefile"]
+timeout_seconds = 5
+
+[environment]
+MAKEFILES = "watched.mk gate.mk"
+
+[expected]
+exit_code = 0
+stdout = "existing\n"
+stderr = ""

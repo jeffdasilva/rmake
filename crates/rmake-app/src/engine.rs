@@ -5568,7 +5568,7 @@ impl Engine {
                                 continue;
                             }
                             if !makefile.optional
-                                && makefile.location.is_some()
+                                && (!makefile.missing || makefile.location.is_some())
                                 && self.has_optional_remake_failure(name)
                                 && let Some(outcome) = self.file_traversals.outcome(name)
                                 && outcome.failed
