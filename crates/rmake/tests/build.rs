@@ -2359,6 +2359,64 @@ fn idle_parallel_gpath_clock_reaches_a_later_goal_with_builtins() {
 }
 
 #[test]
+fn a_named_gpath_secondary_rebinds_its_recipe_after_secondary_expansion() {
+    for flags in [&[][..], &["-rR"][..]] {
+        for (mode, leaf_time, seed_time, stdout, events) in [
+            (
+                &[][..],
+                5,
+                10,
+                "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
+                "leaf=src/leaf.o Y seed seed\n",
+            ),
+            (
+                &[][..],
+                25,
+                30,
+                "expand src/leaf.o-X\nrmake: 'src/leaf.o' is up to date.\n",
+                "leaf=src/leaf.o X seed seed\nmid=x X src/leaf.o src/leaf.o\nmid=y Y src/leaf.o src/leaf.o\nout x y \n",
+            ),
+            (
+                &["-n"][..],
+                25,
+                30,
+                "expand src/leaf.o-X\n:\n:\n:\n:\nrmake: 'src/leaf.o' is up to date.\n",
+                "leaf=src/leaf.o X seed seed\nmid=x X src/leaf.o src/leaf.o\nmid=y Y src/leaf.o src/leaf.o\nout x y x y\n",
+            ),
+        ] {
+            let project = Project::new(
+                b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+                   x: scope = X\n\
+                   y: scope = Y\n\
+                   out: x y ; @$(file >>events,out $^ $?):\n\
+                   x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+                   leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+            );
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [("out", 20), ("seed", seed_time), ("src/leaf.o", leaf_time)] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+
+            let result = project
+                .command_with_builtins()
+                .args(flags)
+                .args(mode)
+                .args(["out", "leaf.o"])
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes()
+            );
+            assert!(!project.0.join("leaf.o").exists());
+        }
+    }
+}
+
+#[test]
 fn a_completed_named_secondary_keeps_its_expansion_on_a_later_check() {
     for (command, seed_time, rebuilt) in [
         (":", 10, false),
