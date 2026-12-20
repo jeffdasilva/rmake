@@ -21300,6 +21300,30 @@ impl Engine {
             // intermediates. This publishes their verdicts and expands any
             // grouped peers even when an input already answered the query.
             let query = self.options.question && !self.remaking && !self.forced_query_stop;
+            // A serial named implicit makefile can record its inferred input's
+            // query verdict after another prerequisite already needs updating.
+            let inferred_remake_query = state.outcome.question_outdated
+                && !state.outcome.failed
+                && self.options.question
+                && self.remaking
+                && !self.parallel_makefile_remakes
+                && !self.forced_query_stop
+                && state.depth == 0
+                && state.before.is_none()
+                && state.branch.is_none()
+                && state.group.is_none()
+                && state.rule.implicit_pattern.is_some()
+                && self.makefile_names.contains(target)
+                // A required real command answering -q can stop immediately.
+                && (self.optional_remake()
+                    || self.options.keep_going
+                    || !state.rule.dependencies.iter().any(|dep| {
+                        !dep.is_wait_barrier()
+                            && !state.dropped.contains(&dep.name)
+                            && self.file_traversals.outcome(&dep.name).is_some_and(|child| {
+                                child.question_outdated && child.ran
+                            })
+                    }));
             // With -k a failed input can coexist with other deferred work.
             // A parallel update pass may have yielded at .WAIT with
             // independent named intermediates still left to run.
@@ -21320,7 +21344,7 @@ impl Engine {
                 && self.output.debug_mask().has(crate::debug::Mask::VERBOSE);
             if (state.stale || early_deferred_end.is_some())
                 && !state.deferred_intermediates.is_empty()
-                && (can_build || trace_old)
+                && (can_build || trace_old || inferred_remake_query)
             {
                 let observe_intermediate = !self.remaking
                     && self.active_makefile_remake.is_none()
@@ -21355,7 +21379,17 @@ impl Engine {
                         continue;
                     }
                     let (dependency, index, visit) = match deferred {
-                        DeferredIntermediate::Build { .. } if !can_build => continue,
+                        DeferredIntermediate::Build { name, .. }
+                            if !(can_build
+                                || (inferred_remake_query
+                                    && self
+                                        .database
+                                        .rules
+                                        .get(name)
+                                        .is_some_and(|rule| rule.implicit_pattern.is_some()))) =>
+                        {
+                            continue;
+                        }
                         DeferredIntermediate::Build { name, index, visit } => {
                             (name, *index, *visit)
                         }
