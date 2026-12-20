@@ -22806,6 +22806,7 @@ impl Engine {
         };
         let mut newer = Vec::new();
         let mut seen_recipe_names = HashSet::new();
+        let mut deferred_update_indices = None;
         let mut declarations = canonical.iter().peekable();
         for (index, occurrence) in rule.dependencies.iter().enumerate() {
             let dependency = &occurrence.name;
@@ -22927,6 +22928,35 @@ impl Engine {
                     && comparison.is_some()
                     && !self.always_make()
                     && self.phony_secondary(dependency);
+                // A deferred intermediate remade in parallel still has no
+                // changed age if it started and finished absent.
+                let unchanged_intermediate = child.time.is_none()
+                    && child.ran_refresh()
+                    && !child.failed
+                    && !phony
+                    && comparison.is_some()
+                    && branch.is_none()
+                    && group.is_none()
+                    && !self.always_make()
+                    && self.parallel_graph()
+                    && self.ordinary_implicit_update()
+                    && self.local_implicit_context()
+                    && self.plain_intermediate_input(dependency)
+                    && self
+                        .file_traversals
+                        .visit(dependency)
+                        .is_some_and(|visit| visit.existing_intermediate == Some(false))
+                    && deferred_update_indices
+                        .get_or_insert_with(|| {
+                            deferred_intermediates
+                                .iter()
+                                .filter_map(|item| match item {
+                                    DeferredIntermediate::Build { index, .. } => Some(*index),
+                                    DeferredIntermediate::Reconsider(_) => None,
+                                })
+                                .collect::<HashSet<_>>()
+                        })
+                        .contains(&index);
                 // Two independently updated files can still have the
                 // same recipe name. Only its first occurrence owns $?.
                 let first_recipe_name = occurrence.hidden
@@ -22937,6 +22967,7 @@ impl Engine {
                 if first_recipe_name
                     && (timestamp_stale || changed)
                     && !unchanged_phony
+                    && !unchanged_intermediate
                     && capture_automatic
                     && !occurrence.hidden
                     && visible_normal

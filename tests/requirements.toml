@@ -545,6 +545,25 @@ fixture_count = 59
 cases = ["intcmp-all-ascii-whitespace", "intcmp-base-ten-leading-zero", "intcmp-branch-spaces", "intcmp-builtin-overrides-variable", "intcmp-call-delayed-branches", "intcmp-call-delayed-operands", "intcmp-call-eager-extra-error", "intcmp-call-eager-unselected-error", "intcmp-call-extra-arguments-ignored", "intcmp-call-normalization", "intcmp-canonical-negative", "intcmp-canonical-positive", "intcmp-command-line-error", "intcmp-empty-left", "intcmp-empty-right", "intcmp-empty-third-removes-default-number", "intcmp-equal-default-empty", "intcmp-equal-lazy", "intcmp-equal-positive", "intcmp-expanded-operands", "intcmp-extra-commas-in-last-branch", "intcmp-greater-defaults-equal", "intcmp-greater-explicit-empty", "intcmp-greater-lazy", "intcmp-greater-positive", "intcmp-greater-than-u64", "intcmp-greater-two-args", "intcmp-huge-equal-normalization", "intcmp-huge-negative", "intcmp-internal-whitespace", "intcmp-invalid-left-before-invalid-right", "intcmp-leading-zero-length", "intcmp-less-lazy", "intcmp-less-only-branch", "intcmp-less-positive", "intcmp-negative-equal-length-order", "intcmp-negative-magnitude-order", "intcmp-negative-magnitude-reverse", "intcmp-nested-call-diagnostic-location", "intcmp-nested-comparison", "intcmp-nonutf8-left", "intcmp-nonutf8-right", "intcmp-not-exponent", "intcmp-not-fraction", "intcmp-not-hexadecimal", "intcmp-not-underscore", "intcmp-one-argument", "intcmp-operand-multiline", "intcmp-operand-whitespace", "intcmp-operands-expand-before-validation", "intcmp-opposite-signs", "intcmp-recipe-error", "intcmp-selected-branch-error", "intcmp-sign-without-number", "intcmp-signed-zero", "intcmp-unequal-two-args", "intcmp-vertical-tab-function-separator", "intcmp-whitespace-empty-left", "whitespace-intcmp-vt-number-trim"]
 
 [[requirements]]
+id = "diagnostics.trace-deferred-absent"
+title = "Parallel trace reasons for deferred prerequisites that stay absent"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+reference = "docs/trace.md"
+candidate_required = 8
+fixture_count = 8
+cases = [
+  "trace-deferred-absent-named-secondary",
+  "trace-deferred-absent-repeated-intermediate",
+  "trace-deferred-absent-materialized-secondary",
+  "trace-deferred-absent-missing-parent",
+  "trace-deferred-absent-forced-parent",
+  "trace-deferred-absent-no-trace",
+  "trace-deferred-absent-dry",
+  "trace-deferred-absent-query",
+]
+
+[[requirements]]
 id = "diagnostics.variable-locations"
 title = "Variable expansion source locations and byte-valued diagnostics"
 status = "fixture-ready"
