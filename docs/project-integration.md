@@ -43,7 +43,7 @@ with `--oracle PATH` and its verified profile with `--oracle-profile PATH`.
 Without the profile option, the runner uses the current checkout's profile.
 
 To compare an alternate C compiler, select any combination of xxHash, zlib,
-bzip2 and Lua profiles. Supply the compiler executable and name each profile
+bzip2, Lua and GNU Patch profiles. Supply the compiler executable and name each profile
 explicitly.
 
 ```sh
@@ -321,6 +321,18 @@ apply a unified diff to produce the expected file. The parallel profile retains
 exact directory announcements. The x86-64 dynamic musl job runs this FIFO
 profile with musl GNU Make and rmake and retains the full comparison report.
 The project executable uses the host compiler, and recipes use the host shell.
+
+Both GNU Patch profiles accept an explicitly selected compiler. The runner
+passes the compiler to `configure` and checks the generated `CC` setting in
+the top-level, library, source and test Makefiles before starting either
+Make engine. The compiler path uses the same character set as zlib.
+
+```sh
+python3 tools/integration.py --cc /usr/bin/clang-19 \
+  --case patch-2.8 --case patch-2.8-parallel-fifo \
+  --candidate target/release/rmake --stop-on-unexpected-gnu \
+  --report artifacts/integration/patch-clang.json
+```
 
 The GNU Make profiles use the same release archive as the pinned reference,
 with their own dependency-tracking configuration and Guile/NLS disabled.
