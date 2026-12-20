@@ -89,9 +89,9 @@
     {
       "name": "bridge-effects",
       "plan": "bridge-effects.json",
-      "plan_sha256": "ff5407ebf0e14b318d36afc1d714ee158730ce0a1f24880bef775ed1dba1243d",
+      "plan_sha256": "45d8ae649f3ef32524b62b13c8067469ab78e645bd3f76377be44b3b5b6d1469",
       "schema": "files",
-      "count": 8
+      "count": 12
     },
     {
       "name": "gmk-var-shape",
