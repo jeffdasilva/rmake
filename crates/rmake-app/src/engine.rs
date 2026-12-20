@@ -3998,6 +3998,13 @@ impl Engine {
         if let Some(owner) = self.output.take_interrupted_owner() {
             self.output.select(None);
             let number = rmake_linux::signals::pending().expect("interrupted output lock");
+            let message = crate::messages::wait_without_children();
+            let stop = crate::messages::stop();
+            let report_wait = |engine: &Self| {
+                engine
+                    .output
+                    .write_parts(true, &[&engine.program, b": *** ", &message, &stop]);
+            };
             if rmake_linux::signals::deletes_targets(number) {
                 self.cleanup_target(
                     &owner.target,
@@ -4005,13 +4012,13 @@ impl Engine {
                     owner.phony,
                     Cleanup::ChangedOnSignal,
                 );
-                self.stderr(b"*** wait: No child processes.  Stop.");
+                report_wait(self);
                 self.notice_waiting_for_jobs();
             } else {
                 self.notice_waiting_for_jobs();
-                self.stderr(b"*** wait: No child processes.  Stop.");
+                report_wait(self);
             }
-            self.stderr(b"*** wait: No child processes.  Stop.");
+            report_wait(self);
             self.shutdown.set(Shutdown::Reentered);
             rmake_linux::signals::terminal_status(2);
             status = 2;
@@ -9466,7 +9473,7 @@ impl Engine {
                         buffer.dump();
                     }
                 } else {
-                    self.fatal(None, b"wait: No child processes");
+                    self.fatal(None, &crate::messages::wait_without_children());
                 }
                 return;
             }
