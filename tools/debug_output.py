@@ -224,22 +224,30 @@ def revisited_source_models() -> list[Model]:
     )
     args = ('-rR', '--no-print-directory', '--debug=v', 'a', 'b')
     result = []
-    for suffix, stamp, trace, seen, pattern in (
-        ('current', 14, current, b'anchor\n', b''),
-        ('stale', 6, stale, b'anchor\nother\nb\n', b''),
-        ('empty-stem-current', 14, current, b'anchor\n', b'h%: ; @$(file >>seen,unexpected):\n'),
+    for suffix, stamp, trace, seen, rule, seed in (
+        ('current', 14, current, b'anchor\n', b'', None),
+        ('stale', 6, stale, b'anchor\nother\nb\n', b'', None),
+        ('empty-stem-current', 14, current, b'anchor\n', b'h%: ; @$(file >>seen,unexpected):\n', None),
         ('unrelated-pattern-stale', 6, stale, b'anchor\nother\nb\n',
-         b'%.out: ; @$(file >>seen,unexpected):\n'),
+         b'%.out: ; @$(file >>seen,unexpected):\n', None),
+        ('recipe-less-current', 14, current, b'anchor\n', b'h: seed\n', 12),
+        ('recipe-less-order-only', 14, current, b'anchor\n', b'h: | seed\n', 25),
+        ('recipe-less-newer-input', 14, None, b'anchor\nmid\na\nother\nb\n', b'h: seed\n', 25),
     ):
+        inputs = {**files, 'Makefile': files['Makefile'] + rule}
         seconds = {'Makefile': 0, 'a': 20, 'b': stamp, 'h': 10, 'seen': 0}
+        if seed is not None:
+            inputs['seed'] = b'input\n'
+            seconds['seed'] = seed
         clocks = {name: (1_600_000_000 + age) * 1_000_000_000 for name, age in seconds.items()}
         expected_mtimes = {
             name: clock for name, clock in clocks.items() if name != 'seen' or seen == files['seen']
         }
-        inputs = {**files, 'Makefile': files['Makefile'] + pattern}
+        model_args = args if trace is not None else tuple(arg for arg in args if arg != '--debug=v')
+        stdout = (start + trace).hex() if trace is not None else ''
         result.append(Model(
-            'debug-revisited-source-' + suffix, inputs, args, {},
-            {'exit_code': 0, 'stdout_template_hex': (start + trace).hex(), 'stderr_template_hex': ''},
+            'debug-revisited-source-' + suffix, inputs, model_args, {},
+            {'exit_code': 0, 'stdout_template_hex': stdout, 'stderr_template_hex': ''},
             seen, mtimes_ns=clocks, expected_mtimes_ns=expected_mtimes,
         ))
     return result
