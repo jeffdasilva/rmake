@@ -292,17 +292,25 @@ def reconsidered_source_models() -> list[Model]:
         + b" Target file 'other' needs to be remade under -q.\nFinished prerequisites of target file 'b'.\n"
         b"Giving up on target file 'b'.\n"
     )
-    seconds = {'Makefile': 0, 'a': 20, 'b': 14, 'h': 10, 'seed': 25, 'seen': 0}
-    clocks = {name: (1_600_000_000 + age) * 1_000_000_000 for name, age in seconds.items()}
-    expected_mtimes = {name: clock for name, clock in clocks.items() if name != 'seen'}
     result = []
-    for suffix, mode, status, trace, seen in (
-        ('ordinary', (), 0, ordinary, b'anchor\nmid\na\nother\nb\n'),
-        ('question', ('-q',), 1, question, b'anchor\nmid\nother\n'),
+    built = b'anchor\nmid\na\nother\nb\n'
+    for suffix, mode, status, trace, seen, seed, policy in (
+        ('ordinary', (), 0, ordinary, built, 25, b'.SECONDARY:'),
+        ('question', ('-q',), 1, question, b'anchor\nmid\nother\n', 25, b'.SECONDARY:'),
+        ('what-if-global', ('-W', 'seed'), 0, ordinary, built, 5, b'.SECONDARY:'),
+        ('what-if-named', ('-W', 'seed'), 0, ordinary, built, None, b'.SECONDARY: mid other h seed'),
     ):
         args = ('-rR', '--no-print-directory', '--debug=v', *mode, 'a', 'b')
+        inputs = {**files, 'Makefile': makefile.replace(b'.SECONDARY:', policy, 1)}
+        seconds = {'Makefile': 0, 'a': 20, 'b': 14, 'h': 10, 'seen': 0}
+        if seed is None:
+            del inputs['seed']
+        else:
+            seconds['seed'] = seed
+        clocks = {name: (1_600_000_000 + age) * 1_000_000_000 for name, age in seconds.items()}
+        expected_mtimes = {name: clock for name, clock in clocks.items() if name != 'seen'}
         result.append(Model(
-            'debug-reconsidered-source-' + suffix, files, args, {},
+            'debug-reconsidered-source-' + suffix, inputs, args, {},
             {'exit_code': status, 'stdout_template_hex': trace.hex(), 'stderr_template_hex': ''},
             seen, mtimes_ns=clocks, expected_mtimes_ns=expected_mtimes,
         ))

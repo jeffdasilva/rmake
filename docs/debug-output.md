@@ -174,6 +174,8 @@ intermediate with prerequisites and no recipe passes newer normal inputs
 to each consumer's freshness check. Order-only inputs affect ordering.
 When a later consumer needs an update, the trace shows the completed
 intermediate as already considered inside the later middle's update.
+With `-W seed`, both inspections use the assumed timestamp of the source
+and leave its physical timestamp unchanged.
 
 ## Enable verbose output during a build
 
