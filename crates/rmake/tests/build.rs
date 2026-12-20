@@ -2126,6 +2126,53 @@ fn explicit_vpath_secondaries_keep_their_scope_with_builtin_rules_enabled() {
 }
 
 #[test]
+fn idle_parallel_vpath_inspection_uses_a_named_secondary_as_a_prerequisite_first() {
+    for (jobserver, flags) in [
+        ("--jobserver-style=pipe", &["-rR"][..]),
+        ("--jobserver-style=fifo", &[][..]),
+    ] {
+        for (goals, scope, stdout) in [
+            (
+                ["out", "leaf.o"],
+                "Y",
+                "expand leaf.o-Y\nrmake: 'leaf.o' is up to date.\n",
+            ),
+            (["leaf.o", "out"], "GLOBAL", "expand leaf.o-GLOBAL\n"),
+        ] {
+            let project = Project::new(
+                b"VPATH = src\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+                   scope := GLOBAL\n\
+                   x: scope = X\n\
+                   y: scope = Y\n\
+                   out: x y ; @$(file >>events,out $^ $?):\n\
+                   x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+                   leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+            );
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [("out", 20), ("seed", 30), ("src/leaf.o", 25)] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+
+            let result = project
+                .command_with_builtins()
+                .args(flags)
+                .args(["-j2", jobserver])
+                .args(goals)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                format!("leaf=leaf.o {scope} seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \n").as_bytes()
+            );
+            assert!(!project.0.join("leaf.o").exists());
+        }
+    }
+}
+
+#[test]
 fn a_completed_named_secondary_keeps_its_expansion_on_a_later_check() {
     for (command, seed_time, rebuilt) in [
         (":", 10, false),
