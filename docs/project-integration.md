@@ -199,6 +199,10 @@ requires a silent no-op with identical workspace contents and unchanged
 input and output metadata. This separate campaign stops on the first
 unexpected GNU observation.
 
+The native AArch64 glibc job runs the client campaign with both the
+development and optimized Make engines and retains a separate report for each
+build. The host C compiler builds the staged library and client.
+
 ### bzip2
 
 The [bzip2 1.0.8 release](https://www.sourceware.org/bzip2/downloads.html)
