@@ -1,6 +1,6 @@
 {
-  "classification": "New nine original safe phase hypotheses. Cstdio is queried only while the stream is open in constructor/probe. Finalizer observes rawFD1 BEFORE opening its own seen file; it never passes closed stdout to Cstdio. Original bad fixture/observations remain external and zero-credit, no unchanged replay. No SA_RESTART/privateFD/resource parity claim.",
-  "hypothesis": "GNU initializes on actual guile function entry, including zero/empty arguments; registration/variable-only/help/version without that entry remain uninitialized. Same leading thread/ordinary Cstack and C locale/Cstdio/signal kinds survive.",
+  "classification": "Original startup and runtime phase hypotheses. Cstdio is queried only while the stream is open in constructor/probe. Finalizer observes rawFD1 BEFORE opening its own seen file; it never passes closed stdout to Cstdio. Original bad fixture/observations remain external and zero-credit, no unchanged replay. No SA_RESTART/privateFD/resource parity claim.",
+  "hypothesis": "GNU initializes on actual guile function entry, including zero/empty arguments; registration/variable-only/help/version without that entry remain uninitialized. Initialization and finalization use the leading thread and ordinary C stack. A joined recipe callback uses its worker thread and ordinary C stack. Recipe and shell-configuration exits retain completed callback effects before native finalization.",
   "source_sha256": "dcd75e5fcf04add0efc3d1997a95267b792aba190dcbe2035e0f53ba10875f65",
   "rows": [
     {
@@ -159,7 +159,92 @@
         "stderr": "",
         "seen": "anchor\nctor|init=0|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=1|orientation=0|line=0|int=H|usr1=D\nfini|init=1|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=0|int=H|usr1=D\n"
       }
+    },
+  {
+    "id": "phase-recipe-callback-return",
+    "makefile_hex": "6c6f6164202e2f70686173655f70726f62652e736f0a616c6c3a0a0940242866696c65203e3e7365656e2c626f6479297072696e7466202776616c75653d25735c6e27202724286775696c652028626567696e2028676d6b2d657870616e6420222424287068617365202922292028676d6b2d6576616c202224242866696c65203e3e7365656e2c63616c6c6261636b2d2424402922292028646973706c61792022736368656d655c6e22292028666f7263652d6f757470757429202272657475726e6564222929270a",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j1"
+    ],
+    "gnumakeflags": "",
+    "redirect": false,
+    "expected": {
+      "status": 0,
+      "stdout": "scheme\nvalue=returned\n",
+      "stderr": "",
+      "seen": "anchor\nctor|init=0|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=1|orientation=0|line=1|int=H|usr1=H\nbody\nprobe|init=1|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=1|orientation=0|line=1|int=H|usr1=H\ncallback-all\nfini|init=1|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=0|int=H|usr1=H\n"
     }
+  },
+  {
+    "id": "phase-recipe-worker-callback-return",
+    "makefile_hex": "6c6f6164202e2f70686173655f70726f62652e736f0a616c6c3a0a0940242866696c65203e3e7365656e2c626f6479297072696e7466202776616c75653d25735c6e27202724286775696c652028626567696e20287573652d6d6f64756c657320286963652d392074687265616473292920286a6f696e2d746872656164202863616c6c2d776974682d6e65772d74687265616420286c616d6264612028292028676d6b2d657870616e6420222424287068617365202922292028676d6b2d6576616c202224242866696c65203e3e7365656e2c63616c6c6261636b2d2424402922292028646973706c61792022736368656d655c6e22292028666f7263652d6f7574707574292022776f726b6572222929292929270a",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j1"
+    ],
+    "gnumakeflags": "",
+    "redirect": false,
+    "expected": {
+      "status": 0,
+      "stdout": "scheme\nvalue=worker\n",
+      "stderr": "",
+      "seen": "anchor\nctor|init=0|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=1|orientation=0|line=1|int=H|usr1=H\nbody\nprobe|init=1|leading=0|same-thread=0|ordinary-stack=1|locale=C|stdout-open=1|orientation=0|line=1|int=H|usr1=H\ncallback-all\nfini|init=1|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=0|int=H|usr1=H\n"
+    }
+  },
+  {
+    "id": "phase-recipe-callback-exit",
+    "makefile_hex": "6c6f6164202e2f70686173655f70726f62652e736f0a616c6c3a0a0940242866696c65203e3e7365656e2c626f6479297072696e7466202776616c75653d25735c6e27202724286775696c652028626567696e2028676d6b2d657870616e6420222424287068617365202922292028676d6b2d6576616c202224242866696c65203e3e7365656e2c63616c6c6261636b2d2424402922292028646973706c61792022736368656d655c6e22292028666f7263652d6f7574707574292028657869742037292929270a09407072696e74662022666f7262696464656e2d7461696c5c6e220a",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j1"
+    ],
+    "gnumakeflags": "",
+    "redirect": false,
+    "expected": {
+      "status": 7,
+      "stdout": "scheme\n",
+      "stderr": "",
+      "seen": "anchor\nctor|init=0|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=1|orientation=0|line=1|int=H|usr1=H\nbody\nprobe|init=1|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=1|orientation=0|line=1|int=H|usr1=H\ncallback-all\nfini|init=1|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=0|int=H|usr1=H\n"
+    }
+  },
+  {
+    "id": "phase-shell-config-callback-return",
+    "makefile_hex": "6c6f6164202e2f70686173655f70726f62652e736f0a2e5348454c4c464c414753203d2024286775696c652028626567696e2028676d6b2d657870616e6420222424287068617365202922292028676d6b2d6576616c202224242866696c65203e3e7365656e2c63616c6c6261636b2d2424402922292028646973706c61792022736368656d655c6e22292028666f7263652d6f75747075742920222229292d630a616c6c3a0a0940242866696c65203e3e7365656e2c626f6479297072696e746620227265636970655c6e220a",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j1"
+    ],
+    "gnumakeflags": "",
+    "redirect": false,
+    "expected": {
+      "status": 0,
+      "stdout": "scheme\nrecipe\n",
+      "stderr": "",
+      "seen": "anchor\nctor|init=0|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=1|orientation=0|line=1|int=H|usr1=H\nbody\nprobe|init=1|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=1|orientation=0|line=1|int=H|usr1=H\ncallback-all\nfini|init=1|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=0|int=H|usr1=H\n"
+    }
+  },
+  {
+    "id": "phase-shell-config-callback-exit",
+    "makefile_hex": "6c6f6164202e2f70686173655f70726f62652e736f0a2e5348454c4c464c414753203d2024286775696c652028626567696e2028676d6b2d657870616e6420222424287068617365202922292028676d6b2d6576616c202224242866696c65203e3e7365656e2c63616c6c6261636b2d2424402922292028646973706c61792022736368656d655c6e22292028666f7263652d6f75747075742920286578697420392929292d630a616c6c3a0a0940242866696c65203e3e7365656e2c626f6479297072696e74662022666f7262696464656e5c6e220a",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j1"
+    ],
+    "gnumakeflags": "",
+    "redirect": false,
+    "expected": {
+      "status": 9,
+      "stdout": "scheme\n",
+      "stderr": "",
+      "seen": "anchor\nctor|init=0|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=1|orientation=0|line=1|int=H|usr1=H\nbody\nprobe|init=1|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=1|orientation=0|line=1|int=H|usr1=H\ncallback-all\nfini|init=1|leading=1|same-thread=1|ordinary-stack=1|locale=C|stdout-open=0|int=H|usr1=H\n"
+    }
+  }
   ],
   "pre_observation_refinement": {
     "classification": "Own source/model review before any compile or GNU observation; originalplan/source remain unchanged.",
