@@ -9620,6 +9620,16 @@ impl Engine {
         })
     }
 
+    fn inspected_implicit_input_time(&self, name: &[u8]) -> Option<SystemTime> {
+        let time = self.inspected_local_time(name)??;
+        let rule = self.database.rules.get(name)?;
+        (rule.implicit_pattern.is_some()
+            && rule.group.is_none()
+            && rule.double_colon.is_none()
+            && rule.secondary.is_none())
+        .then_some(time)
+    }
+
     fn intermediate_time(&mut self, target: &[u8]) -> Result<Option<SystemTime>, ()> {
         // A shared inferred input may already be marked intermediate when
         // the first sibling visits it. Search before treating it as missing,
@@ -22070,9 +22080,23 @@ impl Engine {
         };
         // A running input suspends the inspection. On resume the cached
         // logical age of an old intermediate still cannot answer this edge.
-        let recheck = (first_intermediate_visit
-            || (previous_inspection.is_some() && self.ignores_file_rules(dependency)))
-            && self.recheck_intermediate(dependency, state.comparison);
+        // Implicit selection can keep an inspected input intermediate.
+        // Revisit its prerequisites against this consumer's clock before
+        // deciding whether the selected recipe needs to run.
+        let recheck_inferred = first_intermediate_visit
+            && state.depth > 0
+            && state.before.is_some()
+            && state.branch.is_none()
+            && state.group.is_none()
+            && self.marked_intermediate(target)
+            && self.local_implicit_history_allowed()
+            && !self.parallel_graph()
+            && !self.always_make()
+            && self.inspected_implicit_input_time(dependency).is_some();
+        let recheck = recheck_inferred
+            || ((first_intermediate_visit
+                || (previous_inspection.is_some() && self.ignores_file_rules(dependency)))
+                && self.recheck_intermediate(dependency, state.comparison));
         // A named phony secondary still gets the second visit even
         // though the requested-goal exemption protects it from cleanup.
         let phony_secondary = first && self.phony_secondary(dependency);
@@ -22147,7 +22171,7 @@ impl Engine {
                 );
             } else {
                 state.inspections.remove(&index);
-                if recheck || phony_secondary {
+                if (recheck && !recheck_inferred) || phony_secondary {
                     // A phony secondary was updated directly during inspection.
                     // Like a completed input, it only needs a diagnostic visit.
                     state
@@ -22159,7 +22183,11 @@ impl Engine {
                         .push(DeferredIntermediate::Build {
                             name: dependency.clone(),
                             index,
-                            visit: BuildVisit::Ordinary,
+                            visit: if recheck_inferred {
+                                BuildVisit::IntermediateInput
+                            } else {
+                                BuildVisit::Ordinary
+                            },
                         });
                 }
                 if !occurrence.order_only && (child.time.is_none() || child.time > state.comparison)
@@ -22911,10 +22939,12 @@ impl Engine {
         {
             // A deferred intermediate can still be missing when its parent
             // is current. Its inspection did not produce a completion record.
-            let deferred: HashSet<_> = deferred_intermediates
+            let deferred: HashMap<_, _> = deferred_intermediates
                 .iter()
                 .filter_map(|item| match item {
-                    DeferredIntermediate::Build { name, .. } => Some(self.aliases.resolve(name)),
+                    DeferredIntermediate::Build { name, visit, .. } => {
+                        Some((self.aliases.resolve(name), *visit))
+                    }
                     DeferredIntermediate::Reconsider(_) => None,
                 })
                 .collect();
@@ -22938,10 +22968,20 @@ impl Engine {
                 }
                 let child = match self.file_traversals.outcome(dependency) {
                     Some(child) => Some(*child),
-                    None if deferred.contains(dependency.as_slice()) => {
-                        self.inspected_source(dependency)
+                    None => {
+                        let Some(visit) = deferred.get(dependency.as_slice()) else {
+                            continue;
+                        };
+                        if *visit == BuildVisit::IntermediateInput {
+                            self.inspected_implicit_input_time(dependency)
+                                .map(|time| Outcome {
+                                    time: Some(time),
+                                    ..Outcome::default()
+                                })
+                        } else {
+                            self.inspected_source(dependency)
+                        }
                     }
-                    None => continue,
                 };
                 let edge = changed_edges.as_ref().and_then(|edges| edges.get(&index));
                 let changed = edge.is_some_and(|edge| edge.debug)
@@ -22968,7 +23008,7 @@ impl Engine {
                         // its recipe. Its final clock only affects $? and the
                         // prerequisite diagnostic, not why the parent ran.
                         natural_remake |= inspected_stale
-                            || (!deferred.contains(dependency.as_slice())
+                            || (!deferred.contains_key(dependency.as_slice())
                                 && self
                                     .prerequisite_timestamp_stale(dependency, comparison, child));
                     }
