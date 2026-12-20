@@ -9446,21 +9446,20 @@ impl Engine {
                 {
                     self.output
                         .select(output.as_ref().filter(|buffer| buffer.enabled()));
-                    self.stderr(
-                        &[
-                            if ignore { b"".as_slice() } else { b"*** " },
-                            b"[",
-                            &location_prefix(&location),
-                            &target,
-                            if ignore {
-                                b"] Error 127 (ignored)".as_slice()
-                            } else {
-                                b"] Error 127"
-                            },
-                            self.shuffle.suffix(),
-                        ]
-                        .concat(),
-                    );
+                    let source = recipe_error_location_prefix(&location);
+                    let ignored = if ignore {
+                        crate::messages::system(Message::Ignored)
+                    } else {
+                        Vec::new()
+                    };
+                    self.stderr(&crate::messages::system(Message::RecipeError {
+                        prefix: if ignore { b"" } else { b"*** " },
+                        source: source.strip_suffix(b": ").unwrap_or(&source),
+                        target: &target,
+                        code: 127,
+                        ignored: &ignored,
+                        suffix: self.shuffle.suffix(),
+                    }));
                     self.output.select(None);
                     if let Some(buffer) = output {
                         buffer.dump();
