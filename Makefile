@@ -42,6 +42,7 @@ PYTHON ?= python3
 PREFIX ?= /usr/local
 DESTDIR ?=
 CATALOG_INSTALL_DIR ?= $(PREFIX)/share/rmake/locale
+INTEGRATION_STAGED_GZIP_REPORT ?= artifacts/integration/staged-gzip-development.json
 INTEGRATION_CASE ?=
 INTEGRATION_REPORT ?= artifacts/integration/development.json
 INTEGRATION_RETRY_REPORT ?= artifacts/integration/retry-development.json
@@ -171,6 +172,7 @@ help:
 		'  test-integration-install-retry Check a blocked zlib staged install and retry' \
 		'  test-integration-zlib-consumer Build a static client against staged zlib headers and archive' \
 		'  test-integration-mixed-lua Alternate GNU Make and rmake for Lua builds, retries and cleanup' \
+		'  test-integration-staged-gzip Check the installed GNU gzip commands and package removal' \
 		'' \
 		'Check Makefile language and rule behavior' \
 		'  test-oracle     Validate fixtures against two oracle executions' \
@@ -611,6 +613,10 @@ test-m4-release: release oracle-verify test-nls-release test-nls-directory-relea
 	$(PYTHON) tools/archive_times.py --oracle "$(ORACLE)" --candidate "$(M4_RELEASE)"
 	+$(MAKE) --no-print-directory "CANDIDATE=$(M4_RELEASE)" test-selfhost test-graph-progress
 
+
+.PHONY: test-integration-staged-gzip
+test-integration-staged-gzip: build oracle-verify
+	$(PYTHON) tools/integration.py --staged-gzip --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_STAGED_GZIP_REPORT)"
 
 test-integration: build oracle-verify
 	$(PYTHON) tools/integration.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_REPORT)" $(if $(INTEGRATION_CASE),--case "$(INTEGRATION_CASE)")
