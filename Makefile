@@ -45,6 +45,7 @@ CATALOG_INSTALL_DIR ?= $(PREFIX)/share/rmake/locale
 INTEGRATION_CASE ?=
 INTEGRATION_REPORT ?= artifacts/integration/development.json
 INTEGRATION_RETRY_REPORT ?= artifacts/integration/retry-development.json
+INTEGRATION_LUA_ARCHIVE_RETRY_REPORT ?= artifacts/integration/mixed-lua-archive-retry-development.json
 INTEGRATION_INSTALL_RETRY_REPORT ?= artifacts/integration/install-retry-development.json
 INTEGRATION_ZLIB_CONSUMER_REPORT ?= artifacts/integration/zlib-consumer-development.json
 INTEGRATION_MIXED_LUA_REPORT ?= artifacts/integration/mixed-lua-development.json
@@ -169,6 +170,7 @@ help:
 		'  test-integration Compare real-project builds, rebuilds and executable smokes' \
 		'  test-integration-retry Check recursive Lua link failures and retries' \
 		'  test-integration-install-retry Check a blocked zlib staged install and retry' \
+		'  test-integration-mixed-lua-archive-retry Recover a blocked archive across mixed Lua FIFO builds' \
 		'  test-integration-zlib-consumer Build a static client against staged zlib headers and archive' \
 		'  test-integration-mixed-lua Alternate GNU Make and rmake for Lua builds, retries and cleanup' \
 		'' \
@@ -617,6 +619,10 @@ test-integration: build oracle-verify
 
 test-integration-retry: build oracle-verify
 	$(PYTHON) tools/integration.py --link-retry --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_RETRY_REPORT)"
+
+.PHONY: test-integration-mixed-lua-archive-retry
+test-integration-mixed-lua-archive-retry: build oracle-verify
+	$(PYTHON) tools/integration.py --mixed-lua-archive-retry --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_LUA_ARCHIVE_RETRY_REPORT)"
 
 test-integration-install-retry: build oracle-verify
 	$(PYTHON) tools/integration.py --install-retry --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_INSTALL_RETRY_REPORT)"

@@ -742,6 +742,10 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
 LUA_LINK_ERROR = (b'make[2]: *** [Makefile:64: lua] Error 1\n'
                   b'make[1]: *** [Makefile:126: linux-noreadline] Error 2\n'
                   b'make: *** [Makefile:55: linux] Error 2\n')
+LUA_ARCHIVE_ERROR = (b'ar: liblua.a: file format not recognized\n'
+                     b'make[2]: *** [Makefile:60: liblua.a] Error 1\n'
+                     b'make[1]: *** [Makefile:126: linux-noreadline] Error 2\n'
+                     b'make: *** [Makefile:55: linux] Error 2\n')
 LUA_SUBMAKE = MANIFEST.parent / 'lua-submake.py'
 LUA_TEST = b'Lua 5.4.9  Copyright (C) 1994-2026 Lua.org, PUC-Rio\n'
 
@@ -780,20 +784,79 @@ def check_lua_submakes(runtime, command, drivers, calls):
             raise h.HarnessError('unexpected Lua submake flags')
 
 
+def lua_archive_retry(step, project, work, files, command):
+    outputs = ('src/liblua.a', 'src/lua', 'src/luac')
+    archive = work / outputs[0]
+    objects = {path.relative_to(work).as_posix() for path in archive.parent.glob('*.o')}
+    if not {'src/lapi.o', 'src/lua.o', 'src/luac.o'} <= objects or not archive.read_bytes().startswith(b'!<arch>\n'):
+        raise h.HarnessError('fresh Lua build must produce the archive and both programs')
+    original = retained_file_metadata(work, objects | set(outputs))
+    archive.unlink()
+    archive.mkdir()
+    marker_name = outputs[0] + '/keep'
+    marker = work / marker_name
+    marker.write_bytes(b'blocked Lua archive\n')
+    # Make must try the archive recipe even though its target path exists.
+    stale = min(original[name]['mtime_ns'] for name in objects) - 1
+    os.utime(archive, ns=(stale, stale))
+    obstruction = archive.stat()
+    expect_blocked = files | h.snapshot({'work/' + outputs[0]: archive})
+    kept = {name: original[name] for name in objects.union(outputs[1:])}
+    marker_before = retained_file_metadata(work, [marker_name])
+
+    blocked = step('failed-archive', command, status=2, err=LUA_ARCHIVE_ERROR)
+    lua_output = bytes.fromhex(project['header_rebuild']['fresh_smoke_stdout_hex'])
+    luac = ['/bin/sh', '-ec', "printf '%s\\n' 'return 1 + 2' | ./src/luac -p -"]
+    live_lua = step('blocked-lua-smoke', project['smoke'], out=lua_output)
+    live_luac = step('blocked-luac-smoke', luac)
+    after = archive.stat()
+    retained = retained_file_metadata(work, kept)
+    if (blocked != expect_blocked or live_lua != expect_blocked or live_luac != expect_blocked
+            or retained != kept or retained_file_metadata(work, marker_before) != marker_before
+            or not os.path.samestat(obstruction, after) or after.st_mtime_ns != obstruction.st_mtime_ns):
+        raise h.HarnessError('failed archive or executable check changed the obstruction or retained build')
+    marker.unlink()
+    archive.rmdir()
+
+    retry = step('archive-retry', command)
+    recovered = retained_file_metadata(work, original)
+    if retry != files or any(recovered[name] != original[name] for name in objects):
+        raise h.HarnessError('Lua archive retry changed the build bytes or recompiled retained objects')
+    archive_time = recovered[outputs[0]]['mtime_ns']
+    if any(recovered[name]['mtime_ns'] <= original[name]['mtime_ns']
+           or recovered[name]['mtime_ns'] < archive_time for name in outputs):
+        raise h.HarnessError('Lua archive retry did not rebuild the archive and relink both programs')
+    noop = step('archive-noop', command)
+    smoke = step('recovered-lua-smoke', project['smoke'], out=lua_output)
+    parse = step('recovered-luac-smoke', luac)
+    after_noop = retained_file_metadata(work, original)
+    if noop != files or smoke != files or parse != files or after_noop != recovered:
+        raise h.HarnessError('no-op or executable check changed the recovered Lua build')
+    return {'initial': original, 'blocked_retained': retained, 'retry': recovered, 'noop_retained': after_noop,
+            'obstruction': {'mtime_ns': obstruction.st_mtime_ns, 'inode': obstruction.st_ino,
+                            'marker': marker_before}}
+
+
 def link_retry_campaign(project, fixture, runtime, binaries, plan, parts, *, mixed=False):
-    """Exercise a failed recursive link separately from successful project builds."""
+    """Exercise recursive failures before or during linking, then retry."""
     name = project['id']
+    archive_retry = project.get('archive_retry', False)
+    mixed = mixed or archive_retry
     command = [str(runtime / 'bin/make'), *project['args'], project['target']]
     if mixed:
         command.insert(-1, 'MAKE=/usr/bin/python3 ../../bin/lua-submake.py')
     assignments = [i for i, arg in enumerate(command) if arg.startswith('CC=')]
     if name not in LUA_PROFILES or len(assignments) != 1:
         raise h.HarnessError('link retry requires a reviewed Lua compiler assignment')
-    rejected = command.copy()
-    rejected[assignments[0]] = 'CC=/usr/bin/false'
     case = h.Case(fixture, name, 'integration.link-retry', 'required', (), 120, plan['environment'], {})
-    row = {'id': name, 'runs': [], 'passed': False, 'command': command, 'failed_link_command': rejected,
+    row = {'id': name, 'runs': [], 'passed': False, 'command': command,
            'input': persist_part(parts, name + '-input', h.snapshot({'work': fixture}))}
+    if archive_retry:
+        row['failed_archive_command'] = command
+    else:
+        rejected = command.copy()
+        rejected[assignments[0]] = 'CC=/usr/bin/false'
+        row['failed_link_command'] = rejected
     reference = {}
     drivers = [(binary, ()) for binary in binaries]
     if mixed:
@@ -850,6 +913,9 @@ def link_retry_campaign(project, fixture, runtime, binaries, plan, parts, *, mix
                     or not lua.resolve(strict=True).is_relative_to(work.resolve(strict=True))
                     or not os.access(lua, os.X_OK) or not lua.read_bytes().startswith(b'\x7fELF')):
                 raise h.HarnessError('fresh Lua build did not produce the expected executable')
+            if archive_retry:
+                run['archive_retry_witness'] = lua_archive_retry(step, project, work, files, command)
+                continue
             retained = {str(p.relative_to(work)) for p in lua.parent.glob('*.o')}
             retained.update(('src/liblua.a', 'src/luac'))
             if not {'src/lapi.o', 'src/lua.o', 'src/luac.o'} <= retained:
@@ -964,6 +1030,8 @@ def main(argv=None, *, verify_reference=None):
                                help='alternate GNU and rmake at both Lua recursion levels through retry, test and clean')
     campaign_mode.add_argument('--install-retry', action='store_true',
                                help='test a blocked zlib header installation and retry in the same stage')
+    campaign_mode.add_argument('--mixed-lua-archive-retry', action='store_true',
+                               help='recover a blocked Lua archive through mixed recursive FIFO builds')
     campaign_mode.add_argument('--zlib-consumer', action='store_true',
                                help='build and update a static client against the staged zlib headers and archive')
     parser.add_argument('--cc', type=Path,
@@ -982,6 +1050,8 @@ def main(argv=None, *, verify_reference=None):
         elif args.mixed_lua:
             filename = 'mixed-lua.json'
         args.report = ROOT / 'artifacts/integration' / filename
+        if args.mixed_lua_archive_retry:
+            args.report = args.report.with_name('mixed-lua-archive-retry.json')
     plan = json.loads(MANIFEST.read_text())
     if plan.get('schema_version') != 1:
         raise h.HarnessError('unknown integration manifest schema')
@@ -998,6 +1068,12 @@ def main(argv=None, *, verify_reference=None):
         cases = {ZLIB_SHARED: cases[ZLIB_SHARED]}
     if args.case and set(args.case) - cases.keys():
         parser.error('unknown exact project or profile')
+    if args.mixed_lua_archive_retry:
+        name = 'lua-5.4.9-parallel-fifo'
+        if args.bootstrap_only or args.cc is not None or (args.case and set(args.case) != {name}):
+            parser.error('--mixed-lua-archive-retry requires the pinned Lua FIFO build tools and inputs')
+        case, source = cases[name]
+        cases = {name: (dict(case, archive_retry=True), source)}
     if args.cc is not None and (
             args.bootstrap_only or not args.case or not set(args.case).issubset(ALTERNATE_CC_PROFILES)):
         parser.error('--cc requires explicit --case selections from ' + ', '.join(ALTERNATE_CC_PROFILES))
@@ -1056,6 +1132,10 @@ def main(argv=None, *, verify_reference=None):
                                     else 'recursive Lua link failure and retry')
         report['expected_link_failure'] = {'returncode': 2, 'stdout_hex': '', 'stderr_hex': LUA_LINK_ERROR.hex()}
         report['failure_command'] = {'path': '/usr/bin/false', 'sha256': h.sha256_file(Path('/usr/bin/false'))}
+    if args.mixed_lua_archive_retry:
+        report['classification'] = 'mixed recursive Lua archive failure and retry'
+        report['expected_archive_failure'] = {
+            'returncode': 2, 'stdout_hex': '', 'stderr_hex': LUA_ARCHIVE_ERROR.hex()}
     if args.install_retry:
         report['classification'] = 'staged zlib installation failure and retry'
         report['expected_install_failure'] = {
@@ -1106,7 +1186,7 @@ def main(argv=None, *, verify_reference=None):
                     for path in fixture.rglob('*'):
                         if path.is_file() and not path.is_symlink(): os.utime(path, ns=(SOURCE_TIME, SOURCE_TIME))
                     h.validate_fixture(fixture)
-                if args.link_retry or args.mixed_lua:
+                if args.link_retry or args.mixed_lua or args.mixed_lua_archive_retry:
                     row = link_retry_campaign(project, fixture, runtime, binaries, plan, parts, mixed=args.mixed_lua)
                 elif configuration is not None and 'build' not in configuration:
                     row = configuration_campaign(project, fixture, runtime, binaries, parts,
