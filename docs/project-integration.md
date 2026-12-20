@@ -299,6 +299,11 @@ including their identities and timestamps. The rebuilt interpreter must
 pass the version and sorting check again. An unexpected GNU observation
 stops the campaign before another engine starts.
 
+The native AArch64 glibc job runs both jobserver profiles with the development
+and optimized Make engines using a temporary directory with spaces in its
+name. Its reports capture the FIFO path and its escaped spelling in
+`MAKEFLAGS` at both recursive levels.
+
 ### GNU gzip, Patch and Make
 
 [GNU gzip 1.14](https://lists.gnu.org/archive/html/info-gnu/2025-04/msg00007.html)
