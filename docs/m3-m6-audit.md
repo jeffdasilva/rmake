@@ -2256,12 +2256,12 @@ the unchanged no-op filesystem and timestamps, and both compression round
 trips before and after the header rebuild.
 [Native dynamic musl Zstandard pipe-fallback job](https://github.com/jeffdasilva/rmake/actions/runs/47497002747/job/145602241596)
 
-The [developer-flow gate](../tests/developer-flows/README.md) defines 25
+The [developer-flow gate](../tests/developer-flows/README.md) defines 26
 top-level workflows under GNU Make and rmake. `make test-selfhost` selects
-eight of them, including all four Cargo build flows. Other cases cover
-warm oracle bootstrap, catalog installation, cleanup modes, benchmark
-failures and positive untimed reports. Separate cold and warm bootstrap
-checks use verified inputs and disposable installation prefixes.
+nine of them, including all four Cargo build flows and a cold bootstrap
+retry after rejecting a corrupt cached GNU source archive. Other cases
+cover warm oracle bootstrap, catalog installation, cleanup modes, benchmark
+failures and positive untimed reports.
 
 The incremental build flow changes the packager's `RMAKE_INCLUDEDIR`
 setting through the top-level Makefile. It checks the compiled path, a real
