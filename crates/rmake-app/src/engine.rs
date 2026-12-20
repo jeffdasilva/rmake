@@ -5567,6 +5567,24 @@ impl Engine {
                                 });
                                 continue;
                             }
+                            if !makefile.optional
+                                && makefile.location.is_some()
+                                && self.has_optional_remake_failure(name)
+                                && let Some(outcome) = self.file_traversals.outcome(name)
+                                && outcome.failed
+                                && !outcome.fatal
+                            {
+                                // An optional worker can settle during an
+                                // intervening source visit. Its required read
+                                // still has to replay the settled failure.
+                                optional_failures
+                                    .entry(name)
+                                    .or_insert(OptionalMakefileFailure {
+                                        open_error: None,
+                                        before: first.get().0,
+                                        refresh_timestamp: outcome.ran && !outcome.blocked,
+                                    });
+                            }
                         }
                         if !makefile.optional
                             && visit_modes.question
