@@ -477,6 +477,7 @@ def build_snapshot_limits(project):
     return limits
 
 
+PATCH_CONFIG_LOG_SITE = b'{ printf "%s\\n" "$as_me:${as_lineno-$LINENO}: creating $ac_file" >&5'
 PATCH_CONFIG_LOG_ADDITION = (
     b'\n## ---------------------- ##\n'
     b'## Running config.status. ##\n'
@@ -486,7 +487,7 @@ PATCH_CONFIG_LOG_ADDITION = (
     b'  CONFIG_FILES    = \n  CONFIG_HEADERS  = \n'
     b'  CONFIG_LINKS    = \n  CONFIG_COMMANDS = \n'
     b'  $ ./config.status config.h\n\n'
-    b'on @HOST@\n\nconfig.status:2654: creating config.h\n'
+    b'on @HOST@\n\nconfig.status:@LINE@: creating config.h\n'
 )
 
 
@@ -497,11 +498,15 @@ def recover_patch_header(step, project, work, fresh, edited, command):
     edited_metadata = retained_file_metadata(work, outputs)
     header = work / 'config.h'
 
-    # The actual config.status recipe appends one configure transcript.
-    # Every other byte must match the original build with the original header.
+    # Compiler-dependent configure output can shift the header logger's line.
+    script = (work / 'config.status').read_bytes().split(b'\n')
+    sites = [number for number, line in enumerate(script, 1) if line.strip() == PATCH_CONFIG_LOG_SITE]
+    if len(sites) != 1:
+        raise h.HarnessError('generated Patch config.status must contain one header log site')
+    transcript = PATCH_CONFIG_LOG_ADDITION.replace(b'@HOST@', os.fsencode(platform.node()))
+    transcript = transcript.replace(b'@LINE@', str(sites[0]).encode('ascii'))
     previous = edited['work/config.log']
-    log = (base64.b64decode(previous['content'])
-           + PATCH_CONFIG_LOG_ADDITION.replace(b'@HOST@', os.fsencode(platform.node())))
+    log = base64.b64decode(previous['content']) + transcript
     expected = fresh | {'work/config.log': dict(previous, size=len(log), sha256=hashlib.sha256(log).hexdigest(),
                                                content=base64.b64encode(log).decode('ascii'))}
     header.unlink()

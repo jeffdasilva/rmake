@@ -1234,7 +1234,10 @@ class MuslProjectReportsTests(unittest.TestCase):
                         for name in (*configuration, 'stamp-h1', 'config.log'):
                             path = fixture / name
                             path.parent.mkdir(parents=True, exist_ok=True)
-                            path.write_bytes(b'configured input\n')
+                            contents = b'configured input\n'
+                            if name == 'config.status':
+                                contents = b'#!/bin/sh\n\n' + integration.PATCH_CONFIG_LOG_SITE + b'\n'
+                            path.write_bytes(contents)
                     header = fixture / project['header']
                     header.parent.mkdir(parents=True, exist_ok=True)
                     header.write_bytes(bytes.fromhex(semantic_change['before_hex']) if semantic_change else b'/* source */\n')
@@ -1256,8 +1259,9 @@ class MuslProjectReportsTests(unittest.TestCase):
                         self.assertFalse(header.exists())
                         header.write_bytes(bytes.fromhex(semantic_change['before_hex']))
                         with (cwd / 'config.log').open('ab') as stream:
-                            stream.write(integration.PATCH_CONFIG_LOG_ADDITION.replace(
-                                b'@HOST@', os.fsencode(os.uname().nodename)))
+                            transcript = integration.PATCH_CONFIG_LOG_ADDITION.replace(
+                                b'@HOST@', os.fsencode(os.uname().nodename))
+                            stream.write(transcript.replace(b'@LINE@', b'3'))
                         stamp = integration.SOURCE_TIME + 5
                         for name in (project['header'], 'stamp-h1', *project['watched']):
                             os.utime(cwd / name, ns=(stamp, stamp))
