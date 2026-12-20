@@ -21441,10 +21441,9 @@ impl Engine {
                     // recursive command can still be running under -q.
                     let answered =
                         !pending && state.outcome.question_outdated && !self.options.keep_going;
-                    // A missing input must also stop the pass before another
-                    // recursive line can replace the error with a query result.
-                    let stop_on_failure =
-                        query && (child.fatal || (child.failed && !self.options.keep_going));
+                    // A stopping failure interrupts this pass before
+                    // another intermediate can begin its recipe.
+                    let stop_on_failure = child.fatal || (child.failed && !self.options.keep_going);
                     if answered || stop_on_failure {
                         break;
                     }
