@@ -3863,6 +3863,22 @@ fixture_count = 1
 cases = ["output-sync-reader-restart-temp-replay"]
 
 [[requirements]]
+id = "diagnostics.double-colon-stopped-prerequisite-clock"
+title = "Double-colon database clocks after a missing prerequisite stops the chain"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+reference = "docs/database-output.md"
+candidate_required = 5
+fixture_count = 5
+cases = [
+  "database-double-colon-stopped-prerequisite-clock-existing-retimed",
+  "database-double-colon-stopped-prerequisite-clock-missing-created",
+  "database-double-colon-stopped-prerequisite-clock-order-only-removed-tail",
+  "database-double-colon-stopped-prerequisite-clock-current-head",
+  "database-double-colon-stopped-prerequisite-clock-successful-chain",
+]
+
+[[requirements]]
 id = "diagnostics.database-recipe-prefix"
 title = "Live recipe prefix and explicit prefix transitions in database output"
 status = "fixture-ready"

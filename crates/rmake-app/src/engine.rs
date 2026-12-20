@@ -20073,7 +20073,7 @@ impl Engine {
                 {
                     *time = GroupPeerTime::Outcome;
                 }
-                self.retain_interrupted_double_colon_times(target, ordinal, result);
+                self.retain_interrupted_double_colon_times(target, ordinal, result, state.before);
                 self.record_graph_failure(result);
                 state.active = None;
                 if result.fatal || (result.failed && !self.options.keep_going) {
@@ -24782,16 +24782,47 @@ impl Engine {
         target: &[u8],
         ordinal: usize,
         outcome: Outcome,
+        before: Option<SystemTime>,
     ) {
         if ordinal != 1
-            || outcome.database_result != DatabaseResult::UnfinishedRecipeExpansion
-            || outcome.time.is_some()
+            || !matches!(
+                outcome.database_result,
+                DatabaseResult::MissingRuleStop | DatabaseResult::UnfinishedRecipeExpansion
+            )
             || self.database_group_peer_times.contains_key(target)
-            || !self
-                .database_branch_outcomes
-                .get(&(target.to_vec(), 0))
-                .is_some_and(|first| first.ran && !first.failed && first.time.is_none())
         {
+            return;
+        }
+        let Some(first) = self
+            .database_branch_outcomes
+            .get(&(target.to_vec(), 0))
+            .filter(|first| first.ran && !first.failed)
+        else {
+            return;
+        };
+        if outcome.database_result == DatabaseResult::MissingRuleStop {
+            if self.output.database_requested()
+                && self.ordinary_implicit_update()
+                && self.local_implicit_context()
+                && rmake_core::filenames::archive_parts(target).is_none()
+                && self.database_unchecked_times.borrow().contains(target)
+                && let Some(branches) = self
+                    .database
+                    .rules
+                    .get(target)
+                    .and_then(|rule| rule.double_colon.as_ref())
+                    .filter(|branches| branches.iter().all(|branch| branch.group.is_none()))
+            {
+                // The completed head invalidated its clock. The stop leaves
+                // the remaining declarations at their pre-update observation.
+                let mut times = vec![GroupPeerTime::Observed(before); branches.len()];
+                times[0] = GroupPeerTime::Unchecked;
+                self.database_group_peer_times
+                    .insert(target.to_vec(), times);
+            }
+            return;
+        }
+        if outcome.time.is_some() || first.time.is_some() {
             return;
         }
         // Finishing without a child leaves the completed head unchecked when
