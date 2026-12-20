@@ -272,6 +272,11 @@ python3 tools/integration.py --mixed-lua --case lua-5.4.9-parallel-fifo \
   --candidate target/release/rmake --report artifacts/integration/mixed-lua-fifo.json
 ```
 
+The x86-64 dynamic musl job runs this campaign with its verified GNU Make
+and rmake executables. The Lua programs use the host C compiler, and the
+recursive probe uses the host Python interpreter. The job retains the
+mixed comparison separately from the ordinary Lua reports.
+
 Both the two-slot pipe profile and four-slot FIFO profile run by default
 in this separate campaign. The runner compares two all-GNU runs, a GNU
 parent calling rmake and then GNU, and an rmake parent calling GNU and
