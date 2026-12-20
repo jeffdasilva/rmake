@@ -502,6 +502,39 @@ records = ["unused: n", "all:"]
 flags = ["-p"]
 
 [[case]]
+id = "named-secondary-assumed-old-missing"
+makefile = '''
+all: header ; @$(file >seen,parent):
+header: ; @$(file >seen,unexpected):
+.SECONDARY: header
+'''
+records = ["all: header"]
+flags = ["-p", "-B", "-o", "header"]
+seen_hex = "706172656e740a"
+
+[[case]]
+id = "global-secondary-assumed-old-existing"
+makefile = '''
+all: n ; @$(file >seen,parent):
+n: ; @$(file >seen,unexpected):
+.SECONDARY:
+'''
+records = ["all: n"]
+flags = ["-p", "-B", "-o", "n"]
+seen_hex = "706172656e740a"
+existing = true
+
+[[case]]
+id = "ordinary-assumed-old-missing"
+makefile = '''
+all: header ; @$(file >seen,parent):
+header: ; @$(file >seen,unexpected):
+'''
+records = ["all: header"]
+flags = ["-p", "-B", "-o", "header"]
+seen_hex = "706172656e740a"
+
+[[case]]
 id = "named-secondary-missing-query-parent"
 makefile = '''
 leaf: ; @:
