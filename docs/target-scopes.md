@@ -69,7 +69,9 @@ A later consumer can supply the scope for an inferred secondary that
 earlier freshness checks left unbuilt. Once the recipe's variables have
 been bound, subsequent visits reuse that scope. A consumer with two stale
 intermediate prerequisites still follows their declaration order and uses the
-first parent's scope for a shared inferred recipe.
+first parent's scope for a shared inferred recipe. When the consumer stays
+current and a later command goal requests the unbuilt file directly, the
+goal can inherit the scope of the final inspection.
 
 A secondary expansion can prepare prerequisites under one parent before
 another consumer triggers the recipe. The recipe can inherit the later

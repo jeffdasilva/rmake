@@ -2100,6 +2100,7 @@ pub struct Engine {
     phase_always_make: Option<bool>,
     requested_goal_names: Option<HashSet<Vec<u8>>>,
     requested_goal_aliases: HashSet<Vec<u8>>,
+    inspected_goal_parents: HashMap<Vec<u8>, OwnedScopeParent>,
     clock_skew: Cell<ClockSkew>,
     delay_clock_checks: bool,
     deferred_clock_checks: RefCell<Vec<(Vec<u8>, SystemTime)>>,
@@ -2717,6 +2718,7 @@ impl Engine {
             phase_always_make: None,
             requested_goal_names,
             requested_goal_aliases: HashSet::new(),
+            inspected_goal_parents: HashMap::new(),
             initial_plan,
             assumptions,
             clock_skew: Cell::new(ClockSkew::Unchecked),
@@ -9877,12 +9879,13 @@ impl Engine {
             .file_traversals
             .visit(target)
             .and_then(|visit| visit.parent.as_ref());
-        let rebind_inferred = existing
+        let inspected_inferred = existing
             && self.local_implicit_history_allowed()
             && !self.parallel_graph()
             && parent.branch.is_none()
             && self.marked_intermediate(parent.target)
-            && self.inspected_implicit_input_time(target).is_some()
+            && self.inspected_implicit_input_time(target).is_some();
+        let rebind_inferred = inspected_inferred
             && previous_parent.is_some_and(|previous| {
                 // A later consumer can bind an inferred input that earlier
                 // freshness checks left unbuilt. Sibling checks for one
@@ -9895,6 +9898,16 @@ impl Engine {
             && (rebind_inferred
                 || !self.marked_intermediate(parent.target)
                 || self.has_requested_goal_name(parent.target));
+        if inspected_inferred
+            && self.has_requested_goal_name(target)
+            && !self.target_contexts.contains_key(target)
+            && !self.database_contexts.contains_key(target)
+        {
+            // A later goal can inherit the final inspection's parent if
+            // no consumer has already selected the recipe's scope.
+            let owner = OwnedScopeParent::new(parent, records.id(parent.target));
+            self.inspected_goal_parents.insert(target.to_vec(), owner);
+        }
         let visit = self.file_traversals.remember_visit(target, || FileVisit {
             parent: Some(OwnedScopeParent::new(parent, records.id(parent.target))),
             quiet_consideration: None,
@@ -17156,6 +17169,16 @@ impl Engine {
         visit: BuildVisit,
         goal_started_command: Option<&mut bool>,
     ) -> Outcome {
+        if parent.is_none()
+            && let Some(owner) = self.inspected_goal_parents.remove(target)
+            && !self.target_contexts.contains_key(target)
+            && !self.database_contexts.contains_key(target)
+            && let Some(record) = self.file_traversals.record_mut(target)
+            && record.outcome.is_none()
+            && let Some(visit) = record.visit.as_mut()
+        {
+            visit.parent = Some(owner);
+        }
         self.invalidate_phony_names(target);
         let known_alias = self.aliases.contains(target);
         // Goal search preparation can observe a timestamp before the graph
