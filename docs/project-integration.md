@@ -216,6 +216,13 @@ and `bzip2`. An edit to `bzlib.c` must rebuild all three, and a separate
 smoke command compresses and decompresses known text. The source archive was
 verified against the publisher key `EC3CFE88F6CA0788774F5C1D1AA44BE649DE760A`.
 
+The serial bzip2 profile also builds the upstream shared library in a separate
+directory of PIC objects. Blocking the SONAME link must fail after both ELF
+outputs have been produced. The retry must relink both outputs and create the
+SONAME link while preserving the PIC objects and original static build. The
+shared executable must load the local library and produce the same compressed
+bytes as the static executable.
+
 ### Lua
 
 Both [Lua 5.4.9](https://www.lua.org/ftp/) profiles build through the original

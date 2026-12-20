@@ -1221,6 +1221,10 @@ class MuslProjectReportsTests(unittest.TestCase):
                     phases = ('fresh', 'fresh-smoke', *phases[1:])
                 prepare = ('configure',) if 'configure' in project else ()
                 prior_run = phases if failing_run == 2 else ()
+                shared_bzip2 = profile_id == 'bzip2-1.0.8'
+                shared_phases = ('bzip2-shared-link-failed', 'bzip2-shared-link-retry', 'bzip2-shared-smoke')
+                if shared_bzip2 and failing_run == 2:
+                    prior_run += shared_phases
                 scheduled = (*prepare, *prior_run, 'failure')
                 pending = iter(scheduled)
 
@@ -1229,6 +1233,12 @@ class MuslProjectReportsTests(unittest.TestCase):
                     header = fixture / project['header']
                     header.parent.mkdir(parents=True)
                     header.write_bytes(bytes.fromhex(semantic_change['before_hex']) if semantic_change else b'/* source */\n')
+                    if shared_bzip2:
+                        for name in (*integration.BZIP2_PIC_SOURCES, 'bzlib.h', 'bzlib_private.h', 'bzip2.c',
+                                     'Makefile-libbz2_so'):
+                            path = fixture / name
+                            if path != header:
+                                path.write_bytes(b'pinned shared build input\n')
                     return fixture
 
                 def capture(_command, cwd, _environment, _timeout):
@@ -1242,6 +1252,26 @@ class MuslProjectReportsTests(unittest.TestCase):
                             path.parent.mkdir(parents=True, exist_ok=True)
                             path.write_bytes(b'!<arch>\n' if path.suffix == '.a' else b'\x7fELF')
                             os.utime(path, ns=(stamp, stamp))
+                    if shared_bzip2 and phase in shared_phases:
+                        shared = cwd / 'shared-build'
+                        link = shared / 'libbz2.so.1.0'
+                        binaries = (shared / 'libbz2.so.1.0.8', shared / 'bzip2-shared')
+                        if phase == 'bzip2-shared-link-failed':
+                            self.assertTrue((link / 'keep').is_file())
+                            for name in integration.BZIP2_PIC_SOURCES:
+                                (shared / name).with_suffix('.o').write_bytes(b'\x7fELF')
+                            for binary in binaries:
+                                binary.write_bytes(b'\x7fELF')
+                                os.utime(binary, ns=(integration.SOURCE_TIME + 5,) * 2)
+                            return b'', integration.BZIP2_SONAME_ERROR, 2, None, False
+                        if phase == 'bzip2-shared-link-retry':
+                            self.assertFalse(link.exists())
+                            for binary in binaries:
+                                binary.write_bytes(b'\x7fELF')
+                                os.utime(binary, ns=(integration.SOURCE_TIME + 6,) * 2)
+                            link.symlink_to(binaries[0].name)
+                            return b'', b'', 0, None, False
+                        return os.fsencode(link) + b'\nshared bzip2 input\n', b'', 0, None, False
                     build_phases = ('fresh', 'noop', 'rebuild')
                     expected = dict.fromkeys(build_phases, project.get('expected_build_stdout_hex', ''))
                     expected['smoke'] = project['smoke_stdout_hex']
@@ -1295,7 +1325,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                                                        'limit': None, 'leftovers': False})
                 else:
                     self.assertIsNone(row['preparation'])
-                self.assertEqual([len(run['parts']) for run in row['runs']], [len(phases)] * (failing_run - 1) + [1])
+                self.assertEqual([len(run['parts']) for run in row['runs']], [len(prior_run)] * (failing_run - 1) + [1])
                 [part] = row['runs'][-1]['parts']
                 observed = json.loads(integration.integration_records.restore(part, base=destination.parent))
                 self.assertEqual(observed, {'stdout_hex': failure[0].hex(), 'stderr_hex': failure[1].hex(),
