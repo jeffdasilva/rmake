@@ -1,0 +1,12 @@
+id = "intermediate-parallel-inferred-unbarred-stopping"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "An inferred intermediate started beside an ordinary worker is drained and cleaned when that worker fails."
+provenance = "Original fixture using bounded worker coordination, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 2
+stdout = "rm x.mid\n"
+stderr = "make: *** [Makefile:15: broken] Error 1\nmake: *** Waiting for unfinished jobs....\n"

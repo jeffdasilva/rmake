@@ -21594,7 +21594,7 @@ impl Engine {
                 .group
                 .as_ref()
                 .is_none_or(|group| group.wait_frontiers.is_empty())
-            && (self.named_parallel_updates(state) || self.ready_inferred_before_wait(state))
+            && (self.named_parallel_updates(state) || self.ready_inferred_update(state))
             && (state.stale
                 || state.rule.normal_prerequisites().any(|name| {
                     !state.dropped.contains(name)
@@ -21604,7 +21604,7 @@ impl Engine {
                 }))
     }
 
-    fn ready_inferred_before_wait(&self, state: &RuleState) -> bool {
+    fn ready_inferred_update(&self, state: &RuleState) -> bool {
         if !self.parallel_graph()
             || self.remaking
             || self.active_makefile_remake.is_some()
@@ -21612,32 +21612,32 @@ impl Engine {
             || !self.no_implicit_search_paths()
             || state.group.is_some()
             || state.rule.implicit_pattern.is_none()
-            || !state.order.is_empty()
         {
             return false;
         }
-        let Some(barrier) = state
+        // If inspection crossed a barrier before starting a worker, only
+        // the inferred updates before that barrier can join the worker.
+        let end = match state
             .rule
             .dependencies
             .iter()
             .position(Dependency::is_wait_barrier)
-        else {
-            return false;
+        {
+            Some(barrier) if state.order.is_empty() && barrier < state.next => barrier,
+            Some(_) => return false,
+            None => state.rule.dependencies.len(),
         };
-        // Inspection crossed the barrier before starting a later worker.
-        // The update pass can still start inferred work before that barrier.
-        barrier < state.next
-            && state.deferred_intermediates.iter().any(|entry| {
-                let DeferredIntermediate::Build { name, index, .. } = entry else {
-                    return false;
-                };
-                *index < barrier
-                    && self
-                        .database
-                        .rules
-                        .get(name)
-                        .is_some_and(|rule| rule.implicit_pattern.is_some())
-            })
+        state.deferred_intermediates.iter().any(|entry| {
+            let DeferredIntermediate::Build { name, index, .. } = entry else {
+                return false;
+            };
+            *index < end
+                && self
+                    .database
+                    .rules
+                    .get(name)
+                    .is_some_and(|rule| rule.implicit_pattern.is_some())
+        })
     }
 
     fn ready_intermediate_goal(&self, state: &RuleState) -> bool {
