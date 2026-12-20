@@ -5529,6 +5529,10 @@ impl Engine {
                 let visit = match visited.entry(name) {
                     std::collections::hash_map::Entry::Vacant(visit) => visit,
                     std::collections::hash_map::Entry::Occupied(first) => {
+                        // A named source's failed open is reported when it is
+                        // read. Only a required include replays the saved error.
+                        let report_include_error =
+                            !makefile.optional && makefile.location.is_some();
                         let context = self.parallel_makefile_remakes.then(|| MakefileRemake {
                             optional: makefile.optional,
                             retain_failure: false,
@@ -5540,10 +5544,10 @@ impl Engine {
                             stopped: None,
                             // The diagnostic uses the first read's saved error,
                             // selected by the current occurrence's policy.
-                            open_error: if makefile.optional {
-                                None
-                            } else {
+                            open_error: if report_include_error {
                                 first.get().1.clone()
+                            } else {
+                                None
                             },
                         });
                         if let Some(context) = &context {
@@ -5580,8 +5584,11 @@ impl Engine {
                             use crate::debug::{Event, emit};
                             self.debug_consider(name, name, 1);
                             emit(&self.output, Event::RecentlyFailed(name, 1));
-                            let mut open_error =
-                                first.get().1.as_ref().and_then(|error| error.take());
+                            let mut open_error = if report_include_error {
+                                first.get().1.as_ref().and_then(|error| error.take())
+                            } else {
+                                None
+                            };
                             if self.replay_makefile_failure(name, &mut open_error)
                                 && !self.options.keep_going
                             {
@@ -5611,15 +5618,20 @@ impl Engine {
                                     false
                                 }
                             } else {
-                                let replayed =
-                                    self.replay_makefile_failure(name, &mut failure.open_error);
+                                let mut suppressed_error = None;
+                                let open_error = if report_include_error {
+                                    &mut failure.open_error
+                                } else {
+                                    &mut suppressed_error
+                                };
+                                let replayed = self.replay_makefile_failure(name, open_error);
                                 if replayed
                                     && self.options.keep_going
                                     && let Some(declarations) =
                                         self.serial_double_colon_declarations(name)
                                 {
                                     for _ in 1..declarations {
-                                        self.replay_makefile_failure(name, &mut failure.open_error);
+                                        self.replay_makefile_failure(name, open_error);
                                     }
                                 }
                                 replayed
