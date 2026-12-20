@@ -9887,6 +9887,18 @@ impl Engine {
             })
     }
 
+    fn missing_requested_secondary(&self, target: &[u8]) -> bool {
+        self.has_requested_goal_name(target)
+            && self.ordinary_implicit_update()
+            && self.local_implicit_history_allowed()
+            && self.serial_goal_execution()
+            && self.secondary_input(target)
+            && self.database.rules.get(target).is_some_and(|rule| {
+                !rule.record_only && rule.implicit_pattern.is_none() && rule.recipes.is_some()
+            })
+            && self.modified(target).is_none()
+    }
+
     fn remember_inspection(&mut self, target: &[u8], parent: ScopeParent<&[u8]>, existing: bool) {
         let previous_parent = self
             .file_traversals
@@ -9920,13 +9932,19 @@ impl Engine {
             && self.secondary_input(target)
             && parent.branch.is_none()
             && self.marked_intermediate(parent.target);
-        if (inspected_inferred || inspected_permanent)
-            && self.has_requested_goal_file(target)
-            && !self.target_contexts.contains_key(target)
-            && !self.database_contexts.contains_key(target)
+        let inspected_named_local = !existing
+            && parent.branch.is_none()
+            && self.marked_intermediate(parent.target)
+            && self.missing_requested_secondary(target);
+        if inspected_named_local
+            || ((inspected_inferred || inspected_permanent)
+                && self.has_requested_goal_file(target)
+                && !self.target_contexts.contains_key(target)
+                && !self.database_contexts.contains_key(target))
         {
-            // A later goal can inherit the final inspection's parent if
-            // no consumer has already selected the recipe's scope.
+            // A later goal can inherit the last inspection's parent before
+            // a recipe runs. A missing local secondary may already have
+            // expanded its prerequisites during an earlier inspection.
             let owner = OwnedScopeParent::new(parent, records.id(parent.target));
             self.inspected_goal_parents.insert(target.to_vec(), owner);
         }
@@ -17223,9 +17241,11 @@ impl Engine {
             let named_permanent_file = !self.gpath_dirs.is_empty()
                 && self.aliases.contains_source_or_destination(requested)
                 && self.has_requested_goal_name(requested);
+            let rebind_cached = self.missing_requested_secondary(requested);
             if let Some(owner) = self.inspected_goal_parents.remove(requested)
-                && !self.target_contexts.contains_key(requested)
-                && !self.database_contexts.contains_key(requested)
+                && (rebind_cached
+                    || (!self.target_contexts.contains_key(requested)
+                        && !self.database_contexts.contains_key(requested)))
                 && let Some(record) = self.file_traversals.record_mut(requested)
                 && record.outcome.is_none()
                 && let Some(visit) = record.visit.as_mut()
@@ -17233,6 +17253,7 @@ impl Engine {
                 // An explicit operand for the permanent file already
                 // owns its scope even when another operand uses an alias.
                 visit.parent = (!named_permanent_file).then_some(owner);
+                visit.rebind_variables |= rebind_cached;
             }
         }
         self.invalidate_phony_names(target);
