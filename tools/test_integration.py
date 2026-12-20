@@ -1109,6 +1109,48 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(saved['compiler'], {'path': str(compiler)})
                 self.assertEqual(saved['manifest'], plan)
 
+    def test_patch_configure_rejects_compiler_fallback_before_any_make_run(self):
+        for fallback in (None, 'src/Makefile'):
+            with self.subTest(fallback=fallback), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                compiler = root / 'clang'
+                compiler.touch(mode=0o755)
+                fixture = root / 'fixture'
+                fixture.mkdir()
+                report = root / 'report.json'
+
+                def configure(_command, cwd, env, _timeout):
+                    self.assertEqual(env['CC'], str(compiler))
+                    self.assertEqual(env['CFLAGS'], '-O1 -g0')
+                    for name in ('Makefile', 'lib/Makefile', 'src/Makefile', 'tests/Makefile'):
+                        makefile = cwd / name
+                        makefile.parent.mkdir(exist_ok=True)
+                        selected = '/usr/bin/cc' if name == fallback else compiler
+                        makefile.write_text(f'CC = {selected}\n')
+                    return b'configured\n', b'', 0, None, False
+
+                with (
+                    patch.object(i, 'archive_for', return_value=root / 'source.tar.gz'),
+                    patch.object(i, 'extract', return_value=fixture),
+                    patch.object(h, 'capture', side_effect=configure),
+                    patch.object(h, 'executable_identity', side_effect=lambda path: {'path': str(path)}),
+                    patch.object(i, 'campaign', return_value={'id': i.PATCH_PROFILES[1], 'passed': True}) as campaign,
+                ):
+                    status = i.main(['--case', i.PATCH_PROFILES[1], '--cc', str(compiler), '--report', str(report)],
+                                    verify_reference=lambda _path: {'profile_id': 'test'})
+
+                saved = json.loads(report.read_bytes())
+                self.assertEqual(saved['compiler'], {'path': str(compiler)})
+                if fallback:
+                    self.assertEqual(status, 1)
+                    campaign.assert_not_called()
+                    self.assertIn('GNU Patch configure did not select the requested compiler', saved['error'])
+                    self.assertEqual(saved['projects'][0]['runs'], [])
+                else:
+                    self.assertEqual(status, 0)
+                    campaign.assert_called_once()
+                    self.assertIn(f'CC={compiler}', campaign.call_args.args[0]['args'])
+
     def test_zlib_compiler_rejects_unrepresentable_resolved_path_before_download(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -33,8 +33,9 @@ IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9._-]*')
 LUA_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
 ZLIB_SHARED = 'zlib-1.3.2-staged-shared'
 ZLIB_PROFILES = ('zlib-1.3.2', 'zlib-1.3.2-parallel-relink', ZLIB_SHARED)
+PATCH_PROFILES = ('patch-2.8', 'patch-2.8-parallel-fifo')
 ALTERNATE_CC_PROFILES = ('xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo',
-                         *LUA_PROFILES, *ZLIB_PROFILES)
+                         *LUA_PROFILES, *ZLIB_PROFILES, *PATCH_PROFILES)
 STAGED_INSTALL_ARGS = ('DESTDIR=stage', 'LDCONFIG=:', 'install')
 INSTALL_ERROR = (b"mkdir: cannot create directory 'stage/usr/include': File exists\n"
                  b"cp: target 'stage/usr/include': Not a directory\n"
@@ -148,10 +149,11 @@ def with_compiler(project, plan, compiler):
     expected = 'CC=/usr/bin/cc' + suffix
     if len(operands) != 1 or command_args[operands[0]] != expected:
         raise h.HarnessError(f"{project['id']} requires one {expected} assignment")
-    # zlib's configure splits CC as shell words and interpolates it into sed
-    # replacements for both CC and the independent shared-library link command.
-    if project['id'] in ZLIB_PROFILES and not re.fullmatch(r'[A-Za-z0-9_./+-]+', str(compiler)):
-        raise h.HarnessError('zlib configure requires a compiler path containing only A-Z, a-z, 0-9, _./+-')
+    # The configure scripts take CC as a shell command. zlib also interpolates
+    # it into sed replacements for the compiler and shared-library linker.
+    if project['id'] in (*ZLIB_PROFILES, *PATCH_PROFILES) and not re.fullmatch(r'[A-Za-z0-9_./+-]+', str(compiler)):
+        name = 'zlib' if project['id'] in ZLIB_PROFILES else 'GNU Patch'
+        raise h.HarnessError(f'{name} configure requires a compiler path containing only A-Z, a-z, 0-9, _./+-')
     # The assignment becomes a shell command after Make expands its value.
     command_args[operands[0]] = 'CC=' + shlex.quote(str(compiler)).replace('$', '$$') + suffix
     return dict(project, args=command_args)
@@ -166,6 +168,19 @@ def zlib_compiler_matches(makefile, compiler, *, shared):
     definitions = [line for line in makefile.read_bytes().splitlines()
                    if line.startswith((b'CC=', b'LDSHARED='))]
     return definitions == [b'CC=' + cc, b'LDSHARED=' + link]
+
+
+def patch_compiler_matches(source, compiler):
+    expected = b'CC = ' + os.fsencode(compiler)
+    source = source.resolve()
+    for name in ('Makefile', 'lib/Makefile', 'src/Makefile', 'tests/Makefile'):
+        makefile = source / name
+        if makefile.is_symlink() or not makefile.is_file() or not makefile.resolve().is_relative_to(source):
+            return False
+        definitions = [line for line in makefile.read_bytes().splitlines() if line.startswith(b'CC = ')]
+        if definitions != [expected]:
+            return False
+    return True
 
 
 def raw_observation(value, *, filesystem_complete=True):
@@ -1091,6 +1106,9 @@ def main(argv=None, *, verify_reference=None):
                     elif args.cc is not None and project['id'] in ZLIB_PROFILES and not zlib_compiler_matches(
                             fixture / 'Makefile', compiler, shared='staged_install' in project):
                         error = 'zlib configure did not select the requested compiler and link command'
+                    elif args.cc is not None and project['id'] in PATCH_PROFILES and not patch_compiler_matches(
+                            fixture, compiler):
+                        error = 'GNU Patch configure did not select the requested compiler in all recursive Makefiles'
                     if error:
                         report['projects'].append({'id': project['id'], 'preparation': preparation,
                                                    'runs': [], 'differences': [], 'passed': False})
