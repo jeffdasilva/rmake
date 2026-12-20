@@ -10036,15 +10036,14 @@ impl Engine {
             && self.file_traversals.has_outcome(searched);
         // An idle parallel pass observes searched clocks before admitting
         // updates. A pending scan keeps its existing scheduler state.
-        let idle_parallel = (modes.only_question()
-            || self.parallel_searched_secondary_input(target)
-            || completed_gpath)
-            && !self.remaking
-            && self.parallel_jobs.is_empty()
-            && self.pending_rules.is_empty()
-            && self.pending_double_colon.is_empty();
+        let searched_query = modes.question && !modes.touch;
+        let idle_parallel =
+            (searched_query || self.parallel_searched_secondary_input(target) || completed_gpath)
+                && !self.remaking
+                && self.parallel_jobs.is_empty()
+                && self.pending_rules.is_empty()
+                && self.pending_double_colon.is_empty();
         let serial = self.serial_goal_execution();
-        let searched_query = modes.question && !modes.touch && (!modes.dry_run || serial);
         let searched_touch = serial && modes.touch;
         let searched_secondary = (serial || idle_parallel)
             && self.active_makefile_remake.is_none()
@@ -10063,7 +10062,7 @@ impl Engine {
                     && (rule.secondary.is_none()
                         // The searched clock can settle an inspection before
                         // the first expansion binds the prerequisite scope.
-                        || (self.serial_goal_execution() && self.gpath_dirs.is_empty())
+                        || ((serial || searched_query) && self.gpath_dirs.is_empty())
                         || (!self.gpath_dirs.is_empty()
                             && if searched == target {
                                 !self.has_requested_goal_name(target)
@@ -17867,7 +17866,12 @@ impl Engine {
         // earlier inspection already expanded this file's prerequisites.
         let rebind_variables = parent.is_some_and(|parent| {
             let modes = MakefileModes::from_options(&self.options);
+            let idle_query = modes.question
+                && self.parallel_jobs.is_empty()
+                && self.pending_rules.is_empty()
+                && self.pending_double_colon.is_empty();
             let tentative_scope = !modes.touch
+                && (!self.parallel_graph() || idle_query)
                 && !self.remaking
                 && self.active_makefile_remake.is_none()
                 && self.options.no_rules
@@ -17880,9 +17884,10 @@ impl Engine {
                     self.path_observations.get(target),
                     Some(Some((Some(_), Some(_))))
                 );
-            ((self.ordinary_implicit_update() && self.local_implicit_history_allowed())
-                || tentative_scope)
-                && !self.parallel_graph()
+            let ordinary_scope = self.ordinary_implicit_update()
+                && self.local_implicit_history_allowed()
+                && !self.parallel_graph();
+            (ordinary_scope || tentative_scope)
                 && !self.always_make()
                 && self.secondary_input(target)
                 && parent.branch.is_none()
