@@ -310,6 +310,15 @@ profile also compares the `lib`, `po` and `doc` announcements.
 The native AArch64 glibc job runs that FIFO profile with the optimized
 rmake build and retains the full comparison report.
 
+Run `make test-integration-mixed-patch` to alternate GNU Make and rmake at
+each recursion depth of the pinned GNU Patch FIFO build. Two repeat GNU runs
+establish the reference before the mixed runs start with each engine in turn.
+The report retains the seven handoffs from each fresh build, no-op, and
+version rebuild. Each handoff must use the selected binary, directory,
+target, and exported flags, and share the original private FIFO. The
+campaign compares the full build streams and filesystem and verifies the
+watched timestamps and both executable checks.
+
 ### GNU sed
 
 [GNU sed 4.10](https://lists.gnu.org/archive/html/info-gnu/2026-04/msg00009.html)

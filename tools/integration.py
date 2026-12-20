@@ -29,6 +29,7 @@ import oracle
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / 'tests/integration/projects.json'
 SOURCE_TIME = 1600000000000000000
+PATCH_FIFO = 'patch-2.8-parallel-fifo'
 IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9._-]*')
 LUA_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
 ZLIB_SHARED = 'zlib-1.3.2-staged-shared'
@@ -505,6 +506,36 @@ def edit_configuration(work, build):
     path.write_bytes(updated)
 
 
+def makeflag_word(value):
+    # MAKEFLAGS has already been expanded for export.
+    return ''.join('\\' + char if char in ' \t\\' else char for char in value)
+
+
+def check_patch_submakes(runtime, command, children, calls):
+    # Automake's top-level all recurses once into all-recursive. Its lib
+    # directory repeats that pattern before invoking all-am locally.
+    expected = ((1, '.', 'all-recursive'), (2, 'lib', 'all'), (3, 'lib', 'all-recursive'),
+                (4, 'lib', 'all-am'), (2, 'src', 'all'), (2, 'tests', 'all'), (2, '.', 'all-am'))
+    if len(calls) != len(expected):
+        raise h.HarnessError('unexpected number of GNU Patch submakes')
+    assignments = [makeflag_word(arg) for arg in command[1:] if '=' in arg and not arg.startswith('-')]
+    for call, (level, workdir, goal) in zip(calls, expected):
+        if (call['level'], call['workdir'], call['argv'], call['binary']) != (
+                str(level), workdir, [goal], str(children[level - 1])):
+            raise h.HarnessError('unexpected GNU Patch submake driver, level, directory or arguments')
+        if 'error' in call:
+            raise h.HarnessError('GNU Patch jobserver: ' + call['error'])
+        fifo = 'fifo:' + str(runtime / 'tmp' / f"GMfifo{call['group']}")
+        if (call['jobserver']['auth'] != fifo or call['jobserver'] != calls[0]['jobserver']
+                or call['group'] != calls[0]['group']):
+            raise h.HarnessError('GNU Patch jobserver changed during recursion')
+        # Each recursive level reverses the exported Make assignments.
+        ordered = reversed(assignments) if level % 2 else assignments
+        flags = f's {command[1]} -Orecurse --jobserver-auth={makeflag_word(fifo)} --no-print-directory -- '
+        if call['flags'] != flags + ' '.join(ordered):
+            raise h.HarnessError('unexpected GNU Patch submake flags')
+
+
 def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpected_gnu=False,
              install_retry=False, zlib_consumer=False):
     configuration = project.get('configuration')
@@ -581,8 +612,17 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             'consumer-rebuild-run': CONSUMER_REBUILT,
             'consumer-noop': b'',
         })
-    for index, binary in enumerate(binaries):
-        guard_gnu = (stop_on_unexpected_gnu or install_retry or zlib_consumer) and index < 2
+    mixed_patch = project.get('mixed_patch', False)
+    drivers = [(binary, ()) for binary in binaries]
+    if mixed_patch:
+        gnu = binaries[0]
+        drivers = [(gnu, (gnu,) * 4), (gnu, (gnu,) * 4)]
+        if len(binaries) == 3:
+            candidate = binaries[2]
+            drivers.extend([(gnu, (candidate, gnu) * 2), (candidate, (gnu, candidate) * 2)])
+        row['submake_probe_sha256'] = h.sha256_file(LUA_SUBMAKE)
+    for index, (binary, children) in enumerate(drivers):
+        guard_gnu = (stop_on_unexpected_gnu or install_retry or zlib_consumer or mixed_patch) and index < 2
         h.reset_workspace(case, runtime, binary)
         environment = h.clean_environment(runtime, environment_plan)
         command = [str(runtime / 'bin/make'), *project.get('args', plan['args']), project['target']]
@@ -593,6 +633,18 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         install_command = [*command[:-1], *STAGED_INSTALL_ARGS] if staged is not None else None
         run = {'binary': str(binary), 'command': command, 'parts': [], 'errors': []}
         row['runs'].append(run)
+        if children:
+            probe = runtime / 'bin/patch-submake.py'
+            probe.write_bytes(LUA_SUBMAKE.read_bytes())
+            executable = shlex.quote(str(probe)).replace('$', '$$')
+            command.insert(-1, f'MAKE=/usr/bin/python3 {executable} --record-workdir')
+            for level, child in enumerate(children, 1):
+                alias = runtime / 'bin' / str(level) / 'make'
+                alias.parent.mkdir(exist_ok=True)
+                alias.unlink(missing_ok=True)
+                alias.symlink_to(child)
+            run['submake_binaries'] = [str(child) for child in children]
+            trace = runtime / 'submakes.jsonl'
         steps = []
         comparisons.append(steps)
         phase = 'setup'
@@ -608,13 +660,23 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             options = snapshot_limits
             if guard_gnu:
                 options = dict(options, snapshot_failed_run=False, expected_status=expected_status)
+            if children:
+                trace.unlink(missing_ok=True)
             value = observe(arguments, runtime, environment, timeout, **options)
             steps.append(value)
             bounded = (value.returncode, value.limit, value.leftover_processes) == (expected_status, None, False)
             raw = raw_observation(value, filesystem_complete=not guard_gnu or bounded)
+            if children:
+                calls = [json.loads(line) for line in trace.read_bytes().splitlines()] if trace.exists() else []
+                raw['submakes'] = calls
             run['parts'].append(persist_part(parts, f"{project['id']}-{index}-{label}", raw))
             if not bounded:
                 raise h.HarnessError(label + ': status/process bounds')
+            if children:
+                if arguments[0] == command[0]:
+                    check_patch_submakes(runtime, command, children, calls)
+                elif calls:
+                    raise h.HarnessError(label + ': unexpected GNU Patch submakes during executable smoke')
             stdout = expected_stdout.get(label)
             stderr = expected_stderr.get(label, b'' if stdout is not None else None)
             if ((stdout is not None and value.stdout != stdout)
@@ -655,6 +717,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             if (install_command is not None and fresh_smoke is not None
                     and fresh_smoke.filesystem != noop_observation.filesystem):
                 check(['no-op changed the build or staged installation'])
+            if children and fresh_smoke.filesystem != noop_observation.filesystem:
+                check(['no-op changed the GNU Patch build'])
             if configuration is not None and fresh_observation.filesystem != noop_observation.filesystem:
                 check(['no-op changed the configured build'])
             noop = {name: (runtime / 'work' / name).stat().st_mtime_ns for name in project['watched']}
@@ -755,12 +819,8 @@ def check_lua_submakes(runtime, command, drivers, calls):
     if len(calls) != len(expected):
         raise h.HarnessError('unexpected number of Lua submakes')
 
-    def flag_word(value):
-        # MAKEFLAGS has already been expanded for export.
-        return ''.join('\\' + char if char in ' \t\\' else char for char in value)
-
     # GNU exports assignments in reverse order. The second layer reverses them again.
-    assignments = [flag_word(arg) for arg in command[1:] if '=' in arg and not arg.startswith('-')]
+    assignments = [makeflag_word(arg) for arg in command[1:] if '=' in arg and not arg.startswith('-')]
     for level, (call, argv) in enumerate(zip(calls, expected), 1):
         if (call['level'] != str(level) or call['argv'] != argv
                 or call['binary'] != str(drivers[level - 1].resolve())):
@@ -774,7 +834,7 @@ def check_lua_submakes(runtime, command, drivers, calls):
         if '--jobserver-style=fifo' in command:
             auth = 'fifo:' + str(runtime / 'tmp' / f"GMfifo{call['group']}")
         assignments.reverse()
-        flags = (f's {command[1]} -Orecurse --jobserver-auth={flag_word(auth)} --no-print-directory -- '
+        flags = (f's {command[1]} -Orecurse --jobserver-auth={makeflag_word(auth)} --no-print-directory -- '
                  + ' '.join(assignments))
         if call['jobserver']['auth'] != auth or call['flags'] != flags:
             raise h.HarnessError('unexpected Lua submake flags')
@@ -960,6 +1020,8 @@ def main(argv=None, *, verify_reference=None):
     campaign_mode = parser.add_mutually_exclusive_group()
     campaign_mode.add_argument('--link-retry', action='store_true',
                                help='test recursive Lua link failure and retry in a separate campaign')
+    campaign_mode.add_argument('--mixed-patch', action='store_true',
+                               help='alternate GNU and rmake through the GNU Patch FIFO build')
     campaign_mode.add_argument('--mixed-lua', action='store_true',
                                help='alternate GNU and rmake at both Lua recursion levels through retry, test and clean')
     campaign_mode.add_argument('--install-retry', action='store_true',
@@ -981,6 +1043,8 @@ def main(argv=None, *, verify_reference=None):
             filename = 'zlib-consumer.json'
         elif args.mixed_lua:
             filename = 'mixed-lua.json'
+        elif args.mixed_patch:
+            filename = 'mixed-patch.json'
         args.report = ROOT / 'artifacts/integration' / filename
     plan = json.loads(MANIFEST.read_text())
     if plan.get('schema_version') != 1:
@@ -996,6 +1060,11 @@ def main(argv=None, *, verify_reference=None):
             option = '--install-retry' if args.install_retry else '--zlib-consumer'
             parser.error(f'{option} requires running the staged shared zlib build')
         cases = {ZLIB_SHARED: cases[ZLIB_SHARED]}
+    if args.mixed_patch:
+        if args.bootstrap_only or args.cc is not None:
+            parser.error('--mixed-patch requires the pinned GNU Patch FIFO build tools and inputs')
+        project, source = cases[PATCH_FIFO]
+        cases = {PATCH_FIFO: (dict(project, mixed_patch=True), source)}
     if args.case and set(args.case) - cases.keys():
         parser.error('unknown exact project or profile')
     if args.cc is not None and (
@@ -1027,6 +1096,8 @@ def main(argv=None, *, verify_reference=None):
         if args.candidate:
             binaries.append(args.candidate.resolve())
         identities = [h.executable_identity(binary) for binary in binaries]
+        if args.mixed_patch and args.candidate and identities[0]['sha256'] == identities[-1]['sha256']:
+            raise h.HarnessError('--mixed-patch requires a candidate distinct from the GNU reference')
         compiler_identity = h.executable_identity(compiler)
         build_tools = {name: h.executable_identity(Path('/usr/bin') / name)
                        for name in ('cc', 'as', 'ar', 'ld')}
@@ -1049,6 +1120,8 @@ def main(argv=None, *, verify_reference=None):
               'reference_profile': profile['profile_id'],
               'affinity': sorted(os.sched_getaffinity(0)), 'oracle_only': args.candidate is None,
               'binaries': identities, 'compiler': compiler_identity, 'projects': []}
+    if args.mixed_patch:
+        report['classification'] = 'mixed recursive GNU Patch FIFO builds'
     report['host'] = {'python': sys.version, 'kernel': platform.uname()._asdict(),
                       'libc': platform.libc_ver(), 'locale': 'C'}
     if args.link_retry or args.mixed_lua:
