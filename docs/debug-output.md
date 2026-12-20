@@ -169,7 +169,10 @@ current consumer also uses the inspected timestamp without a visible source
 visit. If that timestamp is newer than the second consumer, the trace visits
 the source inside the middle's update and both recipes run. Unrelated
 pattern rules leave this behavior intact. A matching pattern can change it
-when an earlier recipe creates a prerequisite for that rule.
+when an earlier recipe creates a prerequisite for that rule. A shared
+intermediate with prerequisites and no recipe passes newer normal inputs
+to each consumer's freshness check. Order-only inputs leave the consumer
+current.
 
 ## Enable verbose output during a build
 

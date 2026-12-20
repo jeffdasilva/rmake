@@ -9788,12 +9788,21 @@ impl Engine {
             && !self.special(b".PHONY", name, false)
             && self.file_traversals.visit(name).is_none_or(|visit| {
                 // A command goal completed before its consumers is final.
+                // A recipe-less intermediate still passes changes in its
+                // prerequisites to each consumer that inspects it.
                 visit.parent.is_some()
-                    && self
-                        .database
-                        .rules
-                        .get(name)
-                        .is_some_and(|rule| rule.implicit_pattern.is_some())
+                    && self.database.rules.get(name).is_some_and(|rule| {
+                        rule.implicit_pattern.is_some()
+                            || (visit.existing_intermediate == Some(true)
+                                && !rule.record_only
+                                && rule.recipes.is_none()
+                                && rule.secondary.is_none()
+                                && self.plain_intermediate_input(name)
+                                && self.local_implicit_history_allowed()
+                                && !self.parallel_graph()
+                                && !self.always_make()
+                                && self.no_remake_recipe_fallback())
+                    })
             })
     }
 
