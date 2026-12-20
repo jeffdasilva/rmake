@@ -1,0 +1,12 @@
+id = "include-remake-declared-current-prerequisite-query"
+requirement = "includes.remake"
+candidate = "required"
+description = "A current declared prerequisite allows parallel named includes to preserve a required query failure diagnostic."
+provenance = "Original fixture with fixed source clocks, a declared current prerequisite, and a bounded forced-worker handshake, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-k", "-q", "one.cfg", "x.config"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 2
+stdout = "read []\n"
+stderr = "make: *** [Makefile:13: partner] Error 3\nMakefile:5: Failed to remake makefile 'x.config'.\n"
