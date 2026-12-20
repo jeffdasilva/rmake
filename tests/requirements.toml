@@ -3114,6 +3114,23 @@ cases = [
 ]
 
 [[requirements]]
+id = "diagnostics.recipe-less-ordinary-input"
+title = "Verbose decisions when an ordinary prerequisite remains absent"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+reference = "docs/debug-output.md"
+candidate_required = 6
+fixture_count = 6
+cases = [
+  "debug-recipe-less-ordinary-input-real-absent",
+  "debug-recipe-less-ordinary-input-empty-basic",
+  "debug-recipe-less-ordinary-input-declared-parallel",
+  "debug-recipe-less-ordinary-input-order-only",
+  "debug-recipe-less-ordinary-input-materialized-old",
+  "debug-recipe-less-ordinary-input-query",
+]
+
+[[requirements]]
 id = "diagnostics.missing-separator-hints"
 title = "Missing separator hints for the active recipe prefix and malformed conditionals"
 status = "fixture-ready"
