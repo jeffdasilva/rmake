@@ -119,6 +119,64 @@ seen_hex = "616c6c3a7a3a7a3a7a3a6e3a0a"
 flags = ["-p"]
 
 [[case]]
+id = "grouped-peer-only-cycle-gives-owner-normal-input"
+makefile = '''
+all peer &: ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+peer: all n
+'''
+records = ["all: n"]
+flags = ["-p", "-j2", "--jobserver-style=pipe"]
+seen_hex = "6e7c6e7c6e7c6e7c0a"
+stderr = "make: Circular all <- all dependency dropped.\n"
+
+[[case]]
+id = "grouped-peer-only-cycle-gives-owner-order-only-input"
+makefile = '''
+all peer &: ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+peer: | all n
+'''
+records = ["all: | n"]
+flags = ["-p"]
+seen_hex = "7c7c7c7c6e0a"
+stderr = "make: Circular all <- all dependency dropped.\n"
+
+[[case]]
+id = "grouped-peer-only-cycle-observes-built-input"
+makefile = '''
+all peer &: ; @printf '%s\n' '$<|$^|$+|$?|$|' >>seen
+peer: all n
+.PHONY: n
+n: ; @printf 'child\n' >seen
+'''
+records = ["all: n"]
+flags = ["-p"]
+seen_hex = "6368696c640a6e7c6e7c6e7c6e7c0a"
+stderr = "make: Circular all <- all dependency dropped.\n"
+
+[[case]]
+id = "grouped-peer-only-cycle-selects-active-owner"
+makefile = '''
+all peer &: ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+all: peer z
+'''
+records = ["all: peer z"]
+flags = ["-p", "peer"]
+seen_hex = "7a7c7a7c7a7c7a7c0a"
+stderr = "make: Circular peer <- peer dependency dropped.\n"
+explicit_goal = false
+
+[[case]]
+id = "grouped-peer-only-middle-cycle-control"
+makefile = '''
+all peer &: ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+peer: z all n
+'''
+records = ["all:"]
+flags = ["-p"]
+seen_hex = "7c7c7c7c0a"
+stderr = "make: Circular all <- all dependency dropped.\n"
+
+[[case]]
 id = "wait-keeps-unprepared-occurrence"
 makefile = '''
 all: z | n .WAIT z ; @$(file >>seen,$@:$<:$^:$+:$|:$*):
