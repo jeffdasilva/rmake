@@ -99,6 +99,66 @@ records = ["all: n z n | n gate n gate"]
 flags = ["-t"]
 
 [[case]]
+id = "parallel-query-forced-status-one-keeps-mixed-clock"
+makefile = '''
+all:
+	+@false
+	@false
+'''
+records = ["all:"]
+flags = ["-p", "-q", "-j2", "--jobserver-style=pipe"]
+status = 1
+
+[[case]]
+id = "parallel-dry-run-forced-error-keeps-mixed-clock"
+makefile = '''
+all:
+	+@exit 2
+	@false
+'''
+records = ["all:"]
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe"]
+status = 2
+stderr = "make: *** [Makefile:2: all] Error 2\n"
+
+[[case]]
+id = "parallel-touch-forced-error-keeps-mixed-clock-after-cleanup"
+makefile = '''
+.DELETE_ON_ERROR:
+seen:
+	+@printf 'forced\n' >$@; touch -d @1600000002 $@; exit 4
+	@false
+'''
+records = []
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+status = 2
+stderr = "make: *** [Makefile:3: seen] Error 4\nmake: *** Deleting file 'seen'\n"
+explicit_goal = false
+
+[[case]]
+id = "parallel-query-forced-status-one-all-recursive-control"
+makefile = '''
+all:
+	+@false
+	+@printf 'not reached\n'
+'''
+records = ["all:"]
+flags = ["-p", "-q", "-j2", "--jobserver-style=pipe"]
+status = 1
+
+[[case]]
+id = "ordinary-parallel-forced-error-mixed-clock-control"
+makefile = '''
+all:
+	+@exit 2
+	@false
+'''
+records = ["all:"]
+flags = ["-p", "-j2", "--jobserver-style=pipe"]
+status = 2
+stderr = "make: *** [Makefile:2: all] Error 2\n"
+
+[[case]]
 id = "secondary-direct"
 makefile = '''
 .SECONDEXPANSION:

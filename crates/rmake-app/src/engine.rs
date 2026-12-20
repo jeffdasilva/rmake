@@ -11509,7 +11509,22 @@ impl Engine {
             } else {
                 CompletionTime::AssumeNew
             };
-            if self.options.dry_run
+            if job.recursive
+                && launched
+                && error_code.is_some()
+                && (command_failed || command_question)
+                && !outcome.fatal
+                && outcome.completion == CompletionTime::AssumeNew
+                && !self.remaking
+                && self.active_makefile_remake.is_none()
+                && recipe_branch.is_none()
+                && !self.running_groups.contains_key(&target)
+                && rmake_core::filenames::archive_parts(&target).is_none()
+            {
+                // An early exit still settles the clock of a mixed recipe.
+                // GNU uses the ordinary lines even when they were not reached.
+                outcome.database_result = DatabaseResult::SimulatedRecipeCompletion;
+            } else if self.options.dry_run
                 && !self.options.question
                 && !self.options.touch
                 && !failed
