@@ -2324,6 +2324,41 @@ fn a_named_gpath_secondary_inherits_the_later_inspection_scope_with_builtins() {
 }
 
 #[test]
+fn idle_parallel_gpath_clock_reaches_a_later_goal_with_builtins() {
+    for jobserver in ["--jobserver-style=pipe", "--jobserver-style=fifo"] {
+        let project = Project::new(
+            b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+               x: scope = X\n\
+               y: scope = Y\n\
+               out: x y ; @$(file >>events,out $^ $?):\n\
+               other: y ; @$(file >>events,other $^ $?):\n\
+               x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+               leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [("out", 20), ("other", 12), ("seed", 10), ("src/leaf.o", 15)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+
+        let result = project
+            .command_with_builtins()
+            .args(["-j2", jobserver, "out", "other"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(
+            result.stdout,
+            b"expand src/leaf.o-X\nrmake: 'out' is up to date.\n"
+        );
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            b"mid=y Y src/leaf.o src/leaf.o\nother y \n"
+        );
+    }
+}
+
+#[test]
 fn a_completed_named_secondary_keeps_its_expansion_on_a_later_check() {
     for (command, seed_time, rebuilt) in [
         (":", 10, false),
