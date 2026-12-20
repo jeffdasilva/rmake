@@ -5190,20 +5190,15 @@ impl Database {
         })
     }
 
+    // Malformed syntax is reported by the opening or chained directive.
+    // Expansion failures retain their own terminal diagnostic.
     fn condition(
         &mut self,
         bytes: &[u8],
         location: &Location,
-        opening: bool,
         physical_source: bool,
         context: &mut ExpansionContext<'_>,
     ) -> Result<Option<bool>, ParseError> {
-        let invalid = |database: &mut Self, context: &mut ExpansionContext<'_>| {
-            if opening {
-                database.retain_native_reader_error(location, context);
-            }
-            ParseError::system(location.clone(), Message::InvalidConditional, context)
-        };
         for (keyword, negate) in [(b"ifdef".as_slice(), false), (b"ifndef", true)] {
             if let Some(name) = directive(bytes, keyword) {
                 let name = self.expand(name, location, context)?;
@@ -5212,7 +5207,7 @@ impl Database {
                     .position(|byte| is_c_space(*byte))
                     .unwrap_or(name.len());
                 if !assignment_start(&name[end..]).is_empty() {
-                    return Err(invalid(self, context));
+                    return Ok(None);
                 }
                 let name = &name[..end];
                 let lexical = self.evaluation_lexical_binding(name);
@@ -5282,7 +5277,9 @@ impl Database {
                             _ => {}
                         }
                     }
-                    let comma = comma.ok_or_else(|| invalid(self, context))?;
+                    let Some(comma) = comma else {
+                        return Ok(None);
+                    };
                     // GNU evaluates the complete left operand before it checks
                     // that the right operand has a closing delimiter.
                     let left = &args[1..comma];
@@ -5306,37 +5303,35 @@ impl Database {
                             _ => {}
                         }
                     }
-                    let closing = closing.ok_or_else(|| invalid(self, context))?;
+                    let Some(closing) = closing else {
+                        return Ok(None);
+                    };
                     (
                         left,
                         assignment_start(&args[comma + 1..closing]),
                         &args[closing + 1..],
                     )
                 } else {
-                    let quote = *args.first().ok_or_else(|| invalid(self, context))?;
-                    if quote != b'\'' && quote != b'"' {
-                        return Err(invalid(self, context));
-                    }
-                    let end = args[1..]
-                        .iter()
-                        .position(|b| *b == quote)
-                        .ok_or_else(|| invalid(self, context))?
-                        + 1;
+                    let Some(quote @ (b'\'' | b'"')) = args.first().copied() else {
+                        return Ok(None);
+                    };
+                    let Some(end) = args[1..].iter().position(|byte| *byte == quote) else {
+                        return Ok(None);
+                    };
+                    let end = end + 1;
                     let left = self.expand(&args[1..end], location, context)?;
                     let rest = assignment_start(&args[end + 1..]);
-                    let (right, extra) =
-                        match *rest.first().ok_or_else(|| invalid(self, context))? {
-                            b')' => (&b""[..], &rest[1..]),
-                            quote @ (b'\'' | b'"') => {
-                                let end = rest[1..]
-                                    .iter()
-                                    .position(|b| *b == quote)
-                                    .ok_or_else(|| invalid(self, context))?
-                                    + 1;
-                                (&rest[1..end], &rest[end + 1..])
-                            }
-                            _ => return Err(invalid(self, context)),
-                        };
+                    let (right, extra) = match rest.first().copied() {
+                        Some(b')') => (&b""[..], &rest[1..]),
+                        Some(quote @ (b'\'' | b'"')) => {
+                            let Some(end) = rest[1..].iter().position(|byte| *byte == quote) else {
+                                return Ok(None);
+                            };
+                            let end = end + 1;
+                            (&rest[1..end], &rest[end + 1..])
+                        }
+                        _ => return Ok(None),
+                    };
                     (left, right, extra)
                 };
                 if !assignment_start(extra).is_empty() {
@@ -6539,10 +6534,21 @@ impl Database {
             }
             let keyword = directive_keyword(text);
             if [b"ifdef".as_slice(), b"ifndef", b"ifeq", b"ifneq"].contains(&keyword) {
-                let yes = active
-                    && self
-                        .condition(text, &location, true, evaluated_at.is_none(), context)?
-                        .unwrap_or(false);
+                let yes = if active {
+                    let Some(yes) =
+                        self.condition(text, &location, evaluated_at.is_none(), context)?
+                    else {
+                        self.retain_native_reader_error(&location, context);
+                        return Err(ParseError::system(
+                            location,
+                            Message::InvalidConditional,
+                            context,
+                        ));
+                    };
+                    yes
+                } else {
+                    false
+                };
                 conditions.push(Conditional {
                     parent: active,
                     active: yes,
@@ -6569,26 +6575,39 @@ impl Database {
                     ));
                 }
                 let eligible = top.parent && !top.taken;
-                top.active = if rest.is_empty() {
-                    top.otherwise = true;
-                    eligible
-                } else if [b"ifdef".as_slice(), b"ifndef", b"ifeq", b"ifneq"]
-                    .contains(&directive_keyword(rest))
-                {
-                    eligible
-                        && self
-                            .condition(rest, &location, false, evaluated_at.is_none(), context)?
-                            .unwrap_or(false)
+                let chained = matches!(
+                    directive_keyword(rest),
+                    b"ifdef" | b"ifndef" | b"ifeq" | b"ifneq"
+                );
+                let (selected, malformed) = if chained && eligible {
+                    match self.condition(rest, &location, evaluated_at.is_none(), context)? {
+                        Some(yes) => (yes, false),
+                        None => (true, true),
+                    }
                 } else {
+                    (!chained && eligible, false)
+                };
+                top.active = selected;
+                top.taken |= selected;
+                top.otherwise = rest.is_empty();
+                if malformed || (!chained && !rest.is_empty()) {
                     record_warning(
                         &mut self.warnings,
                         context,
                         location.clone(),
                         Diagnostic::system(Message::DirectiveTail(b"else")),
                     );
-                    eligible
-                };
-                top.taken |= top.active;
+                }
+                if malformed {
+                    // GNU has entered a nested level before finding the error.
+                    // Skip its body until the matching endif.
+                    conditions.push(Conditional {
+                        parent: false,
+                        active: false,
+                        taken: false,
+                        otherwise: false,
+                    });
+                }
                 continue;
             }
             if let Some(rest) = directive(text, b"endif") {
@@ -8982,6 +9001,25 @@ mod tests {
         let mut db = Database::default();
         db.read(b"ifeq (a,b)\n$(error hidden)\nifeq ($(error hidden),x)\nendif\nelse ifeq (c,c)\nX=yes\nelse\nX=no\nendif\nall: ;\n", b"Makefile").unwrap();
         assert_eq!(db.variables.expand(b"$(X)").unwrap(), b"yes");
+    }
+
+    #[test]
+    fn malformed_else_if_keeps_its_nested_body_inactive() {
+        let mut db = Database::default();
+        db.read(
+            b"ifeq (a,b)\nelse ifeq\n$(error hidden)\nelse\n$(error hidden)\nendif\nX=yes\nendif\n",
+            b"Makefile",
+        )
+        .unwrap();
+        assert_eq!(db.variables.expand(b"$(X)").unwrap(), b"yes");
+        let [(location, diagnostic)] = db.warnings.as_slice() else {
+            panic!("expected one else directive warning");
+        };
+        assert_eq!(location.line, 2);
+        assert_eq!(
+            diagnostic.as_bytes(),
+            b"extraneous text after 'else' directive"
+        );
     }
 
     #[test]
