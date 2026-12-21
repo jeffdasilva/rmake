@@ -1,0 +1,12 @@
+id = "include-remake-named-after-optional-required-control"
+requirement = "includes.remake"
+candidate = "required"
+description = "A required include of the missing file still selects the saved optional open diagnostic and its source line."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "read[]:[Makefile]\n"
+stderr = "Makefile:2: watched.mk: No such file or directory\nmake: *** No rule to make target 'watched.mk'.  Stop.\n"

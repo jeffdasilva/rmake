@@ -4065,7 +4065,7 @@ impl Database {
                         .diagnostic_location(Some(location))
                         .unwrap_or(location)
                         .clone(),
-                    message: error.diagnostic(),
+                    message: context.freeze_diagnostic(error.diagnostic()),
                 })?;
                 self.pattern_assignments.push(PatternAssignment {
                     pattern,

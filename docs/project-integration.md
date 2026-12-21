@@ -43,7 +43,7 @@ with `--oracle PATH` and its verified profile with `--oracle-profile PATH`.
 Without the profile option, the runner uses the current checkout's profile.
 
 To compare an alternate C compiler, select any combination of xxHash, zlib,
-bzip2 and Lua profiles. Supply the compiler executable and name each profile
+bzip2, Lua and GNU Patch profiles. Supply the compiler executable and name each profile
 explicitly.
 
 ```sh
@@ -90,6 +90,7 @@ for the profiles that accept `--cc`.
 | `xxhash-0.8.3` | `xxhsum`, serial | Object/executable rebuild and known empty-input hash. |
 | `zlib-1.3.2` | `static`, serial | Static library and executable rebuild with compression round trip. |
 | `zlib-1.3.2-parallel-relink` | `static`, three FIFO slots, target synchronization | Recover a missing archive and relink both consumers without recompiling objects. |
+| `zlib-1.3.2-out-of-tree` | `static`, serial, separate build directory | Resolve relative prerequisites through `-C` and recover from missing source. |
 | `zlib-1.3.2-staged-shared` | `all`, two pipe slots, target synchronization | Static/PIC builds, staged installation, uninstall and reinstall with shared-library checks. |
 | `lua-5.4.9` | `linux`, two pipe slots, recursive synchronization | Recursive build, version-header rebuild and executable results. |
 | `lua-5.4.9-parallel-fifo` | `linux`, four FIFO slots, recursive synchronization | The Lua build and rebuild through a shared FIFO jobserver. |
@@ -132,6 +133,12 @@ The full tree must regain its original contents and modes. All object files
 must keep their device, inode and timestamps. Another build must leave these
 files, the archive and both programs untouched. The recovered program then
 repeats the compression round trip.
+
+The out-of-tree zlib profile configures in `build/` and leaves the sources
+in its parent directory. A what-if query selects `../adler32.c` from that
+build directory. The command fails when the source is removed, while retaining
+the build. Restoring it must run the planned object, archive and executable
+recipes and pass the compression check again.
 
 The shared zlib profile prepares a common `--shared --prefix=/usr` configuration.
 It watches `adler32.lo`, `libz.a`, `libz.so.1.3.2` and `minigzipsh`. All installs
@@ -272,6 +279,11 @@ python3 tools/integration.py --mixed-lua --case lua-5.4.9-parallel-fifo \
   --candidate target/release/rmake --report artifacts/integration/mixed-lua-fifo.json
 ```
 
+The x86-64 dynamic musl job runs this campaign with its verified GNU Make
+and rmake executables. The Lua programs use the host C compiler, and the
+recursive probe uses the host Python interpreter. The job retains the
+mixed comparison separately from the ordinary Lua reports.
+
 Both the two-slot pipe profile and four-slot FIFO profile run by default
 in this separate campaign. The runner compares two all-GNU runs, a GNU
 parent calling rmake and then GNU, and an rmake parent calling GNU and
@@ -309,6 +321,12 @@ name. Its reports capture the FIFO path and its escaped spelling in
 [GNU gzip 1.14](https://lists.gnu.org/archive/html/info-gnu/2025-04/msg00007.html)
 uses a common configure preparation with dependency tracking. The profiles build
 through `lib` and the top-level executable targets and watch `zip.o` and `gzip`.
+Both GNU gzip profiles accept `--cc` with an explicit case selection. A private
+compiler launcher lets configure use the selected executable even if its path
+has spaces. The build uses the generated compiler binding, including any C
+dialect option selected by configure. The report records that binding and
+requires it to agree in the root, library, and tests Makefiles.
+
 The `tailor.h` change replaces the compressed frame's Linux OS byte `3` with
 `255`. Executable checks verify both values and a nonempty round trip. The
 parallel profile also requires the exact upstream recursive announcements.
@@ -328,6 +346,18 @@ must report the error and still install the manual. An `install-exec` retry
 must stage the executable and retain the manual's identity. The staged
 executable applies the same patch before `uninstall` removes both staged files.
 
+Both GNU Patch profiles accept an explicitly selected compiler. The runner
+passes the compiler to `configure` and checks the generated `CC` setting in
+the top-level, library, source and test Makefiles before starting either
+Make engine. The compiler path uses the same character set as zlib.
+
+```sh
+python3 tools/integration.py --cc /usr/bin/clang-19 \
+  --case patch-2.8 --case patch-2.8-parallel-fifo \
+  --candidate target/release/rmake --stop-on-unexpected-gnu \
+  --report artifacts/integration/patch-clang.json
+```
+
 The GNU Make profiles use the same release archive as the pinned reference,
 with their own dependency-tracking configuration and Guile/NLS disabled.
 They watch `src/version.o` and `make`. Changing `PACKAGE_VERSION` in `src/config.h`
@@ -335,8 +365,25 @@ must rebuild both outputs. The fresh and rebuilt executables report their
 respective versions and execute a small original Makefile from stdin. Here the
 built GNU executable is an integration output checked by the suite. The parallel
 profile also compares the `lib`, `po` and `doc` announcements.
+
+Run `make test-integration-gnu-sdk-module` to check a downstream native module
+against the pinned GNU Make SDK. After the version rebuild, the upstream
+install targets stage just `make` and `gnumake.h`. The module build must
+generate a dependency on that staged header, and a repeated build must
+preserve the module and its inputs. The staged GNU Make and the selected
+driver both load the same module and check its callback result and
+`.LOADED` entry. The SDK stays in the disposable stage.
 The native AArch64 glibc job runs that FIFO profile with the optimized
 rmake build and retains the full comparison report.
+
+Run `make test-integration-mixed-patch` to alternate GNU Make and rmake at
+each recursion depth of the pinned GNU Patch FIFO build. Two repeat GNU runs
+establish the reference before the mixed runs start with each engine in turn.
+The report retains the seven handoffs from each fresh build, no-op, and
+version rebuild. Each handoff must use the selected binary, directory,
+target, and exported flags, and share the original private FIFO. The
+campaign compares the full build streams and filesystem and verifies the
+watched timestamps and both executable checks.
 
 ### GNU sed
 
