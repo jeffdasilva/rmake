@@ -1029,6 +1029,86 @@ def xxhash_staged_sdk_retry(step, work, files, command):
     return {'preserved': retained, 'installed_metadata_sha256': pc['sha256'], 'client_sha256': executable['sha256']}
 
 
+XXHASH_SHARED_CLIENT = MANIFEST.parent / 'xxhash-shared-client'
+XXHASH_SHARED_STDOUT = b'xxHash shared SDK 803 803 02cc5d05\n'
+
+
+def xxhash_shared_sdk_retry(step, work, files, command):
+    versioned = 'libxxhash.so.0.8.3'
+    soname = 'libxxhash.so.0'
+    linker = 'libxxhash.so'
+    libdir = 'stage/usr/lib/'
+    client_dir = work / 'sdk-shared-client'
+    fresh = (versioned, soname, linker, *(libdir + name for name in (versioned, soname, linker)), client_dir.name)
+    if any('work/' + name in files for name in fresh):
+        raise h.HarnessError('xxHash shared SDK requires unused library and client paths')
+
+    protected_names = {'xxhsum', 'libxxhash.a', 'libxxhash.pc'}
+    protected_names.update(name.removeprefix('work/') for name, entry in files.items()
+                           if name.startswith('work/') and entry['type'] == 'file'
+                           and (name.startswith(('work/stage/', 'work/sdk-client/')) or name.endswith('.o')))
+    protected = retained_file_metadata(work, protected_names)
+    blocked_link = work / libdir / linker
+    blocker = blocked_link / versioned
+    blocker.mkdir(parents=True)
+    marker = blocker / 'keep'
+    marker.write_bytes(b'owned xxHash shared linker alias obstruction\n')
+    obstacle = h.snapshot({'work/' + libdir + linker: blocked_link})
+    marked = retained_file_metadata(work, (str(marker.relative_to(work)),))
+
+    # Let the upstream shared target add its own -fPIC and -shared flags.
+    shared_make = [arg for arg in command[:-1] if not arg.startswith(('CFLAGS=', 'LDFLAGS='))]
+    install = [*shared_make, '-s', 'DESTDIR=stage', 'PREFIX=/usr', 'install_libxxhash']
+    failed = step('xxhash-shared-install-failed', install, expected_status=2)
+    library = failed.filesystem.get('work/' + versioned, {})
+    if library.get('type') != 'file' or not base64.b64decode(library['content']).startswith(b'\x7fELF'):
+        raise h.HarnessError('xxHash shared install must build the versioned ELF library')
+    link = {'type': 'symlink', 'mode': 0o777, 'target': versioned}
+    installed = dict(library, mode=0o755)
+    partial = {'work/' + versioned: library, 'work/' + soname: link, 'work/' + linker: link,
+               'work/' + libdir + versioned: installed, 'work/' + libdir + soname: link}
+    error = (b'ln: stage/usr/lib/libxxhash.so/libxxhash.so.0.8.3: cannot overwrite directory\n'
+             b'make: *** [Makefile:629: install_libxxhash] Error 1\n')
+    if (failed.stdout != b'Installing libxxhash\n' or failed.stderr != error
+            or failed.filesystem != files | obstacle | partial
+            or retained_file_metadata(work, protected | marked) != protected | marked):
+        raise h.HarnessError('blocked xxHash link must preserve the staged SDK and publish the versioned library and SONAME')
+
+    built = retained_file_metadata(work, (versioned, soname, linker), allow_symlinks=True)
+    marker.unlink()
+    blocker.rmdir()
+    blocked_link.rmdir()
+    retry = step('xxhash-shared-install-retry', install)
+    expected = files | partial | {'work/' + libdir + linker: link}
+    if (not validate_smoke(retry, b'Installing libxxhash\n') or retry.filesystem != expected
+            or retained_file_metadata(work, protected | built, allow_symlinks=True) != protected | built):
+        raise h.HarnessError('xxHash shared install retry must restore the linker alias without rebuilding the library')
+
+    client_dir.mkdir()
+    for name in ('Makefile', 'check.c'):
+        (client_dir / name).write_bytes((XXHASH_SHARED_CLIENT / name).read_bytes())
+    expected |= h.snapshot({'work/' + client_dir.name: client_dir})
+    preserved = protected | built | retained_file_metadata(
+        work, (libdir + versioned, libdir + soname, libdir + linker,
+               client_dir.name + '/Makefile', client_dir.name + '/check.c'), allow_symlinks=True)
+    client_make = [*command[:-1], '-s', '-C', client_dir.name]
+    checked = step('xxhash-shared-client', [*client_make, 'check'], 30)
+    client = client_dir.name + '/client'
+    executable = checked.filesystem.get('work/' + client, {})
+    if (not validate_smoke(checked, XXHASH_SHARED_STDOUT) or executable.get('type') != 'file'
+            or not executable['mode'] & 0o111 or checked.filesystem != expected | {'work/' + client: executable}
+            or retained_file_metadata(work, preserved, allow_symlinks=True) != preserved):
+        raise h.HarnessError('xxHash client must load the staged SONAME and retain the complete SDK')
+    preserved |= retained_file_metadata(work, (client,))
+
+    noop = step('xxhash-shared-noop', [*client_make, 'client'])
+    if (not validate_smoke(noop, b'') or noop.filesystem != checked.filesystem
+            or retained_file_metadata(work, preserved, allow_symlinks=True) != preserved):
+        raise h.HarnessError('xxHash shared client no-op must retain the package, build and executable')
+    return {'installed_library_sha256': installed['sha256'], 'soname': soname,
+            'linker_alias': linker, 'client_sha256': executable['sha256'], 'retained': preserved}
+
+
 def rebuilt_header(project, original):
     change = project.get('header_rebuild')
     if change is None:
@@ -1867,7 +1947,7 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     clean_rebuild = project.get('clean_rebuild')
     xxhash_sdk = project['id'] == 'xxhash-0.8.3'
     if xxhash_sdk:
-        expected_steps += 3
+        expected_steps += 7
     if clean_rebuild is not None:
         expected_steps += 3
         stdout = ('\n'.join(clean_rebuild['stdout_lines']) + '\n').encode()
@@ -2114,6 +2194,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 elif xxhash_sdk:
                     run['staged_sdk_recovery'] = xxhash_staged_sdk_retry(
                         step, runtime / 'work', clean_smoke.filesystem, command)
+                    run['shared_sdk_recovery'] = xxhash_shared_sdk_retry(
+                        step, runtime / 'work', steps[-1].filesystem, command)
             if gzip_stage:
                 run['staged_reinstall_witness'] = staged_gzip_commands(
                     step, runtime / 'work', smoke.filesystem, command, [sys.executable, str(GZIP_STAGE_SMOKE)],
