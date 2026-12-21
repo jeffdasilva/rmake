@@ -21359,20 +21359,20 @@ impl Engine {
             // intermediates. This publishes their verdicts and expands any
             // grouped peers even when an input already answered the query.
             let query = self.options.question && !self.remaking && !self.forced_query_stop;
-            // With -k a failed input can coexist with other deferred work.
-            // A parallel update pass may have yielded at .WAIT before
-            // visiting other intermediates under a global .SECONDARY.
+            // Keep-going can retain deferred work after serial inspection
+            // or after a parallel update reaches a .WAIT under .SECONDARY.
             let continuing = self.options.keep_going
                 && !state.outcome.fatal
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
-            let resume_secondary = self.intermediate_policy.all_secondary
-                && self.ordinary_parallel_intermediate_updates();
+            let resume_ordinary = !self.remaking
+                && self.active_makefile_remake.is_none()
+                && (!self.parallel_graph() || self.intermediate_policy.all_secondary);
             let continue_updates = state.outcome.failed
                 && continuing
                 && (query
                     || (!self.options.question
-                        && (resume_secondary || self.named_parallel_updates(&state))));
+                        && (resume_ordinary || self.named_parallel_updates(&state))));
             let can_build = (!state.outcome.failed || continue_updates)
                 && (!state.outcome.question_outdated || query);
             // A kept failure can still expose a pre-completed -o visit.
