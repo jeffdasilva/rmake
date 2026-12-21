@@ -4996,6 +4996,111 @@ fn explicit_secondary_search_observes_the_new_key_when_its_turn_arrives() {
 }
 
 #[test]
+fn failed_required_makefile_refresh_publishes_the_observed_clock() {
+    let cases = [
+        (
+            "include",
+            &["-k"][..],
+            false,
+            false,
+            "false",
+            2,
+            &["File does not exist."][..],
+        ),
+        (
+            "include",
+            &[],
+            false,
+            true,
+            "$(eval MAKEFLAGS += --keep-going)false",
+            2,
+            &["File does not exist.", "File does not exist."],
+        ),
+        (
+            "include",
+            &["-k", "-q"],
+            false,
+            false,
+            "printf 'LOADED := yes\\n' >failed.mk; touch -d @1600000002 failed.mk; false",
+            1,
+            &[
+                "Last modified 2020-09-13 12:26:42",
+                "Last modified 2020-09-13 12:26:42",
+            ],
+        ),
+        (
+            "include",
+            &["-k"],
+            true,
+            false,
+            "false",
+            2,
+            &["Last modified 2020-09-13 12:26:40"],
+        ),
+        (
+            "include",
+            &[],
+            false,
+            false,
+            "false",
+            2,
+            &["Modification time never checked."],
+        ),
+        (
+            "-include",
+            &["-k"],
+            false,
+            false,
+            "false",
+            0,
+            &["Modification time never checked."],
+        ),
+    ];
+    for (include, args, present, sibling, recipe, status, clocks) in cases {
+        let other_source = if sibling {
+            "include generated.mk\n\
+             generated.mk: ; @printf 'READY := yes\\n' >$@; touch -d @1600000002 $@\n"
+        } else {
+            ""
+        };
+        let source = format!(
+            ".DEFAULT_GOAL := all\n{include} failed.mk\n{other_source}\
+             ifeq ($(MAKE_RESTARTS),)\nfailed.mk: seed\nendif\n\
+             failed.mk: ; @{recipe}\nall: ; @:\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file("Makefile", source.as_bytes(), 1_600_000_000, 0);
+        project.file("seed", b"new prerequisite\n", 1_600_000_001, 0);
+        if present {
+            project.file("failed.mk", b"LOADED := earlier\n", 1_600_000_000, 0);
+        }
+        let result = project
+            .command()
+            .env("TZ", "UTC")
+            .args(["-j1", "-p"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{:?}", result.stderr);
+
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        let failed: Vec<_> = stdout
+            .split("\n\n")
+            .filter(|section| section.lines().any(|line| line.starts_with("failed.mk:")))
+            .collect();
+        assert_eq!(failed.len(), clocks.len(), "{stdout}");
+        for (record, clock) in failed.iter().zip(clocks) {
+            assert!(
+                record
+                    .lines()
+                    .any(|line| line.strip_prefix("#  ") == Some(*clock)),
+                "{record}"
+            );
+        }
+    }
+}
+
+#[test]
 fn queried_secondary_inputs_rejoin_the_previously_visited_search_record() {
     let cases = [
         (

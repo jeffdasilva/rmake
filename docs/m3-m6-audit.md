@@ -887,7 +887,10 @@ uses the earlier timestamp when the declared head succeeded or the failed
 source is required. The [failed inherited recipe fixtures](../tests/cases/include-serial-failed-implicit-source-required-retime/)
 cover the initial required visit and the replay of an optional failure as
 required. A blocked declaration preserves the earlier observation
-when no branch refreshes it. Multi-declaration remakes that leave the source
+when no branch refreshes it. A serial required single-colon source's settled
+failure pass also publishes the renewed timestamp in the database. A missing
+file remains marked missing, including in a dump before another source's
+successful remake triggers restart. Multi-declaration remakes that leave the source
 absent need separate qualification. Existing current-source cases cover
 unruled, explicit and order-only forms. The
 [late timestamp restoration test](../tests/cases/include-failed-group-clock-late-restored-required-owner-first/)
