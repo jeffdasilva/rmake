@@ -2054,8 +2054,15 @@ archive under a tentative VPATH, a client can see the archive before a
 repeated goal reports the original name. The tests distinguish a fresh
 lookup, a destination already named as a prerequisite and a declared
 target. An unrelated GPATH leaves the lookup tentative.
-Grouped and double-colon archive declarations still need separate
-qualification.
+
+For an explicit double-colon archive goal, the first declaration
+determines the summary even if a [later recipe writes the archive](../tests/cases/archive-order-double-gpath-trace/Makefile).
+A [tentative merge](../tests/cases/archive-order-double-vpath-tail/Makefile)
+keeps the source spelling. A [permanent merge](../tests/cases/archive-order-double-gpath-head/Makefile)
+uses the searched name. Under keep-going, a [failed later recipe](../tests/cases/rule-double-parallel-tail-after-write/Makefile)
+can leave a successful first declaration to report while the invocation
+still fails. Grouped archive declarations and verbose visits to
+double-colon archives still need separate qualification.
 
 The [recursive Lua retry check](project-integration.md#recursive-link-failure-and-retry)
 compares a failed link over the pipe and FIFO jobservers. It requires the
