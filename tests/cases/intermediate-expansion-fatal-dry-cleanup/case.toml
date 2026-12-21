@@ -1,0 +1,11 @@
+id = "intermediate-expansion-fatal-dry-cleanup"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Dry run lists the completed intermediate for cleanup after a later recipe expansion fails."
+provenance = "Original minimized fixture with status and streams checked against GNU Make 4.4.1. The differential snapshot checks the remaining files."
+args = ["-rR", "--no-print-directory", "-n"]
+
+[expected]
+exit_code = 2
+stdout = ":\nrm prior\n"
+stderr = "Makefile:6: *** stopped later in expansion.  Stop.\n"

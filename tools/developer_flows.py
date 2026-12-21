@@ -35,7 +35,12 @@ INCLUDE_BUILD = 'build-includedir-change'
 PROFILE_BUILD = 'build-profile-isolation'
 LOCK_RETRY = 'build-stale-lock-retry'
 COMPILE_RETRY = 'build-compile-error-retry'
-BUILD_RETRIES = (LOCK_RETRY, COMPILE_RETRY)
+RELEASE_COMPILE_RETRY = 'release-compile-error-retry'
+BUILD_RETRIES = (LOCK_RETRY, COMPILE_RETRY, RELEASE_COMPILE_RETRY)
+COMPILER_ERRORS = {
+    'debug': ('src/main.rs', b'developer flow build failure'),
+    'release': ('src/release_only.rs', b'developer flow release failure'),
+}
 BUILD_CASES = (INCLUDE_BUILD, PROFILE_BUILD, *BUILD_RETRIES)
 BUILD_PHASES = ('initial', 'changed', 'unchanged')
 BUILD_PREFIXES = {'initial': '/opt/SDK one/include', 'changed': '/opt/SDK two/include',
@@ -709,23 +714,37 @@ class Subject:
         require(file_identity(lock.stat()) == file_identity(info), 'lockfile identity changed during retry')
         return result, diagnostic
 
-    def reject_compile_error(self, binary, args):
-        source = self.work / 'src/main.rs'
+    def reject_compile_error(self, binary, args, *, profile='debug'):
+        source_name, message = COMPILER_ERRORS[profile]
+        source = self.work / source_name
         original, info = source.read_bytes(), source.stat()
-        invalid = b'compile_error!("developer flow build failure")'
-        recipe = b'\t+$(CARGO) build --workspace --locked'
-        line = (self.work / 'Makefile').read_bytes().splitlines().index(recipe) + 1
+        invalid = b'compile_error!("' + message + b'")'
+        recipe = b'\t+$(CARGO) build --workspace '
+        if profile == 'release':
+            goals = ('build', 'release')
+            recipe += b'--release '
+            commands = DEV_BUILD_LINE + BUILD_LINE
+        else:
+            goals = ('build',)
+            commands = DEV_BUILD_LINE
+        line = (self.work / 'Makefile').read_bytes().splitlines().index(recipe + b'--locked') + 1
         diagnostic = (b'   Compiling rmake v0.0.0 (' + os.fsencode(self.work) + b')\n'
-                      b'error: developer flow build failure\n --> src/main.rs:1:1\n  |\n1 | '
+                      b'error: ' + message + b'\n --> ' + source_name.encode() + b':1:1\n  |\n1 | '
                       + invalid + b';\n  | ' + b'^' * len(invalid) + b'\n\n'
                       b'error: could not compile `rmake` (bin "rmake") due to 1 previous error\n'
-                      + f'make: *** [Makefile:{line}: build] Error 101\n'.encode())
+                      + f'make: *** [Makefile:{line}: {goals[-1]}] Error 101\n'.encode())
         try:
             source.write_bytes(invalid + b';\n' + original)
             identity = file_identity(source.stat())
             protected = self.protected()
-            result = self.run(binary, *args, 'build', target=self.explicit_target, expected_status=2)
-            require(result == (DEV_BUILD_LINE, diagnostic, 2, None, False),
+            result = self.run(binary, *args, *goals, target=self.explicit_target, expected_status=2)
+            out, err, status, limit, children = result
+            warm = b''
+            if profile == 'release':
+                completion = DEV_FINISHED.match(err)
+                require(completion is not None, f'release rejection did not follow a warm development build: {err!r}')
+                warm = completion.group()
+            require(result == (commands, warm + diagnostic, 2, None, False),
                     f'compiler rejection: {result!r}')
             require(self.protected() == protected and file_identity(source.stat()) == identity,
                     'rejected build changed the invalid source or other protected inputs')
@@ -733,21 +752,38 @@ class Subject:
             source.write_bytes(original)
             os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns))
         require(file_identity(source.stat()) == file_identity(info), 'source identity changed during retry')
-        return result, diagnostic
+        compared = cargo_stderr(err, DEV_FINISHED) if profile == 'release' else err
+        return (out, compared, status, limit, children), err
 
-    def compiler_diagnostic_digest(self, phase):
+    def compiler_diagnostic_digest(self, phase, *, profile='debug'):
         # Cargo may update incremental work files on failure. Check the pinned
         # compiler's saved error and require its removal on a successful retry.
-        diagnostics = list((self.explicit_target / 'debug/.fingerprint').glob('rmake-*/output-bin-rmake'))
+        diagnostics = list((self.explicit_target / profile / '.fingerprint').glob('rmake-*/output-bin-rmake'))
         if phase != 'rejected':
-            require(not diagnostics, f'{phase} build left a cached compiler diagnostic')
+            require(not diagnostics, f'{phase} {profile} build left a cached compiler diagnostic')
             return None
         require(len(diagnostics) == 1 and diagnostics[0].is_file() and not diagnostics[0].is_symlink(),
                 'missing compiler diagnostic after rejection')
         data = diagnostics[0].read_bytes()
-        require(b'"message":"developer flow build failure"' in data and b'"file_name":"src/main.rs"' in data,
+        source_name, message = COMPILER_ERRORS[profile]
+        require(b'"message":"' + message + b'"' in data
+                and b'"file_name":"' + source_name.encode() + b'"' in data,
                 'cached diagnostic did not describe the rejected source')
         return hashlib.sha256(data).hexdigest()
+
+    def observe_release_compile_retry(self, binary, file_witness):
+        source = self.work / 'src/main.rs'
+        module = self.work / COMPILER_ERRORS['release'][0]
+        require(not os.path.lexists(module), 'release-only build input must start absent')
+        original, info = source.read_bytes(), source.stat()
+        try:
+            source.write_bytes(original + b'\n#[cfg(not(debug_assertions))]\nmod release_only;\n')
+            module.write_bytes(b'// Release-only input for the developer flow.\n')
+            return self.observe_build(RELEASE_COMPILE_RETRY, binary, self.protected(), file_witness)
+        finally:
+            module.unlink(missing_ok=True)
+            source.write_bytes(original)
+            os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns))
 
     def observe_build(self, case, binary, protected, file_witness):
         target = self.explicit_target
@@ -755,9 +791,11 @@ class Subject:
                 'incremental build must start without a target directory')
         samples = []
         previous = {}
+        release_only = case == RELEASE_COMPILE_RETRY
+        paired = case == PROFILE_BUILD or release_only
         try:
             for phase in build_phases(case):
-                if case != PROFILE_BUILD:
+                if not paired:
                     prefix = BUILD_PREFIXES['changed' if phase == 'rejected' else phase]
                     style = 'fifo' if case == LOCK_RETRY else 'pipe'
                     args = ['-j2', f'--jobserver-style={style}']
@@ -770,23 +808,27 @@ class Subject:
                     expected = {'debug': BUILD_PREFIXES['initial'] if phase == 'rejected' else prefix}
                 else:
                     original, updated = '/opt/SDK one/lib', '/opt/SDK two/lib'
-                    prefix = updated if phase == 'changed' else original
+                    prefix = updated if phase == 'changed' or (release_only and phase == 'unchanged') else original
                     args = ['-j1', f'RMAKE_LIBDIR={prefix}']
-                    goals = {'initial': ['build', 'release'], 'changed': ['release'],
-                             'unchanged': ['build']}[phase]
+                    goals = {'initial': ['build', 'release'], 'rejected': ['build', 'release'],
+                             'changed': ['release'], 'unchanged': ['release' if release_only else 'build']}[phase]
                     option = '--print-profile'
-                    release = original if phase == 'initial' else updated
+                    release = original if phase in ('initial', 'rejected') else updated
                     expected = {'debug': f'debug_assertions=true libdir={original}',
                                 'release': f'debug_assertions=false libdir={release}'}
 
                 if phase == 'rejected':
-                    reject = self.reject_compile_error if case == COMPILE_RETRY else self.reject_stale_lock
-                    process, err = reject(binary, args)
+                    if release_only:
+                        process, err = self.reject_compile_error(binary, args, profile='release')
+                    elif case == COMPILE_RETRY:
+                        process, err = self.reject_compile_error(binary, args)
+                    else:
+                        process, err = self.reject_stale_lock(binary, args)
                 else:
                     process, err = self.build_command(binary, phase, args, goals)
                 products = {}
                 for profile, message in expected.items():
-                    changed = phase == 'changed' and profile == ('release' if case == PROFILE_BUILD else 'debug')
+                    changed = phase == 'changed' and profile == ('release' if paired else 'debug')
                     products[profile] = self.check_product(phase, profile, previous.get(profile),
                                                            changed, option, message)
                     previous[profile] = products[profile]['executable']
@@ -795,12 +837,22 @@ class Subject:
                 # Compare content hashes across drivers, but compare inode and
                 # timestamp only between stages of the same build.
                 hashes = {key: info['sha256'] for key, info in previous.items()}
-                if case == COMPILE_RETRY:
+                if release_only:
+                    products['release']['diagnostic_sha256'] = self.compiler_diagnostic_digest(phase, profile='release')
+                    hashes['compiler_diagnostic'] = products['release']['diagnostic_sha256']
+                    self.compiler_diagnostic_digest('unchanged')
+                    module = os.fsencode(self.work / COMPILER_ERRORS['release'][0])
+                    for profile, product in products.items():
+                        dependencies = (target / profile / 'rmake.d').read_bytes()
+                        require((module in dependencies) == (profile == 'release'),
+                                f'{phase} {profile} build has incorrect release-only dependencies')
+                        product['depfile_sha256'] = hashlib.sha256(dependencies).hexdigest()
+                elif case == COMPILE_RETRY:
                     digest = self.compiler_diagnostic_digest(phase)
                     products['debug']['diagnostic_sha256'] = digest
                     hashes['compiler_diagnostic'] = digest
                 if file_witness is not None:
-                    witness = {'products': products} if case == PROFILE_BUILD else products['debug']
+                    witness = {'products': products} if paired else products['debug']
                     file_witness[phase] = {'args': args + goals, 'stderr_hex': err.hex(), **witness}
                 samples.append((process, hashes))
         finally:
@@ -888,6 +940,8 @@ class Subject:
             result = self.observe_catalog_destination_retry(binary, before, file_witness)
         elif case in CATALOG_CASES:
             result = self.observe_catalogs(case, binary)
+        elif case == RELEASE_COMPILE_RETRY:
+            result = self.observe_release_compile_retry(binary, file_witness)
         elif case in BUILD_CASES:
             result = self.observe_build(case, binary, before, file_witness)
         elif case in CLEAN_CASES:

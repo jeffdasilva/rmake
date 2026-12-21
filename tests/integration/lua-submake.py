@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright 2026 Jeff DaSilva
-"""Observe Lua's recursive Make invocation, then replace this process in place."""
+"""Observe a recursive Make invocation, then execute the selected engine."""
 import fcntl
 import json
 import os
@@ -41,20 +41,26 @@ def inspect_jobserver(runtime, flags):
 
 def main():
     runtime = Path(os.path.abspath(__file__)).parents[1]
+    args = sys.argv[1:]
+    record_workdir = args[:1] == ['--record-workdir']
+    if record_workdir:
+        args = args[1:]
     level = os.environ['MAKELEVEL']
-    if level not in ('1', '2'):
-        raise SystemExit('unexpected Lua submake level')
+    if level not in (('1', '2', '3', '4') if record_workdir else ('1', '2')):
+        raise SystemExit('unexpected submake level')
     binary = runtime / 'bin' / level / 'make'
     flags = os.environ['MAKEFLAGS']
-    call = {'level': level, 'flags': flags, 'argv': sys.argv[1:], 'binary': str(binary.resolve(strict=True)),
+    call = {'level': level, 'flags': flags, 'argv': args, 'binary': str(binary.resolve(strict=True)),
             'group': os.getpgrp()}
+    if record_workdir:
+        call['workdir'] = Path.cwd().relative_to(runtime / 'work').as_posix()
     try:
         call['jobserver'] = inspect_jobserver(runtime, flags)
     except (OSError, ValueError) as error:
         call['error'] = str(error)
     with (runtime / 'submakes.jsonl').open('a') as trace:
         print(json.dumps(call), file=trace)
-    os.execv(binary, [str(binary), *sys.argv[1:]])
+    os.execv(binary, [str(binary), *args])
 
 
 if __name__ == '__main__':
