@@ -1,0 +1,12 @@
+id = "error-deferred-intermediate-expansion-keep"
+requirement = "errors.recipes"
+candidate = "required"
+description = "Keep-going preserves earlier deferred recipe effects and stops at a fatal expansion."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-k"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "Makefile:5: *** fatal deferred expansion.  Stop.\n"

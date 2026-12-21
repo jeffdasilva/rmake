@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "startup-replay-preload-reader-include-reset"
+requirement = "cli.startup-replay"
+candidate = "required"
+description = "A generated include restarts startup preloads before the reader replaces the include search again."
+provenance = "Original fixture with an independently modeled ordered file witness. Compared against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "HOME:=$(if $(MAKE_RESTARTS),startup-after,startup-before)", "-I~/inc"]
+timeout_seconds = 5
+
+[environment]
+GNUMAKEFLAGS = "-Ifallback/inc"
+MAKEFLAGS = "-I./fallback/inc"
+MAKEFILES = "preload.mk"
+
+[expected]
+exit_code = 0
+stdout = '''
+preload|0|startup-before/inc/preload.mk
+startup|0|startup-before|fallback/inc fallback/inc startup-before/inc|startup-before/inc/preload.mk Makefile
+reader|0|reader-before|reader-before/inc|startup-before/inc/preload.mk Makefile reader-before/inc/settings.mk
+preload|1|startup-after/inc/preload.mk
+startup|1|startup-after|fallback/inc fallback/inc startup-after/inc|startup-after/inc/preload.mk Makefile
+reader|1|reader-after|reader-after/inc|startup-after/inc/preload.mk Makefile reader-after/inc/settings.mk
+goal|1|after|second|ready
+'''
+stderr = ""
