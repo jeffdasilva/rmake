@@ -7133,6 +7133,16 @@ impl Engine {
                         } else {
                             self.modified(&makefile.name)
                         };
+                        if !parallel_remakes
+                            && !self.aliases.contains_source_or_destination(name)
+                            && self.database.rules.get(name).is_some_and(|rule| {
+                                rule.double_colon.is_none() && rule.group.is_none()
+                            })
+                        {
+                            // The required source's refresh resolves the clock
+                            // invalidated by its failed command.
+                            self.database_unchecked_times.get_mut().remove(name);
+                        }
                         let before = grouped_before.or(*before);
                         changed |= after.is_some() && after != before;
                         *refresh_timestamp = false;
@@ -22852,19 +22862,29 @@ impl Engine {
             display
         });
         let recipe_rule = display_rule.as_ref().unwrap_or(recipe_rule);
-        if group.is_none()
-            && !dropped.is_empty()
-            && let Some(captured) = self.expanded_prerequisites_mut(target, branch)
-        {
-            if let Some(positions) = &presentation_drops {
-                let mut index = 0;
-                captured.retain(|_| {
-                    let retain = !positions.contains(&index);
-                    index += 1;
-                    retain
-                });
-            } else {
-                captured.retain(|dependency| !dropped.contains(&dependency.name));
+        if group.is_none() && !dropped.is_empty() {
+            if rule.secondary.is_none() && self.expanded_prerequisites_mut(target, branch).is_none()
+            {
+                // Ordinary declarations need a separate display list only
+                // when traversal changed their prerequisites.
+                self.retain_expanded_prerequisites(
+                    target,
+                    branch,
+                    Some(&rule.dependencies),
+                    self.database_stem_prepared(target, branch),
+                );
+            }
+            if let Some(captured) = self.expanded_prerequisites_mut(target, branch) {
+                if let Some(positions) = &presentation_drops {
+                    let mut index = 0;
+                    captured.retain(|_| {
+                        let retain = !positions.contains(&index);
+                        index += 1;
+                        retain
+                    });
+                } else {
+                    captured.retain(|dependency| !dropped.contains(&dependency.name));
+                }
             }
         }
         let automatic_drops = display_rule.is_none().then_some(&dropped);
@@ -23450,9 +23470,12 @@ impl Engine {
                     } else {
                         CompletionTime::Refresh
                     };
+                // A worker may execute every line despite dry-run mode.
+                // Its reap decides whether any command was only printed.
                 if self.options.dry_run
                     && !self.options.question
                     && !self.options.touch
+                    && !execution.pending
                     && (rule.grouped_targets().is_none() || implicit_group)
                     && (outcome.completion == CompletionTime::AssumeNew
                         || (implicit_group
