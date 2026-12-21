@@ -460,6 +460,42 @@ fn database_observes_a_cached_archive_query_on_each_prerequisite_edge() {
 }
 
 #[test]
+fn database_compares_grouped_archive_inputs_in_parallel_and_keep_going_query() {
+    for (args, present, status, lookups) in [
+        (["-j", "-p"].as_slice(), false, 0, 49),
+        (["-j", "-p"].as_slice(), true, 0, 35),
+        (["-j1", "-p", "-k", "-q"].as_slice(), false, 1, 46),
+        (["-j1", "-p", "-k", "-q"].as_slice(), true, 1, 30),
+    ] {
+        let project = Project::new(
+            b"all peer &: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,owner:$@:$^):\n\
+              lib.a(first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n",
+        );
+        project.file("seen", b"anchor\n", 1_600_000_000, 0);
+        if present {
+            project.file("lib.a", b"!<arch>\n", 1_600_000_000, 0);
+        }
+        let output = project.command().args(args).arg("all").output().unwrap();
+        assert_eq!(output.status.code(), Some(status), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            stats.lines().next().unwrap(),
+            format!("# Load=8/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"),
+            "{args:?}, archive present={present}"
+        );
+        let expected = if status == 0 {
+            b"anchor\nlib.a(first.o)\nlib.a(second.o)\nowner:all:first.o second.o\n".as_slice()
+        } else {
+            b"anchor\nlib.a(first.o)\nlib.a(second.o)\n".as_slice()
+        };
+        assert_eq!(fs::read(project.0.join("seen")).unwrap(), expected);
+        assert_eq!(project.0.join("lib.a").exists(), present);
+    }
+}
+
+#[test]
 fn database_observes_each_archive_prerequisite_without_revisiting_an_idle_wait() {
     let two_members =
         b"prior\nlib.a(first.o)\nlib.a(second.o)\ntail()\nparent:first.o second.o tail\n";
