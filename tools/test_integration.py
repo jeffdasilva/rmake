@@ -53,6 +53,35 @@ class IntegrationTests(unittest.TestCase):
                 self.assertTrue(bytes.fromhex(project['smoke_stdout_hex']))
                 for name in [project['header'], *project['watched']]: i.safe_name(name)
 
+    def test_patch_submakes_reject_wrong_driver_directory_arguments_and_fifo(self):
+        runtime = Path('/tmp/fixture/runtime')
+        gnu = Path('/reference/make')
+        candidate = Path('/candidate/rmake')
+        children = (candidate, gnu, candidate, gnu)
+        command = [str(runtime / 'bin/make'), '-j4', 'CC=/usr/bin/cc', 'V=1', 'all']
+        auth = f'fifo:{runtime}/tmp/GMfifo42'
+        flags = f's -j4 -Orecurse --jobserver-auth={auth} --no-print-directory -- '
+        fifo = {'auth': auth, 'device': 17, 'inode': 7, 'mode': 0o600}
+        calls = [
+            {'level': level, 'workdir': directory, 'argv': [goal], 'binary': str(binary),
+             'group': 42, 'jobserver': fifo,
+             'flags': flags + ('V=1 CC=/usr/bin/cc' if level in ('1', '3') else 'CC=/usr/bin/cc V=1')}
+            for level, directory, goal, binary in (
+                ('1', '.', 'all-recursive', candidate), ('2', 'lib', 'all', gnu),
+                ('3', 'lib', 'all-recursive', candidate), ('4', 'lib', 'all-am', gnu),
+                ('2', 'src', 'all', gnu), ('2', 'tests', 'all', gnu), ('2', '.', 'all-am', gnu))
+        ]
+        i.check_patch_submakes(runtime, command, children, calls)
+        with self.assertRaisesRegex(h.HarnessError, 'number'):
+            i.check_patch_submakes(runtime, command, children, calls[:-1])
+        for field, value, error in (
+                ('workdir', 'src', 'directory'), ('argv', ['clean'], 'arguments'),
+                ('binary', str(candidate), 'driver'), ('jobserver', dict(fifo, inode=8), 'jobserver'),
+                ('flags', '-j4', 'flags')):
+            with self.subTest(field=field), self.assertRaisesRegex(h.HarnessError, error):
+                modified = [*calls[:3], dict(calls[3], **{field: value}), *calls[4:]]
+                i.check_patch_submakes(runtime, command, children, modified)
+
     def test_configuration_anchor_checks_the_suffix_without_changing_raw_output(self):
         suffix = b'* Busybox Configuration\noption enabled\n'
         profile = {'stdout_anchor': '* Busybox Configuration\n',
@@ -64,6 +93,24 @@ class IntegrationTests(unittest.TestCase):
         self.assertFalse(i.configuration_stdout_matches(profile, b'no marker\n'))
         self.assertTrue(i.configuration_stdout_matches(
             {'stdout_sha256': hashlib.sha256(suffix).hexdigest()}, suffix))
+
+    def test_gzip_staging_rejects_a_missing_or_copied_uncompress(self):
+        payload = i.gzip_stage_payload()
+        before = {f'work/{Path(name).name}': {'sha256': 'source'} for name in payload if not name.endswith('/uncompress')}
+        staged = {f'work/stage/{name}': {'type': 'file', 'mode': mode, 'sha256': 'source'}
+                  for name, mode in payload.items()}
+        hardlinks = [f'work/stage/{i.GZIP_STAGE_BIN}/{name}' for name in ('gunzip', 'uncompress')]
+        for name in hardlinks:
+            staged[name]['hardlinks'] = hardlinks
+        directories = {str(parent): {'type': 'directory'} for name in staged for parent in Path(name).parents
+                       if parent.is_relative_to('work/stage')}
+        complete = before | staged | directories
+        i.check_gzip_install(before, complete, payload)
+        with self.assertRaisesRegex(h.HarnessError, 'exact staged layout'):
+            i.check_gzip_install(before, {k: v for k, v in complete.items() if k != hardlinks[1]}, payload)
+        with self.assertRaisesRegex(h.HarnessError, 'does not link'):
+            unlinked = {**complete, hardlinks[1]: dict(complete[hardlinks[1]], hardlinks=[])}
+            i.check_gzip_install(before, unlinked, payload)
 
     def test_parallel_gzip_profile_reuses_only_the_reviewed_source(self):
         plan = json.loads(i.MANIFEST.read_text())
@@ -1064,6 +1111,28 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(saved['compiler'], {'path': str(compiler)})
             self.assertEqual(saved['build_tools']['cc'], {'path': '/usr/bin/cc'})
 
+    def test_gzip_keeps_only_the_verified_configured_compiler_assignment(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        for name in i.GZIP_PROFILES:
+            with self.subTest(profile=name):
+                project, _ = cases[name]
+                configured = i.with_compiler(project, plan, Path('/compiler path/cc'))
+                self.assertEqual(configured['args'], [arg for arg in project['args'] if not arg.startswith('CC=')])
+                self.assertIn('CC=/usr/bin/cc', project['args'])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('Makefile', 'lib/Makefile', 'tests/Makefile'):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'CC = rmake-gzip-cc -std=gnu23\n')
+            self.assertEqual(i.gzip_configured_compiler(root, 'rmake-gzip-cc'), 'rmake-gzip-cc -std=gnu23')
+            for assignment in (b'CC = cc\n', b'CC = rmake-gzip-cc\n',
+                               b'CC = rmake-gzip-cc -std=gnu23\nCC = cc\n'):
+                with self.subTest(assignment=assignment):
+                    (root / 'lib/Makefile').write_bytes(assignment)
+                    self.assertIsNone(i.gzip_configured_compiler(root, 'rmake-gzip-cc'))
+
     def test_compiler_override_keeps_each_build_mode_and_reuses_the_pinned_archive(self):
         plan = json.loads(i.MANIFEST.read_text())
         cases = i.project_profiles(plan)
@@ -1262,7 +1331,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_explicit_cc_rejects_unqualified_selections_before_archive_or_execution(self):
         for selection in ([], ['--case', 'sed-4.10'], ['--case', 'xxhash-0.8.3', '--bootstrap-only'],
-                          ['--case', 'zlib-1.3.2', '--case', 'gzip-1.14']):
+                          ['--case', 'zlib-1.3.2', '--case', 'busybox-1.37.0']):
             with self.subTest(selection=selection):
                 with patch.object(i, 'archive_for') as archive, patch.object(h, 'executable_identity') as execute:
                     with self.assertRaises(SystemExit) as error:

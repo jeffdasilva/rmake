@@ -1219,6 +1219,13 @@ class MuslProjectReportsTests(unittest.TestCase):
                 phases = ('fresh', 'noop', 'rebuild', 'smoke')
                 if semantic_change is not None:
                     phases = ('fresh', 'fresh-smoke', *phases[1:])
+                lua_package = profile_id == 'lua-5.4.9-parallel-fifo'
+                lua_install_phases = ('lua-stage-stock', 'lua-stage-install-luac', 'lua-stage-install-lua')
+                if lua_package:
+                    rebuild = phases.index('rebuild')
+                    phases = (*phases[:rebuild], 'lua-stage-stock', *phases[rebuild:],
+                              'lua-stage-install-luac', 'lua-stage-mixed-load', 'lua-stage-install-lua',
+                              'lua-stage-refreshed-load', 'lua-stage-build-noop')
                 gzip_doc = profile_id == 'gzip-1.14-parallel-fifo'
                 doc_retry_phases = ('gzip-doc-generate', 'gzip-doc-generation-failed', 'gzip-doc-check-retry',
                                     'gzip-doc-current-query', 'gzip-doc-noop')
@@ -1226,6 +1233,16 @@ class MuslProjectReportsTests(unittest.TestCase):
                     phases += doc_retry_phases
                 prepare = ('configure',) if 'configure' in project else ()
                 prior_run = phases if failing_run == 2 else ()
+                document_stamp = profile_id == smoke.GNU_MAKE_FIFO_CASE
+                doc_phases = ('docstamp-warm-query', 'docstamp-stale-query', 'docstamp-failed',
+                              'docstamp-retry', 'docstamp-recovered-query', 'docstamp-noop')
+                if document_stamp and failing_run == 2:
+                    prior_run += doc_phases
+                bzip2_package = profile_id == 'bzip2-1.0.8'
+                package_phases = ('bzip2-stage-install-failed', 'bzip2-stage-install-retry',
+                                  'bzip2-stage-installed-smoke', 'bzip2-stage-build-noop')
+                if bzip2_package and failing_run == 2:
+                    prior_run += package_phases
                 scheduled = (*prepare, *prior_run, 'failure')
                 pending = iter(scheduled)
 
@@ -1234,6 +1251,19 @@ class MuslProjectReportsTests(unittest.TestCase):
                     header = fixture / project['header']
                     header.parent.mkdir(parents=True)
                     header.write_bytes(bytes.fromhex(semantic_change['before_hex']) if semantic_change else b'/* source */\n')
+                    if document_stamp:
+                        (fixture / 'doc').mkdir(exist_ok=True)
+                        for name in ('doc/Makefile', 'doc/make.texi', 'doc/version.texi', 'doc/stamp-vti',
+                                     *integration.GNU_DOC_INFO):
+                            (fixture / name).write_bytes(b'original documentation\n')
+                    if bzip2_package:
+                        for name in set(integration.BZIP2_STAGE_COPIES.values()) - {'bzip2', 'bzip2recover', 'libbz2.a'}:
+                            (fixture / name).write_bytes(b'pinned bzip2 package input\n')
+                    if lua_package:
+                        for name in set(integration.LUA_PACKAGE_FILES.values()) - set(project['watched']) - {project['header']}:
+                            path = fixture / name
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            path.write_bytes(b'pinned Lua package input\n')
                     if gzip_doc:
                         (fixture / 'gzip.doc').write_bytes(b'pinned rendered gzip documentation\n')
                     return fixture
@@ -1242,13 +1272,70 @@ class MuslProjectReportsTests(unittest.TestCase):
                     phase = next(pending)
                     if phase == 'failure':
                         return failure
+                    if document_stamp and phase in doc_phases:
+                        if phase == 'docstamp-stale-query':
+                            return b'', b'', 1, None, False
+                        if phase == 'docstamp-failed':
+                            self.assertTrue((cwd / 'doc/stamp-vti/version.texi/keep').is_file())
+                            (cwd / 'doc/version.texi').write_bytes(integration.GNU_DOC_VERSION)
+                            return b'Updating ./version.texi\n', integration.GNU_DOC_STAMP_ERROR, 2, None, False
+                        if phase == 'docstamp-retry':
+                            self.assertFalse((cwd / 'doc/stamp-vti').exists())
+                            (cwd / 'doc/stamp-vti').write_bytes(integration.GNU_DOC_VERSION)
+                        return b'', b'', 0, None, False
                     if phase in ('fresh', 'rebuild'):
                         stamp = integration.SOURCE_TIME + (1 if phase == 'fresh' else 3)
                         for name in project['watched']:
                             path = cwd / name
                             path.parent.mkdir(parents=True, exist_ok=True)
-                            path.write_bytes(b'!<arch>\n' if path.suffix == '.a' else b'\x7fELF')
+                            content = b'!<arch>\n' if path.suffix == '.a' else b'\x7fELF'
+                            if lua_package and name in ('src/lua', 'src/luac'):
+                                content += phase.encode('ascii')
+                            path.write_bytes(content)
                             os.utime(path, ns=(stamp, stamp))
+                    if bzip2_package and phase in package_phases:
+                        stage = cwd / 'stage'
+                        obstruction = stage / 'man/man1/bzcmp.1'
+                        if phase == 'bzip2-stage-install-failed':
+                            self.assertTrue((obstruction / 'keep').is_file())
+                            for name in ('bzip2recover', 'bzip2recover.o'):
+                                (cwd / name).write_bytes(b'\x7fELF')
+                            (cwd / 'bzip2recover').chmod(0o755)
+                            for name, source in integration.BZIP2_STAGE_COPIES.items():
+                                target = stage / name
+                                target.parent.mkdir(parents=True, exist_ok=True)
+                                target.write_bytes((cwd / source).read_bytes())
+                                target.chmod(0o755 if name.startswith('bin/') else 0o644)
+                            for name, source in integration.BZIP2_STAGE_ALIASES.items():
+                                (stage / 'bin' / name).symlink_to(stage / 'bin' / source)
+                                if name != 'bzcmp':
+                                    (stage / f'man/man1/{name}.1').write_bytes(f'.so man1/{source}.1\n'.encode('ascii'))
+                            stderr = (b'/bin/sh: 1: cannot create ' + os.fsencode(obstruction)
+                                      + b': Is a directory\nmake: *** [Makefile:109: install] Error 2\n')
+                            return b'', stderr, 2, None, False
+                        if phase == 'bzip2-stage-install-retry':
+                            self.assertFalse(obstruction.exists())
+                            obstruction.write_bytes(b'.so man1/bzdiff.1\n')
+                        if phase == 'bzip2-stage-installed-smoke':
+                            return b'[stage] bzip2 payload\n[stage] bzip2 payload\n', b'', 0, None, False
+                        return b'', b'', 0, None, False
+                    if lua_package and phase in lua_install_phases:
+                        stage = cwd / 'stage'
+                        for name, source in integration.LUA_PACKAGE_FILES.items():
+                            if (phase, name) in (('lua-stage-install-luac', 'bin/lua'), ('lua-stage-install-lua', 'bin/luac')):
+                                continue
+                            path = stage / name
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            path.write_bytes((cwd / source).read_bytes())
+                            path.chmod(0o755 if name.startswith('bin/') else 0o644)
+                        for name in integration.LUA_PACKAGE_DIRS:
+                            (cwd / name.removeprefix('work/')).mkdir(parents=True, exist_ok=True)
+                        return b'', b'', 0, None, False
+                    if lua_package and phase == 'lua-stage-mixed-load':
+                        (cwd / integration.LUA_PACKAGE_CHUNK).write_bytes(b'\x1bLua mock chunk')
+                        return integration.LUA_PACKAGE_MIXED, b'', 0, None, False
+                    if lua_package and phase == 'lua-stage-refreshed-load':
+                        return integration.LUA_PACKAGE_REFRESHED, b'', 0, None, False
                     if gzip_doc and phase in doc_retry_phases:
                         if phase in ('gzip-doc-generate', 'gzip-doc-check-retry'):
                             doc = cwd / 'gzip.doc'
@@ -1318,7 +1405,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                                                        'limit': None, 'leftovers': False})
                 else:
                     self.assertIsNone(row['preparation'])
-                self.assertEqual([len(run['parts']) for run in row['runs']], [len(phases)] * (failing_run - 1) + [1])
+                self.assertEqual([len(run['parts']) for run in row['runs']], [len(prior_run)] * (failing_run - 1) + [1])
                 [part] = row['runs'][-1]['parts']
                 observed = json.loads(integration.integration_records.restore(part, base=destination.parent))
                 self.assertEqual(observed, {'stdout_hex': failure[0].hex(), 'stderr_hex': failure[1].hex(),
