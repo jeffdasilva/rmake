@@ -21438,8 +21438,8 @@ impl Engine {
         // A stale parent can launch its intermediate while a sibling
         // is running. A later request for that same file then shares
         // the parent's update and retains its own goal summary.
-        let ready_named = waiting && self.ready_named_intermediates(&state);
-        if !waiting || self.ready_intermediate_goal(&state) || ready_named {
+        let ready_deferred = waiting && self.ready_parallel_intermediates(&state);
+        if !waiting || self.ready_intermediate_goal(&state) || ready_deferred {
             self.apply_graph_abort(&mut state.outcome);
             // In question mode a stale parent still revisits its deferred
             // intermediates. This publishes their verdicts and expands any
@@ -21462,7 +21462,7 @@ impl Engine {
                 && !self.remaking
                 && self.assumptions.is_some()
                 && self.output.debug_mask().has(crate::debug::Mask::VERBOSE);
-            if (state.stale || ready_named)
+            if (state.stale || ready_deferred)
                 && !state.deferred_intermediates.is_empty()
                 && (can_build || trace_old)
             {
@@ -21771,10 +21771,9 @@ impl Engine {
             })
     }
 
-    // Once all inspections finish, a sibling recipe need not delay an
-    // independently declared intermediate. Use the worker's starting
-    // timestamp for this pass without committing the parent's final age.
-    fn ready_named_intermediates(&self, state: &RuleState) -> bool {
+    // Once inspections finish, use the running worker's starting timestamp
+    // to decide readiness without committing the parent's final age.
+    fn ready_parallel_intermediates(&self, state: &RuleState) -> bool {
         !state.waited_for_prerequisites
             && (!state.stopped || (state.outcome.question_outdated && !self.forced_query_stop))
             && (state.next == state.rule.dependencies.len()
@@ -21785,7 +21784,7 @@ impl Engine {
                 .group
                 .as_ref()
                 .is_none_or(|group| group.wait_frontiers.is_empty())
-            && self.named_parallel_updates(state)
+            && (self.named_parallel_updates(state) || self.ready_inferred_before_wait(state))
             && (state.stale
                 || state.rule.normal_prerequisites().any(|name| {
                     !state.dropped.contains(name)
@@ -21793,6 +21792,42 @@ impl Engine {
                             job.before.is_none() || job.before > state.comparison
                         })
                 }))
+    }
+
+    fn ready_inferred_before_wait(&self, state: &RuleState) -> bool {
+        if !self.parallel_graph()
+            || self.remaking
+            || self.active_makefile_remake.is_some()
+            || MakefileModes::from_options(&self.options).active()
+            || !self.no_implicit_search_paths()
+            || state.group.is_some()
+            || state.rule.implicit_pattern.is_none()
+            || !state.order.is_empty()
+        {
+            return false;
+        }
+        let Some(barrier) = state
+            .rule
+            .dependencies
+            .iter()
+            .position(Dependency::is_wait_barrier)
+        else {
+            return false;
+        };
+        // Inspection crossed the barrier before starting a later worker.
+        // The update pass can still start inferred work before that barrier.
+        barrier < state.next
+            && state.deferred_intermediates.iter().any(|entry| {
+                let DeferredIntermediate::Build { name, index, .. } = entry else {
+                    return false;
+                };
+                *index < barrier
+                    && self
+                        .database
+                        .rules
+                        .get(name)
+                        .is_some_and(|rule| rule.implicit_pattern.is_some())
+            })
     }
 
     fn ready_intermediate_goal(&self, state: &RuleState) -> bool {
