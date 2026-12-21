@@ -7,12 +7,20 @@ The child witness checks both descriptor numbers, their physical pipe identity,
 their read/write status flags, and privacy in ordinary recipes. One case
 forces a real makefile restart before launching a recursive child.
 
-Two live recipe cases consume and recover a canonical GNU token. The
-controller confirms the token is absent while both recipes are live and
-releases them in an observed order. Both a normal and a failing recipe
-completion must restore the token and leave no process or temporary resource.
-Noncanonical bytes and the separate fatal token loss observed in GNU Make
-remain compatibility questions outside this canonical gate.
+The live recipe cases hold both workers behind file barriers while the
+controller measures the queued bytes. It then releases the workers in
+order. With a single `+` or `Q` seed the live queue is empty and ordinary
+completion returns `+`, including after a recipe error.
+
+The two-byte `QZ` cases distinguish a spent byte from an idle one. A
+recursive recipe uses the second slot while `Z` remains queued. The final
+queue must be `Z+`. At descriptor limit 6 the second worker still has its
+original stdin. At limits 7 and 8 the makefile restarts once before the
+recursive build and the second worker gets a pipe. Both profiles check
+exit 0 and exit 7, including the two levels of failure diagnostics.
+With limit 6 the include cannot be opened, so the early failure must
+leave `QZ` intact. Fatal signal recovery has separate
+[ownership checks](../../docs/runtime-signals.md).
 
 When private setup descriptors exhaust an inherited table, the owned pipe
 can schedule and seed tokens with its two original wire endpoints. Its ordered
