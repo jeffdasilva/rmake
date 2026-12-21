@@ -9974,7 +9974,14 @@ impl Engine {
     ) -> Inspection {
         let searched = self.aliases.resolve(target);
         let modes = MakefileModes::from_options(&self.options);
-        let searched_secondary = self.serial_goal_execution()
+        // A question pass with no work pending can observe the same
+        // searched clocks before admitting any updates.
+        let idle_query = modes.only_question()
+            && !self.remaking
+            && self.parallel_jobs.is_empty()
+            && self.pending_rules.is_empty()
+            && self.pending_double_colon.is_empty();
+        let searched_secondary = (self.serial_goal_execution() || idle_query)
             && self.active_makefile_remake.is_none()
             && (!modes.active() || modes.only_question())
             && !self.always_make()

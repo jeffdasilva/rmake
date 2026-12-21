@@ -1412,6 +1412,15 @@ fn a_searched_secondary_supplies_its_clock_to_later_consumers() {
         ),
         (&["-q", "out", "other"][..], 21, 0, "", None, false),
         (
+            &["-j2", "-q", "--jobserver-style=pipe", "out", "other"][..],
+            12,
+            1,
+            "",
+            Some("mid=y src/leaf src/leaf\n"),
+            false,
+        ),
+        (&["-j2", "-q", "out", "other"][..], 21, 0, "", None, false),
+        (
             &["out", "writer", "other"][..],
             12,
             0,
