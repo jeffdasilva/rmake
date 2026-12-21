@@ -2385,6 +2385,22 @@ fn a_named_gpath_secondary_rebinds_its_recipe_after_secondary_expansion() {
                 "leaf=src/leaf.o X seed seed\nmid=x X src/leaf.o src/leaf.o\nmid=y Y src/leaf.o src/leaf.o\nout x y \n",
             ),
             (
+                &["-j2", "--jobserver-style=pipe"][..],
+                5,
+                10,
+                0,
+                "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
+                "leaf=src/leaf.o Y seed seed\n",
+            ),
+            (
+                &["-j3", "--jobserver-style=fifo"][..],
+                25,
+                30,
+                0,
+                "expand src/leaf.o-X\nrmake: 'src/leaf.o' is up to date.\n",
+                "leaf=src/leaf.o X seed seed\nmid=x X src/leaf.o src/leaf.o\nmid=y Y src/leaf.o src/leaf.o\nout x y \n",
+            ),
+            (
                 &["-n"][..],
                 5,
                 10,
@@ -2470,6 +2486,65 @@ fn a_named_gpath_secondary_rebinds_its_recipe_after_secondary_expansion() {
             );
             assert!(!project.0.join("leaf.o").exists());
         }
+    }
+}
+
+#[test]
+fn a_named_gpath_destination_uses_its_own_scope_until_a_consumer_builds_it() {
+    for (args, leaf, seed, status, stdout, events) in [
+        (
+            &[][..],
+            5,
+            10,
+            0,
+            "expand tree/src/leaf.o-GLOBAL\nrmake: 'out' is up to date.\n",
+            "leaf=tree/src/leaf.o GLOBAL seed seed\n",
+        ),
+        (
+            &["-j2", "--jobserver-style=pipe"][..],
+            5,
+            30,
+            0,
+            "expand tree/src/leaf.o-GLOBAL\nrmake: 'tree/src/leaf.o' is up to date.\n",
+            "leaf=tree/src/leaf.o X seed seed\nmid=x X tree/src/leaf.o tree/src/leaf.o\nmid=y Y tree/src/leaf.o tree/src/leaf.o\nout x y \n",
+        ),
+        (
+            &["-rR", "-j2", "--jobserver-style=fifo", "-q"][..],
+            25,
+            30,
+            1,
+            "expand tree/src/leaf.o-X\n",
+            "leaf=tree/src/leaf.o X seed seed\n",
+        ),
+    ] {
+        let project = Project::new(
+            b"GPATH = tree/src tree/alt\nvpath %.o tree/alt tree/src\n\
+              .SECONDARY: x y leaf.o\n.SECONDEXPANSION:\nscope := GLOBAL\n\
+              x: scope = X\ny: scope = Y\n\
+              out: x y ; @$(file >>events,out $^ $?):\n\
+              x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+              leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+        );
+        for directory in ["tree/src", "tree/alt"] {
+            fs::create_dir_all(project.0.join(directory)).unwrap();
+        }
+        for (name, clock) in [("out", 20), ("seed", seed), ("tree/src/leaf.o", leaf)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command_with_builtins()
+            .args(args)
+            .args(["out", "tree/src/leaf.o"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes()
+        );
+        assert!(!project.0.join("leaf.o").exists());
     }
 }
 
@@ -2617,6 +2692,16 @@ fn an_explicit_secondary_searches_selective_routes_before_global_fallback() {
         "expand alt/leaf.o-X\n",
         "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
     );
+    let nested_selective = (
+        &[("tree/src/leaf.o", 5), ("tree/alt/leaf.o", 26)][..],
+        "expand leaf.o-Y\n",
+        "mid=x X tree/alt/leaf.o tree/alt/leaf.o\nmid=y Y tree/alt/leaf.o tree/alt/leaf.o\nout x y \nother y \n",
+    );
+    let nested_global_retained = (
+        &[("tree/src/leaf.o", 15)][..],
+        "expand tree/src/leaf.o-X\nrmake: 'out' is up to date.\n",
+        "mid=y Y tree/src/leaf.o tree/src/leaf.o\nother y \n",
+    );
     for (search, (files, stdout, events)) in [
         ("vpath %.o alt src\nVPATH = fallback", first_match),
         ("vpath %.o alt src\nVPATH = fallback", fallback),
@@ -2628,6 +2713,11 @@ fn an_explicit_secondary_searches_selective_routes_before_global_fallback() {
             first_match,
         ),
         ("VPATH = spare alt fallback", fallback),
+        ("vpath %.o tree/alt tree/src", nested_selective),
+        (
+            "VPATH = tree/alt tree/src\nGPATH = tree/src tree/alt",
+            nested_global_retained,
+        ),
         ("VPATH = alt src fallback\nGPATH = src", retained_selective),
         (
             "vpath %.unused other\nVPATH = alt src fallback\nGPATH = src alt",
@@ -2656,8 +2746,8 @@ fn an_explicit_secondary_searches_selective_routes_before_global_fallback() {
               leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
         );
         let project = Project::new(source.as_bytes());
-        for directory in ["src", "alt", "fallback"] {
-            fs::create_dir(project.0.join(directory)).unwrap();
+        for directory in ["src", "alt", "fallback", "tree/alt", "tree/src"] {
+            fs::create_dir_all(project.0.join(directory)).unwrap();
         }
         for (name, clock) in [("out", 20), ("other", 12), ("seed", 10)]
             .into_iter()
