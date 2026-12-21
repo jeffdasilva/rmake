@@ -119,6 +119,12 @@ the edited input tree and the watched outputs must be absent. Rebuilding
 must restore the same file bytes and modes and pass the checksum smoke
 again. The set of compiler objects can vary with the host architecture.
 
+The upstream `test-cli-ignore-missing` target verifies ordinary checksums, a
+manifest with both present and missing files, and a manifest with no files
+available to verify. The recursive recipes use a byte-identical copy of the
+rebuilt CLI and remove their temporary files. A subsequent `xxhsum` no-op
+preserves the original build and the test copy.
+
 The serial [zlib 1.3.2](https://zlib.net/) profile watches `adler32.o`, `libz.a`
 and `minigzip`, then checks a compression/decompression round trip. Both serial
 profiles append an original comment to their watched header to trigger a rebuild.

@@ -334,6 +334,57 @@ def recover_missing_output(step, work, files, recovery, command, witness):
     return errors
 
 
+XXHASH_IGNORE_MISSING_STDOUT = (
+    b'@MAKE@ -C tests test_cli_ignore_missing\n'
+    b'@MAKE@ -C .. xxhsum\n'
+    b"make[2]: 'xxhsum' is up to date.\n"
+    b'cp ../xxhsum .\n'
+    b'/bin/bash ./cli-ignore-missing.sh\n'
+    b'./Makefile: OK\n'
+    b"./.test.xxh:1: Could not open or read './.test.makefile': No such file or directory.\n"
+    b'1 listed file could not be read\n'
+    b'Makefile: OK\n'
+    b'./.test.xxh: no file was verified\n'
+    b'OK\n'
+)
+XXHASH_IGNORE_MISSING_STDERR = (
+    b'+ ./xxhsum ./Makefile\n'
+    b'+ ./xxhsum --check ./.test.xxh\n'
+    b'+ cp Makefile .test.makefile\n'
+    b'+ ./xxhsum ./.test.makefile\n'
+    b'+ rm ./.test.makefile\n'
+    b'+ ./xxhsum --check ./.test.xxh\n'
+    b'+ cp Makefile .test.makefile\n'
+    b'+ ./xxhsum Makefile ./.test.makefile\n'
+    b'+ rm ./.test.makefile\n'
+    b'+ ./xxhsum --check --ignore-missing ./.test.xxh\n'
+    b'+ cp Makefile .test.makefile\n'
+    b'+ ./xxhsum ./.test.makefile\n'
+    b'+ rm ./.test.makefile\n'
+    b'+ ./xxhsum --check --ignore-missing ./.test.xxh\n'
+    b'+ rm ./.test.xxh\n'
+    b'+ echo OK\n'
+)
+
+
+def xxhash_ignore_missing(step, work, files, command):
+    copied = 'work/tests/xxhsum'
+    if copied in files:
+        raise h.HarnessError('xxHash checksum test requires an unused CLI copy path')
+    original = ('xxhsum', *(str(path.relative_to(work)) for path in work.rglob('*.o')))
+    before = retained_file_metadata(work, original)
+    verified = step('xxhash-ignore-missing', [*command[:-1], 'SHELL=/bin/bash', 'test-cli-ignore-missing'])
+    if (verified.filesystem != files | {copied: files['work/xxhsum']}
+            or retained_file_metadata(work, original) != before):
+        raise h.HarnessError('xxHash checksum test must retain the build and clean up its temporary files')
+    copy_metadata = retained_file_metadata(work, ('tests/xxhsum',))
+    noop = step('xxhash-ignore-missing-noop', command)
+    if (noop.filesystem != verified.filesystem
+            or retained_file_metadata(work, (*original, 'tests/xxhsum')) != before | copy_metadata):
+        raise h.HarnessError('xxHash no-op must preserve the original CLI and test copy')
+    return {'cli_copy': verified.filesystem[copied]['sha256'], 'preserved_build': before, 'preserved_copy': copy_metadata}
+
+
 def blocked_install(step, work, files, install_command, retained):
     # zlib installs libraries and metadata first. A file at the empty header
     # directory makes the ignored mkdir and the subsequent copy both fail.
@@ -596,8 +647,15 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             'consumer-rebuild-run': CONSUMER_REBUILT,
             'consumer-noop': b'',
         })
+    xxhash_missing = project['id'] == 'xxhash-0.8.3'
+    if xxhash_missing:
+        expected_steps += 2
+        expected_stdout['xxhash-ignore-missing'] = XXHASH_IGNORE_MISSING_STDOUT.replace(
+            b'@MAKE@', os.fsencode(runtime / 'bin/make'))
+        expected_stdout['xxhash-ignore-missing-noop'] = b"make: 'xxhsum' is up to date.\n"
+        expected_stderr['xxhash-ignore-missing'] = XXHASH_IGNORE_MISSING_STDERR
     for index, binary in enumerate(binaries):
-        guard_gnu = (stop_on_unexpected_gnu or install_retry or zlib_consumer) and index < 2
+        guard_gnu = (stop_on_unexpected_gnu or install_retry or zlib_consumer or xxhash_missing) and index < 2
         h.reset_workspace(case, runtime, binary)
         environment = h.clean_environment(runtime, environment_plan)
         command = [str(runtime / 'bin/make'), *project.get('args', plan['args']), project['target']]
@@ -738,6 +796,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 clean_smoke = step('clean-rebuild-smoke', smoke_command, 10)
                 if not validate_smoke(clean_smoke, expected_smoke):
                     check(['independent clean rebuild executable smoke bytes'])
+            if xxhash_missing:
+                run['ignore_missing_witness'] = xxhash_ignore_missing(
+                    step, runtime / 'work', steps[-1].filesystem, command)
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:
