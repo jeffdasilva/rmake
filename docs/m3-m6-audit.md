@@ -2048,6 +2048,12 @@ hold a real worker until make reaches a specific diagnostic. They check
 when a later client sees the permanent archive name and which goal
 reports first. A failed sibling checks the final job drain. Separate
 ordinary file cases put the client before and after a repeated goal.
+The [parallel goal revisits](../tests/debug-output/parallel-revisits.toml)
+check the same order without a search path. When the worker creates an
+archive under a tentative VPATH, a client can see the archive before a
+repeated goal reports the original name. The tests distinguish a fresh
+lookup, a destination already named as a prerequisite and a declared
+target. An unrelated GPATH leaves the lookup tentative.
 Grouped and double-colon archive declarations still need separate
 qualification.
 
