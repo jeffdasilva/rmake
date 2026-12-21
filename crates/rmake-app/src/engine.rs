@@ -9684,8 +9684,13 @@ impl Engine {
                 && !self.special_for_rule(b".NOTINTERMEDIATE", target))
     }
 
-    fn secondary_input(&self, target: &[u8]) -> bool {
-        self.marked_secondary(target) && self.plain_intermediate_input(target)
+    // An explicit local .INTERMEDIATE has the same inspection and
+    // recipe-scope rules as a secondary. Cleanup eligibility remains
+    // separate, including the exemption for requested goals.
+    fn scoped_intermediate_input(&self, target: &[u8]) -> bool {
+        (self.marked_secondary(target)
+            || (self.special(b".INTERMEDIATE", target, false) && self.local_secondary_rule(target)))
+            && self.plain_intermediate_input(target)
     }
 
     fn plain_intermediate_input(&self, target: &[u8]) -> bool {
@@ -9697,7 +9702,9 @@ impl Engine {
     }
 
     fn serial_secondary_input(&self, target: &[u8]) -> bool {
-        !self.parallel_graph() && self.ordinary_implicit_update() && self.secondary_input(target)
+        !self.parallel_graph()
+            && self.ordinary_implicit_update()
+            && self.scoped_intermediate_input(target)
     }
 
     fn has_explicit_recipe(&self, target: &[u8]) -> bool {
@@ -9752,7 +9759,7 @@ impl Engine {
             && self.searched_secondary_rule_allowed(target)
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
-            && self.secondary_input(target)
+            && self.scoped_intermediate_input(target)
             && (self.local_secondary_rule(target)
                 || self.secondary_search_route_supported(target)
                 || self.explicit_secondary_has_searched_prerequisite(target))
@@ -9778,7 +9785,7 @@ impl Engine {
                     return false;
                 };
                 !input.order_only
-                    && self.secondary_input(&input.name)
+                    && self.scoped_intermediate_input(&input.name)
                     && self.secondary_search_route_supported(&input.name)
             })
     }
@@ -9787,7 +9794,7 @@ impl Engine {
         !self.remaking
             && self.active_makefile_remake.is_none()
             && self.special(b".PHONY", name, false)
-            && self.secondary_input(name)
+            && self.scoped_intermediate_input(name)
     }
 
     // A separate goal does not force a secondary file to be built during
@@ -9836,7 +9843,7 @@ impl Engine {
             && !self.remaking
             && self.active_makefile_remake.is_none()
             && self.has_explicit_recipe(name)
-            && self.secondary_input(name)
+            && self.scoped_intermediate_input(name)
             && !self.special(b".PHONY", name, false)
             && (self.local_secondary_rule(name)
                 || self.secondary_search_route_supported(name)
@@ -9882,8 +9889,9 @@ impl Engine {
                     && rule.group.is_none()
                     && !rule.default_recipe
                     && (self.marked_secondary(name)
+                        || self.special(b".INTERMEDIATE", name, false)
                         || rule.dependencies.iter().any(|input| {
-                            !input.is_wait_barrier() && self.secondary_input(&input.name)
+                            !input.is_wait_barrier() && self.scoped_intermediate_input(&input.name)
                         }))
             })
     }
@@ -9918,7 +9926,7 @@ impl Engine {
             && !self.special(b".PHONY", name, false)
             && ((self.serial_secondary_input(name) && self.local_implicit_history_allowed())
                 || (visit.existing_intermediate == Some(false)
-                    && self.secondary_input(name)
+                    && self.scoped_intermediate_input(name)
                     && (self.idle_local_secondary(name)
                         || (self.ordinary_implicit_update()
                             && self.has_explicit_recipe(name)
@@ -9980,7 +9988,7 @@ impl Engine {
                 && rule.recipes.is_none()
                 && rule.secondary.is_none()
                 && (self.local_implicit_history_allowed()
-                    || (self.secondary_input(name)
+                    || (self.scoped_intermediate_input(name)
                         && rule.dependencies.iter().any(|input| {
                             !input.order_only
                                 && self.unruled_what_if_source_time(&input.name).is_some()
@@ -10053,7 +10061,7 @@ impl Engine {
                         || (self.has_explicit_recipe(target)
                             && self.file_traversals.visit(target).is_none()
                             && !self.path_observations.contains_key(target)))))
-            && self.secondary_input(target)
+            && self.scoped_intermediate_input(target)
             && self.database.rules.get(target).is_some_and(|rule| {
                 !rule.record_only
                     && rule.implicit_pattern.is_none()
@@ -10132,7 +10140,7 @@ impl Engine {
             && self.searched_secondary_rule_allowed(target)
             && self.secondary_search_route_supported(target)
             && self.aliases.contains_source_or_destination(target)
-            && self.secondary_input(target)
+            && self.scoped_intermediate_input(target)
             && parent.branch.is_none()
             && self.marked_intermediate(parent.target);
         let inspected_named_local = !existing
@@ -10276,7 +10284,7 @@ impl Engine {
             && self.shuffle.preserves_order()
             && self.secondary_search_route_supported(target)
             && (!self.gpath_dirs.is_empty() || modified(target).is_none())
-            && (self.secondary_input(target) || self.secondary_input(searched))
+            && (self.scoped_intermediate_input(target) || self.scoped_intermediate_input(searched))
             && self.database.rules.get(searched).is_some_and(|rule| {
                 !rule.record_only
                     && rule.implicit_pattern.is_none()
@@ -10358,7 +10366,7 @@ impl Engine {
                 // An existing local secondary already observed by a sibling
                 // now gets an ordinary visit, even through an assumed-old edge.
                 && !(self.idle_local_secondary(target)
-                    && self.secondary_input(target)
+                    && self.scoped_intermediate_input(target)
                     && self.file_traversals.visit(target).is_some_and(|visit| visit.existing_intermediate == Some(true))));
         // A newer intermediate is sufficient. For an older one, inspect
         // the inputs against this parent's timestamp, not the child's.
@@ -10374,7 +10382,7 @@ impl Engine {
                     && self.options.touch
                     && !self.remaking
                     && self.local_implicit_context()
-                    && self.secondary_input(target)))
+                    && self.scoped_intermediate_input(target)))
         {
             return Inspection {
                 outcome: *child,
@@ -18168,7 +18176,7 @@ impl Engine {
                 visit.existing_intermediate.is_none() && self.idle_local_secondary(target);
             if (visit.existing_intermediate != Some(true) && !inspected_missing)
                 || (self.always_make() && !self.local_secondary_rule(target))
-                || !self.secondary_input(target)
+                || !self.scoped_intermediate_input(target)
                 || parent.branch.is_some()
                 || !self.marked_intermediate(parent.target)
                 || !self.target_contexts.contains_key(target)
@@ -18302,7 +18310,7 @@ impl Engine {
             // first observation, before its implicit search starts.
             let named_search_input = before.is_some()
                 && self.has_requested_goal_name(target)
-                && self.secondary_input(target)
+                && self.scoped_intermediate_input(target)
                 && self.has_explicit_recipe(target)
                 && self.secondary_search_route_supported(target);
             let existing = !phony
@@ -21213,7 +21221,7 @@ impl Engine {
             && before.is_some()
             && self.ordinary_implicit_update()
             && self.has_explicit_recipe(target)
-            && self.secondary_input(target)
+            && self.scoped_intermediate_input(target)
             && self.aliases.contains_source_or_destination(target)
             && self
                 .file_traversals
@@ -23163,7 +23171,7 @@ impl Engine {
             && !self.remaking
             && self.active_makefile_remake.is_none()
             && (self.assumptions.is_none() || self.local_secondary_rule(name))
-            && self.secondary_input(name)
+            && self.scoped_intermediate_input(name)
             && self.has_explicit_recipe(name)
             && !self.special(b".PHONY", name, false)
             && self
