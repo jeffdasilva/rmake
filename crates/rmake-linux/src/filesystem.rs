@@ -135,6 +135,10 @@ fn execute_with<O>(
     match effect {
         FilesystemEffect::Wildcard(pattern) => wildcard.expand(pattern),
         FilesystemEffect::ArchiveGlob(pattern) => wildcard.archive_rule(pattern),
+        FilesystemEffect::ArchiveGlobWithFirstFallback {
+            pattern,
+            first_fallback,
+        } => wildcard.archive_rule_with_first_fallback(pattern, Some(first_fallback)),
         FilesystemEffect::RuleGlob(pattern) => wildcard.rule(pattern),
         FilesystemEffect::IncludeGlob(pattern) => wildcard.filename_glob(pattern),
         FilesystemEffect::Tilde(name) => {

@@ -194,8 +194,10 @@ NUL boundaries, rebinding and cancellation.
   archive name. A member spelling attached to the opening parenthesis keeps
   its dots. Prerequisites produced by implicit secondary expansion and
   extra prerequisites follow the same archive token and glob rules. Inside
-  an archive prerequisite group, a bare `.WAIT` sets a
-  barrier before the next prerequisite, while `./.WAIT` names a member.
+  an archive prerequisite group, a bare `.WAIT` sets a barrier, while
+  `./.WAIT` names a member. Successful member wildcard matches leave a pending
+  barrier for the next unmatched archive pattern or ordinary prerequisite in
+  that list. A marker left at the end of the list is discarded.
   The wildcard function preserves the original filename spelling.
 - [Target scopes](target-scopes.md), [pattern scopes](pattern-scopes.md) and
   [conditional delimiters](conditional-whitespace.md). The target gate includes
