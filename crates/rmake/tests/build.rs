@@ -2586,31 +2586,38 @@ fn an_explicit_secondary_retains_the_selected_ordered_search_path() {
 
 #[test]
 fn an_explicit_secondary_searches_selective_routes_before_global_fallback() {
-    for (files, stdout, events) in [
+    let fallback = (
+        &[("fallback/leaf.o", 15)][..],
+        "expand leaf.o-X\nrmake: 'out' is up to date.\n",
+        "mid=y Y fallback/leaf.o fallback/leaf.o\nother y \n",
+    );
+    for (selective, (files, stdout, events)) in [
         (
-            &[
-                ("src/leaf.o", 5),
-                ("alt/leaf.o", 26),
-                ("fallback/leaf.o", 38),
-            ][..],
-            "expand leaf.o-Y\n",
-            "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
+            "vpath %.o alt src",
+            (
+                &[
+                    ("src/leaf.o", 5),
+                    ("alt/leaf.o", 26),
+                    ("fallback/leaf.o", 38),
+                ][..],
+                "expand leaf.o-Y\n",
+                "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
+            ),
         ),
-        (
-            &[("fallback/leaf.o", 15)][..],
-            "expand leaf.o-X\nrmake: 'out' is up to date.\n",
-            "mid=y Y fallback/leaf.o fallback/leaf.o\nother y \n",
-        ),
+        ("vpath %.o alt src", fallback),
+        ("vpath %.unused alt src", fallback),
+        ("vpath leaf.unused alt src", fallback),
     ] {
-        let project = Project::new(
-            b"vpath %.o alt src\nVPATH = fallback\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+        let source = format!(
+            "{selective}\nVPATH = fallback\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
               x: scope = X\n\
               y: scope = Y\n\
               out: x y ; @$(file >>events,out $^ $?):\n\
               other: y ; @$(file >>events,other $^ $?):\n\
               x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
-              leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+              leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
         );
+        let project = Project::new(source.as_bytes());
         for directory in ["src", "alt", "fallback"] {
             fs::create_dir(project.0.join(directory)).unwrap();
         }
