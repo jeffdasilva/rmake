@@ -1386,19 +1386,30 @@ def lua_package_files(files):
 def check_lua_archive_age(step, work, files, command):
     # The project supplies "ar rcsD" as AR. The built-in member recipe
     # expands AR and ARFLAGS separately, so give it the same operation once.
-    args = [word for word in command[:-1] if not word.startswith('AR=')]
-    args += ['-C', 'src', 'AR=ar', 'ARFLAGS=rcsD', '-W', 'liblua.a']
-    retained = retained_file_metadata(work, ('src/liblua.a', 'src/lapi.o', 'src/lua.o', 'src/lua', 'src/luac'))
-    for label, goals, status, output in (
-        ('lua-archive-assumed-query', ['-q', 'lua'], 1, b''),
-        ('lua-archive-member-plan', ['-n', 'liblua.a(lapi.o)', 'lua'], 0, b'ar rcsD liblua.a lapi.o\n'),
+    local = [word for word in command[:-1] if not word.startswith('AR=')]
+    local += ['-C', 'src', 'AR=ar', 'ARFLAGS=rcsD', '-W', 'liblua.a']
+    # The upstream archive rule expands AR alone. Keep its flags in AR when
+    # comparing the built-in recipe with the project's own two-object build.
+    search = [*command[:-1], '-f', 'src/Makefile', 'VPATH=src', 'BASE_O=src/lapi.o src/lcode.o',
+              'ARFLAGS=', '-n', '-W', 'liblua.a']
+    goals = ['liblua.a(lapi.o)', 'liblua.a']
+    retained = retained_file_metadata(
+        work, ('src/liblua.a', 'src/lapi.o', 'src/lcode.o', 'src/lua.o', 'src/lua', 'src/luac'))
+    commands = {}
+    for label, args, status, output in (
+        ('lua-archive-assumed-query', [*local, '-q', 'lua'], 1, b''),
+        ('lua-archive-member-plan', [*local, '-n', 'liblua.a(lapi.o)', 'lua'], 0, b'ar rcsD liblua.a lapi.o\n'),
+        ('lua-archive-vpath-plan', [*search, *goals], 0,
+         b'ar rcsD  liblua.a src/lapi.o\nar rcsD liblua.a src/lapi.o src/lcode.o\nranlib liblua.a\n'),
+        ('lua-archive-gpath-plan', [*search, 'GPATH=src', *goals], 0, b'ar rcsD  src/liblua.a src/lapi.o\n'),
     ):
-        result = step(label, [*args, *goals], expected_status=status)
+        commands[label] = args
+        result = step(label, args, expected_status=status)
         if result.stdout != output or result.stderr:
             raise h.HarnessError(label + ': unexpected archive update or interpreter link')
         if result.filesystem != files or retained_file_metadata(work, retained) != retained:
             raise h.HarnessError(label + ': archive query or dry-run changed the Lua build')
-    return {'args': args, 'retained': retained}
+    return {'commands': commands, 'retained': retained}
 
 
 def stage_stock_lua(step, work, files, command):
@@ -1981,7 +1992,7 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         expected_steps += 7
     lua_archive_age = project['id'] == LUA_PROFILES[0]
     if lua_archive_age:
-        expected_steps += 2
+        expected_steps += 4
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
