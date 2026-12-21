@@ -2725,6 +2725,118 @@ fn a_second_consumer_visits_the_named_search_destination_after_inspection() {
 }
 
 #[test]
+fn a_named_secondary_uses_the_scope_of_the_consumer_that_needs_it() {
+    for (search, args, leaf, seed, status, stdout, events) in [
+        (
+            "GPATH = src\nvpath %.o alt src",
+            "-j2 out other z leaf.o",
+            Some(5),
+            10,
+            0,
+            "expand src/leaf.o-X local\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\nrmake: 'src/leaf.o' is up to date.\n",
+            "leaf=src/leaf.o Z local seed seed\nmid=z Z src/leaf.o src/leaf.o\n",
+        ),
+        (
+            "GPATH = src\nvpath %.o alt src",
+            "-j2 -q other out leaf.o",
+            Some(15),
+            10,
+            1,
+            "expand src/leaf.o-Y local\n",
+            "mid=y Y src/leaf.o src/leaf.o\n",
+        ),
+        (
+            "VPATH = src",
+            "-j2 -q other out leaf.o",
+            Some(15),
+            10,
+            1,
+            "expand leaf.o-Z local\n",
+            "mid=y Y src/leaf.o src/leaf.o\n",
+        ),
+        (
+            "VPATH = src\nGPATH = src",
+            "-j2 -q leaf.o out",
+            None,
+            10,
+            1,
+            "expand leaf.o-GLOBAL local\n",
+            "leaf=leaf.o GLOBAL local seed seed\n",
+        ),
+        (
+            "GPATH = src\nvpath %.o alt src",
+            "-j2 other z out",
+            Some(5),
+            10,
+            0,
+            "expand src/leaf.o-Y local\nrmake: 'other' is up to date.\nrmake: 'out' is up to date.\n",
+            "leaf=src/leaf.o Z local seed seed\nmid=z Z src/leaf.o src/leaf.o\n",
+        ),
+        (
+            "GPATH = src\nvpath %.o alt src",
+            "-j2 other out y leaf.o",
+            Some(15),
+            30,
+            0,
+            "expand src/leaf.o-Y local\nrmake: 'y' is up to date.\nrmake: 'src/leaf.o' is up to date.\n",
+            "leaf=src/leaf.o Y local seed seed\nmid=y Y src/leaf.o src/leaf.o\nmid=z Z src/leaf.o src/leaf.o\nother y z \nmid=x X src/leaf.o src/leaf.o\nout x y \n",
+        ),
+        (
+            "VPATH = src",
+            "-j2 -q y out other leaf.o",
+            Some(15),
+            10,
+            1,
+            "expand leaf.o-Y local\n",
+            "mid=y Y src/leaf.o src/leaf.o\n",
+        ),
+    ] {
+        let source = format!(
+            "{search}\n.SECONDARY: x y z leaf.o\n.SECONDEXPANSION:\n\
+             scope := GLOBAL\nx: scope = X\ny: scope = Y\nz: scope = Z\n\
+             leaf.o: scope += local\n\
+             out: x .WAIT y ; @$(file >>events,out $^ $?):\n\
+             other: y .WAIT z ; @$(file >>events,other $^ $?):\n\
+             x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+             leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for dir in ["alt", "src"] {
+            fs::create_dir(project.0.join(dir)).unwrap();
+        }
+        for (name, clock) in [("out", 20), ("other", 12), ("seed", seed)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        if let Some(clock) = leaf {
+            project.file("src/leaf.o", b"source", 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command_with_builtins()
+            .arg("--jobserver-style=pipe")
+            .args(args.split_ascii_whitespace())
+            .output()
+            .unwrap();
+        let context = format!("{args} with {search}");
+        assert_eq!(result.status.code(), Some(status), "{context}: {result:?}");
+        assert!(result.stderr.is_empty(), "{context}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{context}");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes(),
+            "{context}"
+        );
+        for name in ["leaf.o", "x", "y", "z"] {
+            assert!(!project.0.join(name).exists(), "{context}: {name}");
+        }
+        assert_eq!(
+            project.0.join("src/leaf.o").exists(),
+            leaf.is_some(),
+            "{context}"
+        );
+    }
+}
+
+#[test]
 fn touch_uses_the_winning_path_before_selecting_the_secondary_scope() {
     for (goal, leaf, stdout, touched) in [
         (
