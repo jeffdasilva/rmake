@@ -390,6 +390,10 @@ python3 tools/integration.py --cc /usr/bin/clang-19 \
 
 The GNU Make profiles use the same release archive as the pinned reference,
 with their own dependency-tracking configuration and Guile/NLS disabled.
+The FIFO profile checks upstream `clean` followed by a rebuild in the same
+configured tree. Cleanup must remove the build products while preserving
+the edited configuration, dependency files and directory stamps. The rebuilt
+executable must reproduce the previous bytes and pass the smoke check again.
 They watch `src/version.o` and `make`. Changing `PACKAGE_VERSION` in `src/config.h`
 must rebuild both outputs. The fresh and rebuilt executables report their
 respective versions and execute a small original Makefile from stdin. Here the

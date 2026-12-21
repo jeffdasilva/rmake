@@ -379,6 +379,17 @@ def retained_file_metadata(work, names, *, allow_symlinks=False):
     return observed
 
 
+def clean_retained_paths(files, patterns):
+    retained = set()
+    for pattern in patterns:
+        match = '/work/' + str(safe_name(pattern))
+        selected = {name for name in files if PurePosixPath('/' + name).match(match)}
+        if not selected or any(files[name]['type'] != 'file' for name in selected):
+            raise h.HarnessError('clean must retain regular build files matching ' + pattern)
+        retained.update(selected)
+    return retained
+
+
 def recover_missing_output(step, work, files, recovery, command, witness):
     name = str(safe_name(recovery['output']))
     output = work / name
@@ -1124,14 +1135,24 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 run['configure_mode_recovery'] = gzip_configure_modes(
                     step, project, runtime / 'work', smoke.filesystem, command)
             if clean_input is not None:
+                retained = clean_retained_paths(smoke.filesystem, clean_rebuild.get('retain_build_files', ()))
+                expected_clean = clean_input | {name: smoke.filesystem[name] for name in retained}
+                work = runtime / 'work'
+                before_clean = retained_file_metadata(work, [name.removeprefix('work/') for name in retained])
                 cleaned = step('clean', [*command[:-1], 'clean'])
-                absent = {name: not os.path.lexists(runtime / 'work' / safe_name(name))
-                          for name in project['watched']}
-                witness = {'matches_edited_input': cleaned.filesystem == clean_input,
+                absent = {name: not os.path.lexists(work / safe_name(name)) for name in project['watched']}
+                witness = {'matches_edited_input': cleaned.filesystem == expected_clean,
                            'watched_outputs_absent': absent}
                 run['clean_rebuild_witness'] = witness
+                if retained:
+                    surviving = [name.removeprefix('work/') for name in retained
+                                 if cleaned.filesystem.get(name, {}).get('type') == 'file']
+                    witness['retained_before'] = before_clean
+                    witness['retained_after'] = retained_file_metadata(work, surviving)
+                    if witness['retained_after'] != before_clean:
+                        check(['clean modified retained configuration or dependency files'])
                 if not witness['matches_edited_input'] or not all(absent.values()):
-                    check(['clean did not restore the edited source tree'])
+                    check(['clean did not restore the expected edited source tree'])
                 rebuilt_clean = step('rebuild-after-clean', command)
                 witness['matches_pre_clean_build'] = rebuilt_clean.filesystem == smoke.filesystem
                 if not witness['matches_pre_clean_build']:
