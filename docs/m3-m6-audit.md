@@ -833,7 +833,15 @@ and starts a later optional source's recipe, GNU reports the recipe failure.
 If the optional recipe had already started independently, the required
 consumer reports the retained prerequisite failure. Held cases cover both
 orders and a reverse-read chain with multiple barriers.
-Inferred prerequisites and multi-command continuations still need qualification.
+The [multi-command include](../tests/cases/include-remake-grouped-touch-overlapping-recipe-continuation/Makefile)
+continues through the worker queue in touch and dry-run/touch passes.
+A blocking reap waits for a completed recipe when an exited child starts
+another command. If the optional named member finishes first, its retained
+mode can skip the remaining commands. Held tests cover both completion
+orders and the simulated touch under dry-run.
+Question-mode passes retain their existing scheduling. GNU can remove an
+unchanged loaded include when query stops a continuation after a real
+child. That continuation behavior and inferred prerequisites remain open.
 
 Extend coverage of expanded source identities and combinations of load limits,
 grouped remakes, build modes and debug output. Tests now cover

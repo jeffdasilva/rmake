@@ -269,8 +269,11 @@ class DebugOutputTests(unittest.TestCase):
     def test_static_inventory_and_retained_history_hashes(self):
         models = d.models()
         model_ids = {model.id for model in models}
-        self.assertEqual(len(models), 1068)
-        self.assertEqual(len(model_ids), 1068)
+        self.assertEqual(len(models), 1071)
+        self.assertEqual(len(model_ids), 1071)
+        self.assertIn('debug-remake-grouped-touch-continuation-skips-after-owner', model_ids)
+        self.assertIn('debug-remake-grouped-touch-continuation-finishes-before-owner', model_ids)
+        self.assertIn('debug-remake-grouped-dry-touch-continuation-simulates-touch', model_ids)
         self.assertIn('debug-remake-grouped-wait-reverse-required-worker-failure', model_ids)
         self.assertIn('debug-remake-grouped-wait-forward-retained-optional-failure', model_ids)
         self.assertIn('debug-remake-grouped-wait-reverse-chain-resumes-at-consumer', model_ids)
