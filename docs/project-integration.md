@@ -318,6 +318,15 @@ The `tailor.h` change replaces the compressed frame's Linux OS byte `3` with
 `255`. Executable checks verify both values and a nonempty round trip. The
 parallel profile also requires the exact upstream recursive announcements.
 
+The gzip FIFO profile also refreshes the compressed manual using the upstream
+`gzip.doc.gz` rule. A blocked temporary destination must preserve the previous
+archive after the rendered document changes. The test fixes the input mtime
+and uses `-W gzip.doc` to schedule compression. The upstream `check-local`
+target then regenerates the archive and runs gzip’s documentation and
+compression comparisons. The runner independently decompresses the new archive
+and checks its contents and timestamp. A query and no-op build preserve the compressed document and
+the gzip build.
+
 [GNU Patch 2.8](https://lists.gnu.org/archive/html/info-gnu/2025-03/msg00014.html)
 configures once per profile and builds through `lib`, `src` and `tests`. It watches
 `src/version.o` and `src/patch`. A version definition in `config.h` changes before

@@ -1219,6 +1219,11 @@ class MuslProjectReportsTests(unittest.TestCase):
                 phases = ('fresh', 'noop', 'rebuild', 'smoke')
                 if semantic_change is not None:
                     phases = ('fresh', 'fresh-smoke', *phases[1:])
+                gzip_doc = profile_id == 'gzip-1.14-parallel-fifo'
+                doc_retry_phases = ('gzip-doc-generate', 'gzip-doc-generation-failed', 'gzip-doc-check-retry',
+                                    'gzip-doc-current-query', 'gzip-doc-noop')
+                if gzip_doc:
+                    phases += doc_retry_phases
                 prepare = ('configure',) if 'configure' in project else ()
                 prior_run = phases if failing_run == 2 else ()
                 scheduled = (*prepare, *prior_run, 'failure')
@@ -1229,6 +1234,8 @@ class MuslProjectReportsTests(unittest.TestCase):
                     header = fixture / project['header']
                     header.parent.mkdir(parents=True)
                     header.write_bytes(bytes.fromhex(semantic_change['before_hex']) if semantic_change else b'/* source */\n')
+                    if gzip_doc:
+                        (fixture / 'gzip.doc').write_bytes(b'pinned rendered gzip documentation\n')
                     return fixture
 
                 def capture(_command, cwd, _environment, _timeout):
@@ -1242,6 +1249,22 @@ class MuslProjectReportsTests(unittest.TestCase):
                             path.parent.mkdir(parents=True, exist_ok=True)
                             path.write_bytes(b'!<arch>\n' if path.suffix == '.a' else b'\x7fELF')
                             os.utime(path, ns=(stamp, stamp))
+                    if gzip_doc and phase in doc_retry_phases:
+                        if phase in ('gzip-doc-generate', 'gzip-doc-check-retry'):
+                            doc = cwd / 'gzip.doc'
+                            mtime = doc.stat().st_mtime_ns // 1_000_000_000
+                            data = bytearray(integration.gzip.compress(doc.read_bytes(), mtime=mtime))
+                            data[9] = 255
+                            output = cwd / 'gzip.doc.gz'
+                            output.write_bytes(data)
+                            stamp = integration.SOURCE_TIME + (2 if phase == 'gzip-doc-generate' else 3) * 1_000_000_000
+                            os.utime(output, ns=(stamp, stamp))
+                        if phase == 'gzip-doc-generation-failed':
+                            self.assertTrue((cwd / 'gzip.doc.gz-t/keep').is_file())
+                            stderr = (b'/bin/bash: line 1: gzip.doc.gz-t: Is a directory\n'
+                                      b'make: *** [Makefile:2604: gzip.doc.gz] Error 1\n')
+                            return b'', stderr, 2, None, False
+                        return b'', b'', 0, None, False
                     build_phases = ('fresh', 'noop', 'rebuild')
                     expected = dict.fromkeys(build_phases, project.get('expected_build_stdout_hex', ''))
                     expected['smoke'] = project['smoke_stdout_hex']
