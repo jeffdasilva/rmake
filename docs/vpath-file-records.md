@@ -184,7 +184,15 @@ When an existing secondary is found through `GPATH` during an intermediate
 inspection, its searched name and observed age carry into later consumers.
 A query can report a stale consumer while the secondary itself stays
 current. A local file created after the inspection leaves that permanent
-name in place.
+name in place. The first nested freshness inspection of a tentative
+`VPATH` secondary compares its searched timestamp and prerequisites
+before an ordinary visit chooses the file's final name and timestamp.
+Later consumers use that recorded timestamp for their own comparisons.
+Parallel updates can observe searched clocks while the job queue and
+suspended updates are idle. In an ordinary parallel build, a consumer
+settles the clock of an intermediate secondary after its deferred
+recipe completes. A secondary that remains absent makes no timestamp
+change for that consumer's `$?` list.
 
 ## Original coverage
 

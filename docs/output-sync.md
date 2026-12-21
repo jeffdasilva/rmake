@@ -94,6 +94,12 @@ When debugging a change in output order, check these boundaries.
   owns. Borrowing another process's lock leaves its bytes and path intact.
   See the [interruption and completion tests](runtime-cancellation.md).
 
+Recursive write failure comparisons redirect the child stdout to a full device
+or read-only descriptor. They check replay diagnostics, the child's terminal
+stdout error, and whether the parent stops or honors an ignored failure. A
+quiet child succeeds with the same destination. The comparisons exercise the
+replay and close behavior in `src/output.c` and `src/main.c` of GNU Make 4.4.1.
+
 The GNU Make 4.4.1 source files `src/output.c`, `src/posixos.c`, `src/main.c`,
 `src/job.c`, `src/file.c`, and `src/commands.c` served as references for the
 Linux implementation. The [oracle manifest](../oracle/manifest.json) identifies
