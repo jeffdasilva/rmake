@@ -1221,6 +1221,11 @@ class MuslProjectReportsTests(unittest.TestCase):
                     phases = ('fresh', 'fresh-smoke', *phases[1:])
                 prepare = ('configure',) if 'configure' in project else ()
                 prior_run = phases if failing_run == 2 else ()
+                document_stamp = profile_id == smoke.GNU_MAKE_FIFO_CASE
+                doc_phases = ('docstamp-warm-query', 'docstamp-stale-query', 'docstamp-failed',
+                              'docstamp-retry', 'docstamp-recovered-query', 'docstamp-noop')
+                if document_stamp and failing_run == 2:
+                    prior_run += doc_phases
                 scheduled = (*prepare, *prior_run, 'failure')
                 pending = iter(scheduled)
 
@@ -1229,12 +1234,28 @@ class MuslProjectReportsTests(unittest.TestCase):
                     header = fixture / project['header']
                     header.parent.mkdir(parents=True)
                     header.write_bytes(bytes.fromhex(semantic_change['before_hex']) if semantic_change else b'/* source */\n')
+                    if document_stamp:
+                        (fixture / 'doc').mkdir(exist_ok=True)
+                        for name in ('doc/Makefile', 'doc/make.texi', 'doc/version.texi', 'doc/stamp-vti',
+                                     *integration.GNU_DOC_INFO):
+                            (fixture / name).write_bytes(b'original documentation\n')
                     return fixture
 
                 def capture(_command, cwd, _environment, _timeout):
                     phase = next(pending)
                     if phase == 'failure':
                         return failure
+                    if document_stamp and phase in doc_phases:
+                        if phase == 'docstamp-stale-query':
+                            return b'', b'', 1, None, False
+                        if phase == 'docstamp-failed':
+                            self.assertTrue((cwd / 'doc/stamp-vti/version.texi/keep').is_file())
+                            (cwd / 'doc/version.texi').write_bytes(integration.GNU_DOC_VERSION)
+                            return b'Updating ./version.texi\n', integration.GNU_DOC_STAMP_ERROR, 2, None, False
+                        if phase == 'docstamp-retry':
+                            self.assertFalse((cwd / 'doc/stamp-vti').exists())
+                            (cwd / 'doc/stamp-vti').write_bytes(integration.GNU_DOC_VERSION)
+                        return b'', b'', 0, None, False
                     if phase in ('fresh', 'rebuild'):
                         stamp = integration.SOURCE_TIME + (1 if phase == 'fresh' else 3)
                         for name in project['watched']:
@@ -1295,7 +1316,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                                                        'limit': None, 'leftovers': False})
                 else:
                     self.assertIsNone(row['preparation'])
-                self.assertEqual([len(run['parts']) for run in row['runs']], [len(phases)] * (failing_run - 1) + [1])
+                self.assertEqual([len(run['parts']) for run in row['runs']], [len(prior_run)] * (failing_run - 1) + [1])
                 [part] = row['runs'][-1]['parts']
                 observed = json.loads(integration.integration_records.restore(part, base=destination.parent))
                 self.assertEqual(observed, {'stdout_hex': failure[0].hex(), 'stderr_hex': failure[1].hex(),
@@ -1354,6 +1375,61 @@ class MuslProjectReportsTests(unittest.TestCase):
             self.assertEqual(observations['busybox'], {'report': str(busybox), 'passed': False})
             self.assertNotIn('developer_flows', observations)
 
+
+    def test_mixed_lua_uses_verified_pair_and_guards_later_developer_flows(self):
+        for status in (0, 1):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                summary, report, flows = (root / name for name in ('profile.json', 'lua-mixed.json', 'flows.json'))
+                with (
+                    self.mock_runtime(root) as (reference, candidate, verify, observe),
+                    patch.object(smoke.integration, 'main', return_value=status) as mixed,
+                    patch.object(smoke.developer_flows, 'main', return_value=0) as developer_flows,
+                ):
+                    self.assertEqual(smoke.run(root, summary, 'revision', lua_mixed_report=report,
+                                               developer_flows_report=flows), status == 0)
+                    arguments = ('--mixed-lua', '--oracle', str(reference), '--candidate', str(candidate),
+                                 '--cache', str(root / 'integration-cache'), '--report', str(report))
+                    self.assertEqual(mixed.call_args.args, (arguments,))
+                    verifier = mixed.call_args.kwargs['verify_reference']
+                    self.assertIs(verifier.func, verify)
+                    self.assertEqual(verifier.keywords['profile_path'], root / 'oracle/profile.json')
+                    if status == 0:
+                        developer_flows.assert_called_once()
+                        self.assertIs(developer_flows.call_args.kwargs['verify_reference'], verifier)
+                    else:
+                        developer_flows.assert_not_called()
+                    self.assertEqual(observe.call_count, 2 if status == 0 else 1)
+
+                observations = json.loads(summary.read_bytes())['cases']
+                self.assertEqual(observations['lua_mixed'], {'report': str(report), 'passed': status == 0})
+                self.assertEqual(observations['passed'], status == 0)
+                self.assertEqual('developer_flows' in observations, status == 0)
+
+    def test_cli_routes_mixed_lua_to_an_independent_report(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            summary = root / 'profile.json'
+            mixed = root / 'lua-mixed.json'
+            argv = ['musl_smoke.py', '--report', str(summary), '--lua-mixed-report']
+            with (
+                patch.object(smoke.platform, 'system', return_value='Linux'),
+                patch.object(smoke.platform, 'machine', return_value='x86_64'),
+                patch.object(smoke, 'run', return_value=True) as run,
+            ):
+                with patch.object(sys, 'argv', [*argv, str(mixed)]):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs['lua_mixed_report'], mixed)
+                with (
+                    patch.object(sys, 'argv', [*argv, str(mixed), '--lua-report', str(mixed)]),
+                    redirect_stderr(io.StringIO()) as stderr,
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    smoke.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('--lua-mixed-report must differ', stderr.getvalue())
+                run.assert_called_once()
+
     def test_cli_routes_project_profiles_to_distinct_reports(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -1377,7 +1453,8 @@ class MuslProjectReportsTests(unittest.TestCase):
                         'gzip_fifo_report': None, 'zstd_pipe_report': None, 'bzip2_report': None,
                         'sed_report': None, 'developer_flows_report': None, 'busybox_report': None,
                         'gnu_make_fifo_report': None, 'gnu_patch_fifo_report': None,
-                        'startup_database_short_fraction': False, 'native_stdio': False}
+                        'startup_database_short_fraction': False, 'native_stdio': False,
+                        'lua_mixed_report': None}
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
                 patch.object(smoke.platform, 'machine', return_value='x86_64'),
