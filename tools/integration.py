@@ -709,6 +709,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         stdout = ('\n'.join(clean_rebuild['stdout_lines']) + '\n').encode()
         expected_stdout['clean'] = stdout.replace(b'@MAKE@', os.fsencode(runtime / 'bin/make'))
     staged = project.get('staged_install')
+    patch_stage = project['id'] == 'patch-2.8-parallel-fifo'
+    if patch_stage:
+        expected_steps += 4
     uninstall = None
     smoke_command = project['smoke']
     if staged is not None:
@@ -905,6 +908,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                     run['consumer_rebuilt'] = staged_consumer(
                         step, runtime / 'work', reinstall_smoke.filesystem, consumer_command,
                         previous=run['consumer_fresh'])
+            if patch_stage:
+                run['staged_patch_install'] = patch_staged_install(
+                    step, project, runtime / 'work', steps[-1], command)
             if recovery is not None:
                 witness = {}
                 run['missing_output_witness'] = witness
@@ -1101,6 +1107,91 @@ def link_retry_campaign(project, fixture, runtime, binaries, plan, parts, *, mix
             return row
     row['passed'] = True
     return row
+
+
+PATCH_STAGE = Path('patch stage')
+PATCH_STAGE_PREFIX = PATCH_STAGE / 'usr/local'
+PATCH_STAGE_BIN = PATCH_STAGE_PREFIX / 'bin'
+PATCH_STAGE_MANUAL = PATCH_STAGE_PREFIX / 'share/man/man1/patch.1'
+
+
+def patch_stage_streams(work):
+    bin_dir = os.fsencode(work / PATCH_STAGE_BIN)
+    manual = os.fsencode(work / PATCH_STAGE_MANUAL)
+    manual_dir = os.fsencode(work / PATCH_STAGE_MANUAL.parent)
+
+    def recursive(goal, library=b'', data=b''):
+        return (b'Making ' + goal + b' in lib\nMaking ' + goal + b' in src\n' + library
+                + b'Making ' + goal + b' in tests\n' + data)
+
+    mkdir_bin = b" /usr/bin/mkdir -p '" + bin_dir + b"'\n"
+    failed_out = recursive(b'install', mkdir_bin, (
+        b" /usr/bin/mkdir -p '" + manual_dir + b"'\n"
+        b" /usr/bin/install -c -m 644 'patch.man' '" + manual + b"'\n"))
+    failed_err = (
+        b"/usr/bin/mkdir: cannot create directory '" + bin_dir + b"': File exists\n"
+        b"make[3]: *** [Makefile:1665: install-binPROGRAMS] Error 1\n"
+        b"make[3]: Target 'install-exec-am' not remade because of errors.\n"
+        b"make[2]: *** [Makefile:1843: install-am] Error 2\n"
+        b"make[2]: Target 'install' not remade because of errors.\n"
+        b"make[1]: *** [Makefile:1798: install-recursive] Error 1\n"
+        b"make: *** [Makefile:2104: install] Error 2\n")
+    exec_out = recursive(b'install-exec', mkdir_bin + b"  /usr/bin/install -c patch '" + bin_dir + b"'\n")
+    uninstall_out = recursive(b'uninstall', b" ( cd '" + bin_dir + b"' && rm -f patch )\n",
+                              b" ( cd '" + manual_dir + b"' && rm -f patch.1 )\n")
+    return failed_out, failed_err, exec_out, uninstall_out
+
+
+def patch_staged_install(step, project, work, baseline, command):
+    guard = work / PATCH_STAGE_BIN
+    guard.parent.mkdir(parents=True)
+    guard.write_bytes(b'owned Patch staging obstruction\n')
+    build = retained_file_metadata(work, (*project['watched'], 'patch.man'))
+    blocked = retained_file_metadata(work, (str(PATCH_STAGE_BIN),))
+    contents = baseline.filesystem
+    manual_key = 'work/' + str(PATCH_STAGE_MANUAL)
+    bin_key = 'work/' + str(PATCH_STAGE_BIN)
+    patch_key = bin_key + '/patch'
+    staged_dirs = {
+        'work/' + str(path): {'type': 'directory', 'mode': 0o755}
+        for path in PATCH_STAGE_MANUAL.parents if path.is_relative_to(PATCH_STAGE)
+    }
+    staged_manual = dict(contents['work/patch.man'], mode=0o644)
+    failed_out, failed_err, exec_out, uninstall_out = patch_stage_streams(work)
+    install = [*command[:-1], f'DESTDIR={work / PATCH_STAGE}']
+    expected_failure = (contents | staged_dirs | h.snapshot({bin_key: guard})
+                        | {manual_key: staged_manual})
+    failed = step('patch-install-failed', [*install, '-k', 'install'], expected_status=2)
+    if (failed.stdout != failed_out or failed.stderr != failed_err or failed.filesystem != expected_failure
+            or retained_file_metadata(work, blocked) != blocked or retained_file_metadata(work, build) != build):
+        raise h.HarnessError('failed recursive Patch install must preserve the blocker and install only the manual')
+    manual = retained_file_metadata(work, (str(PATCH_STAGE_MANUAL),))
+
+    guard.unlink()
+    expected_install = contents | staged_dirs | {
+        bin_key: {'type': 'directory', 'mode': 0o755},
+        manual_key: staged_manual,
+        patch_key: dict(contents['work/src/patch'], mode=0o755),
+    }
+    retried = step('patch-install-exec', [*install, 'install-exec'])
+    manual_after = retained_file_metadata(work, manual)
+    if (retried.stdout != exec_out or retried.stderr or retried.filesystem != expected_install
+            or manual_after != manual or retained_file_metadata(work, build) != build):
+        raise h.HarnessError('Patch install-exec retry must stage the executable and retain the manual')
+    smoke_command = list(project['smoke'])
+    smoke_command[-1] = smoke_command[-1].replace('./src/patch', shlex.quote('./' + str(PATCH_STAGE_BIN / 'patch')))
+    smoke = step('patch-install-smoke', smoke_command, 10)
+    if (not validate_smoke(smoke, baseline.stdout) or smoke.filesystem != retried.filesystem
+            or retained_file_metadata(work, manual) != manual):
+        raise h.HarnessError('staged Patch executable must apply the same patch without modifying installed files')
+
+    removed = step('patch-uninstall', [*install, 'uninstall'])
+    expected_uninstall = contents | staged_dirs | {bin_key: {'type': 'directory', 'mode': 0o755}}
+    if (removed.stdout != uninstall_out or removed.stderr or removed.filesystem != expected_uninstall
+            or retained_file_metadata(work, build) != build):
+        raise h.HarnessError('recursive Patch uninstall must remove both staged files and preserve the build')
+    return {'blocker': blocked, 'manual_before_retry': manual, 'manual_after_retry': manual_after,
+            'build': build, 'installed_patch': expected_install[patch_key]['sha256']}
 
 
 def configuration_campaign(project, fixture, runtime, binaries, parts, *, stop_on_unexpected_gnu=False):
