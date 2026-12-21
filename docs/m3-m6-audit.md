@@ -801,9 +801,22 @@ read even at its original timestamp. If the trailing recipe fails, the
 compares the peer timestamp sampled at reap with the timestamp from before
 the remakes. A later restoration preserves that comparison. The
 [unchanged sample control](../tests/cases/include-remake-grouped-touch-dependent-tail-failure-current-clock/Makefile)
-also checks a failed optional tail that retimes its own file. Independently
-runnable trailing prerequisites and multi-command continuations still need
-qualification.
+also checks a failed optional tail that retimes its own file.
+Trailing includes with ordinary explicit prerequisite graphs can share
+the remake queue with the grouped owner. An
+[independent prerequisite](../tests/cases/include-remake-grouped-touch-overlapping-prerequisite/Makefile)
+can run while the owner is held, and the trailing recipe waits for both.
+[Two trailing sources](../tests/cases/include-remake-grouped-touch-overlapping-trailing-sources/Makefile)
+can also enter the queue together after their common owner finishes.
+A recipe-less phony prerequisite can be declared by `.PHONY` alone.
+The held debug models exercise both completion orders for a failed required
+include under keep-going. When the optional named peer completes first,
+it ends the pass at its original clock. A required worker reaped under the
+retained mode then supplies a logical completion clock, even if its recipe
+leaves every makefile timestamp fixed. A stopped optional include waits for
+its already-running grouped prerequisite before reporting its own failure.
+References from one trailing include to another, inferred prerequisites
+and multi-command continuations still need qualification.
 
 Extend coverage of expanded source identities and combinations of load limits,
 grouped remakes, build modes and debug output. Tests now cover
