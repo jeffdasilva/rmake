@@ -1,0 +1,12 @@
+id = "include-remake-named-optional-unvisited-inferred-query"
+requirement = "includes.remake"
+candidate = "required"
+description = "An optional named include expands an inferred input beyond the query verdict while keeping the first cause."
+provenance = "Original fixture with fixed initial clocks and an inferred recipe expansion observation, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-q", "x.config"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "read []\n"
+stderr = "make: *** No rule to make target 'simulated', needed by 'x.config'.  Stop.\n"
