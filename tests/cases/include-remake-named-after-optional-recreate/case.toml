@@ -1,0 +1,12 @@
+id = "include-remake-named-after-optional-recreate"
+requirement = "includes.remake"
+candidate = "required"
+description = "A named open after the restarted reader recreates its missing optional source appends the reopened source to MAKEFILE_LIST."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-f", "Makefile", "-f", "watched.mk"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "read[]:[Makefile]\nread[1]:[Makefile]\nvalue=recreated sources=[Makefile watched.mk]\n"
+stderr = ""

@@ -566,10 +566,24 @@ impl Engine {
             };
             (result, cached)
         };
+        // An absent archive leaves its member's timestamp unchecked. A
+        // question verdict that skipped the recipe keeps that observation.
+        let archive_unchecked = database_result == DatabaseResult::Outcome
+            && cached.is_none()
+            && timestamp_outcome.is_some_and(|outcome| match outcome.completion {
+                CompletionTime::ArchiveUnknown => true,
+                CompletionTime::AssumeNew if outcome.question_outdated && !outcome.ran => self
+                    .archive_reads
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|reads| reads.unchecked_member_times.contains(name)),
+                _ => false,
+            });
         // Invocation-only ages live outside the filesystem timestamp range.
         // Print their logical GNU representation without passing those wide
         // sentinels through libc calendar conversion.
-        let unchecked = matches!(peer_time, Some(GroupPeerTime::Unchecked))
+        let unchecked = archive_unchecked
+            || matches!(peer_time, Some(GroupPeerTime::Unchecked))
             || (!matches!(
                 database_result,
                 DatabaseResult::ObservedGroup
@@ -614,8 +628,10 @@ impl Engine {
         // a recipe changes the file, so use the update outcome as well.
         let intermediate_unvisited = outcome.is_none()
             && (matches!(view.time, FileTime::Unchecked)
-                || (timestamp.is_none() && matches!(view.time, FileTime::Missing))
-                || (published_age.is_some() && !view.phony && matches!(view.time, FileTime::Old)));
+                || (timestamp.is_none() && matches!(view.time, FileTime::Missing)));
+        // An assumed-old completion has no physical observation that could
+        // clear the intermediate bit set by the secondary declaration.
+        let secondary_assumed_old = matches!(view.time, FileTime::Old);
         // A secondary file absent at its first observation keeps the
         // intermediate marker, even when its recipe creates it later.
         let secondary_missing = if branch.is_some() {
@@ -628,6 +644,7 @@ impl Engine {
         };
         if (named_secondary || globally_intermediate)
             && (intermediate_unvisited
+                || secondary_assumed_old
                 || secondary_missing
                 || (self.options.question
                     && timestamp.is_none()
