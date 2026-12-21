@@ -1219,7 +1219,16 @@ class MuslProjectReportsTests(unittest.TestCase):
                 phases = ('fresh', 'noop', 'rebuild', 'smoke')
                 if semantic_change is not None:
                     phases = ('fresh', 'fresh-smoke', *phases[1:])
+                clean = project.get('clean_rebuild')
+                retained = tuple(pattern.replace('*', 'fixture')
+                                 for pattern in (clean or {}).get('retain_build_files', ()))
+                if clean:
+                    phases = (*phases, 'clean', 'rebuild-after-clean', 'clean-rebuild-smoke')
                 prepare = ('configure',) if 'configure' in project else ()
+                mode_recovery = project.get('configure_mode_recovery')
+                if mode_recovery:
+                    phases += ('configure-query', 'configure-dry-run', 'configure-touch-failed', 'configure-retry',
+                               'configure-warm-query', 'configure-retry-smoke')
                 prior_run = phases if failing_run == 2 else ()
                 shared_bzip2 = profile_id == 'bzip2-1.0.8'
                 shared_phases = ('bzip2-shared-link-failed', 'bzip2-shared-link-retry', 'bzip2-shared-smoke')
@@ -1233,6 +1242,11 @@ class MuslProjectReportsTests(unittest.TestCase):
                     header = fixture / project['header']
                     header.parent.mkdir(parents=True)
                     header.write_bytes(bytes.fromhex(semantic_change['before_hex']) if semantic_change else b'/* source */\n')
+                    for name in retained:
+                        path = fixture / name
+                        if path != header and path.name != '.dirstamp':
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            path.write_bytes(b'configured input\n')
                     if shared_bzip2:
                         for name in (*integration.BZIP2_PIC_SOURCES, 'bzlib.h', 'bzlib_private.h', 'bzip2.c',
                                      'Makefile-libbz2_so'):
@@ -1243,10 +1257,40 @@ class MuslProjectReportsTests(unittest.TestCase):
 
                 def capture(_command, cwd, _environment, _timeout):
                     phase = next(pending)
+                    if mode_recovery:
+                        if phase == 'configure':
+                            for name in ('Makefile', 'Makefile.in', 'config.status', 'config.log', 'version.c', 'version.h'):
+                                (cwd / name).write_bytes(b'configured input\n')
+                        if phase == 'configure-query':
+                            (cwd / 'Makefile').write_bytes(b'configured input\n' + integration.GZIP_TEMPLATE_MARKER)
+                            (cwd / 'config.log').write_bytes(b'configured input\nconfig.status: creating Makefile\n')
+                            return integration.GZIP_CONFIG_QUERY, b'', 1, None, False
+                        if phase == 'configure-dry-run':
+                            return b'rm -f version.c\ncc -o gzip zip.o\n', b'', 0, None, False
+                        if phase == 'configure-touch-failed':
+                            self.assertTrue((cwd / 'version.c').is_dir())
+                            self.assertEqual((cwd / 'version.c/keep').read_bytes(), b'owned gzip version obstruction\n')
+                            return b'', integration.GZIP_TOUCH_ERROR, 2, None, False
+                        if phase == 'configure-retry':
+                            (cwd / 'version.c').write_bytes(b'configured input\n')
+                            os.utime(cwd / 'gzip', ns=(integration.SOURCE_TIME + 5,) * 2)
+                        if phase in ('configure-retry', 'configure-warm-query', 'configure-retry-smoke'):
+                            field = 'smoke_stdout_hex' if phase == 'configure-retry-smoke' else 'expected_build_stdout_hex'
+                            return bytes.fromhex(project[field]), b'', 0, None, False
                     if phase == 'failure':
                         return failure
-                    if phase in ('fresh', 'rebuild'):
-                        stamp = integration.SOURCE_TIME + (1 if phase == 'fresh' else 3)
+                    if phase == 'clean':
+                        for name in project['watched']:
+                            (cwd / name).unlink()
+                    if phase == 'fresh':
+                        for name in retained:
+                            path = cwd / name
+                            if path.name == '.dirstamp' or path.suffix == '.Po':
+                                path.parent.mkdir(parents=True, exist_ok=True)
+                                path.write_bytes(b'generated dependency state\n')
+                    build_clocks = {'fresh': 1, 'rebuild': 3, 'rebuild-after-clean': 5}
+                    if phase in build_clocks:
+                        stamp = integration.SOURCE_TIME + build_clocks[phase]
                         for name in project['watched']:
                             path = cwd / name
                             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1273,10 +1317,15 @@ class MuslProjectReportsTests(unittest.TestCase):
                             return b'', b'', 0, None, False
                         return os.fsencode(link) + b'\nshared bzip2 input\n', b'', 0, None, False
                     build_phases = ('fresh', 'noop', 'rebuild')
-                    expected = dict.fromkeys(build_phases, project.get('expected_build_stdout_hex', ''))
+                    expected = dict.fromkeys((*build_phases, 'rebuild-after-clean'),
+                                             project.get('expected_build_stdout_hex', ''))
                     expected['smoke'] = project['smoke_stdout_hex']
                     if semantic_change is not None:
                         expected['fresh-smoke'] = semantic_change['fresh_smoke_stdout_hex']
+                    if clean:
+                        transcript = ('\n'.join(clean['stdout_lines']) + '\n').encode()
+                        expected['clean'] = transcript.replace(b'@MAKE@', os.fsencode(_command[0])).hex()
+                        expected['clean-rebuild-smoke'] = project['smoke_stdout_hex']
                     stderr = project.get('expected_build_stderr_hex', '') if phase in build_phases else ''
                     return bytes.fromhex(expected.get(phase, '')), bytes.fromhex(stderr), 0, None, False
 
@@ -1326,11 +1375,30 @@ class MuslProjectReportsTests(unittest.TestCase):
                 else:
                     self.assertIsNone(row['preparation'])
                 self.assertEqual([len(run['parts']) for run in row['runs']], [len(prior_run)] * (failing_run - 1) + [1])
+                if clean and failing_run == 2:
+                    witness = row['runs'][0]['clean_rebuild_witness']
+                    self.assertTrue(witness['matches_edited_input'])
+                    self.assertTrue(witness['matches_pre_clean_build'])
+                    self.assertEqual(set(witness['retained_before']), set(retained))
+                    self.assertEqual(witness['retained_before'], witness['retained_after'])
                 [part] = row['runs'][-1]['parts']
                 observed = json.loads(integration.integration_records.restore(part, base=destination.parent))
                 self.assertEqual(observed, {'stdout_hex': failure[0].hex(), 'stderr_hex': failure[1].hex(),
                                             'returncode': -9, 'limit': 'timeout', 'leftover_processes': False,
                                             'filesystem': {}, 'filesystem_complete': False})
+                if mode_recovery and failing_run == 2:
+                    completed = row['runs'][0]['configure_mode_recovery']
+                    self.assertTrue(completed['obstruction_inode'])
+                    self.assertIn('version.c/keep', completed['retained_during_failed_touch'])
+                    for phase, status in (('configure-query', 1), ('configure-touch-failed', 2)):
+                        raw = integration.integration_records.restore(row['runs'][0]['parts'][phases.index(phase)],
+                                                                      base=destination.parent)
+                        observation = json.loads(raw)
+                        self.assertEqual(observation['returncode'], status)
+                        self.assertTrue(observation.get('filesystem_complete', True))
+                    for name in ('version.c', 'gzip'):
+                        self.assertGreater(completed['build_outputs_after'][name]['mtime_ns'],
+                                           completed['build_outputs_before'][name]['mtime_ns'])
 
     def test_developer_flows_use_the_private_profile_and_keep_the_result(self):
         for status in (0, 1):

@@ -113,11 +113,20 @@ for the profiles that accept `--cc`.
 [xxHash v0.8.3](https://github.com/Cyan4973/xxHash/releases/tag/v0.8.3) is pinned
 to commit `e626a72bc2321cd320e953a0ccf1584cad60f363`. Its profile watches
 `xxhash.o` and `xxhsum` and checks the known empty-input XXH32 value.
-After the header rebuild it runs the upstream `clean` target, including
-its three recursive cleanup commands. The complete workspace must match
-the edited input tree and the watched outputs must be absent. Rebuilding
-must restore the same file bytes and modes and pass the checksum smoke
-again. The set of compiler objects can vary with the host architecture.
+After the header rebuild, the executable generates a checksum manifest for
+filenames containing spaces and a backslash. It verifies the manifest, rejects
+one changed file, and verifies it again after the original bytes are restored.
+The upstream `clean` target runs three recursive cleanup commands. The edited
+input and checksum files must survive while the watched build outputs disappear.
+The rebuilt executable verifies the same manifest, and the report checks that
+the manifest and both inputs kept their identities. The set of compiler
+objects can vary with the host architecture.
+
+Before cleanup, the xxHash profile also runs the upstream `xxhsum_and_links` target
+with keep-going. A private directory obstructs the `xxh64sum` recipe while the
+other aliases succeed. Removing the obstruction and retrying must create only
+the missing link. All four aliases must select their own checksum algorithm
+and preserve the executable and existing links.
 
 The serial [zlib 1.3.2](https://zlib.net/) profile watches `adler32.o`, `libz.a`
 and `minigzip`, then checks a compression/decompression round trip. Both serial
@@ -237,8 +246,25 @@ recreated with the same bytes and mode and passes the same smoke test. The
 library, companion `luac` executable and existing object files must retain
 their identity and timestamps.
 
+The FIFO smoke also uses the two built `luac` executables to compile the
+same original script into stripped bytecode. Their chunks must be identical.
+The rebuilt Lua runs the stock chunk, and a retained stock interpreter runs
+the rebuilt chunk. Each load checks the sorted values and the version of
+the interpreter that ran it.
+
 The native AArch64 glibc job runs both Lua profiles with the optimized rmake
 build and uploads the reports for the pipe and FIFO comparisons.
+
+### Mixed recursive Lua archive failure and retry
+
+Run `make test-integration-mixed-lua-archive-retry` for a separate FIFO
+failure in the Lua build. A directory blocks `liblua.a`, so the real
+archiver fails at the inner Make. Both existing executables must run with
+the archive blocked, and all objects must keep their bytes and identity.
+After the directory is removed, the archive and both executables must be
+recreated with their original bytes. The report checks their newer clocks,
+an unchanged no-op, both executable smokes, and the recursive handoffs in
+each direction.
 
 ### Recursive link failure and retry
 
@@ -321,9 +347,32 @@ name. Its reports capture the FIFO path and its escaped spelling in
 [GNU gzip 1.14](https://lists.gnu.org/archive/html/info-gnu/2025-04/msg00007.html)
 uses a common configure preparation with dependency tracking. The profiles build
 through `lib` and the top-level executable targets and watch `zip.o` and `gzip`.
+Both GNU gzip profiles accept `--cc` with an explicit case selection. A private
+compiler launcher lets configure use the selected executable even if its path
+has spaces. The build uses the generated compiler binding, including any C
+dialect option selected by configure. The report records that binding and
+requires it to agree in the root, library, and tests Makefiles.
+
 The `tailor.h` change replaces the compressed frame's Linux OS byte `3` with
 `255`. Executable checks verify both values and a nonempty round trip. The
 parallel profile also requires the exact upstream recursive announcements.
+After the versioned executable check, the FIFO build edits the root Makefile
+template. A query must regenerate the Makefile and report stale ordinary goals.
+The dry-run must plan the version source and executable rebuild without writing
+either. A directory then blocks the version source, and touch mode must report
+the failure while preserving the build. A normal retry must recreate the
+version source and relink gzip. The following query and executable check must
+leave the recovered build unchanged.
+
+Run `make test-integration-staged-gzip` to install the rebuilt serial profile
+in a disposable `DESTDIR=stage`. The gate checks all 25 installed files
+against their built inputs, including the `gunzip` and `uncompress` hardlink
+and the executable and manual modes. It runs `gzip`, `gunzip`, `zcat` and
+`uncompress` with only the staged directory on `PATH` and checks the rebuilt
+frame and recovered payload. Uninstall must preserve the build and an
+unrelated staged file. Reinstall must reproduce the package and pass the
+installed command checks again. The pinned upstream install hook requires a
+staging path without spaces.
 
 [GNU Patch 2.8](https://lists.gnu.org/archive/html/info-gnu/2025-03/msg00014.html)
 configures once per profile and builds through `lib`, `src` and `tests`. It watches
@@ -348,13 +397,34 @@ python3 tools/integration.py --cc /usr/bin/clang-19 \
 
 The GNU Make profiles use the same release archive as the pinned reference,
 with their own dependency-tracking configuration and Guile/NLS disabled.
+The FIFO profile checks upstream `clean` followed by a rebuild in the same
+configured tree. Cleanup must remove the build products while preserving
+the edited configuration, dependency files and directory stamps. The rebuilt
+executable must reproduce the previous bytes and pass the smoke check again.
 They watch `src/version.o` and `make`. Changing `PACKAGE_VERSION` in `src/config.h`
 must rebuild both outputs. The fresh and rebuilt executables report their
 respective versions and execute a small original Makefile from stdin. Here the
 built GNU executable is an integration output checked by the suite. The parallel
 profile also compares the `lib`, `po` and `doc` announcements.
+
+Run `make test-integration-gnu-sdk-module` to check a downstream native module
+against the pinned GNU Make SDK. After the version rebuild, the upstream
+install targets stage just `make` and `gnumake.h`. The module build must
+generate a dependency on that staged header, and a repeated build must
+preserve the module and its inputs. The staged GNU Make and the selected
+driver both load the same module and check its callback result and
+`.LOADED` entry. The SDK stays in the disposable stage.
 The native AArch64 glibc job runs that FIFO profile with the optimized
 rmake build and retains the full comparison report.
+
+Run `make test-integration-mixed-patch` to alternate GNU Make and rmake at
+each recursion depth of the pinned GNU Patch FIFO build. Two repeat GNU runs
+establish the reference before the mixed runs start with each engine in turn.
+The report retains the seven handoffs from each fresh build, no-op, and
+version rebuild. Each handoff must use the selected binary, directory,
+target, and exported flags, and share the original private FIFO. The
+campaign compares the full build streams and filesystem and verifies the
+watched timestamps and both executable checks.
 
 ### GNU sed
 
