@@ -119,6 +119,18 @@ creating the input, which still cannot be newer than the assumed-new `y`.
 With `-o y`, a sibling's earlier observation of an existing shared input
 survives the visit through `y`.
 
+An explicit local `.INTERMEDIATE` can inherit its recipe scope from a
+different parent than the one that expanded its inputs. Its cleanup still
+depends on how the file was used. If a recipe creates `x`, `y` and `z`,
+naming `z` as a goal protects it when make removes the other newly created
+intermediates. A preexisting local input can supply its original clock
+even when a later visit refreshes the file.
+
+Cleanup of assumed-old intermediates remains open. With `.INTERMEDIATE: y`
+and `-o y`, GNU Make 4.4.1 can remove an existing `y` even when the
+requested goal does not use it. rmake currently retains that file.
+A dry run can also omit the corresponding `rm` line.
+
 ## Assignment timing and stored values
 
 | Form | Observed behavior |
