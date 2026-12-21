@@ -96,8 +96,10 @@ with the parent that actually needs the file.
 
 When a local pattern builds an explicitly requested `.INTERMEDIATE`
 file, an earlier consumer can still inspect its inputs. The parent
-that needs the recipe supplies its variables. Requesting the file as
-a goal protects it from intermediate cleanup.
+that needs the recipe supplies its variables. With `-W seed`, later
+consumers compare the requested file's own clock after its recipe
+runs. Requesting the file as a goal protects it from intermediate
+cleanup.
 
 A directory search can also merge the logical name into an existing
 command-line file record without a matching `GPATH` entry. That destination
