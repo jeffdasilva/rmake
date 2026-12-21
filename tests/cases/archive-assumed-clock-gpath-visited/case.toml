@@ -1,0 +1,12 @@
+id = "archive-assumed-clock-gpath-visited"
+requirement = "archives.observation-order"
+candidate = "required"
+description = "A visited searched archive keeps its successful result when a later member uses that path."
+provenance = "Independently authored archive fixture checked against GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "-W", "lib.a", "stage/lib.a", "lib.a(one.o)", "client"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout_hex = ""
+stderr_hex = ""

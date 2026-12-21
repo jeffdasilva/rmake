@@ -479,6 +479,9 @@ class IntegrationTests(unittest.TestCase):
         local = [*command[:-2], '-C', 'src', 'AR=ar', 'ARFLAGS=rcsD', '-W', 'liblua.a']
         search = [*command[:-1], '-f', 'src/Makefile', 'VPATH=src', 'BASE_O=src/lapi.o src/lcode.o',
                   'ARFLAGS=', '-n', '-W', 'liblua.a']
+        changed = [*search[:-2], 'GPATH=src', '-W', 'src/lcode.o']
+        member = b'ar rcsD  src/liblua.a src/lapi.o\n'
+        rebuild = b'ar rcsD src/liblua.a src/lapi.o src/lcode.o\nranlib src/liblua.a\n'
         goals = ['liblua.a(lapi.o)', 'liblua.a']
         expected = {
             'lua-archive-assumed-query': ([*local, '-q', 'lua'], 1, b''),
@@ -486,9 +489,13 @@ class IntegrationTests(unittest.TestCase):
             'lua-archive-vpath-plan': ([*search, *goals], 0,
                                        b'ar rcsD  liblua.a src/lapi.o\n'
                                        b'ar rcsD liblua.a src/lapi.o src/lcode.o\nranlib liblua.a\n'),
-            'lua-archive-gpath-plan': ([*search, 'GPATH=src', *goals], 0, b'ar rcsD  src/liblua.a src/lapi.o\n'),
+            'lua-archive-gpath-plan': ([*search, 'GPATH=src', *goals], 0, member),
+            'lua-archive-gpath-rebuild': ([*changed, '-W', 'liblua.a', *goals], 0, member + rebuild),
+            'lua-archive-gpath-old': ([*changed, '-o', 'liblua.a', *goals], 0, member),
+            'lua-archive-gpath-cached': ([*changed, '-W', 'liblua.a', 'liblua.a', *goals], 0, member),
         }
-        for fault in (None, 'relink', 'touch', 'extra', 'missing-rebuild', 'wrong-path'):
+        for fault in (None, 'relink', 'touch', 'extra', 'missing-rebuild', 'wrong-path',
+                      'skip-stale', 'rebuild-old', 'rebuild-cached'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp)
                 (work / 'src').mkdir()
@@ -512,6 +519,11 @@ class IntegrationTests(unittest.TestCase):
                         output = b'ar rcsD  liblua.a src/lapi.o\n'
                     if fault == 'wrong-path' and label == 'lua-archive-gpath-plan':
                         output = output.replace(b'src/liblua.a', b'liblua.a')
+                    if fault == 'skip-stale' and label == 'lua-archive-gpath-rebuild':
+                        output = member
+                    if (fault, label) in (('rebuild-old', 'lua-archive-gpath-old'),
+                                         ('rebuild-cached', 'lua-archive-gpath-cached')):
+                        output += rebuild
                     return h.Observation(output, b'', expected_status, None, h.snapshot({'work': work}))
 
                 if fault:
