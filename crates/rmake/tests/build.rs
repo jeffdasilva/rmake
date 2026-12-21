@@ -2612,6 +2612,11 @@ fn an_explicit_secondary_searches_selective_routes_before_global_fallback() {
         "expand fallback/leaf.o-X\nrmake: 'out' is up to date.\n",
         "mid=y Y fallback/leaf.o fallback/leaf.o\nother y \n",
     );
+    let retained_first = (
+        first_match.0,
+        "expand alt/leaf.o-X\n",
+        "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
+    );
     for (search, (files, stdout, events)) in [
         ("vpath %.o alt src\nVPATH = fallback", first_match),
         ("vpath %.o alt src\nVPATH = fallback", fallback),
@@ -2623,6 +2628,11 @@ fn an_explicit_secondary_searches_selective_routes_before_global_fallback() {
             first_match,
         ),
         ("VPATH = spare alt fallback", fallback),
+        ("VPATH = alt src fallback\nGPATH = src", retained_selective),
+        (
+            "vpath %.unused other\nVPATH = alt src fallback\nGPATH = src alt",
+            retained_first,
+        ),
         (
             "vpath %.o alt src\nVPATH = fallback\nGPATH = src",
             retained_selective,

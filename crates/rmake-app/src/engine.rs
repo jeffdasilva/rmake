@@ -14765,18 +14765,18 @@ impl Engine {
             .file_records
             .logical_name(target)
             .unwrap_or(target);
-        let mut directories = self.database.vpath_directories(logical);
-        let Some(first) = directories.next() else {
-            // Unrelated selective rules leave the global search order in force.
-            return self.gpath_dirs.is_empty() && !self.vpath_dirs.is_empty();
-        };
-        // The search keeps its declared order even when only one possible
-        // destination can be retained. The selected file determines its name.
         let mut supports_retention = self.gpath_dirs.is_empty()
             || self
                 .vpath_dirs
                 .iter()
                 .any(|directory| self.gpath_dirs.contains(directory.as_slice()));
+        let mut directories = self.database.vpath_directories(logical);
+        let Some(first) = directories.next() else {
+            // Unrelated selective rules leave the global search order in force.
+            return !self.vpath_dirs.is_empty() && supports_retention;
+        };
+        // The search keeps its declared order across temporary and retained
+        // destinations. The selected file determines its name.
         std::iter::once(first).chain(directories).all(|directory| {
             supports_retention |= self.gpath_dirs.contains(directory);
             self.simple_vpath_directory(directory)
