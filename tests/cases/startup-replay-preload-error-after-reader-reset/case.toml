@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "startup-replay-preload-error-after-reader-reset"
+requirement = "cli.startup-replay"
+candidate = "required"
+description = "An error in the next startup preload stops the restarted read before the previous reader search can be restored."
+provenance = "Original fixture with independently selected reader and preload branches. Compared against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "HOME:=$(if $(MAKE_RESTARTS),startup-after,startup-before)", "-I~/inc"]
+timeout_seconds = 5
+
+[environment]
+GNUMAKEFLAGS = "-Ifallback/inc"
+MAKEFILES = "preload.mk"
+
+[expected]
+exit_code = 2
+stdout = '''
+preload|0|startup-before/inc/preload.mk
+startup|0|startup-before|fallback/inc startup-before/inc
+reader|0|reset|startup-before/inc/preload.mk Makefile reader/inc/settings.mk
+preload|1|startup-after/inc/preload.mk
+'''
+stderr = "preload.mk:2: *** cannot read the restarted preload.  Stop.\n"

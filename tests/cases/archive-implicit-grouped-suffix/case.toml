@@ -1,0 +1,12 @@
+id = "archive-implicit-grouped-suffix"
+requirement = "archives.implicit"
+candidate = "required"
+description = "An archive member's converted suffix rule leaves its original grouped target available."
+provenance = "Original rmake fixture; independently authored Makefile and input."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout_hex = "6c69622e617c64656d6f2e6f7c64656d6f2e7372630a2e7372632e617c7c0a"
+stderr_hex = ""

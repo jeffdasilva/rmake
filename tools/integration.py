@@ -29,16 +29,21 @@ import oracle
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / 'tests/integration/projects.json'
 SOURCE_TIME = 1600000000000000000
+PATCH_FIFO = 'patch-2.8-parallel-fifo'
 IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9._-]*')
 LUA_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
 ZLIB_SHARED = 'zlib-1.3.2-staged-shared'
 ZLIB_PROFILES = ('zlib-1.3.2', 'zlib-1.3.2-parallel-relink', ZLIB_SHARED)
+PATCH_PROFILES = ('patch-2.8', 'patch-2.8-parallel-fifo')
 ALTERNATE_CC_PROFILES = ('xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo',
-                         *LUA_PROFILES, *ZLIB_PROFILES)
+                         *LUA_PROFILES, *ZLIB_PROFILES, *PATCH_PROFILES)
 STAGED_INSTALL_ARGS = ('DESTDIR=stage', 'LDCONFIG=:', 'install')
 INSTALL_ERROR = (b"mkdir: cannot create directory 'stage/usr/include': File exists\n"
                  b"cp: target 'stage/usr/include': Not a directory\n"
                  b"make: *** [Makefile:346: install] Error 1\n")
+
+GZIP_PROFILES = ('gzip-1.14', 'gzip-1.14-parallel-fifo')
+ALTERNATE_CC_PROFILES += GZIP_PROFILES
 
 
 def safe_name(value):
@@ -148,12 +153,16 @@ def with_compiler(project, plan, compiler):
     expected = 'CC=/usr/bin/cc' + suffix
     if len(operands) != 1 or command_args[operands[0]] != expected:
         raise h.HarnessError(f"{project['id']} requires one {expected} assignment")
-    # zlib's configure splits CC as shell words and interpolates it into sed
-    # replacements for both CC and the independent shared-library link command.
-    if project['id'] in ZLIB_PROFILES and not re.fullmatch(r'[A-Za-z0-9_./+-]+', str(compiler)):
-        raise h.HarnessError('zlib configure requires a compiler path containing only A-Z, a-z, 0-9, _./+-')
+    # The configure scripts take CC as a shell command. zlib also interpolates
+    # it into sed replacements for the compiler and shared-library linker.
+    if project['id'] in (*ZLIB_PROFILES, *PATCH_PROFILES) and not re.fullmatch(r'[A-Za-z0-9_./+-]+', str(compiler)):
+        name = 'zlib' if project['id'] in ZLIB_PROFILES else 'GNU Patch'
+        raise h.HarnessError(f'{name} configure requires a compiler path containing only A-Z, a-z, 0-9, _./+-')
     # The assignment becomes a shell command after Make expands its value.
     command_args[operands[0]] = 'CC=' + shlex.quote(str(compiler)).replace('$', '$$') + suffix
+    if project['id'] in GZIP_PROFILES:
+        # Autoconf can add a C dialect option to CC. Keep that binding.
+        del command_args[operands[0]]
     return dict(project, args=command_args)
 
 
@@ -168,11 +177,54 @@ def zlib_compiler_matches(makefile, compiler, *, shared):
     return definitions == [b'CC=' + cc, b'LDSHARED=' + link]
 
 
+def patch_compiler_matches(source, compiler):
+    expected = b'CC = ' + os.fsencode(compiler)
+    source = source.resolve()
+    for name in ('Makefile', 'lib/Makefile', 'src/Makefile', 'tests/Makefile'):
+        makefile = source / name
+        if makefile.is_symlink() or not makefile.is_file() or not makefile.resolve().is_relative_to(source):
+            return False
+        definitions = [line for line in makefile.read_bytes().splitlines() if line.startswith(b'CC = ')]
+        if definitions != [expected]:
+            return False
+    return True
+
+
 def raw_observation(value, *, filesystem_complete=True):
     raw = {**h.observation_json(value), 'stdout_hex': value.stdout.hex(), 'stderr_hex': value.stderr.hex()}
     if not filesystem_complete:
         raw['filesystem_complete'] = False
     return raw
+
+
+def gzip_compiler_launcher(prepare, runtime, compiler):
+    source_bin, runtime_bin = prepare / 'bin', runtime / 'bin'
+    source_bin.mkdir()
+    runtime_bin.mkdir(exist_ok=True)
+    launcher = source_bin / 'rmake-gzip-cc'
+    launcher.write_bytes(b'#!/bin/sh\nexec ' + os.fsencode(shlex.quote(str(compiler))) + b' "$@"\n')
+    launcher.chmod(0o700)
+    alias = runtime_bin / launcher.name
+    alias.unlink(missing_ok=True)
+    alias.symlink_to(launcher)
+    return launcher
+
+
+def gzip_configured_compiler(fixture, program):
+    expected = re.compile(rb'CC = ' + re.escape(os.fsencode(program)) + rb'(?: -std=[a-z][a-z0-9]*)?')
+    binding = None
+    for name in ('Makefile', 'lib/Makefile', 'tests/Makefile'):
+        makefile = fixture / name
+        if makefile.is_symlink() or not makefile.is_file():
+            return None
+        definitions = [line for line in makefile.read_bytes().splitlines() if line.startswith(b'CC = ')]
+        if len(definitions) != 1 or not expected.fullmatch(definitions[0]):
+            return None
+        current = definitions[0].removeprefix(b'CC = ')
+        if binding is not None and current != binding:
+            return None
+        binding = current
+    return binding.decode('ascii')
 
 
 def compare_ordinary_case(case, workspace, reference, candidate, *, retain_observations):
@@ -343,7 +395,8 @@ def blocked_install(step, work, files, install_command, retained):
     return {'path': name, 'before': before[name], 'after': after[name]}
 
 
-def staged_reinstall(step, work, files, removed, install_command, *, retry_build=None):
+def staged_reinstall(step, work, files, removed, install_command, *, retry_build=None,
+                     marker_name='stage/usr/lib/.integration-keep'):
     stage = work / 'stage'
     if stage.resolve(strict=True) != work.resolve(strict=True) / 'stage' or not stage.is_dir():
         raise h.HarnessError('staged uninstall requires a real disposable stage directory')
@@ -353,7 +406,6 @@ def staged_reinstall(step, work, files, removed, install_command, *, retry_build
     if installed != {prefix + str(safe_name(name)) for name in removed}:
         raise h.HarnessError('staged uninstall needs the exact installed payload')
 
-    marker_name = 'stage/usr/lib/.integration-keep'
     marker = work / marker_name
     with marker.open('xb') as stream:
         stream.write(b'preserve the unowned staged file\n')
@@ -384,6 +436,64 @@ def staged_reinstall(step, work, files, removed, install_command, *, retry_build
         witness['reinstalled_payload'] = {name: recovered['stage/' + name] for name in sorted(removed)}
         witness['noop_payload'] = {name: after['stage/' + name] for name in sorted(removed)}
     marker.unlink()
+    return witness
+
+
+GZIP_STAGE_SMOKE = MANIFEST.parent / 'gzip-staged.py'
+GZIP_STAGE_SMOKE_STDOUT = (b'gzip 1.14\nos-byte=255\n'
+                           b'gunzip, zcat, uncompress: gzip staged integration witness\n')
+GZIP_REMOVAL_TRACE = b'+ cd stage/usr/local/bin\n+ rm -f uncompress\n+ case remove-installed-links in\n'
+GZIP_INSTALL_TRACE = (GZIP_REMOVAL_TRACE + b'+ cd stage/usr/local/bin\n+ rm -f uncompress\n'
+                      b'+ case install-exec-hook in\n+ ln gunzip uncompress\n')
+GZIP_STAGE_BIN = 'usr/local/bin'
+GZIP_STAGE_MAN = 'usr/local/share/man/man1'
+GZIP_COMMANDS = ('gzip', 'gunzip', 'gzexe', 'uncompress', 'zcat', 'zcmp', 'zdiff', 'zegrep',
+                 'zfgrep', 'zforce', 'zgrep', 'zless', 'zmore', 'znew')
+GZIP_MANPAGES = ('gunzip.1', 'gzexe.1', 'gzip.1', 'zcat.1', 'zcmp.1', 'zdiff.1',
+                 'zforce.1', 'zgrep.1', 'zless.1', 'zmore.1', 'znew.1')
+
+
+def gzip_stage_payload():
+    return {**{f'{GZIP_STAGE_BIN}/{name}': 0o755 for name in GZIP_COMMANDS},
+            **{f'{GZIP_STAGE_MAN}/{name}': 0o644 for name in GZIP_MANPAGES}}
+
+
+def check_gzip_install(before, after, payload):
+    stage = 'work/stage'
+    staged = {name: entry for name, entry in after.items() if name == stage or name.startswith(stage + '/')}
+    keys = {f'{stage}/{name}' for name in payload}
+    directories = {str(parent) for name in keys for parent in PurePosixPath(name).parents
+                   if parent.is_relative_to(stage)}
+    if staged.keys() != keys | directories or any(staged[name]['type'] != 'directory' for name in directories):
+        raise h.HarnessError('GNU gzip did not install the exact staged layout')
+    if before != {name: entry for name, entry in after.items() if name not in staged}:
+        raise h.HarnessError('GNU gzip install changed the build outside its stage')
+    for name, mode in payload.items():
+        basename = PurePosixPath(name).name
+        source = 'gunzip' if basename == 'uncompress' else basename
+        entry = staged[f'{stage}/{name}']
+        if (entry['type'] != 'file' or entry['mode'] != mode
+                or entry['sha256'] != before.get('work/' + source, {}).get('sha256')):
+            raise h.HarnessError('unexpected installed GNU gzip bytes or mode: ' + name)
+    hardlinks = [f'{stage}/{GZIP_STAGE_BIN}/{name}' for name in ('gunzip', 'uncompress')]
+    if any(staged[name].get('hardlinks') != hardlinks for name in hardlinks):
+        raise h.HarnessError('installed uncompress does not link to gunzip')
+
+
+def staged_gzip_commands(step, work, files, command, smoke_command, watched):
+    install = [*command[:-1], 'DESTDIR=stage', 'install']
+    outputs = retained_file_metadata(work, watched)
+    payload = gzip_stage_payload()
+    installed = step('install', install)
+    check_gzip_install(files, installed.filesystem, payload)
+    smoke = step('installed-gzip-smoke', smoke_command, 10)
+    if smoke.filesystem != installed.filesystem:
+        raise h.HarnessError('GNU gzip smoke changed the installed tree')
+    witness = staged_reinstall(step, work, installed.filesystem, payload, install,
+                               marker_name=f'stage/{GZIP_STAGE_BIN}/.integration-keep')
+    reinstalled_smoke = step('reinstalled-gzip-smoke', smoke_command, 10)
+    if reinstalled_smoke.filesystem != installed.filesystem or retained_file_metadata(work, watched) != outputs:
+        raise h.HarnessError('GNU gzip smoke changed reinstalled or retained files')
     return witness
 
 
@@ -450,6 +560,61 @@ def staged_consumer(step, work, files, command, *, previous=None):
     return {'command': command, 'outputs': outputs, 'sha256': hashes}
 
 
+SDK_INSTALL = ('DESTDIR=stage', 'install-binPROGRAMS', 'install-includeHEADERS')
+SDK_BINARY = 'stage/usr/local/bin/make'
+SDK_HEADER = 'stage/usr/local/include/gnumake.h'
+SDK_OUTPUTS = ('sdk-module/sdk_probe.o', 'sdk-module/sdk_probe.d', 'sdk-module/sdk_probe.so')
+SDK_BUILD_STDOUT = b'compile sdk_probe.o\nlink sdk_probe.so\n'
+SDK_SMOKE_STDOUT = b'SDK=[installed-sdk:module]\nLOADED=[sdk_probe.so]\n'
+
+
+def staged_sdk_module(step, work, files, command):
+    sdk_outputs = {f'work/{SDK_BINARY}': ('work/make', 0o755),
+                   f'work/{SDK_HEADER}': ('work/src/gnumake.h', 0o644)}
+    directories = {str(parent) for name in sdk_outputs for parent in PurePosixPath(name).parents
+                   if parent.is_relative_to('work/stage')}
+    if any(name in files for name in directories | sdk_outputs.keys()):
+        raise h.HarnessError('GNU Make SDK requires a clean stage')
+    installed = step('sdk-install', [*command[:-1], *SDK_INSTALL])
+    expected = files.copy()
+    for name in directories:
+        item = installed.filesystem.get(name, {})
+        if item.get('type') != 'directory':
+            raise h.HarnessError('missing GNU Make SDK directory: ' + name)
+        expected[name] = item
+    for name, (source, mode) in sdk_outputs.items():
+        expected[name] = dict(files[source], mode=mode)
+    if installed.filesystem != expected:
+        raise h.HarnessError('GNU Make SDK install changed paths outside the executable and header')
+
+    build = [command[0], '-rR', '-s', '--no-print-directory', '-C', 'sdk-module']
+    built = step('sdk-build', build)
+    for name in SDK_OUTPUTS:
+        item = built.filesystem.get('work/' + name, {})
+        if item.get('type') != 'file':
+            raise h.HarnessError('missing GNU Make SDK module output: ' + name)
+        expected['work/' + name] = item
+    if built.filesystem != expected:
+        raise h.HarnessError('GNU Make SDK module build changed paths outside its three outputs')
+    dependency = (work / SDK_OUTPUTS[1]).read_bytes().replace(b'\\\n', b'').split()
+    header = b'../' + os.fsencode(SDK_HEADER)
+    if dependency != [b'sdk_probe.o:', b'sdk_probe.c', header, header + b':']:
+        raise h.HarnessError('GNU Make module dependency does not name the staged SDK header')
+
+    load_args = [*build[1:], '-f', 'Load.mk']
+    staged = str(work / SDK_BINARY)
+    retained = retained_file_metadata(work, (SDK_BINARY, SDK_HEADER, *SDK_OUTPUTS))
+    for label, args in (('sdk-noop', build), ('sdk-staged-load', [staged, *load_args]),
+                        ('sdk-driver-load', [command[0], *load_args])):
+        value = step(label, args, 30)
+        if value.filesystem != expected or retained_file_metadata(work, retained) != retained:
+            raise h.HarnessError(label + ': modified the GNU Make SDK, module or build tree')
+    return {'installed_executable_sha256': expected['work/' + SDK_BINARY]['sha256'],
+            'header_sha256': expected['work/' + SDK_HEADER]['sha256'],
+            'module_sha256': expected['work/' + SDK_OUTPUTS[-1]]['sha256'],
+            'retained_files': retained, 'load_drivers': [staged, command[0]]}
+
+
 def rebuilt_header(project, original):
     change = project.get('header_rebuild')
     if change is None:
@@ -505,6 +670,36 @@ def edit_configuration(work, build):
     path.write_bytes(updated)
 
 
+def makeflag_word(value):
+    # MAKEFLAGS has already been expanded for export.
+    return ''.join('\\' + char if char in ' \t\\' else char for char in value)
+
+
+def check_patch_submakes(runtime, command, children, calls):
+    # Automake's top-level all recurses once into all-recursive. Its lib
+    # directory repeats that pattern before invoking all-am locally.
+    expected = ((1, '.', 'all-recursive'), (2, 'lib', 'all'), (3, 'lib', 'all-recursive'),
+                (4, 'lib', 'all-am'), (2, 'src', 'all'), (2, 'tests', 'all'), (2, '.', 'all-am'))
+    if len(calls) != len(expected):
+        raise h.HarnessError('unexpected number of GNU Patch submakes')
+    assignments = [makeflag_word(arg) for arg in command[1:] if '=' in arg and not arg.startswith('-')]
+    for call, (level, workdir, goal) in zip(calls, expected):
+        if (call['level'], call['workdir'], call['argv'], call['binary']) != (
+                str(level), workdir, [goal], str(children[level - 1])):
+            raise h.HarnessError('unexpected GNU Patch submake driver, level, directory or arguments')
+        if 'error' in call:
+            raise h.HarnessError('GNU Patch jobserver: ' + call['error'])
+        fifo = 'fifo:' + str(runtime / 'tmp' / f"GMfifo{call['group']}")
+        if (call['jobserver']['auth'] != fifo or call['jobserver'] != calls[0]['jobserver']
+                or call['group'] != calls[0]['group']):
+            raise h.HarnessError('GNU Patch jobserver changed during recursion')
+        # Each recursive level reverses the exported Make assignments.
+        ordered = reversed(assignments) if level % 2 else assignments
+        flags = f's {command[1]} -Orecurse --jobserver-auth={makeflag_word(fifo)} --no-print-directory -- '
+        if call['flags'] != flags + ' '.join(ordered):
+            raise h.HarnessError('unexpected GNU Patch submake flags')
+
+
 def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpected_gnu=False,
              install_retry=False, zlib_consumer=False):
     configuration = project.get('configuration')
@@ -512,7 +707,11 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     snapshot_limits = build_snapshot_limits(project)
     case = h.Case(fixture, project['id'], 'integration.real-projects', 'required', (), 120, environment_plan, {})
     row = {'id': project['id'], 'runs': [], 'input': persist_part(parts, project['id'] + '-input', h.snapshot({'work': fixture}))}
+    gzip_stage = project.get('gzip_stage', False)
+    stop_on_unexpected_gnu = stop_on_unexpected_gnu or gzip_stage
     comparisons = []
+    sdk_module = project.get('sdk_module', False)
+    stop_on_unexpected_gnu = stop_on_unexpected_gnu or sdk_module
     change = project.get('header_rebuild')
     expected_steps = 5 if change is not None else 4
     recovery = project.get('missing_output_recovery')
@@ -534,10 +733,21 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         expected_stdout.update(dict.fromkeys(
             ('fresh', 'noop', 'rebuild', 'recover-missing-output', 'recovery-noop', 'rebuild-after-clean'),
             bytes.fromhex(project['expected_build_stdout_hex'])))
-    expected_stderr = {}
+    if sdk_module:
+        expected_steps += 5
+        expected_stdout.update({'sdk-build': SDK_BUILD_STDOUT, 'sdk-noop': b'',
+                                'sdk-staged-load': SDK_SMOKE_STDOUT, 'sdk-driver-load': SDK_SMOKE_STDOUT})
+    expected_stderr = {'sdk-install': b''} if sdk_module else {}
     if 'expected_build_stderr_hex' in project:
         expected_stderr.update(dict.fromkeys(
             ('fresh', 'noop', 'rebuild'), bytes.fromhex(project['expected_build_stderr_hex'])))
+    if gzip_stage:
+        expected_steps += 5
+        expected_stdout.update(dict.fromkeys(('installed-gzip-smoke', 'reinstalled-gzip-smoke'),
+                                             GZIP_STAGE_SMOKE_STDOUT))
+        expected_stderr.update(dict.fromkeys(('install', 'reinstall'), GZIP_INSTALL_TRACE))
+        expected_stderr['uninstall'] = GZIP_REMOVAL_TRACE
+        row['staged_gzip_smoke_sha256'] = h.sha256_file(GZIP_STAGE_SMOKE)
     clean_rebuild = project.get('clean_rebuild')
     if clean_rebuild is not None:
         expected_steps += 3
@@ -581,8 +791,17 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             'consumer-rebuild-run': CONSUMER_REBUILT,
             'consumer-noop': b'',
         })
-    for index, binary in enumerate(binaries):
-        guard_gnu = (stop_on_unexpected_gnu or install_retry or zlib_consumer) and index < 2
+    mixed_patch = project.get('mixed_patch', False)
+    drivers = [(binary, ()) for binary in binaries]
+    if mixed_patch:
+        gnu = binaries[0]
+        drivers = [(gnu, (gnu,) * 4), (gnu, (gnu,) * 4)]
+        if len(binaries) == 3:
+            candidate = binaries[2]
+            drivers.extend([(gnu, (candidate, gnu) * 2), (candidate, (gnu, candidate) * 2)])
+        row['submake_probe_sha256'] = h.sha256_file(LUA_SUBMAKE)
+    for index, (binary, children) in enumerate(drivers):
+        guard_gnu = (stop_on_unexpected_gnu or install_retry or zlib_consumer or mixed_patch) and index < 2
         h.reset_workspace(case, runtime, binary)
         environment = h.clean_environment(runtime, environment_plan)
         command = [str(runtime / 'bin/make'), *project.get('args', plan['args']), project['target']]
@@ -593,6 +812,18 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         install_command = [*command[:-1], *STAGED_INSTALL_ARGS] if staged is not None else None
         run = {'binary': str(binary), 'command': command, 'parts': [], 'errors': []}
         row['runs'].append(run)
+        if children:
+            probe = runtime / 'bin/patch-submake.py'
+            probe.write_bytes(LUA_SUBMAKE.read_bytes())
+            executable = shlex.quote(str(probe)).replace('$', '$$')
+            command.insert(-1, f'MAKE=/usr/bin/python3 {executable} --record-workdir')
+            for level, child in enumerate(children, 1):
+                alias = runtime / 'bin' / str(level) / 'make'
+                alias.parent.mkdir(exist_ok=True)
+                alias.unlink(missing_ok=True)
+                alias.symlink_to(child)
+            run['submake_binaries'] = [str(child) for child in children]
+            trace = runtime / 'submakes.jsonl'
         steps = []
         comparisons.append(steps)
         phase = 'setup'
@@ -608,13 +839,23 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             options = snapshot_limits
             if guard_gnu:
                 options = dict(options, snapshot_failed_run=False, expected_status=expected_status)
+            if children:
+                trace.unlink(missing_ok=True)
             value = observe(arguments, runtime, environment, timeout, **options)
             steps.append(value)
             bounded = (value.returncode, value.limit, value.leftover_processes) == (expected_status, None, False)
             raw = raw_observation(value, filesystem_complete=not guard_gnu or bounded)
+            if children:
+                calls = [json.loads(line) for line in trace.read_bytes().splitlines()] if trace.exists() else []
+                raw['submakes'] = calls
             run['parts'].append(persist_part(parts, f"{project['id']}-{index}-{label}", raw))
             if not bounded:
                 raise h.HarnessError(label + ': status/process bounds')
+            if children:
+                if arguments[0] == command[0]:
+                    check_patch_submakes(runtime, command, children, calls)
+                elif calls:
+                    raise h.HarnessError(label + ': unexpected GNU Patch submakes during executable smoke')
             stdout = expected_stdout.get(label)
             stderr = expected_stderr.get(label, b'' if stdout is not None else None)
             if ((stdout is not None and value.stdout != stdout)
@@ -655,6 +896,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             if (install_command is not None and fresh_smoke is not None
                     and fresh_smoke.filesystem != noop_observation.filesystem):
                 check(['no-op changed the build or staged installation'])
+            if children and fresh_smoke.filesystem != noop_observation.filesystem:
+                check(['no-op changed the GNU Patch build'])
             if configuration is not None and fresh_observation.filesystem != noop_observation.filesystem:
                 check(['no-op changed the configured build'])
             noop = {name: (runtime / 'work' / name).stat().st_mtime_ns for name in project['watched']}
@@ -676,10 +919,13 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 clean_input[key] = dict(clean_input[key], size=len(expected_header),
                                         sha256=hashlib.sha256(expected_header).hexdigest(),
                                         content=base64.b64encode(expected_header).decode('ascii'))
-            step('rebuild', command)
+            rebuilt_observation = step('rebuild', command)
             rebuilt = {name: (runtime / 'work' / name).stat().st_mtime_ns for name in project['watched']}
             run['mtime_witness'] = {'fresh': fresh, 'noop': noop, 'header': stamp, 'rebuilt': rebuilt}
             check(freshness_errors(fresh, noop, rebuilt))
+            if sdk_module:
+                run['sdk_module_witness'] = staged_sdk_module(
+                    step, runtime / 'work', rebuilt_observation.filesystem, command)
             if install_command is not None:
                 step('install', install_command)
             smoke = step('smoke', smoke_command, 10)
@@ -723,6 +969,10 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 clean_smoke = step('clean-rebuild-smoke', smoke_command, 10)
                 if not validate_smoke(clean_smoke, expected_smoke):
                     check(['independent clean rebuild executable smoke bytes'])
+            if gzip_stage:
+                run['staged_reinstall_witness'] = staged_gzip_commands(
+                    step, runtime / 'work', smoke.filesystem, command, [sys.executable, str(GZIP_STAGE_SMOKE)],
+                    project['watched'])
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:
@@ -755,12 +1005,8 @@ def check_lua_submakes(runtime, command, drivers, calls):
     if len(calls) != len(expected):
         raise h.HarnessError('unexpected number of Lua submakes')
 
-    def flag_word(value):
-        # MAKEFLAGS has already been expanded for export.
-        return ''.join('\\' + char if char in ' \t\\' else char for char in value)
-
     # GNU exports assignments in reverse order. The second layer reverses them again.
-    assignments = [flag_word(arg) for arg in command[1:] if '=' in arg and not arg.startswith('-')]
+    assignments = [makeflag_word(arg) for arg in command[1:] if '=' in arg and not arg.startswith('-')]
     for level, (call, argv) in enumerate(zip(calls, expected), 1):
         if (call['level'] != str(level) or call['argv'] != argv
                 or call['binary'] != str(drivers[level - 1].resolve())):
@@ -774,7 +1020,7 @@ def check_lua_submakes(runtime, command, drivers, calls):
         if '--jobserver-style=fifo' in command:
             auth = 'fifo:' + str(runtime / 'tmp' / f"GMfifo{call['group']}")
         assignments.reverse()
-        flags = (f's {command[1]} -Orecurse --jobserver-auth={flag_word(auth)} --no-print-directory -- '
+        flags = (f's {command[1]} -Orecurse --jobserver-auth={makeflag_word(auth)} --no-print-directory -- '
                  + ' '.join(assignments))
         if call['jobserver']['auth'] != auth or call['flags'] != flags:
             raise h.HarnessError('unexpected Lua submake flags')
@@ -958,10 +1204,16 @@ def main(argv=None, *, verify_reference=None):
     parser.add_argument('--bootstrap-only', action='store_true')
     parser.add_argument('--case', action='append')
     campaign_mode = parser.add_mutually_exclusive_group()
+    campaign_mode.add_argument('--staged-gzip', action='store_true',
+                               help='exercise the installed GNU gzip command family and uninstall/reinstall')
     campaign_mode.add_argument('--link-retry', action='store_true',
                                help='test recursive Lua link failure and retry in a separate campaign')
+    campaign_mode.add_argument('--mixed-patch', action='store_true',
+                               help='alternate GNU and rmake through the GNU Patch FIFO build')
     campaign_mode.add_argument('--mixed-lua', action='store_true',
                                help='alternate GNU and rmake at both Lua recursion levels through retry, test and clean')
+    campaign_mode.add_argument('--gnu-sdk-module', action='store_true',
+                               help='build and load a native module against the staged GNU Make SDK')
     campaign_mode.add_argument('--install-retry', action='store_true',
                                help='test a blocked zlib header installation and retry in the same stage')
     campaign_mode.add_argument('--zlib-consumer', action='store_true',
@@ -972,22 +1224,31 @@ def main(argv=None, *, verify_reference=None):
                         help='retain the first unexpected GNU phase and stop before any further project execution')
     args = parser.parse_args(argv)
     if args.report is None:
-        filename = 'report.json'
+        filename = 'staged-gzip.json' if args.staged_gzip else 'report.json'
         if args.link_retry:
             filename = 'retry.json'
+        elif args.gnu_sdk_module:
+            filename = 'gnu-sdk-module.json'
         elif args.install_retry:
             filename = 'install-retry.json'
         elif args.zlib_consumer:
             filename = 'zlib-consumer.json'
         elif args.mixed_lua:
             filename = 'mixed-lua.json'
+        elif args.mixed_patch:
+            filename = 'mixed-patch.json'
         args.report = ROOT / 'artifacts/integration' / filename
     plan = json.loads(MANIFEST.read_text())
     if plan.get('schema_version') != 1:
         raise h.HarnessError('unknown integration manifest schema')
     cases = project_profiles(plan)
-    if args.link_retry or args.mixed_lua:
+    if args.staged_gzip:
         if args.bootstrap_only or args.cc is not None:
+            parser.error('--staged-gzip requires the pinned serial GNU gzip build and staged install')
+        project, source = cases['gzip-1.14']
+        cases = {'gzip-1.14': (dict(project, gzip_stage=True), source)}
+    if args.link_retry or args.mixed_lua:
+        if args.bootstrap_only or (args.mixed_lua and args.cc is not None):
             option = '--mixed-lua' if args.mixed_lua else '--link-retry'
             parser.error(f'{option} requires the pinned Lua build tools and inputs')
         cases = {name: cases[name] for name in LUA_PROFILES}
@@ -996,11 +1257,22 @@ def main(argv=None, *, verify_reference=None):
             option = '--install-retry' if args.install_retry else '--zlib-consumer'
             parser.error(f'{option} requires running the staged shared zlib build')
         cases = {ZLIB_SHARED: cases[ZLIB_SHARED]}
+    if args.mixed_patch:
+        if args.bootstrap_only or args.cc is not None:
+            parser.error('--mixed-patch requires the pinned GNU Patch FIFO build tools and inputs')
+        project, source = cases[PATCH_FIFO]
+        cases = {PATCH_FIFO: (dict(project, mixed_patch=True), source)}
     if args.case and set(args.case) - cases.keys():
         parser.error('unknown exact project or profile')
     if args.cc is not None and (
             args.bootstrap_only or not args.case or not set(args.case).issubset(ALTERNATE_CC_PROFILES)):
         parser.error('--cc requires explicit --case selections from ' + ', '.join(ALTERNATE_CC_PROFILES))
+    if args.gnu_sdk_module:
+        project_id = 'gnu-make-4.4.1'
+        if args.bootstrap_only or args.cc is not None or (args.case and set(args.case) != {project_id}):
+            parser.error('--gnu-sdk-module requires the pinned serial GNU Make project and native module compiler')
+        project, source = cases[project_id]
+        cases = {project_id: (dict(project, sdk_module=True), source)}
     selected = [(case, source) for name, (case, source) in cases.items()
                 if not args.case or name in args.case]
     sources = {source['id']: source for _, source in selected}
@@ -1027,6 +1299,8 @@ def main(argv=None, *, verify_reference=None):
         if args.candidate:
             binaries.append(args.candidate.resolve())
         identities = [h.executable_identity(binary) for binary in binaries]
+        if args.mixed_patch and args.candidate and identities[0]['sha256'] == identities[-1]['sha256']:
+            raise h.HarnessError('--mixed-patch requires a candidate distinct from the GNU reference')
         compiler_identity = h.executable_identity(compiler)
         build_tools = {name: h.executable_identity(Path('/usr/bin') / name)
                        for name in ('cc', 'as', 'ar', 'ld')}
@@ -1049,6 +1323,8 @@ def main(argv=None, *, verify_reference=None):
               'reference_profile': profile['profile_id'],
               'affinity': sorted(os.sched_getaffinity(0)), 'oracle_only': args.candidate is None,
               'binaries': identities, 'compiler': compiler_identity, 'projects': []}
+    if args.mixed_patch:
+        report['classification'] = 'mixed recursive GNU Patch FIFO builds'
     report['host'] = {'python': sys.version, 'kernel': platform.uname()._asdict(),
                       'libc': platform.libc_ver(), 'locale': 'C'}
     if args.link_retry or args.mixed_lua:
@@ -1064,8 +1340,12 @@ def main(argv=None, *, verify_reference=None):
     if args.zlib_consumer:
         report['classification'] = 'staged zlib static consumer and generated header dependencies'
     report['build_tools'] = build_tools
+    if args.gnu_sdk_module:
+        report['classification'] = 'staged GNU Make SDK and native module interoperability'
     shell = Path('/bin/sh').resolve()
     report['shell'] = {'path': str(shell), 'sha256': h.sha256_file(shell)}
+    if args.staged_gzip:
+        report['classification'] = 'GNU gzip staged commands and uninstall/reinstall'
     try:
         with tempfile.TemporaryDirectory(prefix='rmake-integration-') as tmp:
             root = Path(tmp)
@@ -1078,19 +1358,39 @@ def main(argv=None, *, verify_reference=None):
                 configure_env = {**plan['environment'], 'CC': str(compiler), 'CFLAGS': '-O1 -g0'}
                 if 'staged_install' in project:
                     configure_env['LDCONFIG'] = ':'
+                launcher = None
+                if args.cc is not None and project['id'] in GZIP_PROFILES:
+                    launcher = gzip_compiler_launcher(prepare, runtime, compiler)
+                    configure_env['CC'] = launcher.name
                 environment = h.clean_environment(prepare, configure_env)
+                if args.gnu_sdk_module:
+                    module = fixture / 'sdk-module'
+                    module.mkdir()
+                    for name in ('Makefile', 'Load.mk', 'sdk_probe.c'):
+                        source_file = MANIFEST.parent / 'gnu-sdk-module' / name
+                        (module / name).write_bytes(source_file.read_bytes())
                 preparation = None
                 if project.get('configure'):
                     out, err, status, limit, leftovers = h.capture(project['configure'], fixture, environment, 60)
-                    preparation = persist_part(parts, project['id'] + '-prepare',
-                                               {'stdout_hex': out.hex(), 'stderr_hex': err.hex(), 'status': status,
-                                                'limit': limit, 'leftovers': leftovers})
+                    prepared = {'stdout_hex': out.hex(), 'stderr_hex': err.hex(), 'status': status,
+                                'limit': limit, 'leftovers': leftovers}
+                    configured_cc = None
+                    if launcher is not None:
+                        if (status, limit, leftovers) == (0, None, False):
+                            configured_cc = gzip_configured_compiler(fixture, launcher.name)
+                        prepared['compiler'] = {'launcher_sha256': h.sha256_file(launcher), 'command': configured_cc}
+                    preparation = persist_part(parts, project['id'] + '-prepare', prepared)
                     error = None
                     if (status, limit, leftovers) != (0, None, False):
                         error = 'common configure preparation failed'
+                    elif launcher is not None and configured_cc is None:
+                        error = 'GNU gzip configure did not select one consistent compiler in its recursive Makefiles'
                     elif args.cc is not None and project['id'] in ZLIB_PROFILES and not zlib_compiler_matches(
                             fixture / 'Makefile', compiler, shared='staged_install' in project):
                         error = 'zlib configure did not select the requested compiler and link command'
+                    elif args.cc is not None and project['id'] in PATCH_PROFILES and not patch_compiler_matches(
+                            fixture, compiler):
+                        error = 'GNU Patch configure did not select the requested compiler in all recursive Makefiles'
                     if error:
                         report['projects'].append({'id': project['id'], 'preparation': preparation,
                                                    'runs': [], 'differences': [], 'passed': False})

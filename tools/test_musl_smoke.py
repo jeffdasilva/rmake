@@ -1156,6 +1156,37 @@ class MuslProjectReportsTests(unittest.TestCase):
                 self.assertEqual(verify.call_count, 4)
                 self.assertEqual(observe.call_count, 4)
 
+    def test_guarded_zlib_consumer_uses_verified_pair_and_stops_later_projects(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            summary = root / 'profile.json'
+            staged = root / 'zlib-staged-shared.json'
+            consumer = root / 'zlib-consumer.json'
+            gzip = root / 'gzip-fifo.json'
+            with (
+                self.mock_runtime(root) as (reference, candidate, verify, _),
+                patch.object(smoke.integration, 'main', side_effect=(0, 1)) as integration,
+            ):
+                self.assertFalse(smoke.run(root, summary, 'revision', zlib_staged_shared_report=staged,
+                                           zlib_consumer_report=consumer, gzip_fifo_report=gzip))
+                staged_call, consumer_call = integration.call_args_list
+                arguments = [
+                    '--case', 'zlib-1.3.2-staged-shared', '--oracle', str(reference),
+                    '--candidate', str(candidate), '--cache', str(root / 'integration-cache'),
+                ]
+                self.assertEqual(staged_call.args[0],
+                                 [*arguments, '--report', str(staged), '--stop-on-unexpected-gnu'])
+                self.assertEqual(consumer_call.args[0],
+                                 [*arguments, '--report', str(consumer), '--stop-on-unexpected-gnu',
+                                  '--zlib-consumer'])
+                self.assertIs(consumer_call.kwargs['verify_reference'], staged_call.kwargs['verify_reference'])
+                self.assertIs(consumer_call.kwargs['verify_reference'].func, verify)
+
+            observed = json.loads(summary.read_text())['cases']
+            self.assertEqual(observed['zlib_staged_shared'], {'report': str(staged), 'passed': True})
+            self.assertEqual(observed['zlib_consumer'], {'report': str(consumer), 'passed': False})
+            self.assertNotIn('gzip_fifo', observed)
+
     def test_guarded_failure_retains_first_or_second_gnu_result_without_more_probes(self):
         integration = smoke.integration
         guarded_profiles = {
@@ -1323,6 +1354,61 @@ class MuslProjectReportsTests(unittest.TestCase):
             self.assertEqual(observations['busybox'], {'report': str(busybox), 'passed': False})
             self.assertNotIn('developer_flows', observations)
 
+
+    def test_mixed_lua_uses_verified_pair_and_guards_later_developer_flows(self):
+        for status in (0, 1):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                summary, report, flows = (root / name for name in ('profile.json', 'lua-mixed.json', 'flows.json'))
+                with (
+                    self.mock_runtime(root) as (reference, candidate, verify, observe),
+                    patch.object(smoke.integration, 'main', return_value=status) as mixed,
+                    patch.object(smoke.developer_flows, 'main', return_value=0) as developer_flows,
+                ):
+                    self.assertEqual(smoke.run(root, summary, 'revision', lua_mixed_report=report,
+                                               developer_flows_report=flows), status == 0)
+                    arguments = ('--mixed-lua', '--oracle', str(reference), '--candidate', str(candidate),
+                                 '--cache', str(root / 'integration-cache'), '--report', str(report))
+                    self.assertEqual(mixed.call_args.args, (arguments,))
+                    verifier = mixed.call_args.kwargs['verify_reference']
+                    self.assertIs(verifier.func, verify)
+                    self.assertEqual(verifier.keywords['profile_path'], root / 'oracle/profile.json')
+                    if status == 0:
+                        developer_flows.assert_called_once()
+                        self.assertIs(developer_flows.call_args.kwargs['verify_reference'], verifier)
+                    else:
+                        developer_flows.assert_not_called()
+                    self.assertEqual(observe.call_count, 2 if status == 0 else 1)
+
+                observations = json.loads(summary.read_bytes())['cases']
+                self.assertEqual(observations['lua_mixed'], {'report': str(report), 'passed': status == 0})
+                self.assertEqual(observations['passed'], status == 0)
+                self.assertEqual('developer_flows' in observations, status == 0)
+
+    def test_cli_routes_mixed_lua_to_an_independent_report(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            summary = root / 'profile.json'
+            mixed = root / 'lua-mixed.json'
+            argv = ['musl_smoke.py', '--report', str(summary), '--lua-mixed-report']
+            with (
+                patch.object(smoke.platform, 'system', return_value='Linux'),
+                patch.object(smoke.platform, 'machine', return_value='x86_64'),
+                patch.object(smoke, 'run', return_value=True) as run,
+            ):
+                with patch.object(sys, 'argv', [*argv, str(mixed)]):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs['lua_mixed_report'], mixed)
+                with (
+                    patch.object(sys, 'argv', [*argv, str(mixed), '--lua-report', str(mixed)]),
+                    redirect_stderr(io.StringIO()) as stderr,
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    smoke.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('--lua-mixed-report must differ', stderr.getvalue())
+                run.assert_called_once()
+
     def test_cli_routes_project_profiles_to_distinct_reports(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -1331,6 +1417,7 @@ class MuslProjectReportsTests(unittest.TestCase):
             lua = root / 'lua.json'
             fifo = root / 'lua-fifo.json'
             zlib = root / 'zlib-staged-shared.json'
+            consumer = root / 'zlib-consumer.json'
             gzip = root / 'gzip-fifo.json'
             zstd = root / 'zstd-pipe.json'
             bzip2 = root / 'bzip2.json'
@@ -1341,11 +1428,12 @@ class MuslProjectReportsTests(unittest.TestCase):
             gnu_patch = root / 'gnu-patch-fifo.json'
             argv = ['musl_smoke.py', '--report', str(summary), '--xxhash-report', str(xxhash)]
             expected = {'xxhash_report': xxhash, 'lua_report': lua, 'lua_fifo_report': None,
-                        'zlib_staged_shared_report': None,
+                        'zlib_staged_shared_report': None, 'zlib_consumer_report': None,
                         'gzip_fifo_report': None, 'zstd_pipe_report': None, 'bzip2_report': None,
                         'sed_report': None, 'developer_flows_report': None, 'busybox_report': None,
                         'gnu_make_fifo_report': None, 'gnu_patch_fifo_report': None,
-                        'startup_database_short_fraction': False, 'native_stdio': False}
+                        'startup_database_short_fraction': False, 'native_stdio': False,
+                        'lua_mixed_report': None}
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
                 patch.object(smoke.platform, 'machine', return_value='x86_64'),
@@ -1364,7 +1452,12 @@ class MuslProjectReportsTests(unittest.TestCase):
                     self.assertEqual(smoke.main(), 0)
                 expected['zlib_staged_shared_report'] = zlib
                 self.assertEqual(run.call_args.kwargs, expected)
-                with_gzip = [*with_zlib, '--gzip-fifo-report', str(gzip)]
+                with_consumer = [*with_zlib, '--zlib-consumer-report', str(consumer)]
+                with patch.object(sys, 'argv', with_consumer):
+                    self.assertEqual(smoke.main(), 0)
+                expected['zlib_consumer_report'] = consumer
+                self.assertEqual(run.call_args.kwargs, expected)
+                with_gzip = [*with_consumer, '--gzip-fifo-report', str(gzip)]
                 with patch.object(sys, 'argv', with_gzip):
                     self.assertEqual(smoke.main(), 0)
                 expected['gzip_fifo_report'] = gzip
@@ -1427,6 +1520,12 @@ class MuslProjectReportsTests(unittest.TestCase):
                     smoke.main()
                 self.assertEqual(error.exception.code, 2)
                 self.assertIn('--zlib-staged-shared-report must differ', stderr.getvalue())
+                with patch.object(sys, 'argv', [*with_zlib, '--zlib-consumer-report', str(zlib)]), \
+                     redirect_stderr(io.StringIO()) as stderr, \
+                     self.assertRaises(SystemExit) as error:
+                    smoke.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('--zlib-consumer-report must differ', stderr.getvalue())
                 for conflict in (summary, xxhash, lua, fifo):
                     with patch.object(sys, 'argv', [*lua_and_fifo, '--gzip-fifo-report', str(conflict)]), \
                          redirect_stderr(io.StringIO()) as stderr, \
@@ -1482,7 +1581,7 @@ class MuslProjectReportsTests(unittest.TestCase):
                     smoke.main()
                 self.assertEqual(error.exception.code, 2)
                 self.assertIn('--gnu-patch-fifo-report must differ', stderr.getvalue())
-                self.assertEqual(run.call_count, 13)
+                self.assertEqual(run.call_count, 14)
 
 
 class NativeStdioTests(unittest.TestCase):
