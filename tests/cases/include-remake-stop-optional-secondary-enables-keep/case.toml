@@ -1,0 +1,11 @@
+id = "include-remake-stop-optional-secondary-enables-keep"
+requirement = "includes.remake"
+candidate = "required"
+description = "A deferred recipe can enable keep-going during a serial optional remake and admit the later deferred recipe."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs. The differential snapshot compares file effects."
+args = ["-rR", "--no-print-directory"]
+
+[expected]
+exit_code = 0
+stdout = "middle\nafter\ngoal\n"
+stderr = ""
