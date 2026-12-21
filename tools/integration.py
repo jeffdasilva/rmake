@@ -617,17 +617,35 @@ def makeflag_word(value):
     return ''.join('\\' + char if char in ' \t\\' else char for char in value)
 
 
-def check_patch_submakes(runtime, command, children, calls):
-    # Automake's top-level all recurses once into all-recursive. Its lib
-    # directory repeats that pattern before invoking all-am locally.
-    expected = ((1, '.', 'all-recursive'), (2, 'lib', 'all'), (3, 'lib', 'all-recursive'),
-                (4, 'lib', 'all-am'), (2, 'src', 'all'), (2, 'tests', 'all'), (2, '.', 'all-am'))
+def check_patch_submakes(runtime, command, children, calls, *, recover_config=False):
+    goal = command[-1]
+    # Automake's recursive targets differ when installing one or both payloads.
+    if goal == 'install':
+        expected = (
+            (1, '.', 'install-recursive'), (2, 'lib', 'install'),
+            (3, 'lib', 'install-recursive'), (4, 'lib', 'install-am'),
+            (5, 'lib', 'install-exec-am install-data-am'),
+            (2, 'src', 'install'), (3, 'src', 'install-exec-am install-data-am'),
+            (2, 'tests', 'install'), (3, 'tests', 'install-exec-am install-data-am'),
+            (2, '.', 'install-am'), (3, '.', 'install-exec-am install-data-am'),
+        )
+    elif goal == 'uninstall':
+        expected = ((1, 'lib', 'uninstall'), (2, 'lib', 'uninstall-am'),
+                    (1, 'src', 'uninstall'), (1, 'tests', 'uninstall'), (1, '.', 'uninstall-am'))
+    elif goal in ('all', 'install-exec'):
+        recursive, local = f'{goal}-recursive', f'{goal}-am'
+        expected = ((1, '.', recursive), (2, 'lib', goal), (3, 'lib', recursive),
+                    (4, 'lib', local), (2, 'src', goal), (2, 'tests', goal), (2, '.', local))
+        if recover_config:
+            expected = ((1, '.', 'stamp-h1'), *expected)
+    else:
+        raise h.HarnessError('unexpected GNU Patch top-level target')
     if len(calls) != len(expected):
         raise h.HarnessError('unexpected number of GNU Patch submakes')
     assignments = [makeflag_word(arg) for arg in command[1:] if '=' in arg and not arg.startswith('-')]
     for call, (level, workdir, goal) in zip(calls, expected):
         if (call['level'], call['workdir'], call['argv'], call['binary']) != (
-                str(level), workdir, [goal], str(children[level - 1])):
+                str(level), workdir, goal.split(), str(children[level - 1])):
             raise h.HarnessError('unexpected GNU Patch submake driver, level, directory or arguments')
         if 'error' in call:
             raise h.HarnessError('GNU Patch jobserver: ' + call['error'])
@@ -637,7 +655,8 @@ def check_patch_submakes(runtime, command, children, calls):
             raise h.HarnessError('GNU Patch jobserver changed during recursion')
         # Each recursive level reverses the exported Make assignments.
         ordered = reversed(assignments) if level % 2 else assignments
-        flags = f's {command[1]} -Orecurse --jobserver-auth={makeflag_word(fifo)} --no-print-directory -- '
+        short_flags = 'ks' if '-k' in command else 's'
+        flags = f'{short_flags} {command[1]} -Orecurse --jobserver-auth={makeflag_word(fifo)} --no-print-directory -- '
         if call['flags'] != flags + ' '.join(ordered):
             raise h.HarnessError('unexpected GNU Patch submake flags')
 
@@ -728,10 +747,11 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     drivers = [(binary, ()) for binary in binaries]
     if mixed_patch:
         gnu = binaries[0]
-        drivers = [(gnu, (gnu,) * 4), (gnu, (gnu,) * 4)]
+        drivers = [(gnu, (gnu,) * 5), (gnu, (gnu,) * 5)]
         if len(binaries) == 3:
             candidate = binaries[2]
-            drivers.extend([(gnu, (candidate, gnu) * 2), (candidate, (gnu, candidate) * 2)])
+            drivers.extend([(gnu, (candidate, gnu, candidate, gnu, candidate)),
+                            (candidate, (gnu, candidate, gnu, candidate, gnu))])
         row['submake_probe_sha256'] = h.sha256_file(LUA_SUBMAKE)
     for index, (binary, children) in enumerate(drivers):
         guard_gnu = (stop_on_unexpected_gnu or install_retry or zlib_consumer or mixed_patch) and index < 2
@@ -786,7 +806,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 raise h.HarnessError(label + ': status/process bounds')
             if children:
                 if arguments[0] == command[0]:
-                    check_patch_submakes(runtime, command, children, calls)
+                    check_patch_submakes(runtime, arguments, children, calls,
+                                         recover_config=label == 'recover-config-header')
                 elif calls:
                     raise h.HarnessError(label + ': unexpected GNU Patch submakes during executable smoke')
             stdout = expected_stdout.get(label)
