@@ -1,0 +1,12 @@
+id = "secondary-scope-recipeless-sibling-current"
+requirement = "scope.secondary-retained"
+candidate = "required"
+description = "Two sibling inspections of a recipe-less secondary give its later deferred input the second sibling's scope."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "first", "second"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "seed seed-RIGHT\nmake: 'second' is up to date.\n"
+stderr = ""

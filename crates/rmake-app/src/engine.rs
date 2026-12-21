@@ -9838,6 +9838,42 @@ impl Engine {
             })
     }
 
+    fn simulated_intermediate_scope(&self) -> bool {
+        let modes = MakefileModes::from_options(&self.options);
+        (modes.only_dry_run() || (modes.touch && !modes.dry_run && !modes.question))
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
+            && self.local_implicit_context()
+    }
+
+    fn sibling_recipe_less_inspection(&self, target: &[u8], parent: ScopeParent<&[u8]>) -> bool {
+        parent.branch.is_none()
+            && self.file_traversals.visit(target).is_some_and(|visit| {
+                visit.existing_intermediate == Some(true)
+                    && visit.parent.as_ref().is_some_and(|previous| {
+                        let consumer = |middle| {
+                            self.file_traversals
+                                .visit(middle)
+                                .and_then(|visit| visit.parent.as_ref())
+                        };
+                        previous.target != parent.target
+                            && previous.branch().is_none()
+                            && consumer(&previous.target)
+                                .zip(consumer(parent.target))
+                                .is_some_and(|(left, right)| {
+                                    left.target == right.target && left.branch() == right.branch()
+                                })
+                    })
+            })
+            && !self.parallel_graph()
+            && (!self.always_make() || self.local_implicit_update())
+            && self.plain_intermediate_input(target)
+            && self.no_remake_recipe_fallback()
+            && self.database.rules.get(target).is_some_and(|rule| {
+                !rule.record_only && rule.recipes.is_none() && rule.secondary.is_none()
+            })
+    }
+
     fn reinspects_recipe_less_intermediate(&self, name: &[u8]) -> bool {
         self.file_traversals.visit(name).is_some_and(|visit| {
             visit.existing_intermediate == Some(true) && visit.parent.is_some()
@@ -9879,6 +9915,9 @@ impl Engine {
             .file_traversals
             .visit(target)
             .and_then(|visit| visit.parent.as_ref());
+        let rebind_recipe_less = existing
+            && (self.local_implicit_history_allowed() || self.simulated_intermediate_scope())
+            && self.sibling_recipe_less_inspection(target, parent);
         let rebind_inferred = existing
             && self.local_implicit_history_allowed()
             && !self.parallel_graph()
@@ -9904,6 +9943,7 @@ impl Engine {
         let rebind = previous_parent
             .is_some_and(|owner| owner.target != parent.target || owner.branch() != parent.branch)
             && (rebind_inferred
+                || rebind_recipe_less
                 || !self.marked_intermediate(parent.target)
                 || self.has_requested_goal_name(parent.target));
         let visit = self.file_traversals.remember_visit(target, || FileVisit {
@@ -9918,7 +9958,7 @@ impl Engine {
         if rebind
             && !self.target_contexts.contains_key(target)
             && !self.database_contexts.contains_key(target)
-            && (rebind_inferred || !self.database_implicit.contains(target))
+            && (rebind_inferred || rebind_recipe_less || !self.database_implicit.contains(target))
         {
             visit.parent = Some(OwnedScopeParent::new(parent, records.id(parent.target)));
         }
@@ -10315,6 +10355,11 @@ impl Engine {
                 .active_makefile_remake
                 .as_mut()
                 .is_some_and(|remake| std::mem::take(&mut remake.optional));
+            let recheck = self.recheck_intermediate(&dep.name, time)
+                || self.inspect_nested_input(&dep.name)
+                || ((self.simulated_intermediate_scope()
+                    || (self.always_make() && self.local_implicit_update()))
+                    && self.sibling_recipe_less_inspection(&dep.name, child_parent));
             let Inspection {
                 outcome: mut child,
                 pending,
@@ -10324,7 +10369,7 @@ impl Engine {
                 child_parent,
                 time,
                 depth + 1,
-                self.recheck_intermediate(&dep.name, time) || self.inspect_nested_input(&dep.name),
+                recheck,
                 first_inspection,
             );
             if let Some(remake) = &mut self.active_makefile_remake {

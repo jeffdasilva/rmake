@@ -1,0 +1,12 @@
+id = "secondary-scope-recipeless-sibling-forced"
+requirement = "scope.secondary-retained"
+candidate = "required"
+description = "A serial forced rebuild checks a recipe-less secondary through both siblings and runs its input in the later scope."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-B", "-k", "first", "second"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "seed seed-RIGHT\n"
+stderr = ""
