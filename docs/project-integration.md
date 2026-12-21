@@ -126,6 +126,14 @@ removed, retrying only the pkg-config install target must preserve the generated
 metadata, the built CLI, and the other staged files. A native client then
 reports the versions from both the installed header and the staged archive.
 
+The same xxHash profile exercises upstream `install_libxxhash`. A directory
+blocks the unversioned linker alias after the versioned shared object and SONAME
+link are installed. A targeted retry publishes the linker alias while retaining
+the built library and the staged static SDK. A downstream client links with
+`-lxxhash` and verifies that the loader selected the staged SONAME. It checks
+the header and library versions and the known empty-input checksum. A no-op
+must preserve the client and the complete SDK.
+
 The upstream `test-cli-ignore-missing` target verifies ordinary checksums, a
 manifest with both present and missing files, and a manifest with no files
 available to verify. The recursive recipes use a byte-identical copy of the
