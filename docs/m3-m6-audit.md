@@ -784,9 +784,15 @@ grouped double-colon branch. A loaded unruled include can fall
 or [after](../tests/cases/include-remake-group-touch-inert-read-after/Makefile)
 the named read. A subsequent unruled read clears the mode before the peer
 finishes. An [additional unread grouped member](../tests/cases/include-remake-group-touch-unread-double-peer/Makefile)
-can share the same prerequisites. Multi-command continuations and a
-recipe-less earlier include under pure touch with a grouped double-colon
-rule still need qualification.
+can share the same prerequisites. With a recipe-less earlier include
+under pure touch, the named grouped double-colon member keeps its physical
+file observation when the owner finishes with a logical touch clock. Its
+completed grouped update can trigger a reread when the peer is
+[rewritten at its original timestamp](../tests/cases/include-remake-recipe-less-grouped-double-touch-peer-current-clock/Makefile)
+or [removed](../tests/cases/include-remake-recipe-less-grouped-double-touch-required-removed/Makefile).
+The [question and touch control](../tests/cases/include-remake-recipe-less-grouped-double-query-touch-third-peer/Makefile)
+stays in the original pass after the grouped recipe changes the named
+file. Multi-command continuations still need qualification.
 
 Extend coverage of expanded source identities and combinations of load limits,
 grouped remakes, build modes and debug output. Tests now cover
