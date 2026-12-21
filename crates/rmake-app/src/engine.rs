@@ -3920,6 +3920,7 @@ impl Engine {
                     let filename = self
                         .database
                         .enter_makefile_source(resolved_name.as_deref().unwrap_or(name));
+                    self.database.record_makefile_open(filename, false);
                     self.database.makefiles.push(Makefile {
                         name: filename.to_vec(),
                         optional: true,
@@ -3936,6 +3937,7 @@ impl Engine {
                 }
             };
             let filename = self.database.enter_makefile_source(&file.name);
+            self.database.record_makefile_open(filename, true);
             self.database.makefiles.push(Makefile {
                 name: filename.to_vec(),
                 optional: true,
@@ -4398,6 +4400,7 @@ impl Engine {
                 } else {
                     spelling
                 };
+                self.database.record_makefile_open(name, input.is_ok());
                 let input = match input {
                     Ok(input) => input,
                     Err(err) => {
@@ -7133,6 +7136,20 @@ impl Engine {
                         let before = grouped_before.or(*before);
                         changed |= after.is_some() && after != before;
                         *refresh_timestamp = false;
+                        if parallel_remakes
+                            && self.options.keep_going
+                            && !self.aliases.contains_source_or_destination(name)
+                            && self.database.rules.get(name).is_some_and(|rule| {
+                                rule.double_colon.is_none() && rule.group.is_none()
+                            })
+                        {
+                            // The final refresh replaces the worker's time.
+                            // Another remake can change the file after it reaps.
+                            self.database_unchecked_times.get_mut().remove(name);
+                            if let Some(outcome) = self.file_traversals.outcome_mut(name) {
+                                outcome.time = after;
+                            }
+                        }
                     }
                 }
             }
@@ -21412,21 +21429,15 @@ impl Engine {
             // intermediates. This publishes their verdicts and expands any
             // grouped peers even when an input already answered the query.
             let query = self.options.question && !self.remaking && !self.forced_query_stop;
-            // Keep-going can retain deferred work after serial inspection
-            // or after a parallel update reaches a .WAIT under .SECONDARY.
+            // A stale ordinary goal under -k still needs its deferred
+            // prerequisites after a nonfatal failure, including inferred ones.
             let continuing = self.options.keep_going
                 && !state.outcome.fatal
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
-            let resume_ordinary = !self.remaking
-                && self.active_makefile_remake.is_none()
-                && (!self.parallel_graph() || self.intermediate_policy.all_secondary);
-            let continue_updates = state.outcome.failed
-                && continuing
-                && (query
-                    || (!self.options.question
-                        && (resume_ordinary || self.named_parallel_updates(&state))));
-            let can_build = (!state.outcome.failed || continue_updates)
+            let resume_ordinary =
+                !self.options.question && !self.remaking && self.active_makefile_remake.is_none();
+            let can_build = (!state.outcome.failed || (continuing && (query || resume_ordinary)))
                 && (!state.outcome.question_outdated || query);
             // A kept failure can still expose a pre-completed -o visit.
             // Reporting that visit never authorizes a new recipe.
@@ -21726,12 +21737,10 @@ impl Engine {
         }
     }
 
-    fn ordinary_parallel_intermediate_updates(&self) -> bool {
-        self.parallel_graph() && !self.remaking && self.active_makefile_remake.is_none()
-    }
-
     fn named_parallel_updates(&self, state: &RuleState) -> bool {
-        self.ordinary_parallel_intermediate_updates()
+        self.parallel_graph()
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
             && state
                 .deferred_intermediates
                 .iter()
