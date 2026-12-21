@@ -1,0 +1,11 @@
+id = "include-remake-stop-independent-optional-workers"
+requirement = "includes.remake"
+candidate = "required"
+description = "Each stopped optional remake can visit its own deferred prerequisite after its worker fails."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs. The differential snapshot compares file effects."
+args = ["-rR", "--no-print-directory", "-j2"]
+
+[expected]
+exit_code = 0
+stdout = "goal\n"
+stderr = ""

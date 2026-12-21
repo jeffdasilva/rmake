@@ -1,0 +1,11 @@
+id = "include-remake-stop-secondary-after-failure"
+requirement = "includes.remake"
+candidate = "required"
+description = "A required include remake in stopping mode leaves the deferred secondary recipe unexecuted."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs. The differential snapshot compares file effects."
+args = ["-rR", "--no-print-directory"]
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "Makefile:2: generated.mk: No such file or directory\nmake: *** [Makefile:5: broken] Error 1\n"
