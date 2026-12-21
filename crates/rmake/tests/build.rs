@@ -1396,6 +1396,134 @@ fn a_later_consumer_can_bind_an_unbuilt_inferred_intermediate() {
 }
 
 #[test]
+fn secondary_expansion_and_rebuild_use_their_respective_parent_scopes() {
+    for (marked, first_deps, head, (first, second), current_goal, events) in [
+        (
+            "left right leaf",
+            "left",
+            "leaf",
+            (20, 8),
+            "first",
+            "leaf=leaf RIGHT LEFT LEFT\n",
+        ),
+        (
+            "left right leaf",
+            "left right",
+            "leaf",
+            (20, 8),
+            "second",
+            "leaf=leaf RIGHT LEFT LEFT\n",
+        ),
+        (
+            "left right leaf",
+            "left",
+            "l%",
+            (20, 8),
+            "first",
+            "leaf=leaf RIGHT LEFT LEFT\nmid=right RIGHT leaf leaf\nconsumer=second SECOND right \n",
+        ),
+        (
+            "",
+            "left leaf",
+            "l%",
+            (8, 20),
+            "second",
+            "leaf=leaf LEFT LEFT LEFT\nmid=left LEFT leaf leaf\nconsumer=first FIRST left leaf \n",
+        ),
+    ] {
+        let makefile = format!(
+            ".SECONDARY: {marked}\n.SECONDEXPANSION:\n\
+             scope = GLOBAL\nfirst: scope = FIRST\nsecond: scope = SECOND\n\
+             left: scope = LEFT\nright: scope = RIGHT\n\
+             first: {first_deps} ; @$(file >>events,consumer=$@ $(scope) $^ $?):\n\
+             second: right ; @$(file >>events,consumer=$@ $(scope) $^ $?):\n\
+             left right: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+             {head}: $$(info expanding $$@-$$(scope)) $$(scope) ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        for (name, clock) in [
+            ("first", first),
+            ("second", second),
+            ("leaf", 5),
+            ("LEFT", 10),
+            ("RIGHT", 10),
+            ("FIRST", 10),
+            ("SECOND", 10),
+            ("GLOBAL", 10),
+        ] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command()
+            .args(["first", "second"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(
+            result.stdout,
+            format!("expanding leaf-LEFT\nrmake: '{current_goal}' is up to date.\n").as_bytes()
+        );
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn a_later_goal_uses_the_last_scope_of_an_unbuilt_inferred_secondary() {
+    let makefile = b".SECONDARY: x y leaf\n.SECONDEXPANSION:\nscope = GLOBAL\n\
+        out: scope = OUT\nx: scope = X\ny: scope = Y\n\
+        out: x y ; @$(file >>events,out $^ $?):\n\
+        x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+        l%: seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n";
+    for (args, out, status, stdout, events) in [
+        (
+            &["out", "leaf"][..],
+            20,
+            0,
+            "rmake: 'out' is up to date.\n",
+            "leaf=leaf Y seed seed\n",
+        ),
+        (
+            &["-q", "out", "leaf"][..],
+            20,
+            1,
+            "",
+            "leaf=leaf Y seed seed\n",
+        ),
+        (
+            &["leaf", "out"][..],
+            20,
+            0,
+            "rmake: 'out' is up to date.\n",
+            "leaf=leaf GLOBAL seed seed\n",
+        ),
+        (
+            &["out", "leaf"][..],
+            8,
+            0,
+            "rmake: 'leaf' is up to date.\n",
+            "leaf=leaf X seed seed\nmid=x X leaf leaf\nmid=y Y leaf leaf\nout x y \n",
+        ),
+    ] {
+        let project = Project::new(makefile);
+        for (name, clock) in [("out", out), ("leaf", 5), ("seed", 10)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project.command().args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes()
+        );
+    }
+}
+
+#[test]
 fn a_searched_secondary_supplies_its_clock_to_later_consumers() {
     let rules = ".SECONDARY: x y leaf\n\
         out: x y ; @$(file >>events,out):\nother: y ; @$(file >>events,other):\n\
