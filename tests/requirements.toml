@@ -30,10 +30,10 @@ id = "errors.recipes"
 title = "Failed recipes and keep-going"
 status = "fixture-ready"
 candidate_status = "partial"
-candidate_required = 12
+candidate_required = 17
 reference = "https://www.gnu.org/software/make/manual/html_node/Errors.html"
-fixture_count = 12
-cases = ["error-recipe-exit", "error-keep-going-independent", "recipe-slot-location-ordinary", "recipe-slot-location-ordinary-jobs", "recipe-slot-location-ordinary-no-continuation", "recipe-slot-location-ordinary-comment-gap", "recipe-slot-location-ordinary-prefixed-gap", "recipe-slot-location-ordinary-warning-expansion", "recipe-slot-location-inline-followed", "recipe-slot-location-oneshell", "recipe-slot-location-eval-generated", "recipe-slot-location-generated-inline-guard"]
+fixture_count = 17
+cases = ["error-deferred-intermediate-expansion-stop", "error-deferred-intermediate-expansion-keep", "error-deferred-intermediate-expansion-dry-run", "error-deferred-intermediate-command-stop", "error-deferred-intermediate-command-keep-control", "error-recipe-exit", "error-keep-going-independent", "recipe-slot-location-ordinary", "recipe-slot-location-ordinary-jobs", "recipe-slot-location-ordinary-no-continuation", "recipe-slot-location-ordinary-comment-gap", "recipe-slot-location-ordinary-prefixed-gap", "recipe-slot-location-ordinary-warning-expansion", "recipe-slot-location-inline-followed", "recipe-slot-location-oneshell", "recipe-slot-location-eval-generated", "recipe-slot-location-generated-inline-guard"]
 
 [[requirements]]
 id = "errors.rules"
