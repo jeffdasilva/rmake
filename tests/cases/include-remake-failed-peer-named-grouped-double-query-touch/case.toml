@@ -1,0 +1,12 @@
+id = "include-remake-failed-peer-named-grouped-double-query-touch"
+requirement = "includes.remake"
+candidate = "required"
+description = "A named grouped double-colon declaration supplies its physical touch after a required source fails."
+provenance = "Original fixture with fixed clocks and independent GNU Make 4.4.1 controls."
+args = ["-rR", "--no-print-directory", "-j1", "-k", "-q", "-t", "good.cfg"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 0
+stdout = "read [] clock [old] peer [old]\ntouch good.cfg\nread [1] clock [changed] peer [old]\n"
+stderr = "make: *** [Makefile:9: bad.cfg] Error 3\nMakefile:6: Failed to remake makefile 'bad.cfg'.\n"

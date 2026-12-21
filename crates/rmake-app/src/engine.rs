@@ -19830,9 +19830,8 @@ impl Engine {
         // A physical touch supplies a clock even with another read member.
         self.assumptions.is_none()
             && rule.group.as_ref().is_some_and(|group| {
-                group.double_id.is_none()
-                    && group.implicit_identity.is_none()
-                    && (physical
+                group.implicit_identity.is_none()
+                    && ((physical && group.double_id.is_none())
                         || group.targets.iter().all(|peer| {
                             peer == target
                                 || !self.makefile_names.contains(self.aliases.resolve(peer))
