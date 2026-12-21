@@ -11993,6 +11993,12 @@ impl Engine {
                     if let Some(owners) = merged_owners {
                         outcome.database_result = DatabaseResult::MergedUnvisitedFile;
                         self.record_merged_goal_reports(owners, path);
+                    } else if let Some(considered) = &mut self.debug_considered
+                        && considered.remove(archive)
+                    {
+                        // A fresh rename keeps the current pass's visit. A merge
+                        // leaves the destination's own consideration unchanged.
+                        considered.insert(path.clone());
                     }
                     self.file_traversals.set_outcome(path, outcome);
                     self.archive_reads
