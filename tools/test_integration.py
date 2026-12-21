@@ -212,6 +212,8 @@ class IntegrationTests(unittest.TestCase):
     def test_guarded_project_stops_before_next_phase_engine_or_project_and_retains_raw(self):
         plan = json.loads(i.MANIFEST.read_text())
         project, source = i.project_profiles(plan)['gzip-1.14-parallel-fifo']
+        # Exercise the shared build phases independently of the gzip configure lifecycle.
+        project = dict(project, configure_mode_recovery=False)
         phases = ('fresh', 'fresh-smoke', 'noop', 'rebuild', 'smoke')
         build_output = bytes.fromhex(project['expected_build_stdout_hex'])
         stdout = dict.fromkeys(phases, build_output)
@@ -544,13 +546,28 @@ class IntegrationTests(unittest.TestCase):
                     self.assertEqual(errors, [])
                     self.assertEqual(witness['before'], witness['after'])
 
-    def test_clean_rebuild_is_opt_in_for_the_pinned_xxhash_profile(self):
+    def test_clean_rebuild_runs_for_only_the_reviewed_profiles(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))
         enabled = {name: profile['clean_rebuild']
                    for name, (profile, _) in cases.items() if 'clean_rebuild' in profile}
-        self.assertEqual(set(enabled), {'xxhash-0.8.3'})
+        self.assertEqual(set(enabled), {'xxhash-0.8.3', 'gnu-make-4.4.1-parallel-fifo'})
         self.assertEqual(enabled['xxhash-0.8.3']['stdout_lines'][-1], 'cleaning completed')
         self.assertIn('@MAKE@ -C tests/collisions clean', enabled['xxhash-0.8.3']['stdout_lines'])
+        gnu = enabled['gnu-make-4.4.1-parallel-fifo']
+        self.assertEqual(gnu['stdout_lines'], ['Making clean in lib', 'Making clean in po', 'Making clean in doc'])
+        self.assertIn('src/.deps/*.Po', gnu['retain_build_files'])
+
+    def test_clean_retention_matches_anchored_regular_files(self):
+        files = {'work/src/.deps/first.Po': {'type': 'file'},
+                 'work/src/.deps/.dirstamp': {'type': 'file'},
+                 'work/src/other/second.Po': {'type': 'file'},
+                 'work/sub/work/src/.deps/third.Po': {'type': 'file'},
+                 'work/src/.deps/link': {'type': 'symlink'}}
+        self.assertEqual(i.clean_retained_paths(files, ['src/.deps/*.Po', 'src/.deps/.dirstamp']),
+                         {'work/src/.deps/first.Po', 'work/src/.deps/.dirstamp'})
+        for pattern in ('src/.deps/missing', 'src/.deps/link', '../outside'):
+            with self.subTest(pattern=pattern), self.assertRaises(h.HarnessError):
+                i.clean_retained_paths(files, [pattern])
 
     def test_shared_zlib_profile_uses_the_pinned_archive_and_safe_install(self):
         plan = json.loads(i.MANIFEST.read_text())
@@ -986,6 +1003,18 @@ class IntegrationTests(unittest.TestCase):
                     replace(good, leftover_processes=True)):
             self.assertFalse(i.validate_smoke(bad, expected))
 
+    def test_xxhash_manifest_runs_only_in_the_default_clean_rebuild_profile(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        profiles = {name: project for name, (project, _) in cases.items()
+                    if project.get('clean_rebuild', {}).get('manifest_smoke')}
+        self.assertEqual(set(profiles), {'xxhash-0.8.3'})
+        xxhash = profiles['xxhash-0.8.3']
+        witness = xxhash['clean_rebuild']['manifest_smoke']
+        self.assertTrue((i.MANIFEST.parent / i.safe_name(witness['script'])).is_file())
+        self.assertIn(b'1 computed checksum did NOT match\n', bytes.fromhex(xxhash['smoke_stdout_hex']))
+        self.assertNotIn(b'FAILED', bytes.fromhex(witness['verify_stdout_hex']))
+
     def test_noop_and_rebuild_freshness_are_independent_requirements(self):
         self.assertEqual(i.freshness_errors({'a': 10}, {'a': 10}, {'a': 11}), [])
         for noop, rebuilt in (({'a': 11}, {'a': 12}), ({'a': 10}, {'a': 10}), ({'a': 10}, {})):
@@ -1315,6 +1344,16 @@ class IntegrationTests(unittest.TestCase):
         for args in ([], ['CC=/usr/bin/cc'] * 2, ['CC=/usr/bin/cc -std=gnu99']):
             with self.subTest(args=args), self.assertRaises(h.HarnessError):
                 i.with_compiler({'id': 'bzip2-1.0.8', 'args': args}, {'args': ['CC=/usr/bin/cc']}, Path('/bin/cc'))
+
+    def test_default_lua_fifo_smoke_exchanges_stock_and_rebuilt_bytecode(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        profiles = {name: project for name, (project, _) in cases.items() if project.get('bytecode_smoke')}
+        self.assertEqual(set(profiles), {'lua-5.4.9-parallel-fifo'})
+        fifo = profiles['lua-5.4.9-parallel-fifo']
+        script = i.MANIFEST.parent / i.safe_name(fifo['bytecode_smoke'])
+        self.assertTrue(script.is_file())
+        self.assertEqual(bytes.fromhex(fifo['smoke_stdout_hex']), b'Lua 5.4-rmake|1,2,3\nLua 5.4|1,2,3\n')
 
     def test_lua_compiler_preserves_the_language_flag_outside_the_quoted_path(self):
         plan = json.loads(i.MANIFEST.read_text())
