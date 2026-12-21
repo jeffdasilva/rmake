@@ -5656,9 +5656,11 @@ impl Engine {
                             }
                             failed = true;
                             if self.options.keep_going {
-                                failed_remakes
-                                    .entry(name)
-                                    .or_insert((failure.before, failure.refresh_timestamp));
+                                failed_remakes.entry(name).or_insert((
+                                    failure.before,
+                                    failure.refresh_timestamp,
+                                    Status::Failure,
+                                ));
                             }
                         } else if context.is_none() && self.output.debug_mask().has(Mask::VERBOSE) {
                             let source = self.aliases.resolve(name);
@@ -6428,7 +6430,9 @@ impl Engine {
                     } else if !remake_question && !optional {
                         // An earlier failure selects the remake error pass,
                         // which also reports required out-of-date sources.
-                        failed_remakes.entry(name).or_insert((before, false));
+                        failed_remakes
+                            .entry(name)
+                            .or_insert((before, false, Status::Question));
                     }
                 }
                 failed |= result.failed && !optional;
@@ -6487,7 +6491,8 @@ impl Engine {
                             .or(failed_source_time)
                             .or(failed_implicit_time)
                             .or(before);
-                        failed_remakes.insert(name, (failed_before, refresh_timestamp));
+                        failed_remakes
+                            .insert(name, (failed_before, refresh_timestamp, Status::Failure));
                     }
                 } else if !result.failed {
                     self.database_unchecked_times
@@ -6986,7 +6991,11 @@ impl Engine {
                             if !failed && !optional_remake_failed {
                                 remake_question = true;
                             } else if !remake_question && !remake.file.optional {
-                                failed_remakes.entry(name).or_insert((before, false));
+                                failed_remakes.entry(name).or_insert((
+                                    before,
+                                    false,
+                                    Status::Question,
+                                ));
                             }
                         }
                         optional_remake_failed |= result.failed && remake.file.optional;
@@ -6998,7 +7007,8 @@ impl Engine {
                                         || self.cached_optional_group_peer_failure(name))
                                 {
                                     let refresh_timestamp = result.ran && !result.blocked;
-                                    failed_remakes.insert(name, (before, refresh_timestamp));
+                                    failed_remakes
+                                        .insert(name, (before, refresh_timestamp, Status::Failure));
                                     if terminal_named_dry_reap
                                         && self.options.keep_going
                                         && refresh_timestamp
@@ -7104,11 +7114,28 @@ impl Engine {
                         && outcome.remake_failure.is_optional()
                     {
                         failed = true;
-                        failed_remakes.insert(name, (before, outcome.ran && !outcome.blocked));
+                        failed_remakes.insert(
+                            name,
+                            (before, outcome.ran && !outcome.blocked, Status::Failure),
+                        );
                     }
-                    let Some((before, refresh_timestamp)) = failed_remakes.get_mut(name) else {
+                    let Some((before, refresh_timestamp, status)) = failed_remakes.get_mut(name)
+                    else {
                         continue;
                     };
+                    // A later grouped read can finish a provisional query.
+                    if *status == Status::Question
+                        && self
+                            .file_traversals
+                            .outcome(self.aliases.resolve(name))
+                            .is_some_and(|outcome| {
+                                outcome.database_result == DatabaseResult::ObservedGroup
+                                    && !outcome.fatal
+                                    && outcome.terminal_verdict().is_none()
+                            })
+                    {
+                        continue;
+                    }
                     emit_output(
                         &self.output,
                         &self.program,
