@@ -2037,9 +2037,12 @@ It stays suppressed after [a prior goal](../tests/cases/archive-assumed-clock-gp
 or [an old-file option](../tests/cases/archive-assumed-clock-gpath-old/Makefile).
 Verbose output [prunes the renamed archive](../tests/cases/archive-assumed-clock-gpath-prune-client/Makefile)
 after a prior visit in the same pass. A [merge into another record](../tests/cases/archive-assumed-clock-gpath-prune-merged/Makefile)
-keeps that record's own visit history. These checks cover ordinary archive
-rules. Grouped and double-colon archive declarations still need separate
-qualification.
+keeps that record's own visit history. When a recipe creates the archive
+in a search directory, a later member lookup must preserve the
+[repeated goal summary](../tests/cases/archive-order-recipe-gpath-fresh/Makefile).
+A [declared destination](../tests/cases/archive-order-recipe-gpath-declared/Makefile)
+keeps its own result. These checks cover ordinary archive rules. Grouped
+and double-colon archive declarations still need separate qualification.
 
 The [recursive Lua retry check](project-integration.md#recursive-link-failure-and-retry)
 compares a failed link over the pipe and FIFO jobservers. It requires the

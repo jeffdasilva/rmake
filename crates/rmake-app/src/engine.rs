@@ -11982,7 +11982,14 @@ impl Engine {
                     history.intern(path);
                     history.intern(&name);
                 }
-                self.rename_search_record(archive, path)?;
+                if self.aliases.resolve(archive) == path {
+                    // The member reentered an already renamed archive. Remove
+                    // that temporary key without turning the original rename
+                    // into a merge that would silence a later goal summary.
+                    self.database.file_records.rename(archive, path);
+                } else {
+                    self.rename_search_record(archive, path)?;
+                }
                 if let Some(owner) = retained_owner
                     && let Some(mut outcome) = self.file_traversals.remove_outcome(archive)
                 {
