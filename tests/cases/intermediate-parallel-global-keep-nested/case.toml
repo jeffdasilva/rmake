@@ -1,0 +1,11 @@
+id = "intermediate-parallel-global-keep-nested"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Keep-going visits both a later globally secondary target and its prerequisite."
+provenance = "Original minimized fixture confirmed against two independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-k"]
+
+[expected]
+exit_code = 2
+stdout = "before\nafter\nowner\n"
+stderr = "make: *** [Makefile:4: broken] Error 1\nmake: Target 'all' not remade because of errors.\n"
