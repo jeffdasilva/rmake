@@ -1,0 +1,11 @@
+id = "include-remake-keep-intermediate-query-after-failure"
+requirement = "includes.remake"
+candidate = "required"
+description = "Query mode performs a kept optional include remake and retains the intermediate produced in that phase."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs. The differential snapshot compares file effects."
+args = ["-rR", "--no-print-directory", "-k", "-q"]
+
+[expected]
+exit_code = 1
+stdout = ""
+stderr = ""
