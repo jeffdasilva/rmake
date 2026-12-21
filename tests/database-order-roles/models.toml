@@ -284,6 +284,67 @@ seen_hex = "616c6c0a"
 flags = ["-p"]
 
 [[case]]
+id = "declared-circular-edge-dropped-from-record"
+makefile = "all: z all | n ; @:\n"
+records = ["all: z | n"]
+flags = ["-p", "-n"]
+stderr = "make: Circular all <- all dependency dropped.\n"
+
+[[case]]
+id = "implicit-circular-edge-dropped-from-record"
+makefile = '''
+all: stage
+%: n ; @:
+'''
+records = ["all: n stage"]
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe"]
+stderr = "make: Circular n <- n dependency dropped.\n"
+directory_identity = true
+
+[[case]]
+id = "mutual-cycle-drops-only-the-visited-edge"
+makefile = '''
+all: n ; @:
+n: all z ; @:
+'''
+records = ["all: n"]
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe"]
+stderr = "make: Circular n <- all dependency dropped.\n"
+
+[[case]]
+id = "double-colon-cycle-keeps-branch-local-records"
+makefile = '''
+all:: all z ; @:
+all:: n ; @:
+'''
+records = ["all:: z", "all:: n"]
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe"]
+stderr = "make: Circular all <- all dependency dropped.\n"
+
+[[case]]
+id = "shuffled-cycle-keeps-published-orders"
+makefile = "all: z all | n ; @:\n"
+records = ["all: z | n"]
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe", "--shuffle=reverse"]
+stderr = "make: Circular all <- all dependency dropped.\n"
+
+[[case]]
+id = "late-database-keeps-dropped-edge"
+makefile = "report: report n ; @$(eval MAKEFLAGS += -p):\n"
+records = []
+stderr = "make: Circular report <- report dependency dropped.\n"
+explicit_goal = false
+
+[[case]]
+id = "unvisited-cycle-keeps-declared-edge"
+makefile = '''
+all: ; @:
+unused: unused ; @:
+'''
+records = ["unused: unused", "all:"]
+flags = ["-p", "-n"]
+
+[[case]]
 id = "wait-follows-promoted-occurrence"
 makefile = '''
 all: z | n .WAIT z ; @$(file >>seen,$@:$<:$^:$+:$|:$*):
