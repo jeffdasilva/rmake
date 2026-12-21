@@ -2790,6 +2790,60 @@ fn a_named_secondary_uses_the_scope_of_the_consumer_that_needs_it() {
             "expand leaf.o-Y local\n",
             "mid=y Y src/leaf.o src/leaf.o\n",
         ),
+        (
+            "",
+            "-j2 other z out",
+            Some(5),
+            10,
+            0,
+            "expand leaf.o-Y local\nrmake: 'out' is up to date.\n",
+            "leaf=leaf.o Z local seed seed\nmid=z Z leaf.o leaf.o\n",
+        ),
+        (
+            "",
+            "-j2 -q other z out",
+            Some(5),
+            10,
+            1,
+            "expand leaf.o-Y local\n",
+            "leaf=leaf.o Z local seed seed\n",
+        ),
+        (
+            "",
+            "-j2 -q other out leaf.o",
+            Some(15),
+            10,
+            1,
+            "expand leaf.o-Z local\n",
+            "mid=y Y leaf.o leaf.o\n",
+        ),
+        (
+            "",
+            "-j2 out other z leaf.o",
+            None,
+            10,
+            0,
+            "expand leaf.o-X local\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Z local seed seed\nmid=z Z leaf.o leaf.o\n",
+        ),
+        (
+            "",
+            "-j2 other z out",
+            None,
+            10,
+            0,
+            "expand leaf.o-Y local\nrmake: 'other' is up to date.\nrmake: 'out' is up to date.\n",
+            "leaf=leaf.o Z local seed seed\nmid=z Z leaf.o leaf.o\n",
+        ),
+        (
+            "",
+            "-q leaf.o out",
+            None,
+            10,
+            1,
+            "expand leaf.o-GLOBAL local\n",
+            "leaf=leaf.o GLOBAL local seed seed\n",
+        ),
     ] {
         let source = format!(
             "{search}\n.SECONDARY: x y z leaf.o\n.SECONDEXPANSION:\n\
@@ -2807,8 +2861,13 @@ fn a_named_secondary_uses_the_scope_of_the_consumer_that_needs_it() {
         for (name, clock) in [("out", 20), ("other", 12), ("seed", seed)] {
             project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
         }
+        let path = if search.is_empty() {
+            "leaf.o"
+        } else {
+            "src/leaf.o"
+        };
         if let Some(clock) = leaf {
-            project.file("src/leaf.o", b"source", 1_600_000_000 + clock, 0);
+            project.file(path, b"source", 1_600_000_000 + clock, 0);
         }
         let result = project
             .command_with_builtins()
@@ -2816,7 +2875,7 @@ fn a_named_secondary_uses_the_scope_of_the_consumer_that_needs_it() {
             .args(args.split_ascii_whitespace())
             .output()
             .unwrap();
-        let context = format!("{args} with {search}");
+        let context = format!("{args} with {search}, leaf {leaf:?}, seed {seed}");
         assert_eq!(result.status.code(), Some(status), "{context}: {result:?}");
         assert!(result.stderr.is_empty(), "{context}: {result:?}");
         assert_eq!(result.stdout, stdout.as_bytes(), "{context}");
@@ -2825,14 +2884,58 @@ fn a_named_secondary_uses_the_scope_of_the_consumer_that_needs_it() {
             events.as_bytes(),
             "{context}"
         );
-        for name in ["leaf.o", "x", "y", "z"] {
-            assert!(!project.0.join(name).exists(), "{context}: {name}");
+        for name in ["leaf.o", "src/leaf.o", "x", "y", "z"] {
+            assert_eq!(
+                project.0.join(name).exists(),
+                name == path && leaf.is_some(),
+                "{context}: {name}"
+            );
         }
-        assert_eq!(
-            project.0.join("src/leaf.o").exists(),
-            leaf.is_some(),
-            "{context}"
+    }
+}
+
+#[test]
+fn touching_a_local_secondary_updates_its_clock_for_the_next_consumer() {
+    for (rule, expected) in [
+        (
+            "leaf.o",
+            "expand leaf.o-Y\ntouch leaf.o\ntouch y\ntouch z\ntouch other\nrmake: 'z' is up to date.\ntouch x\ntouch out\n",
+        ),
+        (
+            "%.o",
+            "expand leaf.o-Y\nrmake: 'other' is up to date.\ntouch leaf.o\ntouch z\ntouch x\ntouch y\ntouch out\n",
+        ),
+    ] {
+        let source = format!(
+            ".SECONDARY: x y z leaf.o\n.SECONDEXPANSION:\n\
+             x: scope = X\ny: scope = Y\nz: scope = Z\n\
+             out: x .WAIT y ; @:\nother: y .WAIT z ; @:\n\
+             x y z: leaf.o ; @:\n\
+             {rule}: $$(info expand $$@-$$(scope)) seed ; @:\n"
         );
+        let project = Project::new(source.as_bytes());
+        for (name, clock) in [("out", 20), ("other", 12), ("seed", 10), ("leaf.o", 5)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command_with_builtins()
+            .args([
+                "--jobserver-style=pipe",
+                "-rR",
+                "-j2",
+                "-t",
+                "other",
+                "z",
+                "out",
+            ])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{rule}: {result:?}");
+        assert!(result.stderr.is_empty(), "{rule}: {result:?}");
+        assert_eq!(result.stdout, expected.as_bytes(), "{rule}");
+        for name in ["x", "y", "z"] {
+            assert!(project.0.join(name).is_file(), "{rule}: {name}");
+        }
     }
 }
 
