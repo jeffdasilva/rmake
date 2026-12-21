@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-grouped-touch-overlapping-prerequisite"
+requirement = "includes.remake"
+candidate = "required"
+description = "A trailing include starts an independent prerequisite while its grouped owner is still running. Its own recipe waits for both, and the unchanged named peer supplies a pure-touch reread."
+provenance = "Original simultaneous include-remake case checked with two pinned GNU Make 4.4.1 runs in reset workspaces."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-S", "-t", "child.mk", "all"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 0
+stdout = "read <> value=<old> seen=<anchor>\nread <1> value=<new> seen=<anchor worker overlapping-owner tail>\nmake: Nothing to be done for 'child.mk'.\nmake: Nothing to be done for 'all'.\n"
+stderr = ""
