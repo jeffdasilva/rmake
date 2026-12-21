@@ -1,0 +1,11 @@
+id = "intermediate-remake-cleanup-optional-touch"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "An optional include failure returns to touch mode before ordinary cleanup."
+provenance = "Original remake fixture checked against GNU Make 4.4.1. The filesystem comparison distinguishes actual removal from a printed dry-run command."
+args = ["-rR", "--no-print-directory", "-j2", "-t", "all"]
+
+[expected]
+exit_code = 0
+stdout = "touch all\n"
+stderr = ""

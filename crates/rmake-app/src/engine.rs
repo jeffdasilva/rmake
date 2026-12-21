@@ -7040,6 +7040,12 @@ impl Engine {
                 self.wait_all_jobs();
             }
             let settled_in_ordinary_mode = !MakefileModes::from_options(&self.options).active();
+            let stopping_remake = stopped || self.shutdown.get() != Shutdown::Running;
+            if stopping_remake {
+                // A failed makefile remake exits before restoring the
+                // goal flags. Clean up files in the mode that ran it.
+                self.remove_intermediates();
+            }
             self.set_makefile_modes(modes);
             self.output.set_debug_mask(debug_before_remake);
             self.remaking = false;
@@ -7047,8 +7053,7 @@ impl Engine {
             self.serial_remake_peer_times.clear();
             self.simulated_source_changes.clear();
             self.remake_error_cursor = None;
-            if stopped || self.shutdown.get() != Shutdown::Running {
-                self.remove_intermediates();
+            if stopping_remake {
                 return if self.forced_query_stop && self.shutdown.get() == Shutdown::Running {
                     1
                 } else {

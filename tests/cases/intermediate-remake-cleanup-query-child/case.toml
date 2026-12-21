@@ -1,0 +1,11 @@
+id = "intermediate-remake-cleanup-query-child"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A failed intermediate command during a required include update cleans up before query mode resumes."
+provenance = "Original remake fixture checked against GNU Make 4.4.1. The filesystem comparison distinguishes actual removal from a printed dry-run command."
+args = ["-rR", "--no-print-directory", "-j2", "-q", "all"]
+
+[expected]
+exit_code = 2
+stdout = "rm stamp\n"
+stderr = "Makefile:1: aux.mk: No such file or directory\nmake: *** [Makefile:5: stamp] Error 1\n"
