@@ -268,8 +268,11 @@ class DebugOutputTests(unittest.TestCase):
 
     def test_static_inventory_and_retained_history_hashes(self):
         models = d.models()
-        self.assertEqual(len(models), 1050)
-        self.assertEqual(len({model.id for model in models}), 1050)
+        self.assertEqual(len(models), 1052)
+        self.assertEqual(len({model.id for model in models}), 1052)
+        self.assertEqual({m.id for m in models if m.id.startswith('debug-remake-required-write-before-')},
+                         {'debug-remake-required-write-before-optional-dispatch-stopping',
+                          'debug-remake-required-write-before-optional-dispatch-blocked'})
         self.assertEqual(sum(m.id.startswith('debug-old-file-') for m in models), 10)
         self.assertEqual(sum(m.id.startswith('debug-phony-assumed-') for m in models), 13)
         self.assertEqual(sum(m.id.startswith('debug-newer-query-') for m in models), 11)
