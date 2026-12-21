@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 import re
 import platform
 import shlex
+import shutil
 import stat
 import sys
 import tarfile
@@ -136,9 +137,9 @@ def project_profiles(plan):
         source = sources.get(profile['project'])
         if source is None:
             raise h.HarnessError('integration profile does not name a pinned source')
-        fields = ('args', 'expected_build_stdout_hex', 'expected_build_stderr_hex',
+        fields = ('configure_mode_recovery', 'args', 'expected_build_stdout_hex', 'expected_build_stderr_hex',
                   'configure', 'target', 'watched', 'header', 'header_rebuild',
-                  'smoke', 'smoke_stdout_hex', 'staged_install',
+                  'smoke', 'smoke_stdout_hex', 'bytecode_smoke', 'staged_install',
                   'configuration', 'snapshot', *opt_in_workflows)
         defaults = {field: value for field, value in source.items() if field not in opt_in_workflows}
         case = {**defaults, **{field: profile[field] for field in fields if field in profile}, 'id': name}
@@ -294,6 +295,65 @@ def configuration_stdout_matches(profile, stdout):
             return False
         stdout = stdout[offset:]
     return hashlib.sha256(stdout).hexdigest() == profile['stdout_sha256']
+
+
+XXHASH_ALIASES = ('xxh32sum', 'xxh64sum', 'xxh128sum', 'xxh3sum')
+XXHASH_ALIAS_STDOUT = (b'02cc5d05  empty.input\n'
+                       b'ef46db3751d8e999  empty.input\n'
+                       b'99aa06d3014798d86001c324468d497f  empty.input\n'
+                       b'XXH3_2d06800538d394c2  empty.input\n')
+XXHASH_ALIAS_ERROR = (b'ln: xxh64sum/xxhsum: cannot overwrite directory\n'
+                      b'make: *** [Makefile:137: xxh64sum] Error 1\n'
+                      b"make: Target 'xxhsum_and_links' not remade because of errors.\n")
+
+
+def xxhash_alias_recovery(step, work, files, command, watched):
+    failed_name = 'xxh64sum'
+    obstruction = work / failed_name
+    nested = obstruction / 'xxhsum'
+    nested.mkdir(parents=True)
+    marker = nested / 'keep'
+    marker.write_bytes(b'owned xxHash alias obstruction\n')
+    os.utime(obstruction, ns=(SOURCE_TIME, SOURCE_TIME))
+    blocker = h.snapshot({'work/' + failed_name: obstruction})
+    blocker_stat = obstruction.stat()
+    protected = retained_file_metadata(work, watched)
+    marker_before = retained_file_metadata(work, ('xxh64sum/xxhsum/keep',))
+    links = {'work/' + name: {'mode': 0o777, 'type': 'symlink', 'target': 'xxhsum'} for name in XXHASH_ALIASES}
+    siblings = tuple(name for name in XXHASH_ALIASES if name != failed_name)
+    created_on_failure = {'work/' + name: links['work/' + name] for name in siblings}
+    alias_command = [*command[:-1], 'xxhsum_and_links']
+    failed = step('alias-failed', [*alias_command[:-1], '-k', alias_command[-1]], expected_status=2)
+    recipes = b''.join(os.fsencode(f'ln -sf xxhsum {name}\n') for name in XXHASH_ALIASES)
+    retained_obstruction = obstruction.stat()
+    if (failed.stdout != recipes or failed.stderr != XXHASH_ALIAS_ERROR
+            or failed.filesystem != files | blocker | created_on_failure
+            or not os.path.samestat(blocker_stat, retained_obstruction)
+            or retained_obstruction.st_mtime_ns != blocker_stat.st_mtime_ns
+            or retained_file_metadata(work, marker_before) != marker_before
+            or retained_file_metadata(work, watched) != protected):
+        raise h.HarnessError('alias failure must preserve the blocker and executable while linking each sibling')
+    retained = retained_file_metadata(work, siblings, allow_symlinks=True)
+    marker.unlink()
+    nested.rmdir()
+    obstruction.rmdir()
+
+    retried = step('alias-retry', alias_command)
+    if (retried.stdout != b'ln -sf xxhsum xxh64sum\n' or retried.stderr
+            or retried.filesystem != files | links
+            or retained_file_metadata(work, siblings, allow_symlinks=True) != retained
+            or retained_file_metadata(work, watched) != protected):
+        raise h.HarnessError('alias retry must create only the missing link')
+    after = retained_file_metadata(work, (*XXHASH_ALIASES, *watched), allow_symlinks=True)
+    noop = step('alias-noop', alias_command)
+    smoke = step('alias-smoke', ['/bin/sh', '-ec', '\n'.join(f'./{name} empty.input' for name in XXHASH_ALIASES)], 10)
+    if (noop.stdout != b"make: Nothing to be done for 'xxhsum_and_links'.\n" or noop.stderr
+            or not validate_smoke(smoke, XXHASH_ALIAS_STDOUT)
+            or noop.filesystem != retried.filesystem or smoke.filesystem != retried.filesystem
+            or retained_file_metadata(work, after, allow_symlinks=True) != after):
+        raise h.HarnessError('recovered aliases must preserve their files and select the expected checksums')
+    return {'obstruction_inode': blocker_stat.st_ino, 'retained_after_failure': protected | retained,
+            'retained_after_recovery': after}
 
 
 def validate_smoke(value, expected):
@@ -471,6 +531,17 @@ def retained_file_metadata(work, names, *, allow_symlinks=False):
     return observed
 
 
+def clean_retained_paths(files, patterns):
+    retained = set()
+    for pattern in patterns:
+        match = '/work/' + str(safe_name(pattern))
+        selected = {name for name in files if PurePosixPath('/' + name).match(match)}
+        if not selected or any(files[name]['type'] != 'file' for name in selected):
+            raise h.HarnessError('clean must retain regular build files matching ' + pattern)
+        retained.update(selected)
+    return retained
+
+
 def recover_missing_output(step, work, files, recovery, command, witness):
     name = str(safe_name(recovery['output']))
     output = work / name
@@ -520,6 +591,73 @@ def recover_missing_output(step, work, files, recovery, command, witness):
         if noop.filesystem != recovered.filesystem or witness['noop'] != (after | linked):
             errors.append('no-op modified the recovered archive build')
     return errors
+
+
+BZIP2_PIC_SOURCES = ('blocksort.c', 'huffman.c', 'crctable.c', 'randtable.c', 'compress.c', 'decompress.c', 'bzlib.c')
+BZIP2_SONAME_ERROR = (b"rm: cannot remove 'libbz2.so.1.0': Is a directory\n"
+                     b'make: *** [Makefile-libbz2_so:40: all] Error 1\n')
+BZIP2_SHARED_SMOKE = (
+    'set -e\n'
+    'LD_LIBRARY_PATH="$PWD/shared-build"; export LD_LIBRARY_PATH\n'
+    'LD_TRACE_LOADED_OBJECTS=1 ./shared-build/bzip2-shared | '
+    'awk \'$1 == "libbz2.so.1.0" { print $3 }\'\n'
+    'test ! -e .rmake-bzip2-input && test ! -e .rmake-bzip2-static.bz2 && test ! -e .rmake-bzip2-shared.bz2\n'
+    'printf \'%s\\n\' \'shared bzip2 input\' > .rmake-bzip2-input\n'
+    './bzip2 -c .rmake-bzip2-input > .rmake-bzip2-static.bz2\n'
+    './shared-build/bzip2-shared -c .rmake-bzip2-input > .rmake-bzip2-shared.bz2\n'
+    'cmp .rmake-bzip2-static.bz2 .rmake-bzip2-shared.bz2\n'
+    './shared-build/bzip2-shared -dc .rmake-bzip2-shared.bz2\n'
+    'rm .rmake-bzip2-input .rmake-bzip2-static.bz2 .rmake-bzip2-shared.bz2\n'
+)
+
+
+def bzip2_shared_recovery(step, work, files, command, watched):
+    shared = work / 'shared-build'
+    shared.mkdir()
+    for name in (*BZIP2_PIC_SOURCES, 'bzlib.h', 'bzlib_private.h', 'bzip2.c', 'Makefile-libbz2_so'):
+        shutil.copy2(work / name, shared / name)
+    prepared = files | h.snapshot({'work/shared-build': shared})
+    static = retained_file_metadata(work, watched)
+
+    link = shared / 'libbz2.so.1.0'
+    link.mkdir()
+    marker = link / 'keep'
+    marker.write_bytes(b'owned bzip2 SONAME obstruction\n')
+    link_key = 'work/shared-build/libbz2.so.1.0'
+    blocker = h.snapshot({link_key: link})
+    blocked = retained_file_metadata(work, ('shared-build/libbz2.so.1.0/keep',))
+
+    driver = [*command[:-1], '-s', '-C', 'shared-build', '-f', 'Makefile-libbz2_so',
+              'CFLAGS=-O1 -g0 -D_FILE_OFFSET_BITS=64 -fPIC', 'all']
+    failed = step('bzip2-shared-link-failed', driver, expected_status=2)
+    objects = tuple('shared-build/' + name.removesuffix('.c') + '.o' for name in BZIP2_PIC_SOURCES)
+    linked = ('shared-build/libbz2.so.1.0.8', 'shared-build/bzip2-shared')
+    outputs = h.snapshot({'work/' + name: work / name for name in (*objects, *linked)})
+    if (failed.stdout or not failed.stderr.endswith(BZIP2_SONAME_ERROR)
+            or failed.filesystem != prepared | blocker | outputs
+            or any(not (work / name).read_bytes().startswith(b'\x7fELF') for name in linked)
+            or retained_file_metadata(work, static | blocked) != static | blocked):
+        raise h.HarnessError('bzip2 shared build must complete both ELF outputs before the blocked SONAME link fails')
+
+    pic = retained_file_metadata(work, objects)
+    before_retry = retained_file_metadata(work, linked)
+    marker.unlink()
+    link.rmdir()
+    retried = step('bzip2-shared-link-retry', driver)
+    expected = prepared | outputs | {link_key: {'mode': 0o777, 'type': 'symlink', 'target': 'libbz2.so.1.0.8'}}
+    after_retry = retained_file_metadata(work, linked)
+    if (retried.stdout or retried.filesystem != expected
+            or any(after_retry[name]['mtime_ns'] <= before_retry[name]['mtime_ns'] for name in linked)
+            or retained_file_metadata(work, static | pic) != static | pic):
+        raise h.HarnessError('bzip2 shared retry must relink and restore its SONAME without recompiling the PIC objects')
+
+    smoke = step('bzip2-shared-smoke', ['/bin/sh', '-c', BZIP2_SHARED_SMOKE], 10)
+    if (not validate_smoke(smoke, os.fsencode(link) + b'\nshared bzip2 input\n')
+            or smoke.filesystem != expected
+            or retained_file_metadata(work, static | pic | after_retry) != static | pic | after_retry):
+        raise h.HarnessError('bzip2 shared executable must load the local library and match the static compressor')
+    return {'preserved_static': static, 'preserved_pic': pic, 'linked_before_retry': before_retry,
+            'linked_after_retry': after_retry, 'soname': str(link.relative_to(work))}
 
 
 def blocked_install(step, work, files, install_command, retained):
@@ -804,6 +942,77 @@ def configuration_errors(profile, value):
     return errors
 
 
+GZIP_TEMPLATE_MARKER = b'\n# owned gzip Makefile template remake witness\n'
+GZIP_CONFIG_QUERY = (b' cd . && /bin/bash ./config.status Makefile depfiles\n'
+                     b'config.status: creating Makefile\n'
+                     b'config.status: executing depfiles commands\n')
+GZIP_TOUCH_ERROR = b'make: touch: open: version.c: Is a directory\n'
+
+
+def gzip_configure_modes(step, project, work, files, command):
+    makefile = work / 'Makefile'
+    template = work / 'Makefile.in'
+    version = work / 'version.c'
+    log = work / 'config.log'
+    protected = ('config.status', 'version.h', *project['watched'])
+    build_files = ('version.c', *protected)
+    before = retained_file_metadata(work, build_files)
+    generated_makefile = makefile.read_bytes()
+    log_before = log.read_bytes()
+    template.write_bytes(template.read_bytes() + GZIP_TEMPLATE_MARKER)
+
+    queried = step('configure-query', [*command[:-1], '-q', command[-1]], expected_status=1)
+    changed = {name for name in (files.keys() | queried.filesystem.keys())
+               if files.get(name) != queried.filesystem.get(name)}
+    log_after = log.read_bytes()
+    if (queried.stdout != GZIP_CONFIG_QUERY or queried.stderr
+            or changed != {'work/Makefile', 'work/Makefile.in', 'work/config.log'}
+            or makefile.read_bytes() != generated_makefile + GZIP_TEMPLATE_MARKER
+            or not log_after.startswith(log_before)
+            or log_after[len(log_before):].count(b': creating Makefile\n') != 1
+            or retained_file_metadata(work, build_files) != before):
+        raise h.HarnessError('query must remake only the gzip configuration')
+
+    planned = step('configure-dry-run', [*command[:-1], '-n', command[-1]])
+    if (planned.filesystem != queried.filesystem or planned.stderr
+            or not planned.stdout.startswith(b'rm -f version.c\n')
+            or b' -o gzip ' not in planned.stdout or retained_file_metadata(work, build_files) != before):
+        raise h.HarnessError('dry-run must plan the version and executable rebuild without writing it')
+
+    version.unlink()
+    version.mkdir()
+    marker = version / 'keep'
+    marker.write_bytes(b'owned gzip version obstruction\n')
+    timestamp = before['version.c']['mtime_ns']
+    os.utime(version, ns=(timestamp, timestamp))
+    identity = version.stat()
+    kept = retained_file_metadata(work, ('version.c/keep', *protected))
+    obstructed = queried.filesystem | h.snapshot({'work/version.c': version})
+    failed = step('configure-touch-failed', [*command[:-1], '-t', command[-1]], expected_status=2)
+    after = version.stat()
+    if (failed.stdout or failed.stderr != GZIP_TOUCH_ERROR or failed.filesystem != obstructed
+            or not os.path.samestat(identity, after) or after.st_mtime_ns != identity.st_mtime_ns
+            or retained_file_metadata(work, kept) != kept):
+        raise h.HarnessError('touch must report the version obstruction without changing retained files')
+    marker.unlink()
+    version.rmdir()
+
+    retry = step('configure-retry', command)
+    restored = retained_file_metadata(work, build_files)
+    expected_out = bytes.fromhex(project['expected_build_stdout_hex'])
+    if (retry.stdout != expected_out or retry.stderr or retry.filesystem != queried.filesystem
+            or any(restored[name]['mtime_ns'] <= before[name]['mtime_ns'] for name in ('version.c', 'gzip'))):
+        raise h.HarnessError('normal retry must recreate the version source and gzip executable')
+    warm = step('configure-warm-query', [*command[:-1], '-q', command[-1]])
+    smoke = step('configure-retry-smoke', project['smoke'], 10)
+    if (warm.stdout != expected_out or warm.stderr or warm.filesystem != retry.filesystem
+            or not validate_smoke(smoke, bytes.fromhex(project['smoke_stdout_hex']))
+            or smoke.filesystem != retry.filesystem or retained_file_metadata(work, build_files) != restored):
+        raise h.HarnessError('recovered gzip build must remain unchanged through query and smoke')
+    return {'build_outputs_before': before, 'retained_during_failed_touch': kept, 'build_outputs_after': restored,
+            'obstruction_inode': identity.st_ino, 'remade_makefile_sha256': queried.filesystem['work/Makefile']['sha256']}
+
+
 def edit_configuration(work, build):
     path = work / safe_name(build['path'])
     if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(work):
@@ -865,6 +1074,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     stop_on_unexpected_gnu = stop_on_unexpected_gnu or sdk_module
     change = project.get('header_rebuild')
     expected_steps = 5 if change is not None else 4
+    gzip_modes = project.get('configure_mode_recovery')
+    if gzip_modes:
+        expected_steps += 6
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -882,6 +1094,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     gzip_scripts = project['id'] == 'gzip-1.14'
     if gzip_scripts:
         expected_steps += 4
+    bzip2_shared = project['id'] == 'bzip2-1.0.8'
+    if bzip2_shared:
+        expected_steps += 3
     expected_stdout = {}
     if 'expected_build_stdout_hex' in project:
         expected_stdout.update(dict.fromkeys(
@@ -906,6 +1121,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     if document_stamp:
         expected_steps += 6
     clean_rebuild = project.get('clean_rebuild')
+    alias_recovery = (clean_rebuild or {}).get('cli_alias_recovery')
+    if alias_recovery:
+        expected_steps += 4
     if clean_rebuild is not None:
         expected_steps += 3
         stdout = ('\n'.join(clean_rebuild['stdout_lines']) + '\n').encode()
@@ -913,6 +1131,14 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     staged = project.get('staged_install')
     uninstall = None
     smoke_command = project['smoke']
+    fresh_smoke_command = None
+    if bytecode_smoke := project.get('bytecode_smoke'):
+        if change is None:
+            raise h.HarnessError('Lua bytecode smoke requires a semantic rebuild')
+        witness = MANIFEST.parent / safe_name(bytecode_smoke)
+        fresh_smoke_command = [sys.executable, str(witness), 'fresh']
+        smoke_command = [sys.executable, str(witness), 'rebuilt']
+        row['bytecode_smoke_sha256'] = h.sha256_file(witness)
     if staged is not None:
         if change is None:
             raise h.HarnessError('staged installation requires a semantic rebuild')
@@ -929,6 +1155,13 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             expected_steps += 3
             expected_stdout['uninstall'] = bytes.fromhex(uninstall['stdout_hex'])
             expected_stdout['reinstall'] = expected_stdout['install']
+    manifest_smoke = (clean_rebuild or {}).get('manifest_smoke')
+    clean_smoke_command = None
+    if manifest_smoke:
+        witness = MANIFEST.parent / safe_name(manifest_smoke['script'])
+        smoke_command = [sys.executable, str(witness), 'generate']
+        clean_smoke_command = [sys.executable, str(witness), 'verify']
+        row['manifest_smoke_sha256'] = h.sha256_file(witness)
     if install_retry:
         if project['id'] != ZLIB_SHARED or uninstall is None:
             raise h.HarnessError('installation retry requires the staged shared zlib profile')
@@ -1046,7 +1279,7 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 step('fresh-install', install_command)
             fresh_smoke = None
             if change is not None:
-                fresh_smoke = step('fresh-smoke', smoke_command, 10)
+                fresh_smoke = step('fresh-smoke', fresh_smoke_command or smoke_command, 10)
                 if not validate_smoke(fresh_smoke, bytes.fromhex(change['fresh_smoke_stdout_hex'])):
                     check(['independent fresh executable smoke bytes'])
             noop_observation = step('noop', command)
@@ -1057,6 +1290,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 check(['no-op changed the GNU Patch build'])
             if configuration is not None and fresh_observation.filesystem != noop_observation.filesystem:
                 check(['no-op changed the configured build'])
+            if fresh_smoke_command is not None and fresh_smoke.filesystem != noop_observation.filesystem:
+                check(['no-op changed the Lua build or bytecode inputs'])
             noop = {name: (runtime / 'work' / name).stat().st_mtime_ns for name in project['watched']}
             if guard_gnu and fresh != noop:
                 run['mtime_witness'] = {'fresh': fresh, 'noop': noop}
@@ -1089,9 +1324,26 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 run['generated_script_recovery'] = gzip_script_generation_retry(
                     step, runtime / 'work', steps[-1].filesystem, command, project['watched'])
             smoke = step('smoke', smoke_command, 10)
+            if alias_recovery and validate_smoke(smoke, bytes.fromhex(project['smoke_stdout_hex'])):
+                run['cli_alias_recovery'] = xxhash_alias_recovery(
+                    step, runtime / 'work', smoke.filesystem, command, project['watched'])
             expected_smoke = bytes.fromhex(project['smoke_stdout_hex'])
+            if manifest_smoke:
+                directory = safe_name(manifest_smoke['directory'])
+                artifact_files = [str(directory / safe_name(name)) for name in manifest_smoke['files']]
+                artifact_root = 'work/' + str(directory)
+                artifact_keys = {artifact_root, *('work/' + name for name in artifact_files)}
+                artifact_entries = {key: smoke.filesystem[key] for key in artifact_keys if key in smoke.filesystem}
+                if artifact_entries.keys() != artifact_keys or artifact_entries[artifact_root]['type'] != 'directory':
+                    raise h.HarnessError('checksum generation did not produce its complete witness')
+                clean_input.update(artifact_entries)
+                manifest_before = retained_file_metadata(runtime / 'work', artifact_files)
+                run['manifest_witness'] = {'before_clean': manifest_before}
             if not validate_smoke(smoke, expected_smoke):
                 check(['independent executable smoke bytes'])
+            elif bzip2_shared:
+                run['shared_library_recovery'] = bzip2_shared_recovery(
+                    step, runtime / 'work', smoke.filesystem, command, project['watched'])
             elif uninstall is not None:
                 run['staged_reinstall_witness'] = staged_reinstall(
                     step, runtime / 'work', smoke.filesystem, uninstall['removed'], install_command,
@@ -1113,21 +1365,41 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 recovered_smoke = step('recovered-smoke', smoke_command, 10)
                 if not validate_smoke(recovered_smoke, expected_smoke):
                     check(['independent recovered executable smoke bytes'])
+            if gzip_modes:
+                run['configure_mode_recovery'] = gzip_configure_modes(
+                    step, project, runtime / 'work', smoke.filesystem, command)
             if clean_input is not None:
+                retained = clean_retained_paths(smoke.filesystem, clean_rebuild.get('retain_build_files', ()))
+                expected_clean = clean_input | {name: smoke.filesystem[name] for name in retained}
+                work = runtime / 'work'
+                before_clean = retained_file_metadata(work, [name.removeprefix('work/') for name in retained])
                 cleaned = step('clean', [*command[:-1], 'clean'])
-                absent = {name: not os.path.lexists(runtime / 'work' / safe_name(name))
-                          for name in project['watched']}
-                witness = {'matches_edited_input': cleaned.filesystem == clean_input,
+                absent = {name: not os.path.lexists(work / safe_name(name)) for name in project['watched']}
+                witness = {'matches_edited_input': cleaned.filesystem == expected_clean,
                            'watched_outputs_absent': absent}
                 run['clean_rebuild_witness'] = witness
+                if retained:
+                    surviving = [name.removeprefix('work/') for name in retained
+                                 if cleaned.filesystem.get(name, {}).get('type') == 'file']
+                    witness['retained_before'] = before_clean
+                    witness['retained_after'] = retained_file_metadata(work, surviving)
+                    if witness['retained_after'] != before_clean:
+                        check(['clean modified retained configuration or dependency files'])
                 if not witness['matches_edited_input'] or not all(absent.values()):
-                    check(['clean did not restore the edited source tree'])
+                    check(['clean did not restore the expected edited source tree'])
                 rebuilt_clean = step('rebuild-after-clean', command)
                 witness['matches_pre_clean_build'] = rebuilt_clean.filesystem == smoke.filesystem
                 if not witness['matches_pre_clean_build']:
                     check(['clean rebuild changed the complete build filesystem'])
-                clean_smoke = step('clean-rebuild-smoke', smoke_command, 10)
-                if not validate_smoke(clean_smoke, expected_smoke):
+                clean_smoke = step('clean-rebuild-smoke', clean_smoke_command or smoke_command, 10)
+                expected_clean_smoke = expected_smoke
+                if manifest_smoke:
+                    expected_clean_smoke = bytes.fromhex(manifest_smoke['verify_stdout_hex'])
+                    after = retained_file_metadata(runtime / 'work', artifact_files)
+                    run['manifest_witness']['after_rebuild'] = after
+                    if after != manifest_before or clean_smoke.filesystem != rebuilt_clean.filesystem:
+                        check(['clean and rebuild modified the checksum manifest or its inputs'])
+                if not validate_smoke(clean_smoke, expected_clean_smoke):
                     check(['independent clean rebuild executable smoke bytes'])
             if gzip_stage:
                 run['staged_reinstall_witness'] = staged_gzip_commands(
@@ -1155,6 +1427,10 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
 LUA_LINK_ERROR = (b'make[2]: *** [Makefile:64: lua] Error 1\n'
                   b'make[1]: *** [Makefile:126: linux-noreadline] Error 2\n'
                   b'make: *** [Makefile:55: linux] Error 2\n')
+LUA_ARCHIVE_ERROR = (b'ar: liblua.a: file format not recognized\n'
+                     b'make[2]: *** [Makefile:60: liblua.a] Error 1\n'
+                     b'make[1]: *** [Makefile:126: linux-noreadline] Error 2\n'
+                     b'make: *** [Makefile:55: linux] Error 2\n')
 LUA_SUBMAKE = MANIFEST.parent / 'lua-submake.py'
 LUA_TEST = b'Lua 5.4.9  Copyright (C) 1994-2026 Lua.org, PUC-Rio\n'
 
@@ -1189,20 +1465,79 @@ def check_lua_submakes(runtime, command, drivers, calls):
             raise h.HarnessError('unexpected Lua submake flags')
 
 
+def lua_archive_retry(step, project, work, files, command):
+    outputs = ('src/liblua.a', 'src/lua', 'src/luac')
+    archive = work / outputs[0]
+    objects = {path.relative_to(work).as_posix() for path in archive.parent.glob('*.o')}
+    if not {'src/lapi.o', 'src/lua.o', 'src/luac.o'} <= objects or not archive.read_bytes().startswith(b'!<arch>\n'):
+        raise h.HarnessError('fresh Lua build must produce the archive and both programs')
+    original = retained_file_metadata(work, objects | set(outputs))
+    archive.unlink()
+    archive.mkdir()
+    marker_name = outputs[0] + '/keep'
+    marker = work / marker_name
+    marker.write_bytes(b'blocked Lua archive\n')
+    # Make must try the archive recipe even though its target path exists.
+    stale = min(original[name]['mtime_ns'] for name in objects) - 1
+    os.utime(archive, ns=(stale, stale))
+    obstruction = archive.stat()
+    expect_blocked = files | h.snapshot({'work/' + outputs[0]: archive})
+    kept = {name: original[name] for name in objects.union(outputs[1:])}
+    marker_before = retained_file_metadata(work, [marker_name])
+
+    blocked = step('failed-archive', command, status=2, err=LUA_ARCHIVE_ERROR)
+    lua_output = bytes.fromhex(project['header_rebuild']['fresh_smoke_stdout_hex'])
+    luac = ['/bin/sh', '-ec', "printf '%s\\n' 'return 1 + 2' | ./src/luac -p -"]
+    live_lua = step('blocked-lua-smoke', project['smoke'], out=lua_output)
+    live_luac = step('blocked-luac-smoke', luac)
+    after = archive.stat()
+    retained = retained_file_metadata(work, kept)
+    if (blocked != expect_blocked or live_lua != expect_blocked or live_luac != expect_blocked
+            or retained != kept or retained_file_metadata(work, marker_before) != marker_before
+            or not os.path.samestat(obstruction, after) or after.st_mtime_ns != obstruction.st_mtime_ns):
+        raise h.HarnessError('failed archive or executable check changed the obstruction or retained build')
+    marker.unlink()
+    archive.rmdir()
+
+    retry = step('archive-retry', command)
+    recovered = retained_file_metadata(work, original)
+    if retry != files or any(recovered[name] != original[name] for name in objects):
+        raise h.HarnessError('Lua archive retry changed the build bytes or recompiled retained objects')
+    archive_time = recovered[outputs[0]]['mtime_ns']
+    if any(recovered[name]['mtime_ns'] <= original[name]['mtime_ns']
+           or recovered[name]['mtime_ns'] < archive_time for name in outputs):
+        raise h.HarnessError('Lua archive retry did not rebuild the archive and relink both programs')
+    noop = step('archive-noop', command)
+    smoke = step('recovered-lua-smoke', project['smoke'], out=lua_output)
+    parse = step('recovered-luac-smoke', luac)
+    after_noop = retained_file_metadata(work, original)
+    if noop != files or smoke != files or parse != files or after_noop != recovered:
+        raise h.HarnessError('no-op or executable check changed the recovered Lua build')
+    return {'initial': original, 'blocked_retained': retained, 'retry': recovered, 'noop_retained': after_noop,
+            'obstruction': {'mtime_ns': obstruction.st_mtime_ns, 'inode': obstruction.st_ino,
+                            'marker': marker_before}}
+
+
 def link_retry_campaign(project, fixture, runtime, binaries, plan, parts, *, mixed=False):
-    """Exercise a failed recursive link separately from successful project builds."""
+    """Exercise recursive failures before or during linking, then retry."""
     name = project['id']
+    archive_retry = project.get('archive_retry', False)
+    mixed = mixed or archive_retry
     command = [str(runtime / 'bin/make'), *project['args'], project['target']]
     if mixed:
         command.insert(-1, 'MAKE=/usr/bin/python3 ../../bin/lua-submake.py')
     assignments = [i for i, arg in enumerate(command) if arg.startswith('CC=')]
     if name not in LUA_PROFILES or len(assignments) != 1:
         raise h.HarnessError('link retry requires a reviewed Lua compiler assignment')
-    rejected = command.copy()
-    rejected[assignments[0]] = 'CC=/usr/bin/false'
     case = h.Case(fixture, name, 'integration.link-retry', 'required', (), 120, plan['environment'], {})
-    row = {'id': name, 'runs': [], 'passed': False, 'command': command, 'failed_link_command': rejected,
+    row = {'id': name, 'runs': [], 'passed': False, 'command': command,
            'input': persist_part(parts, name + '-input', h.snapshot({'work': fixture}))}
+    if archive_retry:
+        row['failed_archive_command'] = command
+    else:
+        rejected = command.copy()
+        rejected[assignments[0]] = 'CC=/usr/bin/false'
+        row['failed_link_command'] = rejected
     reference = {}
     drivers = [(binary, ()) for binary in binaries]
     if mixed:
@@ -1259,6 +1594,9 @@ def link_retry_campaign(project, fixture, runtime, binaries, plan, parts, *, mix
                     or not lua.resolve(strict=True).is_relative_to(work.resolve(strict=True))
                     or not os.access(lua, os.X_OK) or not lua.read_bytes().startswith(b'\x7fELF')):
                 raise h.HarnessError('fresh Lua build did not produce the expected executable')
+            if archive_retry:
+                run['archive_retry_witness'] = lua_archive_retry(step, project, work, files, command)
+                continue
             retained = {str(p.relative_to(work)) for p in lua.parent.glob('*.o')}
             retained.update(('src/liblua.a', 'src/luac'))
             if not {'src/lapi.o', 'src/lua.o', 'src/luac.o'} <= retained:
@@ -1379,6 +1717,8 @@ def main(argv=None, *, verify_reference=None):
                                help='build and load a native module against the staged GNU Make SDK')
     campaign_mode.add_argument('--install-retry', action='store_true',
                                help='test a blocked zlib header installation and retry in the same stage')
+    campaign_mode.add_argument('--mixed-lua-archive-retry', action='store_true',
+                               help='recover a blocked Lua archive through mixed recursive FIFO builds')
     campaign_mode.add_argument('--zlib-consumer', action='store_true',
                                help='build and update a static client against the staged zlib headers and archive')
     parser.add_argument('--cc', type=Path,
@@ -1401,6 +1741,8 @@ def main(argv=None, *, verify_reference=None):
         elif args.mixed_patch:
             filename = 'mixed-patch.json'
         args.report = ROOT / 'artifacts/integration' / filename
+        if args.mixed_lua_archive_retry:
+            args.report = args.report.with_name('mixed-lua-archive-retry.json')
     plan = json.loads(MANIFEST.read_text())
     if plan.get('schema_version') != 1:
         raise h.HarnessError('unknown integration manifest schema')
@@ -1427,6 +1769,12 @@ def main(argv=None, *, verify_reference=None):
         cases = {PATCH_FIFO: (dict(project, mixed_patch=True), source)}
     if args.case and set(args.case) - cases.keys():
         parser.error('unknown exact project or profile')
+    if args.mixed_lua_archive_retry:
+        name = 'lua-5.4.9-parallel-fifo'
+        if args.bootstrap_only or args.cc is not None or (args.case and set(args.case) != {name}):
+            parser.error('--mixed-lua-archive-retry requires the pinned Lua FIFO build tools and inputs')
+        case, source = cases[name]
+        cases = {name: (dict(case, archive_retry=True), source)}
     if args.cc is not None and (
             args.bootstrap_only or not args.case or not set(args.case).issubset(ALTERNATE_CC_PROFILES)):
         parser.error('--cc requires explicit --case selections from ' + ', '.join(ALTERNATE_CC_PROFILES))
@@ -1495,6 +1843,10 @@ def main(argv=None, *, verify_reference=None):
                                     else 'recursive Lua link failure and retry')
         report['expected_link_failure'] = {'returncode': 2, 'stdout_hex': '', 'stderr_hex': LUA_LINK_ERROR.hex()}
         report['failure_command'] = {'path': '/usr/bin/false', 'sha256': h.sha256_file(Path('/usr/bin/false'))}
+    if args.mixed_lua_archive_retry:
+        report['classification'] = 'mixed recursive Lua archive failure and retry'
+        report['expected_archive_failure'] = {
+            'returncode': 2, 'stdout_hex': '', 'stderr_hex': LUA_ARCHIVE_ERROR.hex()}
     if args.install_retry:
         report['classification'] = 'staged zlib installation failure and retry'
         report['expected_install_failure'] = {
@@ -1569,7 +1921,7 @@ def main(argv=None, *, verify_reference=None):
                     for path in fixture.rglob('*'):
                         if path.is_file() and not path.is_symlink(): os.utime(path, ns=(SOURCE_TIME, SOURCE_TIME))
                     h.validate_fixture(fixture)
-                if args.link_retry or args.mixed_lua:
+                if args.link_retry or args.mixed_lua or args.mixed_lua_archive_retry:
                     row = link_retry_campaign(project, fixture, runtime, binaries, plan, parts, mixed=args.mixed_lua)
                 elif configuration is not None and 'build' not in configuration:
                     row = configuration_campaign(project, fixture, runtime, binaries, parts,

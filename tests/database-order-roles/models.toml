@@ -666,6 +666,140 @@ flags = ["-p", "-q"]
 status = 1
 
 [[case]]
+id = "global-secondary-nested-leaf-skipped"
+makefile = '''
+all: child ; @:
+child: n ; @:
+.SECONDARY:
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "global-secondary-nested-leaf-updated"
+makefile = '''
+all: child ; @:
+child: n ; @:
+.SECONDARY:
+'''
+records = ["all: child"]
+flags = ["-p"]
+
+[[case]]
+id = "global-secondary-nested-declared-leaf-query"
+makefile = '''
+all: child ; @:
+child: n ; @:
+n:
+.SECONDARY:
+'''
+records = ["all: child"]
+flags = ["-p", "-q"]
+existing = true
+
+[[case]]
+id = "named-secondary-nested-leaf-skipped"
+makefile = '''
+all: child ; @:
+child: n ; @:
+.SECONDARY: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "global-secondary-direct-leaf"
+makefile = '''
+all: n ; @:
+.SECONDARY:
+'''
+records = ["all: n"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "global-secondary-nested-leaf-with-recipe"
+makefile = '''
+all: child ; @:
+child: n ; @:
+n: ; @:
+.SECONDARY:
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-secondary-nested-ordinary-leaf"
+makefile = '''
+all: child ; @:
+child: n ; @:
+.SECONDARY: child
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-intermediate-nested-leaf-skipped"
+makefile = '''
+all: child ; @:
+child: n ; @touch -r n child
+.INTERMEDIATE: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-intermediate-nested-leaf-updated"
+makefile = '''
+all: child ; @:
+child: n ; @touch -r n child; printf built > seen
+.INTERMEDIATE: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+seen_hex = "6275696c74"
+
+[[case]]
+id = "named-intermediate-nested-declared-leaf-query"
+makefile = '''
+all: child ; @:
+child: n ; @:
+n:
+.SECONDARY: child
+.INTERMEDIATE: n
+'''
+records = ["all: child"]
+flags = ["-p", "-q"]
+existing = true
+
+[[case]]
+id = "named-intermediate-direct-leaf"
+makefile = '''
+all: n ; @:
+.INTERMEDIATE: n
+'''
+records = ["all: n"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-intermediate-nested-leaf-with-recipe"
+makefile = '''
+all: child ; @:
+child: n ; @touch -r n child
+n: ; @:
+.INTERMEDIATE: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
 id = "implicit-known-stem-skips-suffix-fallback"
 makefile = '''
 al%: ; @:
@@ -2599,3 +2733,44 @@ lib.a(item.o): ; @printf '%s\n' ran > seen
 records = []
 flags = ["-n", "-p"]
 explicit_goal = false
+
+[[case]]
+id = "required-command-makefile-no-rule"
+makefile = '''
+all: ; @:
+'''
+records = ["all:"]
+flags = ["-p", "-f", "missing.mk"]
+status = 2
+stderr = '''
+make: missing.mk: No such file or directory
+make: *** No rule to make target 'missing.mk'.  Stop.
+'''
+
+[[case]]
+id = "required-command-makefile-no-rule-keep-going"
+makefile = '''
+all: ; @:
+'''
+records = ["all:"]
+flags = ["-p", "-k", "-f", "missing.mk"]
+status = 2
+stderr = '''
+make: missing.mk: No such file or directory
+make: *** No rule to make target 'missing.mk'.
+make: Failed to remake makefile 'missing.mk'.
+'''
+
+[[case]]
+id = "required-command-makefile-failed-recipe"
+makefile = '''
+all: ; @:
+missing.mk: ; @false
+'''
+records = ["all:"]
+flags = ["-p", "-f", "missing.mk"]
+status = 2
+stderr = '''
+make: missing.mk: No such file or directory
+make: *** [Makefile:2: missing.mk] Error 1
+'''
