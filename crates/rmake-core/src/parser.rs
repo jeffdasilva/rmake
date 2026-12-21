@@ -2825,16 +2825,28 @@ impl Database {
             let names = if scan {
                 let mut names = Vec::new();
                 let mut size = 0usize;
-                for (mut name, emit, offset) in crate::filenames::sequence_events(bytes, ARCHIVES) {
-                    let wait_barrier = name == b".WAIT";
-                    let skip = name.len() - crate::filenames::without_dot_prefix(&name).len();
-                    name.drain(..skip);
-                    if session {
-                        name = self.write_filename(&name, offset.saturating_sub(skip));
-                    }
-                    if !emit {
-                        continue;
-                    }
+                let mode = if skip_wait_history {
+                    crate::filenames::FilenameMode::Prerequisites
+                } else {
+                    crate::filenames::FilenameMode::Rule
+                };
+                for event in crate::filenames::sequence_events(bytes, ARCHIVES, mode) {
+                    let (mut name, wait_barrier) = match event {
+                        crate::filenames::FilenameEvent::Name {
+                            mut name,
+                            emit,
+                            offset,
+                        } => {
+                            if session {
+                                name = self.write_filename(&name, offset);
+                            }
+                            if !emit {
+                                continue;
+                            }
+                            (name, false)
+                        }
+                        crate::filenames::FilenameEvent::Wait => (b".WAIT".to_vec(), true),
+                    };
                     if name.starts_with(b"~") {
                         name = self.rule_tilde(&name, context)?.into_owned();
                     }
@@ -5425,7 +5437,7 @@ impl Database {
         let (normal, order) = crate::filenames::split_order(&value);
         let mut dependencies = Vec::new();
         for (text, order_only) in [(normal.as_ref(), false), (order.unwrap_or_default(), true)] {
-            for (name, wait_barrier) in self.prepared_filenames::<true>(text, context, false)? {
+            for (name, wait_barrier) in self.prepared_filenames::<true>(text, context, true)? {
                 let literal_wait = !wait_barrier && name == b".WAIT".as_slice();
                 dependencies.push(Dependency {
                     name: name.into_owned(),
