@@ -212,6 +212,8 @@ class IntegrationTests(unittest.TestCase):
     def test_guarded_project_stops_before_next_phase_engine_or_project_and_retains_raw(self):
         plan = json.loads(i.MANIFEST.read_text())
         project, source = i.project_profiles(plan)['gzip-1.14-parallel-fifo']
+        # Use the gzip build inputs to exercise the shared guarded phases.
+        project = dict(project, id='guarded-gzip')
         phases = ('fresh', 'fresh-smoke', 'noop', 'rebuild', 'smoke')
         build_output = bytes.fromhex(project['expected_build_stdout_hex'])
         stdout = dict.fromkeys(phases, build_output)

@@ -1226,6 +1226,11 @@ class MuslProjectReportsTests(unittest.TestCase):
                     phases = (*phases[:rebuild], 'lua-stage-stock', *phases[rebuild:],
                               'lua-stage-install-luac', 'lua-stage-mixed-load', 'lua-stage-install-lua',
                               'lua-stage-refreshed-load', 'lua-stage-build-noop')
+                gzip_doc = profile_id == 'gzip-1.14-parallel-fifo'
+                doc_retry_phases = ('gzip-doc-generate', 'gzip-doc-generation-failed', 'gzip-doc-check-retry',
+                                    'gzip-doc-current-query', 'gzip-doc-noop')
+                if gzip_doc:
+                    phases += doc_retry_phases
                 prepare = ('configure',) if 'configure' in project else ()
                 prior_run = phases if failing_run == 2 else ()
                 document_stamp = profile_id == smoke.GNU_MAKE_FIFO_CASE
@@ -1259,6 +1264,8 @@ class MuslProjectReportsTests(unittest.TestCase):
                             path = fixture / name
                             path.parent.mkdir(parents=True, exist_ok=True)
                             path.write_bytes(b'pinned Lua package input\n')
+                    if gzip_doc:
+                        (fixture / 'gzip.doc').write_bytes(b'pinned rendered gzip documentation\n')
                     return fixture
 
                 def capture(_command, cwd, _environment, _timeout):
@@ -1329,6 +1336,22 @@ class MuslProjectReportsTests(unittest.TestCase):
                         return integration.LUA_PACKAGE_MIXED, b'', 0, None, False
                     if lua_package and phase == 'lua-stage-refreshed-load':
                         return integration.LUA_PACKAGE_REFRESHED, b'', 0, None, False
+                    if gzip_doc and phase in doc_retry_phases:
+                        if phase in ('gzip-doc-generate', 'gzip-doc-check-retry'):
+                            doc = cwd / 'gzip.doc'
+                            mtime = doc.stat().st_mtime_ns // 1_000_000_000
+                            data = bytearray(integration.gzip.compress(doc.read_bytes(), mtime=mtime))
+                            data[9] = 255
+                            output = cwd / 'gzip.doc.gz'
+                            output.write_bytes(data)
+                            stamp = integration.SOURCE_TIME + (2 if phase == 'gzip-doc-generate' else 3) * 1_000_000_000
+                            os.utime(output, ns=(stamp, stamp))
+                        if phase == 'gzip-doc-generation-failed':
+                            self.assertTrue((cwd / 'gzip.doc.gz-t/keep').is_file())
+                            stderr = (b'/bin/bash: line 1: gzip.doc.gz-t: Is a directory\n'
+                                      b'make: *** [Makefile:2604: gzip.doc.gz] Error 1\n')
+                            return b'', stderr, 2, None, False
+                        return b'', b'', 0, None, False
                     build_phases = ('fresh', 'noop', 'rebuild')
                     expected = dict.fromkeys(build_phases, project.get('expected_build_stdout_hex', ''))
                     expected['smoke'] = project['smoke_stdout_hex']
