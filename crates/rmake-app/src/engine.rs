@@ -9684,13 +9684,18 @@ impl Engine {
                 && !self.special_for_rule(b".NOTINTERMEDIATE", target))
     }
 
+    fn secondary_input(&self, target: &[u8]) -> bool {
+        self.marked_secondary(target) && self.plain_intermediate_input(target)
+    }
+
     // An explicit local .INTERMEDIATE has the same inspection and
     // recipe-scope rules as a secondary. Cleanup eligibility remains
     // separate, including the exemption for requested goals.
     fn scoped_intermediate_input(&self, target: &[u8]) -> bool {
-        (self.marked_secondary(target)
-            || (self.special(b".INTERMEDIATE", target, false) && self.local_secondary_rule(target)))
-            && self.plain_intermediate_input(target)
+        self.secondary_input(target)
+            || (self.special(b".INTERMEDIATE", target, false)
+                && self.local_secondary_rule(target)
+                && self.plain_intermediate_input(target))
     }
 
     fn plain_intermediate_input(&self, target: &[u8]) -> bool {
