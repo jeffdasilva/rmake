@@ -2224,6 +2224,7 @@ pub struct Engine {
     phony_names: Option<Box<HashSet<Vec<u8>>>>,
     intermediates: HashSet<Vec<u8>>,
     cleanup_candidates: Vec<Vec<u8>>,
+    inspected_existing_intermediates: Vec<Vec<u8>>,
     jobserver: Option<Jobserver>,
     unbounded_auth_jobs: bool,
     shuffle: crate::shuffle::Planner,
@@ -2824,6 +2825,7 @@ impl Engine {
             phony_names: None,
             intermediates: HashSet::new(),
             cleanup_candidates: Vec::new(),
+            inspected_existing_intermediates: Vec::new(),
             jobserver: None,
             unbounded_auth_jobs: false,
             shuffle: crate::shuffle::Planner::new(shuffle),
@@ -9514,15 +9516,22 @@ impl Engine {
         if self.interrupt.is_some() && self.options.dry_run {
             return;
         }
-        if self.cleanup_candidates.is_empty() {
+        let inspected = std::mem::take(&mut self.inspected_existing_intermediates);
+        if self.cleanup_candidates.is_empty() && inspected.is_empty() {
             return;
         }
         if self.intermediate_policy.all_secondary || self.intermediate_policy.no_intermediates {
             self.cleanup_candidates.clear();
             return;
         }
+        let rebuilt = inspected.into_iter().filter(|target| {
+            self.file_traversals
+                .outcome(target)
+                .is_some_and(|outcome| outcome.ran_refresh() && !outcome.failed)
+        });
         let created: HashSet<_> = std::mem::take(&mut self.cleanup_candidates)
             .into_iter()
+            .chain(rebuilt)
             .filter(|target| self.intermediate(target))
             .collect();
         if created.is_empty() {
@@ -13837,6 +13846,11 @@ impl Engine {
         } else {
             ImplicitSearchEntry::Intermediate
         };
+        let inspect_existing = !graph_visit
+            && !self.database_implicit.contains(target)
+            && self.special(b".INTERMEDIATE", target, false)
+            && self.plain_intermediate_input(target)
+            && self.inspected_local_time(target).flatten().is_some();
         let Ok(plan) = self.plan_implicit_update(target, debug_depth, entry) else {
             return false;
         };
@@ -13852,6 +13866,11 @@ impl Engine {
             self.database_secondary.insert(target.to_vec());
         }
         if let Some(plan) = plan {
+            if inspect_existing && plan.selection.rule.group.is_none() {
+                // GNU tries the recipe before it checks the existing clock.
+                // The file remains intermediate if the recipe later rebuilds it.
+                self.inspected_existing_intermediates.push(target.to_vec());
+            }
             let _ = self.install_implicit_plan(plan, ImplicitPlacement::Root);
         } else if let Some(dependencies) = default_dependencies
             && let Some(mut rule) = self.default_update_rule(target, debug_depth, graph_visit)
