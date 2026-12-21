@@ -233,6 +233,17 @@ their identity and timestamps.
 The native AArch64 glibc job runs both Lua profiles with the optimized rmake
 build and uploads the reports for the pipe and FIFO comparisons.
 
+### Mixed recursive Lua archive failure and retry
+
+Run `make test-integration-mixed-lua-archive-retry` for a separate FIFO
+failure in the Lua build. A directory blocks `liblua.a`, so the real
+archiver fails at the inner Make. Both existing executables must run with
+the archive blocked, and all objects must keep their bytes and identity.
+After the directory is removed, the archive and both executables must be
+recreated with their original bytes. The report checks their newer clocks,
+an unchanged no-op, both executable smokes, and the recursive handoffs in
+each direction.
+
 ### Recursive link failure and retry
 
 Run `make test-integration-retry` to exercise a failed link under both Lua
