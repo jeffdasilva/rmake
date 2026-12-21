@@ -1219,6 +1219,13 @@ class MuslProjectReportsTests(unittest.TestCase):
                 phases = ('fresh', 'noop', 'rebuild', 'smoke')
                 if semantic_change is not None:
                     phases = ('fresh', 'fresh-smoke', *phases[1:])
+                lua_package = profile_id == 'lua-5.4.9-parallel-fifo'
+                lua_install_phases = ('lua-stage-stock', 'lua-stage-install-luac', 'lua-stage-install-lua')
+                if lua_package:
+                    rebuild = phases.index('rebuild')
+                    phases = (*phases[:rebuild], 'lua-stage-stock', *phases[rebuild:],
+                              'lua-stage-install-luac', 'lua-stage-mixed-load', 'lua-stage-install-lua',
+                              'lua-stage-refreshed-load', 'lua-stage-build-noop')
                 prepare = ('configure',) if 'configure' in project else ()
                 prior_run = phases if failing_run == 2 else ()
                 document_stamp = profile_id == smoke.GNU_MAKE_FIFO_CASE
@@ -1247,6 +1254,11 @@ class MuslProjectReportsTests(unittest.TestCase):
                     if bzip2_package:
                         for name in set(integration.BZIP2_STAGE_COPIES.values()) - {'bzip2', 'bzip2recover', 'libbz2.a'}:
                             (fixture / name).write_bytes(b'pinned bzip2 package input\n')
+                    if lua_package:
+                        for name in set(integration.LUA_PACKAGE_FILES.values()) - set(project['watched']) - {project['header']}:
+                            path = fixture / name
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            path.write_bytes(b'pinned Lua package input\n')
                     return fixture
 
                 def capture(_command, cwd, _environment, _timeout):
@@ -1269,7 +1281,10 @@ class MuslProjectReportsTests(unittest.TestCase):
                         for name in project['watched']:
                             path = cwd / name
                             path.parent.mkdir(parents=True, exist_ok=True)
-                            path.write_bytes(b'!<arch>\n' if path.suffix == '.a' else b'\x7fELF')
+                            content = b'!<arch>\n' if path.suffix == '.a' else b'\x7fELF'
+                            if lua_package and name in ('src/lua', 'src/luac'):
+                                content += phase.encode('ascii')
+                            path.write_bytes(content)
                             os.utime(path, ns=(stamp, stamp))
                     if bzip2_package and phase in package_phases:
                         stage = cwd / 'stage'
@@ -1297,6 +1312,23 @@ class MuslProjectReportsTests(unittest.TestCase):
                         if phase == 'bzip2-stage-installed-smoke':
                             return b'[stage] bzip2 payload\n[stage] bzip2 payload\n', b'', 0, None, False
                         return b'', b'', 0, None, False
+                    if lua_package and phase in lua_install_phases:
+                        stage = cwd / 'stage'
+                        for name, source in integration.LUA_PACKAGE_FILES.items():
+                            if (phase, name) in (('lua-stage-install-luac', 'bin/lua'), ('lua-stage-install-lua', 'bin/luac')):
+                                continue
+                            path = stage / name
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            path.write_bytes((cwd / source).read_bytes())
+                            path.chmod(0o755 if name.startswith('bin/') else 0o644)
+                        for name in integration.LUA_PACKAGE_DIRS:
+                            (cwd / name.removeprefix('work/')).mkdir(parents=True, exist_ok=True)
+                        return b'', b'', 0, None, False
+                    if lua_package and phase == 'lua-stage-mixed-load':
+                        (cwd / integration.LUA_PACKAGE_CHUNK).write_bytes(b'\x1bLua mock chunk')
+                        return integration.LUA_PACKAGE_MIXED, b'', 0, None, False
+                    if lua_package and phase == 'lua-stage-refreshed-load':
+                        return integration.LUA_PACKAGE_REFRESHED, b'', 0, None, False
                     build_phases = ('fresh', 'noop', 'rebuild')
                     expected = dict.fromkeys(build_phases, project.get('expected_build_stdout_hex', ''))
                     expected['smoke'] = project['smoke_stdout_hex']
