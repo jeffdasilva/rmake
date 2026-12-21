@@ -42,6 +42,9 @@ INSTALL_ERROR = (b"mkdir: cannot create directory 'stage/usr/include': File exis
                  b"cp: target 'stage/usr/include': Not a directory\n"
                  b"make: *** [Makefile:346: install] Error 1\n")
 
+GZIP_PROFILES = ('gzip-1.14', 'gzip-1.14-parallel-fifo')
+ALTERNATE_CC_PROFILES += GZIP_PROFILES
+
 
 def safe_name(value):
     path = PurePosixPath(value)
@@ -157,6 +160,9 @@ def with_compiler(project, plan, compiler):
         raise h.HarnessError(f'{name} configure requires a compiler path containing only A-Z, a-z, 0-9, _./+-')
     # The assignment becomes a shell command after Make expands its value.
     command_args[operands[0]] = 'CC=' + shlex.quote(str(compiler)).replace('$', '$$') + suffix
+    if project['id'] in GZIP_PROFILES:
+        # Autoconf can add a C dialect option to CC. Keep that binding.
+        del command_args[operands[0]]
     return dict(project, args=command_args)
 
 
@@ -189,6 +195,36 @@ def raw_observation(value, *, filesystem_complete=True):
     if not filesystem_complete:
         raw['filesystem_complete'] = False
     return raw
+
+
+def gzip_compiler_launcher(prepare, runtime, compiler):
+    source_bin, runtime_bin = prepare / 'bin', runtime / 'bin'
+    source_bin.mkdir()
+    runtime_bin.mkdir(exist_ok=True)
+    launcher = source_bin / 'rmake-gzip-cc'
+    launcher.write_bytes(b'#!/bin/sh\nexec ' + os.fsencode(shlex.quote(str(compiler))) + b' "$@"\n')
+    launcher.chmod(0o700)
+    alias = runtime_bin / launcher.name
+    alias.unlink(missing_ok=True)
+    alias.symlink_to(launcher)
+    return launcher
+
+
+def gzip_configured_compiler(fixture, program):
+    expected = re.compile(rb'CC = ' + re.escape(os.fsencode(program)) + rb'(?: -std=[a-z][a-z0-9]*)?')
+    binding = None
+    for name in ('Makefile', 'lib/Makefile', 'tests/Makefile'):
+        makefile = fixture / name
+        if makefile.is_symlink() or not makefile.is_file():
+            return None
+        definitions = [line for line in makefile.read_bytes().splitlines() if line.startswith(b'CC = ')]
+        if len(definitions) != 1 or not expected.fullmatch(definitions[0]):
+            return None
+        current = definitions[0].removeprefix(b'CC = ')
+        if binding is not None and current != binding:
+            return None
+        binding = current
+    return binding.decode('ascii')
 
 
 def compare_ordinary_case(case, workspace, reference, candidate, *, retain_observations):
@@ -1242,6 +1278,10 @@ def main(argv=None, *, verify_reference=None):
                 configure_env = {**plan['environment'], 'CC': str(compiler), 'CFLAGS': '-O1 -g0'}
                 if 'staged_install' in project:
                     configure_env['LDCONFIG'] = ':'
+                launcher = None
+                if args.cc is not None and project['id'] in GZIP_PROFILES:
+                    launcher = gzip_compiler_launcher(prepare, runtime, compiler)
+                    configure_env['CC'] = launcher.name
                 environment = h.clean_environment(prepare, configure_env)
                 if args.gnu_sdk_module:
                     module = fixture / 'sdk-module'
@@ -1252,12 +1292,19 @@ def main(argv=None, *, verify_reference=None):
                 preparation = None
                 if project.get('configure'):
                     out, err, status, limit, leftovers = h.capture(project['configure'], fixture, environment, 60)
-                    preparation = persist_part(parts, project['id'] + '-prepare',
-                                               {'stdout_hex': out.hex(), 'stderr_hex': err.hex(), 'status': status,
-                                                'limit': limit, 'leftovers': leftovers})
+                    prepared = {'stdout_hex': out.hex(), 'stderr_hex': err.hex(), 'status': status,
+                                'limit': limit, 'leftovers': leftovers}
+                    configured_cc = None
+                    if launcher is not None:
+                        if (status, limit, leftovers) == (0, None, False):
+                            configured_cc = gzip_configured_compiler(fixture, launcher.name)
+                        prepared['compiler'] = {'launcher_sha256': h.sha256_file(launcher), 'command': configured_cc}
+                    preparation = persist_part(parts, project['id'] + '-prepare', prepared)
                     error = None
                     if (status, limit, leftovers) != (0, None, False):
                         error = 'common configure preparation failed'
+                    elif launcher is not None and configured_cc is None:
+                        error = 'GNU gzip configure did not select one consistent compiler in its recursive Makefiles'
                     elif args.cc is not None and project['id'] in ZLIB_PROFILES and not zlib_compiler_matches(
                             fixture / 'Makefile', compiler, shared='staged_install' in project):
                         error = 'zlib configure did not select the requested compiler and link command'

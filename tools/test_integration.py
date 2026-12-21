@@ -1091,6 +1091,28 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(saved['compiler'], {'path': str(compiler)})
             self.assertEqual(saved['build_tools']['cc'], {'path': '/usr/bin/cc'})
 
+    def test_gzip_keeps_only_the_verified_configured_compiler_assignment(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        for name in i.GZIP_PROFILES:
+            with self.subTest(profile=name):
+                project, _ = cases[name]
+                configured = i.with_compiler(project, plan, Path('/compiler path/cc'))
+                self.assertEqual(configured['args'], [arg for arg in project['args'] if not arg.startswith('CC=')])
+                self.assertIn('CC=/usr/bin/cc', project['args'])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('Makefile', 'lib/Makefile', 'tests/Makefile'):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'CC = rmake-gzip-cc -std=gnu23\n')
+            self.assertEqual(i.gzip_configured_compiler(root, 'rmake-gzip-cc'), 'rmake-gzip-cc -std=gnu23')
+            for assignment in (b'CC = cc\n', b'CC = rmake-gzip-cc\n',
+                               b'CC = rmake-gzip-cc -std=gnu23\nCC = cc\n'):
+                with self.subTest(assignment=assignment):
+                    (root / 'lib/Makefile').write_bytes(assignment)
+                    self.assertIsNone(i.gzip_configured_compiler(root, 'rmake-gzip-cc'))
+
     def test_compiler_override_keeps_each_build_mode_and_reuses_the_pinned_archive(self):
         plan = json.loads(i.MANIFEST.read_text())
         cases = i.project_profiles(plan)
@@ -1289,7 +1311,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_explicit_cc_rejects_unqualified_selections_before_archive_or_execution(self):
         for selection in ([], ['--case', 'sed-4.10'], ['--case', 'xxhash-0.8.3', '--bootstrap-only'],
-                          ['--case', 'zlib-1.3.2', '--case', 'gzip-1.14']):
+                          ['--case', 'zlib-1.3.2', '--case', 'busybox-1.37.0']):
             with self.subTest(selection=selection):
                 with patch.object(i, 'archive_for') as archive, patch.object(h, 'executable_identity') as execute:
                     with self.assertRaises(SystemExit) as error:
