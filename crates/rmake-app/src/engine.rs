@@ -19208,8 +19208,11 @@ impl Engine {
         {
             return None;
         }
-        let required_before = Self::regular_remake_clock(required)?;
-        let required_identity = self.parallel_jobs.primary.get(required)?.identity;
+        Self::regular_remake_clock(required)?;
+        let required_job = self.parallel_jobs.primary.get(required)?;
+        // The required worker can write the file before its sibling starts.
+        let required_before = required_job.before?;
+        let required_identity = required_job.identity;
         let branches = &self.pending_double_colon.get(required)?.branches;
         let no_required_tail_remains = branches.is_empty();
         let only_synthetic_tail_remains =
