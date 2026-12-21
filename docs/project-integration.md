@@ -122,6 +122,12 @@ The rebuilt executable verifies the same manifest, and the report checks that
 the manifest and both inputs kept their identities. The set of compiler
 objects can vary with the host architecture.
 
+Before cleanup, the xxHash profile also runs the upstream `xxhsum_and_links` target
+with keep-going. A private directory obstructs the `xxh64sum` recipe while the
+other aliases succeed. Removing the obstruction and retrying must create only
+the missing link. All four aliases must select their own checksum algorithm
+and preserve the executable and existing links.
+
 The serial [zlib 1.3.2](https://zlib.net/) profile watches `adler32.o`, `libz.a`
 and `minigzip`, then checks a compression/decompression round trip. Both serial
 profiles append an original comment to their watched header to trigger a rebuild.
