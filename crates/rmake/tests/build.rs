@@ -2975,9 +2975,7 @@ fn a_named_secondary_uses_the_scope_of_the_consumer_that_needs_it() {
     }
 }
 
-#[test]
-fn inferred_secondaries_use_the_updating_parent_without_repeating_expansion() {
-    let source = br#".SECONDARY: x y z leaf.o
+const INFERRED_SECONDARY_CLIENTS: &[u8] = br#".SECONDARY: x y z leaf.o
 .SECONDEXPANSION:
 scope := GLOBAL
 x: scope = X
@@ -2989,6 +2987,9 @@ other: y .WAIT z ; @$(file >>events,other $^ $?):
 x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):
 %.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):
 "#;
+
+#[test]
+fn inferred_secondaries_use_the_updating_parent_without_repeating_expansion() {
     // The same existing leaf can be inspected under x and updated under
     // y or z. Visiting y as a goal first also changes the next age check.
     for (args, has_y, seed, leaf, status, stdout, events) in [
@@ -2996,7 +2997,7 @@ x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):
             "-j2 out other z leaf.o",
             false,
             10,
-            5,
+            Some(5),
             0,
             "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\nrmake: 'leaf.o' is up to date.\n",
             "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\n",
@@ -3005,7 +3006,7 @@ x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):
             "-j2 -kq out other leaf.o",
             false,
             10,
-            5,
+            Some(5),
             1,
             "expand leaf.o-X\n",
             "leaf=leaf.o Z seed seed\n",
@@ -3014,7 +3015,7 @@ x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):
             "-j2 out other z leaf.o",
             true,
             30,
-            15,
+            Some(15),
             0,
             "expand leaf.o-X\nrmake: 'z' is up to date.\nrmake: 'leaf.o' is up to date.\n",
             "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nout x y \nmid=z Z leaf.o leaf.o\nother y z y\n",
@@ -3023,7 +3024,7 @@ x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):
             "-j2 y out other leaf.o",
             false,
             30,
-            15,
+            Some(15),
             0,
             "expand leaf.o-Y\nrmake: 'out' is up to date.\nrmake: 'leaf.o' is up to date.\n",
             "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=z Z leaf.o leaf.o\nother y z \n",
@@ -3032,7 +3033,7 @@ x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):
             "-j1 other z out",
             false,
             30,
-            15,
+            Some(15),
             0,
             "expand leaf.o-Y\nrmake: 'z' is up to date.\n",
             "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=z Z leaf.o leaf.o\nother y z \nmid=x X leaf.o leaf.o\nout x y \n",
@@ -3041,15 +3042,83 @@ x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):
             "-j2 -n other z out",
             false,
             10,
-            5,
+            Some(5),
             0,
             "expand leaf.o-Y\nrmake: 'other' is up to date.\n:\n:\n:\n:\n:\n",
             "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y x y\n",
         ),
+        // A missing leaf can stay absent after a successful recipe.
+        // Its inputs still participate in later freshness checks.
+        (
+            "-j2 out other leaf.o",
+            false,
+            10,
+            None,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 out other",
+            false,
+            16,
+            None,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=z Z leaf.o leaf.o\nother y z \n",
+        ),
+        (
+            "-j1 other out leaf.o",
+            true,
+            10,
+            None,
+            0,
+            "expand leaf.o-Y\nrmake: 'out' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+        (
+            "-j2 out other leaf.o",
+            true,
+            30,
+            None,
+            0,
+            "expand leaf.o-X\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o \nmid=x X leaf.o leaf.o\nout x y \nmid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+        (
+            "-j2 -n other z out",
+            false,
+            10,
+            None,
+            0,
+            "expand leaf.o-Y\nrmake: 'other' is up to date.\n:\n:\n:\n:\n:\n",
+            "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y x y\n",
+        ),
+        (
+            "-j2 -kq out other leaf.o",
+            false,
+            10,
+            None,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 leaf.o out other",
+            false,
+            10,
+            None,
+            0,
+            "expand leaf.o-GLOBAL\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\n",
+            "leaf=leaf.o GLOBAL seed seed\n",
+        ),
     ] {
-        let project = Project::new(source);
-        for (name, age) in [("out", 20), ("other", 12), ("seed", seed), ("leaf.o", leaf)] {
+        let project = Project::new(INFERRED_SECONDARY_CLIENTS);
+        for (name, age) in [("out", 20), ("other", 12), ("seed", seed)] {
             project.file(name, name.as_bytes(), 1_600_000_000 + age, 0);
+        }
+        if let Some(age) = leaf {
+            project.file("leaf.o", b"leaf.o", 1_600_000_000 + age, 0);
         }
         if has_y {
             project.file("y", b"y", 1_600_000_014, 0);
@@ -3068,10 +3137,47 @@ x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):
             events.as_bytes(),
             "{args} {seed} {has_y}"
         );
-        assert_eq!(fs::read(project.0.join("leaf.o")).unwrap(), b"leaf.o");
+        let path = project.0.join("leaf.o");
+        if leaf.is_some() {
+            assert_eq!(fs::read(path).unwrap(), b"leaf.o");
+        } else {
+            assert!(!path.exists(), "{args} {seed} {has_y}");
+        }
         assert_eq!(project.0.join("y").exists(), has_y);
         assert!(!project.0.join("x").exists());
         assert!(!project.0.join("z").exists());
+    }
+}
+
+#[test]
+fn missing_secondary_without_an_applicable_pattern_keeps_its_diagnostic_parent() {
+    let source = std::str::from_utf8(INFERRED_SECONDARY_CLIENTS).unwrap();
+    let (base, _) = source.split_once("%.o:").unwrap();
+    for suffix in ["", "%.other: seed ; @:\n"] {
+        let project = Project::new(format!("{base}{suffix}").as_bytes());
+        for (name, age) in [("out", 20), ("other", 12), ("seed", 10)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + age, 0);
+        }
+        let result = project
+            .command()
+            .args([
+                "--jobserver-style=pipe",
+                "-j2",
+                "-kq",
+                "out",
+                "leaf.o",
+                "other",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty(), "{result:?}");
+        assert_eq!(
+            result.stderr,
+            b"rmake: *** No rule to make target 'leaf.o', needed by 'y'.\n"
+        );
+        assert!(!project.0.join("events").exists());
+        assert!(!project.0.join("leaf.o").exists());
     }
 }
 
