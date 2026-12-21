@@ -104,6 +104,13 @@ another consumer triggers the recipe. The recipe can inherit the later
 parent's scope while using the saved prerequisites, file-local bindings,
 and activated pattern declarations.
 
+The same distinction applies to local files under `-j`. For example, let
+`other` depend on `y .WAIT z` and give both intermediates a shared local
+`leaf.o`. If `other` stays current, a separate request for `z` can run
+the leaf recipe with the variables of `z` after it expanded inputs with
+those of `y`. A query can expand the recipe without advancing the file's
+clock. A successful touch counts as an update for subsequent consumers.
+
 ## Assignment timing and stored values
 
 | Form | Observed behavior |
