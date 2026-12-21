@@ -1855,6 +1855,13 @@ struct ArchiveCompletion {
     known: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArchiveReadPhase {
+    Search,
+    GoalPreflight,
+    Refresh,
+}
+
 struct ArchiveLocation {
     refresh: bool,
     member_time: Option<SystemTime>,
@@ -9689,7 +9696,7 @@ impl Engine {
         }
         if archive
             && !self.path_observations.contains_key(target)
-            && self.archive_metadata_error(target, true)
+            && self.archive_metadata_error(target, ArchiveReadPhase::Search)
         {
             return Err(());
         }
@@ -11581,7 +11588,7 @@ impl Engine {
         if !failed
             && (!mode || outcome.completion == CompletionTime::Refresh)
             && !pending
-            && self.archive_metadata_error(&target, false)
+            && self.archive_metadata_error(&target, ArchiveReadPhase::Refresh)
         {
             failed = true;
             outcome.fatal = true;
@@ -11924,7 +11931,7 @@ impl Engine {
         }
         if let Some((archive, member)) = rmake_core::filenames::archive_parts(target) {
             let location = self
-                .archive_location_for(target, false)
+                .archive_location_for(target, ArchiveReadPhase::Search)
                 .map_err(|error| self.expansion_error(None, &error))?;
             if let Some(path) = &location.path
                 && self.database.file_records.contains(archive)
@@ -12991,8 +12998,9 @@ impl Engine {
     fn archive_location_for(
         &mut self,
         target: &[u8],
-        refresh: bool,
+        phase: ArchiveReadPhase,
     ) -> Result<ArchiveLocation, ExpandError> {
+        let refresh = phase == ArchiveReadPhase::Refresh;
         let (archive, member) =
             rmake_core::filenames::archive_parts(target).expect("archive reference");
         if member.starts_with(b"(") && member.ends_with(b")") {
@@ -13024,12 +13032,22 @@ impl Engine {
         } else {
             None
         };
-        if let Some(history) = self.database.database_history()
+        let history = self.database.database_history();
+        if let Some(history) = history
             && !self.database.file_records.contains(archive)
         {
             history.intern(archive);
         }
-        if rebuilt_from.is_some() {
+        // The goal preflight can discover a missing archive before its
+        // ordinary timestamp visit. Search-directory ownership also has its
+        // own lookup history, independent of the local member observation.
+        let local_lookup = history.is_some()
+            && (local_time.is_some()
+                || (phase != ArchiveReadPhase::GoalPreflight
+                    && (!self.vpath_searchable(&container)
+                        || (self.database.vpath_directories(&container).next().is_none()
+                            && self.vpath_dirs.iter().all(|path| path == b".")))));
+        if rebuilt_from.is_some() || local_lookup {
             self.database.file_records.enter_prerequisite(archive);
         } else {
             self.database.file_records.insert(archive);
@@ -13165,9 +13183,10 @@ impl Engine {
                         .get(&id)
                         .is_some_and(|owner| owner.original == archive)
                 });
-            if tentative_rebuild || self.retained_permanent_archive(path) {
-                // ar_member_date looks up the searched container before reading
-                // the member date, including after a local member rebuild.
+            let local_scan = location.path.is_none() && previous.is_none();
+            if local_scan || tentative_rebuild || self.retained_permanent_archive(path) {
+                // The member scan resolves the selected archive in the file
+                // table after its timestamp observation.
                 history.record_file_lookup(path);
             }
         }
@@ -13205,7 +13224,7 @@ impl Engine {
         target: &[u8],
         check_clock: bool,
     ) -> Result<(PathObservation, bool), ExpandError> {
-        let location = self.archive_location_for(target, false)?;
+        let location = self.archive_location_for(target, ArchiveReadPhase::Search)?;
         self.archive_observation_at(target, &location, check_clock.then_some(target))
             .map(|observation| (observation, location.container_time.is_some()))
     }
@@ -17083,7 +17102,8 @@ impl Engine {
         }
     }
 
-    fn archive_metadata_error(&mut self, target: &[u8], search: bool) -> bool {
+    fn archive_metadata_error(&mut self, target: &[u8], phase: ArchiveReadPhase) -> bool {
+        let search = phase != ArchiveReadPhase::Refresh;
         let Some((_, member)) = rmake_core::filenames::archive_parts(target) else {
             return false;
         };
@@ -17097,7 +17117,7 @@ impl Engine {
         if !search && self.archive_completion_times.contains_key(target) {
             return false;
         }
-        let location = match self.archive_location_for(target, !search) {
+        let location = match self.archive_location_for(target, phase) {
             Ok(location) => location,
             Err(error) => {
                 self.expansion_error(None, &error);
@@ -17256,7 +17276,12 @@ impl Engine {
             && !self.pending(target)
         {
             self.delay_clock_checks = goal_clock;
-            let error = self.archive_metadata_error(target, true);
+            let phase = if goal_clock {
+                ArchiveReadPhase::GoalPreflight
+            } else {
+                ArchiveReadPhase::Search
+            };
+            let error = self.archive_metadata_error(target, phase);
             self.delay_clock_checks = false;
             error
         } else {
@@ -17306,7 +17331,7 @@ impl Engine {
                 CompletionTime::Refresh | CompletionTime::ArchiveUnknown
             )
             && !self.pending(target)
-            && self.archive_metadata_error(target, false)
+            && self.archive_metadata_error(target, ArchiveReadPhase::Refresh)
         {
             outcome.failed = true;
             outcome.fatal = true;
@@ -22466,6 +22491,11 @@ impl Engine {
             } else {
                 self.observe_updated(dependency, child)
             };
+            if first && !pending && child.question_outdated && !child.failed {
+                // The question verdict still leaves check_dep's timestamp
+                // observation to the parent before it stops scanning.
+                self.record_unchecked_archive_lookup(dependency);
+            }
             if observe_recipe_less {
                 // GNU checks for a change during this visit before comparing
                 // the prerequisite to its parent's timestamp. Hidden normal
@@ -22550,6 +22580,17 @@ impl Engine {
                 state.stale |= !occurrence.order_only;
             }
             (child, pending)
+        }
+    }
+
+    fn record_unchecked_archive_lookup(&self, target: &[u8]) {
+        if let Some(history) = self.database.database_history()
+            && let Some((archive, _)) = rmake_core::filenames::archive_parts(target)
+            && self.archive_reads.borrow().as_ref().is_some_and(|reads| {
+                reads.unchecked_member_times.contains(target) && !reads.paths.contains_key(target)
+            })
+        {
+            history.record_file_lookup(archive);
         }
     }
 
@@ -22782,6 +22823,31 @@ impl Engine {
                 });
             } else {
                 captured.retain(|dependency| !dropped.contains(&dependency.name));
+            }
+        }
+        if !outcome.failed
+            && !outcome.question_outdated
+            && group.is_none()
+            && self.database.database_history().is_some()
+            && self
+                .archive_reads
+                .borrow()
+                .as_ref()
+                .is_some_and(|reads| !reads.unchecked_member_times.is_empty())
+        {
+            // The final prerequisite comparison follows the checks made while
+            // updating each dependency. A missing archive never supplied a
+            // cached member timestamp for this last read.
+            for dependency in &recipe_rule.dependencies {
+                let name = dependency.name.as_slice();
+                if !dropped.contains(name)
+                    && self
+                        .file_traversals
+                        .outcome(name)
+                        .is_some_and(|child| child.completion == CompletionTime::ArchiveUnknown)
+                {
+                    self.record_unchecked_archive_lookup(name);
+                }
             }
         }
         let automatic_drops = display_rule.is_none().then_some(&dropped);
@@ -23486,7 +23552,7 @@ impl Engine {
             if !outcome.failed
                 && outcome.completion == CompletionTime::Refresh
                 && !self.pending(target)
-                && self.archive_metadata_error(target, false)
+                && self.archive_metadata_error(target, ArchiveReadPhase::Refresh)
             {
                 outcome.failed = true;
                 outcome.fatal = true;

@@ -254,15 +254,51 @@ fn archive_rule_members_keep_dot_spelling_attached_to_the_archive() {
     );
 }
 
+const FIXED_TWO_MEMBER_ARCHIVE: &str = concat!(
+    "!<arch>\n",
+    "first.o/        1600000000  0     0     100644  14        `\n",
+    "first payload\n",
+    "second.o/       1600000000  0     0     100644  15        `\n",
+    "second payload\n\n",
+);
+
+#[test]
+fn database_observes_archive_container_before_reading_each_member() {
+    for declared in [false, true] {
+        let source = format!(
+            "all: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,$^):\n{}",
+            if declared { "lib.a:\n" } else { "" }
+        );
+        let project = Project::new(source.as_bytes());
+        project.file(
+            "lib.a",
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+            1_600_000_000,
+            0,
+        );
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let output = String::from_utf8(output.stdout).unwrap();
+        let (_, files) = output.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            files.lines().next().unwrap(),
+            "# Load=7/1024=1%, Rehash=0, Collisions=0/26=0%",
+            "container declared: {declared}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"first.o second.o\n"
+        );
+        assert_eq!(
+            fs::read(project.0.join("lib.a")).unwrap(),
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes()
+        );
+    }
+}
+
 #[test]
 fn archive_member_globs_expand_in_deferred_and_extra_prerequisites() {
-    let archive = concat!(
-        "!<arch>\n",
-        "first.o/        1600000000  0     0     100644  14        `\n",
-        "first payload\n",
-        "second.o/       1600000000  0     0     100644  15        `\n",
-        "second payload\n\n",
-    );
     let prelude = "$(file >>seen,wild:$(wildcard lib.a( ./f*.o .//s*.o )))\n";
     let cases = [
         (
@@ -281,7 +317,12 @@ fn archive_member_globs_expand_in_deferred_and_extra_prerequisites() {
     for (rule, expected) in cases {
         let source = format!("{prelude}{rule}");
         let project = Project::new(source.as_bytes());
-        project.file("lib.a", archive.as_bytes(), 1_600_000_000, 0);
+        project.file(
+            "lib.a",
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+            1_600_000_000,
+            0,
+        );
         project.file("plain", b"present\n", 1_600_000_000, 0);
         let output = project.command().arg("-j1").output().unwrap();
         assert!(output.status.success(), "{rule}: {:?}", output.stderr);
@@ -290,7 +331,7 @@ fn archive_member_globs_expand_in_deferred_and_extra_prerequisites() {
         assert_eq!(fs::read(project.0.join("seen")).unwrap(), expected);
         assert_eq!(
             fs::read(project.0.join("lib.a")).unwrap(),
-            archive.as_bytes()
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes()
         );
     }
 }

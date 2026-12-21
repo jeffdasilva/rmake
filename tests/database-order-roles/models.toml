@@ -2599,3 +2599,32 @@ lib.a(item.o): ; @printf '%s\n' ran > seen
 records = []
 flags = ["-n", "-p"]
 explicit_goal = false
+
+[[case]]
+id = "archive-prerequisites-unchecked-container-ordinary"
+makefile = '''
+all: lib.a(item.o) lib.a(other.o) ; @:
+lib.a(item.o) lib.a(other.o): ; @$(file >>seen,$@($%)):
+'''
+records = ["all: lib.a(item.o) lib.a(other.o)"]
+seen_hex = "6c69622e61286974656d2e6f290a6c69622e61286f746865722e6f290a"
+flags = ["-p"]
+
+[[case]]
+id = "archive-prerequisites-unchecked-container-query"
+makefile = '''
+all: lib.a(item.o) lib.a(other.o) ; @:
+lib.a(item.o) lib.a(other.o): ; @printf '%s\n' ran > seen
+'''
+records = ["all: lib.a(item.o) lib.a(other.o)"]
+flags = ["-q", "-p"]
+status = 1
+
+[[case]]
+id = "archive-prerequisites-unchecked-container-dry"
+makefile = '''
+all: lib.a(item.o) lib.a(other.o) ; @:
+lib.a(item.o) lib.a(other.o): ; @printf '%s\n' ran > seen
+'''
+records = ["all: lib.a(item.o) lib.a(other.o)"]
+flags = ["-n", "-p"]
