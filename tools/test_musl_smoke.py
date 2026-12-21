@@ -1230,6 +1230,11 @@ class MuslProjectReportsTests(unittest.TestCase):
                     phases += ('configure-query', 'configure-dry-run', 'configure-touch-failed', 'configure-retry',
                                'configure-warm-query', 'configure-retry-smoke')
                 prior_run = phases if failing_run == 2 else ()
+                document_stamp = profile_id == smoke.GNU_MAKE_FIFO_CASE
+                doc_phases = ('docstamp-warm-query', 'docstamp-stale-query', 'docstamp-failed',
+                              'docstamp-retry', 'docstamp-recovered-query', 'docstamp-noop')
+                if document_stamp and failing_run == 2:
+                    prior_run += doc_phases
                 shared_bzip2 = profile_id == 'bzip2-1.0.8'
                 shared_phases = ('bzip2-shared-link-failed', 'bzip2-shared-link-retry', 'bzip2-shared-smoke')
                 if shared_bzip2 and failing_run == 2:
@@ -1247,6 +1252,11 @@ class MuslProjectReportsTests(unittest.TestCase):
                         if path != header and path.name != '.dirstamp':
                             path.parent.mkdir(parents=True, exist_ok=True)
                             path.write_bytes(b'configured input\n')
+                    if document_stamp:
+                        (fixture / 'doc').mkdir(exist_ok=True)
+                        for name in ('doc/Makefile', 'doc/make.texi', 'doc/version.texi', 'doc/stamp-vti',
+                                     *integration.GNU_DOC_INFO):
+                            (fixture / name).write_bytes(b'original documentation\n')
                     if shared_bzip2:
                         for name in (*integration.BZIP2_PIC_SOURCES, 'bzlib.h', 'bzlib_private.h', 'bzip2.c',
                                      'Makefile-libbz2_so'):
@@ -1279,6 +1289,17 @@ class MuslProjectReportsTests(unittest.TestCase):
                             return bytes.fromhex(project[field]), b'', 0, None, False
                     if phase == 'failure':
                         return failure
+                    if document_stamp and phase in doc_phases:
+                        if phase == 'docstamp-stale-query':
+                            return b'', b'', 1, None, False
+                        if phase == 'docstamp-failed':
+                            self.assertTrue((cwd / 'doc/stamp-vti/version.texi/keep').is_file())
+                            (cwd / 'doc/version.texi').write_bytes(integration.GNU_DOC_VERSION)
+                            return b'Updating ./version.texi\n', integration.GNU_DOC_STAMP_ERROR, 2, None, False
+                        if phase == 'docstamp-retry':
+                            self.assertFalse((cwd / 'doc/stamp-vti').exists())
+                            (cwd / 'doc/stamp-vti').write_bytes(integration.GNU_DOC_VERSION)
+                        return b'', b'', 0, None, False
                     if phase == 'clean':
                         for name in project['watched']:
                             (cwd / name).unlink()

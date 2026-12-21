@@ -417,6 +417,13 @@ driver both load the same module and check its callback result and
 The native AArch64 glibc job runs that FIFO profile with the optimized
 rmake build and retains the full comparison report.
 
+In the GNU Make FIFO profile, the upstream documentation recipe also updates
+`version.texi` from a controlled source date. A directory blocks the final
+`stamp-vti` copy. The failed recipe must leave the generated version file and
+remove its temporary files. Retry must create the stamp without rewriting the
+version file. Subsequent query and build invocations must preserve both files
+and the shipped Info manual.
+
 Run `make test-integration-mixed-patch` to alternate GNU Make and rmake at
 each recursion depth of the pinned GNU Patch FIFO build. Two repeat GNU runs
 establish the reference before the mixed runs start with each engine in turn.

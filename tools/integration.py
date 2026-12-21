@@ -369,6 +369,82 @@ def freshness_errors(fresh, noop, rebuilt):
     return errors
 
 
+GNU_DOC_INFO = ('doc/make.info', 'doc/make.info-1', 'doc/make.info-2', 'doc/make.info-3')
+GNU_DOC_VERSION = (b'@set UPDATED 14 September 2020\n'
+                   b'@set UPDATED-MONTH September 2020\n'
+                   b'@set EDITION 4.4.1\n'
+                   b'@set VERSION 4.4.1\n')
+GNU_DOC_STAMP_ERROR = (b"cp: cannot overwrite directory 'stamp-vti/version.texi' with non-directory\n"
+                       b'make: *** [Makefile:468: stamp-vti] Error 1\n')
+
+
+def gnu_document_stamp_retry(step, work, files, command, watched):
+    doc = work / 'doc'
+    version = doc / 'version.texi'
+    stamp = doc / 'stamp-vti'
+    protected = ('doc/Makefile', *GNU_DOC_INFO, *watched)
+    before = retained_file_metadata(work, (*protected, 'doc/version.texi', 'doc/make.texi'))
+    doc_command = [*command[:-1], '-C', 'doc', 'TZ=UTC']
+    target = 'version.texi'
+    initial = step('docstamp-warm-query', [*doc_command, '-q', target])
+    if (initial.stdout or initial.stderr or initial.filesystem != files
+            or retained_file_metadata(work, before) != before):
+        raise h.HarnessError('shipped documentation must start up to date')
+
+    stamp.unlink()
+    blocker = stamp / 'version.texi'
+    blocker.mkdir(parents=True)
+    marker = blocker / 'keep'
+    marker.write_bytes(b'owned documentation stamp obstruction\n')
+    os.utime(stamp, ns=(SOURCE_TIME, SOURCE_TIME))
+    source_time = SOURCE_TIME + 86_400_000_000_000
+    os.utime(doc / 'make.texi', ns=(source_time, source_time))
+    expected_blocker = files | h.snapshot({'work/doc/stamp-vti': stamp})
+    stamp_identity = stamp.stat()
+    retained = retained_file_metadata(work, (*protected, 'doc/version.texi', 'doc/make.texi',
+                                             'doc/stamp-vti/version.texi/keep'))
+    queried = step('docstamp-stale-query', [*doc_command, '-q', target], expected_status=1)
+    if (queried.stdout or queried.stderr or queried.filesystem != expected_blocker
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('query must detect the stale documentation stamp without writing it')
+
+    failed = step('docstamp-failed', [*doc_command, target], expected_status=2)
+    version_key = 'work/doc/version.texi'
+    version_entry = dict(files[version_key], size=len(GNU_DOC_VERSION),
+                         sha256=hashlib.sha256(GNU_DOC_VERSION).hexdigest(),
+                         content=base64.b64encode(GNU_DOC_VERSION).decode('ascii'))
+    generated = retained_file_metadata(work, ('doc/version.texi',))
+    after_failure = retained_file_metadata(work, retained)
+    retained['doc/version.texi'] = generated['doc/version.texi']
+    after_stamp = stamp.stat()
+    if (failed.stdout != b'Updating ./version.texi\n' or failed.stderr != GNU_DOC_STAMP_ERROR
+            or failed.filesystem != expected_blocker | {version_key: version_entry}
+            or generated['doc/version.texi']['mtime_ns'] <= before['doc/version.texi']['mtime_ns']
+            or after_failure != retained or not os.path.samestat(stamp_identity, after_stamp)
+            or after_stamp.st_mtime_ns != stamp_identity.st_mtime_ns):
+        raise h.HarnessError('stamp failure must preserve the blocker and complete the version file only')
+    marker.unlink()
+    blocker.rmdir()
+    stamp.rmdir()
+
+    retry = step('docstamp-retry', [*doc_command, target])
+    expected_retry = files | {version_key: version_entry, 'work/doc/stamp-vti': version_entry}
+    output = retained_file_metadata(work, (*protected, 'doc/version.texi', 'doc/make.texi', 'doc/stamp-vti'))
+    if (retry.stdout or retry.stderr or retry.filesystem != expected_retry
+            or any(output[name] != metadata for name, metadata in retained.items()
+                   if not name.startswith('doc/stamp-vti/'))
+            or output['doc/stamp-vti']['mtime_ns'] < generated['doc/version.texi']['mtime_ns']):
+        raise h.HarnessError('stamp retry must reuse the generated version file and copy it to the stamp')
+    warm = step('docstamp-recovered-query', [*doc_command, '-q', target])
+    noop = step('docstamp-noop', [*doc_command, target])
+    if (any(value.stdout or value.stderr or value.filesystem != expected_retry for value in (warm, noop))
+            or retained_file_metadata(work, output) != output):
+        raise h.HarnessError('recovered documentation must stay unchanged through query and no-op')
+    return {'initial_version': before['doc/version.texi'], 'generated_version': generated['doc/version.texi'],
+            'version_after_retry': output['doc/version.texi'], 'stamp_after_retry': output['doc/stamp-vti'],
+            'source_mtime_ns': source_time}
+
+
 def retained_file_metadata(work, names, *, allow_symlinks=False):
     observed = {}
     for name in sorted(names):
@@ -963,6 +1039,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         expected_stderr.update(dict.fromkeys(('install', 'reinstall'), GZIP_INSTALL_TRACE))
         expected_stderr['uninstall'] = GZIP_REMOVAL_TRACE
         row['staged_gzip_smoke_sha256'] = h.sha256_file(GZIP_STAGE_SMOKE)
+    document_stamp = project['id'] == 'gnu-make-4.4.1-parallel-fifo'
+    if document_stamp:
+        expected_steps += 6
     clean_rebuild = project.get('clean_rebuild')
     alias_recovery = (clean_rebuild or {}).get('cli_alias_recovery')
     if alias_recovery:
@@ -1245,6 +1324,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 run['staged_reinstall_witness'] = staged_gzip_commands(
                     step, runtime / 'work', smoke.filesystem, command, [sys.executable, str(GZIP_STAGE_SMOKE)],
                     project['watched'])
+            if document_stamp:
+                run['documentation_stamp_retry'] = gnu_document_stamp_retry(
+                    step, runtime / 'work', steps[-1].filesystem, command, project['watched'])
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:
