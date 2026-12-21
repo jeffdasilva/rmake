@@ -154,7 +154,8 @@ def models() -> list[Model]:
               + _model_file('held-dispatch-failure.toml')
               + _model_file('remake-cache-phase.toml') + stem_limit_models() + assumed_old_models()
               + phony_assumption_models() + newer_query_models() + nested_source_models()
-              + revisited_source_models())
+              + revisited_source_models() + reconsidered_source_models()
+              + inferred_source_reinspection_models())
     if len({model.id for model in result}) != len(result):
         raise h.HarnessError('duplicate debug profile ID across model files')
     return result
@@ -248,6 +249,136 @@ def revisited_source_models() -> list[Model]:
         result.append(Model(
             'debug-revisited-source-' + suffix, inputs, model_args, {},
             {'exit_code': 0, 'stdout_template_hex': stdout, 'stderr_template_hex': ''},
+            seen, mtimes_ns=clocks, expected_mtimes_ns=expected_mtimes,
+        ))
+    return result
+
+
+def reconsidered_source_models() -> list[Model]:
+    """A newer source makes both consumers stale through a recipe-less file."""
+    makefile = (
+        b'.SECONDARY:\na: mid ; @$(file >>seen,a):\nb: other ; @$(file >>seen,b):\n'
+        b'mid other: h ; @$(file >>seen,$@):\nh: seed\n'
+    )
+    files = {
+        'Makefile': makefile, 'a': b'first\n', 'b': b'second\n',
+        'h': b'header\n', 'seed': b'input\n', 'seen': b'anchor\n',
+    }
+    start = (
+        GNU_HEADER + b"Reading makefiles...\nReading makefile 'Makefile'...\n"
+        b"Updating makefiles....\nUpdating goal targets....\nConsidering target file 'a'.\n"
+        b" Considering target file 'mid'.\n  File 'mid' does not exist.\n"
+        b"  Considering target file 'h'.\n   Considering target file 'seed'.\n"
+        b"   Finished prerequisites of target file 'seed'.\n   No need to remake target 'seed'.\n"
+        b"  Finished prerequisites of target file 'h'.\n   Prerequisite 'seed' is newer than target 'h'.\n"
+        b"  No recipe for 'h' and no prerequisites actually changed.\n  No need to remake target 'h'.\n"
+        b" Finished prerequisites of target file 'mid'.\n Must remake target 'mid'.\n"
+    )
+    middle = (
+        b"Considering target file 'b'.\n Considering target file 'other'.\n  File 'other' does not exist.\n"
+        b"  Considering target file 'h'.\n  File 'h' was considered already.\n"
+        b" Finished prerequisites of target file 'other'.\n Must remake target 'other'.\n"
+    )
+    ordinary = (
+        start + b" Successfully remade target file 'mid'.\nFinished prerequisites of target file 'a'.\n"
+        b" Prerequisite 'mid' of target 'a' does not exist.\nMust remake target 'a'.\n"
+        b"Successfully remade target file 'a'.\n" + middle
+        + b" Successfully remade target file 'other'.\nFinished prerequisites of target file 'b'.\n"
+        b" Prerequisite 'other' of target 'b' does not exist.\nMust remake target 'b'.\n"
+        b"Successfully remade target file 'b'.\n"
+    )
+    question = (
+        start + b" Target file 'mid' needs to be remade under -q.\nFinished prerequisites of target file 'a'.\n"
+        b"Giving up on target file 'a'.\n" + middle
+        + b" Target file 'other' needs to be remade under -q.\nFinished prerequisites of target file 'b'.\n"
+        b"Giving up on target file 'b'.\n"
+    )
+    result = []
+    built = b'anchor\nmid\na\nother\nb\n'
+    for suffix, mode, status, trace, seen, seed, policy in (
+        ('ordinary', (), 0, ordinary, built, 25, b'.SECONDARY:'),
+        ('question', ('-q',), 1, question, b'anchor\nmid\nother\n', 25, b'.SECONDARY:'),
+        ('what-if-global', ('-W', 'seed'), 0, ordinary, built, 5, b'.SECONDARY:'),
+        ('what-if-named', ('-W', 'seed'), 0, ordinary, built, None, b'.SECONDARY: mid other h seed'),
+    ):
+        args = ('-rR', '--no-print-directory', '--debug=v', *mode, 'a', 'b')
+        inputs = {**files, 'Makefile': makefile.replace(b'.SECONDARY:', policy, 1)}
+        seconds = {'Makefile': 0, 'a': 20, 'b': 14, 'h': 10, 'seen': 0}
+        if seed is None:
+            del inputs['seed']
+        else:
+            seconds['seed'] = seed
+        clocks = {name: (1_600_000_000 + age) * 1_000_000_000 for name, age in seconds.items()}
+        expected_mtimes = {name: clock for name, clock in clocks.items() if name != 'seen'}
+        result.append(Model(
+            'debug-reconsidered-source-' + suffix, inputs, args, {},
+            {'exit_code': status, 'stdout_template_hex': trace.hex(), 'stderr_template_hex': ''},
+            seen, mtimes_ns=clocks, expected_mtimes_ns=expected_mtimes,
+        ))
+    return result
+
+
+def inferred_source_reinspection_models() -> list[Model]:
+    """The second consumer compares an inferred input's dependencies with its own clock."""
+    makefile = (
+        b'.SECONDARY:\na: mid ; @$(file >>seen,a):\nb: other ; @$(file >>seen,b):\n'
+        b'mid other: h ; @$(file >>seen,$@):\nh: seed ; @$(file >>seen,h):\n'
+    )
+    header = (
+        GNU_HEADER + b"Reading makefiles...\nReading makefile 'Makefile'...\n"
+        b"Updating makefiles....\nUpdating goal targets....\nConsidering target file 'a'.\n"
+    )
+    input_visit = (
+        b"    Considering target file 'input'.\n    Finished prerequisites of target file 'input'.\n"
+        b"    No need to remake target 'input'.\n"
+    )
+    shared = (
+        b"Finished prerequisites of target file 'a'.\n Prerequisite 'mid' of target 'a' does not exist.\n"
+        b"No need to remake target 'a'.\nmake: 'a' is up to date.\n"
+        b"Considering target file 'b'.\n  Considering target file 'h'.\n"
+    )
+    seed_visit = b"   Considering target file 'seed'.\n"
+    seed_finish = (
+        b"   Finished prerequisites of target file 'seed'.\n"
+        b"    Prerequisite 'input' is newer than target 'seed'.\n"
+        b"   Must remake target 'seed'.\n   Successfully remade target file 'seed'.\n"
+    )
+    h_finish = (
+        b"  Finished prerequisites of target file 'h'.\n   Prerequisite 'seed' is older than target 'h'.\n"
+    )
+    h_current = b"  No need to remake target 'h'.\n"
+    tail = (
+        b"Finished prerequisites of target file 'b'.\n Prerequisite 'other' of target 'b' does not exist.\n"
+        b"No need to remake target 'b'.\n"
+    )
+    prune = b"    Pruning file 'input'.\n"
+    current = (
+        header + input_visit + shared + prune + h_finish + h_current + tail
+        + b"make: 'b' is up to date.\n"
+    )
+    stale = (
+        header + input_visit + shared + prune + seed_visit + prune + seed_finish + h_finish
+        + b"  Must remake target 'h'.\n  Successfully remade target file 'h'.\n" + tail
+    )
+    explicit = header + shared + seed_visit + input_visit + seed_finish + h_finish + h_current + tail
+    files = {'a': b'first\n', 'b': b'second\n', 'h': b'header\n', 'seed': b'source\n',
+             'input': b'input\n', 'seen': b'anchor\n'}
+    result = []
+    for suffix, kind, input_time, seen, trace in (
+        ('current', b's%', 7, b'anchor\n', current),
+        ('stale', b's%', 11, b'anchor\nseed\nh\n', stale),
+        ('explicit-control', b'seed', 11, b'anchor\nseed\n', explicit),
+    ):
+        inputs = {**files, 'Makefile': makefile + kind + b': input ; @$(file >>seen,seed):\n'}
+        times = {'Makefile': 0, 'a': 20, 'b': 14, 'h': 10, 'seed': 5, 'input': input_time, 'seen': 0}
+        clocks = {name: (1_600_000_000 + age) * 1_000_000_000 for name, age in times.items()}
+        expected_mtimes = {
+            name: clock for name, clock in clocks.items() if name != 'seen' or seen == files['seen']
+        }
+        result.append(Model(
+            'debug-inferred-source-reinspection-' + suffix, inputs,
+            ('-rR', '--no-print-directory', '--debug=v', 'a', 'b'), {},
+            {'exit_code': 0, 'stdout_template_hex': trace.hex(), 'stderr_template_hex': ''},
             seen, mtimes_ns=clocks, expected_mtimes_ns=expected_mtimes,
         ))
     return result

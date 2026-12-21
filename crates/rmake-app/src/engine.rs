@@ -3998,6 +3998,13 @@ impl Engine {
         if let Some(owner) = self.output.take_interrupted_owner() {
             self.output.select(None);
             let number = rmake_linux::signals::pending().expect("interrupted output lock");
+            let message = crate::messages::wait_without_children();
+            let stop = crate::messages::stop();
+            let report_wait = |engine: &Self| {
+                engine
+                    .output
+                    .write_parts(true, &[&engine.program, b": *** ", &message, &stop]);
+            };
             if rmake_linux::signals::deletes_targets(number) {
                 self.cleanup_target(
                     &owner.target,
@@ -4005,13 +4012,13 @@ impl Engine {
                     owner.phony,
                     Cleanup::ChangedOnSignal,
                 );
-                self.stderr(b"*** wait: No child processes.  Stop.");
+                report_wait(self);
                 self.notice_waiting_for_jobs();
             } else {
                 self.notice_waiting_for_jobs();
-                self.stderr(b"*** wait: No child processes.  Stop.");
+                report_wait(self);
             }
-            self.stderr(b"*** wait: No child processes.  Stop.");
+            report_wait(self);
             self.shutdown.set(Shutdown::Reentered);
             rmake_linux::signals::terminal_status(2);
             status = 2;
@@ -5529,6 +5536,10 @@ impl Engine {
                 let visit = match visited.entry(name) {
                     std::collections::hash_map::Entry::Vacant(visit) => visit,
                     std::collections::hash_map::Entry::Occupied(first) => {
+                        // A named source's failed open is reported when it is
+                        // read. Only a required include replays the saved error.
+                        let report_include_error =
+                            !makefile.optional && makefile.location.is_some();
                         let context = self.parallel_makefile_remakes.then(|| MakefileRemake {
                             optional: makefile.optional,
                             retain_failure: false,
@@ -5542,8 +5553,12 @@ impl Engine {
                             // selected by the current occurrence's policy.
                             open_error: if makefile.optional {
                                 None
-                            } else {
+                            } else if report_include_error {
                                 first.get().1.clone()
+                            } else {
+                                // Keep the visit's failed-open state. Its
+                                // diagnostic was handled by the named reader.
+                                first.get().1.as_ref().map(|_| Rc::new(Cell::new(None)))
                             },
                         });
                         if let Some(context) = &context {
@@ -5580,8 +5595,11 @@ impl Engine {
                             use crate::debug::{Event, emit};
                             self.debug_consider(name, name, 1);
                             emit(&self.output, Event::RecentlyFailed(name, 1));
-                            let mut open_error =
-                                first.get().1.as_ref().and_then(|error| error.take());
+                            let mut open_error = if report_include_error {
+                                first.get().1.as_ref().and_then(|error| error.take())
+                            } else {
+                                None
+                            };
                             if self.replay_makefile_failure(name, &mut open_error)
                                 && !self.options.keep_going
                             {
@@ -5611,15 +5629,20 @@ impl Engine {
                                     false
                                 }
                             } else {
-                                let replayed =
-                                    self.replay_makefile_failure(name, &mut failure.open_error);
+                                let mut suppressed_error = None;
+                                let open_error = if report_include_error {
+                                    &mut failure.open_error
+                                } else {
+                                    &mut suppressed_error
+                                };
+                                let replayed = self.replay_makefile_failure(name, open_error);
                                 if replayed
                                     && self.options.keep_going
                                     && let Some(declarations) =
                                         self.serial_double_colon_declarations(name)
                                 {
                                     for _ in 1..declarations {
-                                        self.replay_makefile_failure(name, &mut failure.open_error);
+                                        self.replay_makefile_failure(name, open_error);
                                     }
                                 }
                                 replayed
@@ -9466,7 +9489,7 @@ impl Engine {
                         buffer.dump();
                     }
                 } else {
-                    self.fatal(None, b"wait: No child processes");
+                    self.fatal(None, &crate::messages::wait_without_children());
                 }
                 return;
             }
@@ -9577,11 +9600,16 @@ impl Engine {
         // A permanent GPATH result is already an alias. A tentative
         // VPATH result still needs a new lookup, even when another
         // directory on the search path is permanent.
+        // Question mode also expands explicit prerequisites even though
+        // it skips the recipe, so a fresh word must still run its lookup.
         self.assumptions.is_none()
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
             && !self.parallel_graph()
-            && self.search_update()
+            && (self.search_update()
+                || (!self.remaking
+                    && self.active_makefile_remake.is_none()
+                    && MakefileModes::from_options(&self.options).only_question()))
             && self.simple_search_routes()
     }
 
@@ -9618,6 +9646,16 @@ impl Engine {
             time: Some(time),
             ..Outcome::default()
         })
+    }
+
+    fn inspected_implicit_input_time(&self, name: &[u8]) -> Option<SystemTime> {
+        let time = self.inspected_local_time(name)??;
+        let rule = self.database.rules.get(name)?;
+        (rule.implicit_pattern.is_some()
+            && rule.group.is_none()
+            && rule.double_colon.is_none()
+            && rule.secondary.is_none())
+        .then_some(time)
     }
 
     fn intermediate_time(&mut self, target: &[u8]) -> Result<Option<SystemTime>, ()> {
@@ -9791,29 +9829,82 @@ impl Engine {
                 // A recipe-less intermediate still passes changes in its
                 // prerequisites to each consumer that inspects it.
                 visit.parent.is_some()
-                    && self.database.rules.get(name).is_some_and(|rule| {
-                        rule.implicit_pattern.is_some()
-                            || (visit.existing_intermediate == Some(true)
-                                && !rule.record_only
-                                && rule.recipes.is_none()
-                                && rule.secondary.is_none()
-                                && self.plain_intermediate_input(name)
-                                && self.local_implicit_history_allowed()
-                                && !self.parallel_graph()
-                                && !self.always_make()
-                                && self.no_remake_recipe_fallback())
-                    })
+                    && (self
+                        .database
+                        .rules
+                        .get(name)
+                        .is_some_and(|rule| rule.implicit_pattern.is_some())
+                        || self.reinspects_recipe_less_intermediate(name))
             })
     }
 
+    fn reinspects_recipe_less_intermediate(&self, name: &[u8]) -> bool {
+        self.file_traversals.visit(name).is_some_and(|visit| {
+            visit.existing_intermediate == Some(true) && visit.parent.is_some()
+        }) && self.database.rules.get(name).is_some_and(|rule| {
+            !rule.record_only
+                && rule.recipes.is_none()
+                && rule.secondary.is_none()
+                && (self.local_implicit_history_allowed()
+                    || (self.secondary_input(name)
+                        && rule.dependencies.iter().any(|input| {
+                            !input.order_only
+                                && self.unruled_what_if_source_time(&input.name).is_some()
+                        })))
+        }) && self.plain_intermediate_input(name)
+            && !self.parallel_graph()
+            && !self.always_make()
+            && self.no_remake_recipe_fallback()
+    }
+
+    fn unruled_what_if_source_time(&self, target: &[u8]) -> Option<SystemTime> {
+        let files = self.assumptions.as_ref()?;
+        let time = files.published_age(target)?;
+        (files.is_new_time(Some(time))
+            && self.ordinary_implicit_update()
+            && !self.parallel_graph()
+            && self.no_implicit_search_paths()
+            && self.shuffle.preserves_order()
+            && !self.options.check_symlink_times
+            && self.options.old_files.is_empty()
+            && self.options.new_files.len() == 1
+            && self.plain_implicit_basename(target)
+            && !self.database.rules.contains_key(target)
+            && !self.special(b".PHONY", target, false))
+        .then_some(time)
+    }
+
     fn remember_inspection(&mut self, target: &[u8], parent: ScopeParent<&[u8]>, existing: bool) {
-        let records = &self.database.file_records;
-        let rebind = self
+        let previous_parent = self
             .file_traversals
             .visit(target)
-            .and_then(|visit| visit.parent.as_ref())
+            .and_then(|visit| visit.parent.as_ref());
+        let rebind_inferred = existing
+            && self.local_implicit_history_allowed()
+            && !self.parallel_graph()
+            && parent.branch.is_none()
+            && self.marked_intermediate(parent.target)
+            && self.inspected_implicit_input_time(target).is_some()
+            && previous_parent.is_some_and(|previous| {
+                // A later consumer can bind an inferred input that earlier
+                // freshness checks left unbuilt. Sibling checks for one
+                // consumer still leave the first parent's scope in place.
+                let consumer = |middle| {
+                    self.file_traversals
+                        .visit(middle)
+                        .and_then(|visit| visit.parent.as_ref())
+                };
+                consumer(&previous.target)
+                    .zip(consumer(parent.target))
+                    .is_some_and(|(earlier, later)| {
+                        earlier.target != later.target || earlier.branch() != later.branch()
+                    })
+            });
+        let records = &self.database.file_records;
+        let rebind = previous_parent
             .is_some_and(|owner| owner.target != parent.target || owner.branch() != parent.branch)
-            && (!self.marked_intermediate(parent.target)
+            && (rebind_inferred
+                || !self.marked_intermediate(parent.target)
                 || self.has_requested_goal_name(parent.target));
         let visit = self.file_traversals.remember_visit(target, || FileVisit {
             parent: Some(OwnedScopeParent::new(parent, records.id(parent.target))),
@@ -9823,11 +9914,11 @@ impl Engine {
         // A nested recipe can start during a later inspection, before
         // the missing parent is built. An ordinary consumer supplies its
         // own scope when the first inspection did not bind variables.
-        // Keep the original lookup when crossing another intermediate.
+        // Preserve stores already observed by earlier expansions.
         if rebind
             && !self.target_contexts.contains_key(target)
             && !self.database_contexts.contains_key(target)
-            && !self.database_implicit.contains(target)
+            && (rebind_inferred || !self.database_implicit.contains(target))
         {
             visit.parent = Some(OwnedScopeParent::new(parent, records.id(parent.target)));
         }
@@ -9881,28 +9972,64 @@ impl Engine {
         recheck: bool,
         first_parent_inspection: bool,
     ) -> Inspection {
-        let prepared = if rmake_core::filenames::archive_parts(target).is_some() {
-            match self.prepare_search_name(target) {
-                Ok(prepared) => prepared,
-                Err(()) => {
-                    return Inspection {
-                        outcome: Outcome {
-                            failed: true,
-                            fatal: true,
-                            ..Outcome::default()
-                        },
-                        pending: false,
-                        needs_rebuild: false,
-                    };
+        let searched = self.aliases.resolve(target);
+        let modes = MakefileModes::from_options(&self.options);
+        // A question pass with no work pending can observe the same
+        // searched clocks before admitting any updates.
+        let idle_query = modes.only_question()
+            && !self.remaking
+            && self.parallel_jobs.is_empty()
+            && self.pending_rules.is_empty()
+            && self.pending_double_colon.is_empty();
+        let searched_secondary = (self.serial_goal_execution() || idle_query)
+            && self.active_makefile_remake.is_none()
+            && (!modes.active() || modes.only_question())
+            && !self.always_make()
+            && self.options.no_rules
+            && self.assumptions.is_none()
+            && !self.options.check_symlink_times
+            && self.shuffle.preserves_order()
+            && self.single_global_vpath_route()
+            && (!self.gpath_dirs.is_empty() || modified(target).is_none())
+            && (self.secondary_input(target) || self.secondary_input(searched))
+            && self.database.rules.get(searched).is_some_and(|rule| {
+                !rule.record_only && rule.implicit_pattern.is_none() && rule.secondary.is_none()
+            });
+        let prepared =
+            if searched_secondary || rmake_core::filenames::archive_parts(target).is_some() {
+                match self.prepare_search_name(target) {
+                    Ok(prepared) => prepared,
+                    Err(()) => {
+                        return Inspection {
+                            outcome: Outcome {
+                                failed: true,
+                                fatal: true,
+                                ..Outcome::default()
+                            },
+                            pending: false,
+                            needs_rebuild: false,
+                        };
+                    }
                 }
-            }
-        } else {
-            None
-        };
+            } else {
+                None
+            };
+        // A permanent name stays available during the freshness check.
+        // A tentative name needs an ordinary visit to choose its final clock.
+        let permanent_secondary =
+            searched_secondary && !self.gpath_dirs.is_empty() && prepared.is_some();
+        let tentative_secondary = searched_secondary
+            && self.gpath_dirs.is_empty()
+            && prepared.is_none()
+            && self
+                .path_observations
+                .get(target)
+                .is_some_and(|observed| matches!(observed, Some((Some(_), Some(_)))));
         let target = prepared.as_deref().unwrap_or(target);
         // The input of an assumed-old intermediate may itself be
         // intermediate. Only its age and its own inputs matter here.
         let recheck = recheck
+            || permanent_secondary
             || (self.ignores_file_rules(parent.target)
                 && self.inspect_as_intermediate(target)
                 && !self.special(b".PHONY", target, false));
@@ -9918,12 +10045,29 @@ impl Engine {
                 needs_rebuild: true,
             };
         }
-        let direct = depth >= 512
+        // A what-if input supplies its logical age on each inspection.
+        // A recipe-less middle's update can make the source visit visible.
+        if let Some(stamp) = self.unruled_what_if_source_time(target)
+            && self.marked_intermediate(target)
+            && self.reinspects_recipe_less_intermediate(parent.target)
+        {
+            return Inspection {
+                outcome: Outcome {
+                    time: Some(stamp),
+                    ..Outcome::default()
+                },
+                pending: false,
+                needs_rebuild: Some(stamp) > time,
+            };
+        }
+        let direct = tentative_secondary
+            || depth >= 512
             || (!recheck
                 && (self.assumed_time(target).is_some()
                     || self.file_traversals.has_outcome(target)))
             || self.pending(target)
             || !(self.inspect_as_intermediate(target)
+                || permanent_secondary
                 || (recheck && self.marked_intermediate(self.aliases.resolve(target))))
             || self.special(b".PHONY", target, false);
         // A shared source already inspected under another intermediate can
@@ -10029,7 +10173,22 @@ impl Engine {
             }
         };
         if direct || present {
-            let visit = if parent.branch.is_none() && self.debug_inspects_completed_leaf(target) {
+            // Freshness reinspection reads the cached clock of a completed
+            // source without printing a separate pruning line for that read.
+            let revisiting_source = self.output.debug_mask().has(crate::debug::Mask::VERBOSE)
+                && !first_parent_inspection
+                && !self.database.rules.contains_key(target)
+                && self.file_traversals.outcome(target).is_some_and(|outcome| {
+                    outcome.time.is_some()
+                        && !outcome.ran
+                        && !outcome.failed
+                        && !outcome.question_outdated
+                })
+                && self.file_traversals.has_outcome(parent.target)
+                && self.reinspects_recipe_less_intermediate(parent.target);
+            let visit = if revisiting_source
+                || (parent.branch.is_none() && self.debug_inspects_completed_leaf(target))
+            {
                 BuildVisit::InspectIntermediate
             } else if !self.parallel_graph() && self.ordinary_implicit_update() {
                 if first_parent_inspection && let Some(name) = self.debug_inspected_alias(target) {
@@ -12865,12 +13024,12 @@ impl Engine {
         } else {
             None
         };
+        if let Some(history) = self.database.database_history()
+            && !self.database.file_records.contains(archive)
+        {
+            history.intern(archive);
+        }
         if rebuilt_from.is_some() {
-            if !self.database.file_records.contains(archive)
-                && let Some(history) = self.database.database_history()
-            {
-                history.intern(archive);
-            }
             self.database.file_records.enter_prerequisite(archive);
         } else {
             self.database.file_records.insert(archive);
@@ -13755,15 +13914,18 @@ impl Engine {
 
     fn reentered_search_alias(&self, input: &[u8]) -> Option<&[u8]> {
         let searched = self.aliases.leaf_destination(input)?;
+        // A serial query can revisit a settled plain double-colon head.
+        // Its branches stay with the searched record when the spelling is used again.
         (!input.starts_with(b"-l")
             && !self.database.file_records.contains(input)
             && self.database.file_records.contains(searched)
             && !self.special(b".PHONY", searched, false)
-            && self
-                .database
-                .rules
-                .get(searched)
-                .is_none_or(|rule| rule.group.is_none() && rule.double_colon.is_none())
+            && self.database.rules.get(searched).is_none_or(|rule| {
+                rule.group.is_none()
+                    && (rule.double_colon.is_none()
+                        || (MakefileModes::from_options(&self.options).only_question()
+                            && self.database.has_plain_double_colon_rules(searched)))
+            })
             && self
                 .file_traversals
                 .outcome(searched)
@@ -21415,10 +21577,9 @@ impl Engine {
                     // recursive command can still be running under -q.
                     let answered =
                         !pending && state.outcome.question_outdated && !self.options.keep_going;
-                    // A missing input must also stop the pass before another
-                    // recursive line can replace the error with a query result.
-                    let stop_on_failure =
-                        query && (child.fatal || (child.failed && !self.options.keep_going));
+                    // A stopping failure interrupts this pass before
+                    // another intermediate can begin its recipe.
+                    let stop_on_failure = child.fatal || (child.failed && !self.options.keep_going);
                     if answered || stop_on_failure {
                         break;
                     }
@@ -22010,9 +22171,23 @@ impl Engine {
         };
         // A running input suspends the inspection. On resume the cached
         // logical age of an old intermediate still cannot answer this edge.
-        let recheck = (first_intermediate_visit
-            || (previous_inspection.is_some() && self.ignores_file_rules(dependency)))
-            && self.recheck_intermediate(dependency, state.comparison);
+        // Implicit selection can keep an inspected input intermediate.
+        // Revisit its prerequisites against this consumer's clock before
+        // deciding whether the selected recipe needs to run.
+        let recheck_inferred = first_intermediate_visit
+            && state.depth > 0
+            && state.before.is_some()
+            && state.branch.is_none()
+            && state.group.is_none()
+            && self.marked_intermediate(target)
+            && self.local_implicit_history_allowed()
+            && !self.parallel_graph()
+            && !self.always_make()
+            && self.inspected_implicit_input_time(dependency).is_some();
+        let recheck = recheck_inferred
+            || ((first_intermediate_visit
+                || (previous_inspection.is_some() && self.ignores_file_rules(dependency)))
+                && self.recheck_intermediate(dependency, state.comparison));
         // A named phony secondary still gets the second visit even
         // though the requested-goal exemption protects it from cleanup.
         let phony_secondary = first && self.phony_secondary(dependency);
@@ -22087,7 +22262,7 @@ impl Engine {
                 );
             } else {
                 state.inspections.remove(&index);
-                if recheck || phony_secondary {
+                if (recheck && !recheck_inferred) || phony_secondary {
                     // A phony secondary was updated directly during inspection.
                     // Like a completed input, it only needs a diagnostic visit.
                     state
@@ -22099,7 +22274,11 @@ impl Engine {
                         .push(DeferredIntermediate::Build {
                             name: dependency.clone(),
                             index,
-                            visit: BuildVisit::Ordinary,
+                            visit: if recheck_inferred {
+                                BuildVisit::IntermediateInput
+                            } else {
+                                BuildVisit::Ordinary
+                            },
                         });
                 }
                 if !occurrence.order_only && (child.time.is_none() || child.time > state.comparison)
@@ -22169,6 +22348,28 @@ impl Engine {
                     } else {
                         BuildVisit::InspectIntermediate
                     }
+                } else if first
+                    && self.output.debug_mask().has(crate::debug::Mask::VERBOSE)
+                    && state.depth > 0
+                    && state.before.is_none()
+                    && state.branch.is_none()
+                    && state.group.is_none()
+                    && self.marked_intermediate(target)
+                    && cached.is_some_and(|outcome| {
+                        outcome.time.is_some() && !outcome.failed && !outcome.question_outdated
+                    })
+                    && self.reinspects_recipe_less_intermediate(dependency)
+                    && self.file_traversals.visit(dependency).is_some_and(|visit| {
+                        visit
+                            .parent
+                            .as_ref()
+                            .is_some_and(|owner| owner.target != target)
+                    })
+                {
+                    // The stale middle's update pass visibly reconsiders
+                    // the completed intermediate from its earlier consumer.
+                    self.debug_reconsider_intermediate(dependency, state.depth + 1);
+                    BuildVisit::InspectIntermediate
                 } else if first && state.replay_cached_after_recipe {
                     BuildVisit::PrerequisiteAfterRecipe
                 } else if !first
@@ -22829,10 +23030,12 @@ impl Engine {
         {
             // A deferred intermediate can still be missing when its parent
             // is current. Its inspection did not produce a completion record.
-            let deferred: HashSet<_> = deferred_intermediates
+            let deferred: HashMap<_, _> = deferred_intermediates
                 .iter()
                 .filter_map(|item| match item {
-                    DeferredIntermediate::Build { name, .. } => Some(self.aliases.resolve(name)),
+                    DeferredIntermediate::Build { name, visit, .. } => {
+                        Some((self.aliases.resolve(name), *visit))
+                    }
                     DeferredIntermediate::Reconsider(_) => None,
                 })
                 .collect();
@@ -22856,10 +23059,20 @@ impl Engine {
                 }
                 let child = match self.file_traversals.outcome(dependency) {
                     Some(child) => Some(*child),
-                    None if deferred.contains(dependency.as_slice()) => {
-                        self.inspected_source(dependency)
+                    None => {
+                        let Some(visit) = deferred.get(dependency.as_slice()) else {
+                            continue;
+                        };
+                        if *visit == BuildVisit::IntermediateInput {
+                            self.inspected_implicit_input_time(dependency)
+                                .map(|time| Outcome {
+                                    time: Some(time),
+                                    ..Outcome::default()
+                                })
+                        } else {
+                            self.inspected_source(dependency)
+                        }
                     }
-                    None => continue,
                 };
                 let edge = changed_edges.as_ref().and_then(|edges| edges.get(&index));
                 let changed = edge.is_some_and(|edge| edge.debug)
@@ -22886,7 +23099,7 @@ impl Engine {
                         // its recipe. Its final clock only affects $? and the
                         // prerequisite diagnostic, not why the parent ran.
                         natural_remake |= inspected_stale
-                            || (!deferred.contains(dependency.as_slice())
+                            || (!deferred.contains_key(dependency.as_slice())
                                 && self
                                     .prerequisite_timestamp_stale(dependency, comparison, child));
                     }
@@ -23172,7 +23385,6 @@ impl Engine {
                 } else if execution.touch != TouchCompletion::None
                     && !self.remaking
                     && !self.parallel_graph()
-                    && branch.is_none()
                     && rule.grouped_targets().is_none()
                     && execution.status == Status::Success
                     && outcome.completion == CompletionTime::AssumeNew
