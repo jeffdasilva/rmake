@@ -1,0 +1,12 @@
+id = "intermediate-parallel-inferred-group-peer-deferred-stop"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A stopped grouped owner drains its own inferred intermediate without starting a peer-only deferred recipe."
+provenance = "Original fixture using bounded worker coordination, checked against independent GNU Make 4.4.1 runs. The differential snapshot compares peer file effects."
+args = ["-rR", "--no-print-directory", "-j3"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 2
+stdout = "rm x.mid\n"
+stderr = "make: *** [Makefile:15: broken] Error 1\nmake: *** Waiting for unfinished jobs....\n"
