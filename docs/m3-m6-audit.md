@@ -826,8 +826,14 @@ dependent read after both workers finish. A cycle control preserves the
 single dropped edge and the prerequisite visits before a stopped failure.
 A required read first reached through an optional source reports its
 cached failure with the original prerequisite's consumer when revisited.
-Verbose traversal through an ordinary trailing source's `.WAIT` barrier,
-inferred prerequisites and multi-command continuations still need qualification.
+The same trailing-source graph preserves verbose visits across `.WAIT`
+barriers. The resumed prerequisite uses the depth of the consumer that
+reaches it. When a [required include opens the barrier](../tests/cases/include-remake-grouped-query-touch-wait-required-suffix-failure/Makefile)
+and starts a later optional source's recipe, GNU reports the recipe failure.
+If the optional recipe had already started independently, the required
+consumer reports the retained prerequisite failure. Held cases cover both
+orders and a reverse-read chain with multiple barriers.
+Inferred prerequisites and multi-command continuations still need qualification.
 
 Extend coverage of expanded source identities and combinations of load limits,
 grouped remakes, build modes and debug output. Tests now cover
