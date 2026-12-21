@@ -1090,6 +1090,7 @@ struct FileVisit {
     // Ordinary pass plus one, recorded when verbose output was disabled.
     quiet_consideration: Option<NonZeroU64>,
     existing_intermediate: Option<bool>,
+    searched_as_secondary: bool,
 }
 
 // Scope is established before expansion. An update result can be
@@ -5536,6 +5537,10 @@ impl Engine {
                 let visit = match visited.entry(name) {
                     std::collections::hash_map::Entry::Vacant(visit) => visit,
                     std::collections::hash_map::Entry::Occupied(first) => {
+                        // A named source's failed open is reported when it is
+                        // read. Only a required include replays the saved error.
+                        let report_include_error =
+                            !makefile.optional && makefile.location.is_some();
                         let context = self.parallel_makefile_remakes.then(|| MakefileRemake {
                             optional: makefile.optional,
                             retain_failure: false,
@@ -5549,8 +5554,12 @@ impl Engine {
                             // selected by the current occurrence's policy.
                             open_error: if makefile.optional {
                                 None
-                            } else {
+                            } else if report_include_error {
                                 first.get().1.clone()
+                            } else {
+                                // Keep the visit's failed-open state. Its
+                                // diagnostic was handled by the named reader.
+                                first.get().1.as_ref().map(|_| Rc::new(Cell::new(None)))
                             },
                         });
                         if let Some(context) = &context {
@@ -5587,8 +5596,11 @@ impl Engine {
                             use crate::debug::{Event, emit};
                             self.debug_consider(name, name, 1);
                             emit(&self.output, Event::RecentlyFailed(name, 1));
-                            let mut open_error =
-                                first.get().1.as_ref().and_then(|error| error.take());
+                            let mut open_error = if report_include_error {
+                                first.get().1.as_ref().and_then(|error| error.take())
+                            } else {
+                                None
+                            };
                             if self.replay_makefile_failure(name, &mut open_error)
                                 && !self.options.keep_going
                             {
@@ -5618,15 +5630,20 @@ impl Engine {
                                     false
                                 }
                             } else {
-                                let replayed =
-                                    self.replay_makefile_failure(name, &mut failure.open_error);
+                                let mut suppressed_error = None;
+                                let open_error = if report_include_error {
+                                    &mut failure.open_error
+                                } else {
+                                    &mut suppressed_error
+                                };
+                                let replayed = self.replay_makefile_failure(name, open_error);
                                 if replayed
                                     && self.options.keep_going
                                     && let Some(declarations) =
                                         self.serial_double_colon_declarations(name)
                                 {
                                     for _ in 1..declarations {
-                                        self.replay_makefile_failure(name, &mut failure.open_error);
+                                        self.replay_makefile_failure(name, open_error);
                                     }
                                 }
                                 replayed
@@ -9894,6 +9911,7 @@ impl Engine {
             parent: Some(OwnedScopeParent::new(parent, records.id(parent.target))),
             quiet_consideration: None,
             existing_intermediate: existing.then_some(true),
+            searched_as_secondary: false,
         });
         // A nested recipe can start during a later inspection, before
         // the missing parent is built. An ordinary consumer supplies its
@@ -9958,10 +9976,14 @@ impl Engine {
     ) -> Inspection {
         let searched = self.aliases.resolve(target);
         let modes = MakefileModes::from_options(&self.options);
-        // Retain the permanent search name while comparing a secondary
-        // against the ultimate consumer. Its update still happens later.
-        let permanent_secondary = !self.gpath_dirs.is_empty()
-            && self.serial_goal_execution()
+        // A question pass with no work pending can observe the same
+        // searched clocks before admitting any updates.
+        let idle_query = modes.only_question()
+            && !self.remaking
+            && self.parallel_jobs.is_empty()
+            && self.pending_rules.is_empty()
+            && self.pending_double_colon.is_empty();
+        let searched_secondary = (self.serial_goal_execution() || idle_query)
             && self.active_makefile_remake.is_none()
             && (!modes.active() || modes.only_question())
             && !self.always_make()
@@ -9970,12 +9992,13 @@ impl Engine {
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
             && self.single_global_vpath_route()
+            && (!self.gpath_dirs.is_empty() || modified(target).is_none())
             && (self.secondary_input(target) || self.secondary_input(searched))
             && self.database.rules.get(searched).is_some_and(|rule| {
                 !rule.record_only && rule.implicit_pattern.is_none() && rule.secondary.is_none()
             });
         let prepared =
-            if permanent_secondary || rmake_core::filenames::archive_parts(target).is_some() {
+            if searched_secondary || rmake_core::filenames::archive_parts(target).is_some() {
                 match self.prepare_search_name(target) {
                     Ok(prepared) => prepared,
                     Err(()) => {
@@ -9993,7 +10016,17 @@ impl Engine {
             } else {
                 None
             };
-        let permanent_secondary = permanent_secondary && prepared.is_some();
+        // A permanent name stays available during the freshness check.
+        // A tentative name needs an ordinary visit to choose its final clock.
+        let permanent_secondary =
+            searched_secondary && !self.gpath_dirs.is_empty() && prepared.is_some();
+        let tentative_secondary = searched_secondary
+            && self.gpath_dirs.is_empty()
+            && prepared.is_none()
+            && self
+                .path_observations
+                .get(target)
+                .is_some_and(|observed| matches!(observed, Some((Some(_), Some(_)))));
         let target = prepared.as_deref().unwrap_or(target);
         // The input of an assumed-old intermediate may itself be
         // intermediate. Only its age and its own inputs matter here.
@@ -10029,7 +10062,8 @@ impl Engine {
                 needs_rebuild: Some(stamp) > time,
             };
         }
-        let direct = depth >= 512
+        let direct = tentative_secondary
+            || depth >= 512
             || (!recheck
                 && (self.assumed_time(target).is_some()
                     || self.file_traversals.has_outcome(target)))
@@ -13796,7 +13830,20 @@ impl Engine {
         let branch = if let ImplicitSearchEntry::DoubleColon(branch) = entry {
             branch
         } else {
-            self.database_implicit.insert(target.to_vec());
+            let first_search = self.database_implicit.insert(target.to_vec());
+            if first_search
+                && matches!(entry, ImplicitSearchEntry::Intermediate)
+                && self.secondary_input(target)
+                && let Some(visit) = self
+                    .file_traversals
+                    .record_mut(target)
+                    .and_then(|record| record.visit.as_mut())
+                && visit.existing_intermediate == Some(true)
+            {
+                // An intermediate inspection tries the implicit rule before
+                // GNU reads the clock, preserving the intermediate marker.
+                visit.searched_as_secondary = true;
+            }
             None
         };
         // Retain the attempted lookup for the database. With no rules, only
@@ -17727,6 +17774,7 @@ impl Engine {
             parent: parent.map(|parent| OwnedScopeParent::new(parent, records.id(parent.target))),
             quiet_consideration,
             existing_intermediate: None,
+            searched_as_secondary: false,
         });
         visit.quiet_consideration = quiet_consideration;
         // An inspection can read an existing file's clock without using
@@ -21312,15 +21360,20 @@ impl Engine {
             // grouped peers even when an input already answered the query.
             let query = self.options.question && !self.remaking && !self.forced_query_stop;
             // With -k a failed input can coexist with other deferred work.
-            // A parallel update pass may have yielded at .WAIT with
-            // independent named intermediates still left to run.
+            // A parallel update pass may have yielded at .WAIT before
+            // visiting other intermediates under a global .SECONDARY.
             let continuing = self.options.keep_going
                 && !state.outcome.fatal
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
-            let can_build = (!state.outcome.failed
-                || (continuing
-                    && (query || (!self.options.question && self.named_parallel_updates(&state)))))
+            let resume_secondary = self.intermediate_policy.all_secondary
+                && self.ordinary_parallel_intermediate_updates();
+            let continue_updates = state.outcome.failed
+                && continuing
+                && (query
+                    || (!self.options.question
+                        && (resume_secondary || self.named_parallel_updates(&state))));
+            let can_build = (!state.outcome.failed || continue_updates)
                 && (!state.outcome.question_outdated || query);
             // A kept failure can still expose a pre-completed -o visit.
             // Reporting that visit never authorizes a new recipe.
@@ -21545,10 +21598,9 @@ impl Engine {
                     // recursive command can still be running under -q.
                     let answered =
                         !pending && state.outcome.question_outdated && !self.options.keep_going;
-                    // A missing input must also stop the pass before another
-                    // recursive line can replace the error with a query result.
-                    let stop_on_failure =
-                        query && (child.fatal || (child.failed && !self.options.keep_going));
+                    // A stopping failure interrupts this pass before
+                    // another intermediate can begin its recipe.
+                    let stop_on_failure = child.fatal || (child.failed && !self.options.keep_going);
                     if answered || stop_on_failure {
                         break;
                     }
@@ -21618,10 +21670,12 @@ impl Engine {
         }
     }
 
+    fn ordinary_parallel_intermediate_updates(&self) -> bool {
+        self.parallel_graph() && !self.remaking && self.active_makefile_remake.is_none()
+    }
+
     fn named_parallel_updates(&self, state: &RuleState) -> bool {
-        self.parallel_graph()
-            && !self.remaking
-            && self.active_makefile_remake.is_none()
+        self.ordinary_parallel_intermediate_updates()
             && state
                 .deferred_intermediates
                 .iter()
@@ -23354,7 +23408,6 @@ impl Engine {
                 } else if execution.touch != TouchCompletion::None
                     && !self.remaking
                     && !self.parallel_graph()
-                    && branch.is_none()
                     && rule.grouped_targets().is_none()
                     && execution.status == Status::Success
                     && outcome.completion == CompletionTime::AssumeNew
@@ -26094,6 +26147,7 @@ mod tests {
             )),
             quiet_consideration: NonZeroU64::new(2),
             existing_intermediate: None,
+            searched_as_secondary: false,
         });
         assert!(files.remove_outcome(name).expect("initial outcome").ran);
         assert!(files.visit(name).is_some());
@@ -26404,6 +26458,7 @@ mod tests {
             )),
             quiet_consideration: None,
             existing_intermediate: None,
+            searched_as_secondary: false,
         });
         engine.file_traversals.set_outcome(
             leaf,

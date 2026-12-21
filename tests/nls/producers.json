@@ -8734,6 +8734,174 @@
         "stdout_hex": "726561640a73656c65637465643d5b756e69742e7372635d5b756e69745d5b756e69742e6473745d0a",
         "seen": "anchor\n"
       }
+    },
+  {
+    "id": "nls-pattern-empty-name-anonymous-fr",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j1",
+      "--eval",
+      "load ./nls_control.so\n$(file >>seen,read)\nRUN = $(foreach MARK,lexical,$(eval $(file <assignment.mk)))\n$(call RUN)\n"
+    ],
+    "environment": {
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANG": "fr_FR.UTF-8",
+      "LANGUAGE": "fr"
+    },
+    "files": {
+      "seen": "616e63686f720a",
+      "Makefile": "616c6c3a3b40242866696c65203e3e7365656e2c756e6578706563746564293a0a",
+      "assignment.mk": "252e6f3a20242866696c65203e3e7365656e2c6e616d652d5b24407c24284d41524b295d29203a3d20242866696c65203e3e7365656e2c7268732d666f7262696464656e290a"
+    },
+    "modules": [
+      {
+        "source": "nls_control.c",
+        "filename": "nls_control.so",
+        "defines": [
+          "NLS_FINAL"
+        ]
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "make: *** nom de variable vide. Arrêt.\nFINAL=séparateur manquant\n",
+      "seen": "anchor\nread\nname-[|lexical]\nfinal\n"
     }
+  },
+  {
+    "id": "nls-pattern-empty-name-anonymous-ja",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j1",
+      "--eval",
+      "load ./nls_control.so\n$(file >>seen,read)\nRUN = $(foreach MARK,lexical,$(eval $(file <assignment.mk)))\n$(call RUN)\n"
+    ],
+    "environment": {
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANG": "fr_FR.UTF-8",
+      "LANGUAGE": "ja"
+    },
+    "files": {
+      "seen": "616e63686f720a",
+      "Makefile": "616c6c3a3b40242866696c65203e3e7365656e2c756e6578706563746564293a0a",
+      "assignment.mk": "252e6f3a20242866696c65203e3e7365656e2c6e616d652d5b24407c24284d41524b295d29203a3d20242866696c65203e3e7365656e2c7268732d666f7262696464656e290a"
+    },
+    "modules": [
+      {
+        "source": "nls_control.c",
+        "filename": "nls_control.so",
+        "defines": [
+          "NLS_FINAL"
+        ]
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "make: *** 空の変数名.  中止.\nFINAL=分離記号を欠いています\n",
+      "seen": "anchor\nread\nname-[|lexical]\nfinal\n"
+    }
+  },
+  {
+    "id": "nls-pattern-empty-name-recipe-de",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j1"
+    ],
+    "environment": {
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANG": "fr_FR.UTF-8",
+      "LANGUAGE": "de"
+    },
+    "files": {
+      "seen": "616e63686f720a",
+      "Makefile": "6c6f6164202e2f6e6c735f636f6e74726f6c2e736f0a242866696c65203e3e7365656e2c72656164290a616c6c3a204d41524b203d207265636970650a616c6c3a0a094024286576616c20242866696c65203c61737369676e6d656e742e6d6b29293a0a",
+      "assignment.mk": "252e6f3a20242866696c65203e3e7365656e2c6e616d652d5b24407c24284d41524b295d29203a3d20242866696c65203e3e7365656e2c7268732d666f7262696464656e290a"
+    },
+    "modules": [
+      {
+        "source": "nls_control.c",
+        "filename": "nls_control.so",
+        "defines": [
+          "NLS_FINAL"
+        ]
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "Makefile:5: *** Leerer Variablenname.  Schluss.\nFINAL=Fehlender Trenner\n",
+      "seen": "anchor\nread\nname-[all|recipe]\nfinal\n"
+    }
+  },
+  {
+    "id": "nls-pattern-empty-name-recipe-c",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j1"
+    ],
+    "environment": {
+      "LC_ALL": "C",
+      "LANG": "C",
+      "LANGUAGE": "C"
+    },
+    "files": {
+      "seen": "616e63686f720a",
+      "Makefile": "6c6f6164202e2f6e6c735f636f6e74726f6c2e736f0a242866696c65203e3e7365656e2c72656164290a616c6c3a204d41524b203d207265636970650a616c6c3a0a094024286576616c20242866696c65203c61737369676e6d656e742e6d6b29293a0a",
+      "assignment.mk": "252e6f3a20242866696c65203e3e7365656e2c6e616d652d5b24407c24284d41524b295d29203a3d20242866696c65203e3e7365656e2c7268732d666f7262696464656e290a"
+    },
+    "modules": [
+      {
+        "source": "nls_control.c",
+        "filename": "nls_control.so",
+        "defines": [
+          "NLS_FINAL"
+        ]
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "Makefile:5: *** empty variable name.  Stop.\nFINAL=missing separator\n",
+      "seen": "anchor\nread\nname-[all|recipe]\nfinal\n"
+    }
+  },
+  {
+    "id": "nls-pattern-empty-name-reader-fr",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j1"
+    ],
+    "environment": {
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANG": "fr_FR.UTF-8",
+      "LANGUAGE": "fr"
+    },
+    "files": {
+      "seen": "616e63686f720a",
+      "Makefile": "6c6f6164202e2f6e6c735f636f6e74726f6c2e736f0a242866696c65203e3e7365656e2c72656164290a252e6f3a20242866696c65203e3e7365656e2c6e616d652d5b24407c24284d41524b295d29203a3d20242866696c65203e3e7365656e2c7268732d666f7262696464656e290a616c6c3a3b40242866696c65203e3e7365656e2c756e6578706563746564293a0a"
+    },
+    "modules": [
+      {
+        "source": "nls_control.c",
+        "filename": "nls_control.so",
+        "defines": [
+          "NLS_FINAL"
+        ]
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "Makefile:3: *** nom de variable vide. Arrêt.\nFINAL=séparateur manquant\n",
+      "seen": "anchor\nread\nname-[|]\nfinal\n"
+    }
+  }
   ]
 }
