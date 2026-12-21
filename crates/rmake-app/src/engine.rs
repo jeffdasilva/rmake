@@ -7222,12 +7222,20 @@ impl Engine {
                     !required_remake_failed,
                 );
             }
+            // A combined mode leaves the touch clock for the failed pass.
+            let failed_named_completion = if modes.touch && modes.dry_run {
+                Some(DatabaseResult::SimulatedTouch)
+            } else if modes.touch && modes.question {
+                Some(DatabaseResult::PhysicalTouch)
+            } else if modes.only_dry_run() {
+                Some(DatabaseResult::Simulated)
+            } else {
+                None
+            };
             if !changed
                 && required_remake_failed
                 && !remake_question
-                && modes.dry_run
-                && !modes.question
-                && !modes.touch
+                && let Some(completion) = failed_named_completion
                 && self.assumptions.is_none()
                 && read_files.iter().any(|(source, skip)| {
                     !*skip
@@ -7243,10 +7251,11 @@ impl Engine {
                             })
                 })
             {
-                changed = self.settled_named_dry_remake_has_new_clock(
+                changed = self.settled_named_remake_has_new_clock(
                     &read_files,
                     &visited,
                     named_sources.as_ref(),
+                    completion,
                 );
             }
             // A skipped required read suppresses an otherwise successful
@@ -19738,14 +19747,15 @@ impl Engine {
         .then_some(branches.len())
     }
 
-    fn settled_named_dry_remake_has_new_clock(
+    fn settled_named_remake_has_new_clock(
         &self,
         read_files: &[(Makefile, bool)],
         visited: &MakefileVisits<'_>,
         named_sources: Option<&HashSet<&[u8]>>,
+        completion: DatabaseResult,
     ) -> bool {
-        // A failed remake pass compares the logical clock of each successful
-        // read source, including a named source that completed in dry-run.
+        // A failed remake pass compares the clocks of successful read sources,
+        // including named sources that completed under dry-run or touch.
         read_files.iter().any(|(source, skip)| {
             let name = source.name.as_slice();
             let target = self.aliases.resolve(name);
@@ -19765,7 +19775,7 @@ impl Engine {
                         && !outcome.fatal
                         && outcome.time == Some(before)
                         && outcome.completion == CompletionTime::AssumeNew
-                        && outcome.database_result == DatabaseResult::Simulated
+                        && outcome.database_result == completion
                 })
                 && self.database.rules.get(target).is_some_and(|rule| {
                     let rule = match rule.double_colon.as_deref() {
@@ -23380,15 +23390,18 @@ impl Engine {
                     outcome.database_result = DatabaseResult::TouchedTarget;
                 } else if execution.touch != TouchCompletion::None
                     && self.remaking
-                    && !self.parallel_makefile_remakes
                     && !execution.pending
                     && rule.grouped_targets().is_none()
                     && execution.status == Status::Success
                     && outcome.completion == CompletionTime::AssumeNew
-                    && let Some(ordinal) = branch
-                    && self
-                        .assumed_new_makefile_branches(target, false)
-                        .is_some_and(|(_, ordinals)| ordinals.contains(&ordinal))
+                    && (((self.options.dry_run || self.options.question)
+                        && self.makefile_names.contains(target)
+                        && self.has_requested_goal_name(target))
+                        || (!self.parallel_makefile_remakes
+                            && branch.is_some_and(|ordinal| {
+                                self.assumed_new_makefile_branches(target, false)
+                                    .is_some_and(|(_, ordinals)| ordinals.contains(&ordinal))
+                            })))
                 {
                     outcome.database_result = match execution.touch {
                         TouchCompletion::None => DatabaseResult::Outcome,
