@@ -29,6 +29,7 @@ BOOTSTRAP_ARCHIVE_RETRY = 'cold-bootstrap-oracle-archive-retry'
 ORACLE_INTEGRITY_RETRY = 'warm-bootstrap-oracle-integrity-retry'
 CATALOG_RETRY = 'catalog-install-validation-retry'
 CATALOG_DESTINATION_RETRY = 'catalog-install-destination-retry'
+CATALOG_CLEAN_KEEP_GOING = 'catalog-install-clean-keep-going'
 CATALOG_PACKAGE_DIR = 'usr/share/rmake/locale'
 CLEAN_RETRY = 'clean-invalid-manifest-retry'
 INCLUDE_BUILD = 'build-includedir-change'
@@ -69,7 +70,8 @@ CLEAN_CASES = {
     CLEAN_RETRY: ((), False, False),
 }
 VALIDATION_CASES = {'bench-validation': 'oracle', 'bench-compare-validation': 'comparison'}
-CATALOG_CASES = ('catalog-check', 'catalog-install-staged', CATALOG_RETRY, CATALOG_DESTINATION_RETRY)
+CATALOG_CASES = ('catalog-check', 'catalog-install-staged', CATALOG_RETRY, CATALOG_DESTINATION_RETRY,
+                 CATALOG_CLEAN_KEEP_GOING)
 READ_ONLY_CASES = ('help', 'doctor')
 CASE_IDS = ('warm-bootstrap-oracle', BOOTSTRAP_RETRY, ORACLE_INTEGRITY_RETRY, BOOTSTRAP_ARCHIVE_RETRY,
             *READ_ONLY_CASES,
@@ -251,7 +253,7 @@ class Subject:
         if set(selected).intersection(CATALOG_CASES):
             shutil.copy2(ROOT / 'tools/catalogs.py', self.work / 'tools/catalogs.py')
             shutil.copytree(ROOT / 'catalogs', self.work / 'catalogs', symlinks=True)
-        if set(selected) & CLEAN_CASES.keys():
+        if set(selected) & CLEAN_CASES.keys() or CATALOG_CLEAN_KEEP_GOING in selected:
             out, err, status, limit, children = self.run(
                 oracle_binary, '-j2', '--jobserver-style=pipe', 'build', target=self.seed)
             require((status, limit, children) == (0, None, False), f'Cargo clean seed: {err!r}')
@@ -328,11 +330,13 @@ class Subject:
         require(digest_tree(self.work) == original, f'{case} changed its worktree')
         return result
 
-    def run_catalog_install(self, binary, stage, *, expected_status=0):
+    def run_catalog_install(self, binary, stage, *, target=None, keep_going=False, expected_status=0):
         destination = stage / CATALOG_PACKAGE_DIR
         stdout = b'python3 tools/catalogs.py --install "' + os.fsencode(destination) + b'"\n'
-        result = self.run(binary, f'DESTDIR={stage}', 'PREFIX=/usr', 'catalog-install',
-                          expected_status=expected_status)
+        flags = ('-k',) if keep_going else ()
+        goals = ('catalog-install',) if target is None else ('catalog-install', 'clean')
+        result = self.run(binary, *flags, f'DESTDIR={stage}', 'PREFIX=/usr', *goals,
+                          target=target, expected_status=expected_status)
         return result, stdout
 
     def catalog_install_failure(self, diagnostic):
@@ -467,6 +471,96 @@ class Subject:
         finally:
             h.remove_tree(stage)
         return rejected, retried
+
+    def observe_catalog_clean_keep_going(self, binary, file_witness):
+        sources = self.work / 'catalogs'
+        script = self.work / 'tools/catalogs.py'
+        original = digest_tree(sources)
+        script_hash = h.sha256_file(script)
+        stage = self.root / 'package stage'
+        destination = stage / CATALOG_PACKAGE_DIR
+        obstruction = destination / 'fr'
+        anchor = destination / '.integration-keep'
+        selected, unselected = self.explicit_target, self.target
+        require(not any(os.path.lexists(path) for path in (stage, selected, unselected)),
+                'catalog and clean transaction paths must start absent')
+
+        def target_witness(target):
+            tree = digest_tree(target)
+            if tree is None:
+                return None
+            executable = tree.get('tree/debug/rmake', {})
+            identity = file_identity((target / 'debug/rmake').stat()) if executable.get('type') == 'file' else None
+            return {'path': target.relative_to(self.root).as_posix(),
+                    'tree': tree_witness(tree), 'executable': identity}
+
+        def phase(stage_snapshot):
+            files = stage_snapshot or {}
+            anchors = {}
+            for name, path in (('anchor', anchor), ('obstruction', obstruction)):
+                entry = files.get('tree/' + path.relative_to(stage).as_posix(), {})
+                anchors[name] = file_identity(path.stat()) if entry.get('type') == 'file' else None
+            return {'stage': tree_witness(stage_snapshot), **anchors,
+                    'selected_target': target_witness(selected), 'unselected_target': target_witness(unselected)}
+
+        languages = (sources / 'languages.txt').read_text(encoding='ascii').splitlines()
+        pending = languages[languages.index(obstruction.name):]
+        partial = catalog_package_layout(original, pending)
+        complete = catalog_package_layout(original)
+        require(sum(item['type'] == 'file' for item in complete.values()) == 63,
+                'catalog package input inventory changed')
+        blocked = os.fspath(obstruction / 'LC_MESSAGES')
+        diagnostic = self.catalog_install_failure(
+            f'catalogs: [Errno {errno.ENOTDIR}] Not a directory: {blocked!r}\n'.encode())
+        try:
+            shutil.copytree(self.seed, selected, symlinks=True)
+            shutil.copytree(self.seed, unselected, symlinks=True)
+            destination.mkdir(parents=True)
+            obstruction.write_bytes(b'owned regular directory obstruction\n')
+            anchor.write_bytes(b'preserve staged package notes\n')
+            stage_before = digest_tree(stage)
+            before = phase(stage_before)
+
+            rejected, stdout = self.run_catalog_install(binary, stage, target=selected, expected_status=2)
+            require(rejected == (stdout, diagnostic, 2, None, False),
+                    f'catalog and clean must stop at the failed install: {rejected!r}')
+            partial_stage = stage_before | partial
+            rejected_stage = digest_tree(stage)
+            rejected_files = phase(rejected_stage)
+            require(rejected_stage == partial_stage and rejected_files == before | {'stage': tree_witness(partial_stage)},
+                    'failed catalog install changed the active Cargo trees or the stage anchors')
+
+            continued, stdout = self.run_catalog_install(
+                binary, stage, target=selected, keep_going=True, expected_status=2)
+            out, err, status, limit, children = continued
+            require((out, status, limit, children) == (stdout + CLEAN_LINE, 2, None, False)
+                    and err.startswith(diagnostic) and CLEANED.fullmatch(err[len(diagnostic):]),
+                    f'keep-going must clean after the failed catalog install: {continued!r}')
+            continued_stage = digest_tree(stage)
+            continued_files = phase(continued_stage)
+            require(not os.path.lexists(selected) and continued_stage == partial_stage
+                    and continued_files == rejected_files | {'selected_target': None},
+                    'keep-going failed to remove only the selected Cargo tree')
+
+            obstruction.unlink()
+            retried, stdout = self.run_catalog_install(binary, stage, target=selected)
+            require(retried == (stdout + CLEAN_LINE, b'     Removed 0 files\n', 0, None, False),
+                    f'catalog and clean retry did not install and clean successfully: {retried!r}')
+            retried_stage = digest_tree(stage)
+            retried_files = phase(retried_stage)
+            require(not os.path.lexists(selected) and retried_stage == stage_before | complete
+                    and retried_files == continued_files | {'stage': tree_witness(retried_stage), 'obstruction': None},
+                    'catalog and clean retry changed the unselected target or failed to complete the stage')
+            require(digest_tree(sources) == original and h.sha256_file(script) == script_hash,
+                    'catalog and clean changed source assets')
+            if file_witness is not None:
+                file_witness.update(before=before, rejected=rejected_files | {'make_flags': []},
+                                    continued=continued_files | {'make_flags': ['-k']},
+                                    retried=retried_files | {'make_flags': []})
+        finally:
+            for path in (stage, selected, unselected):
+                h.remove_tree(path)
+        return rejected, continued, retried
 
     def observe_warm_bootstrap(self, binary):
         result = self.run(binary, 'bootstrap-oracle')
@@ -938,6 +1032,8 @@ class Subject:
             result = self.observe_catalog_install_retry(binary, before)
         elif case == CATALOG_DESTINATION_RETRY:
             result = self.observe_catalog_destination_retry(binary, before, file_witness)
+        elif case == CATALOG_CLEAN_KEEP_GOING:
+            result = self.observe_catalog_clean_keep_going(binary, file_witness)
         elif case in CATALOG_CASES:
             result = self.observe_catalogs(case, binary)
         elif case == RELEASE_COMPILE_RETRY:
@@ -1018,7 +1114,8 @@ def main(argv=None, *, profile_path=None, verify_reference=None):
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--case', choices=CASE_IDS, action='append')
     args = parser.parse_args(argv)
-    selected = tuple(dict.fromkeys(args.case)) if args.case else CASE_IDS
+    default_cases = tuple(case for case in CASE_IDS if case != CATALOG_CLEAN_KEEP_GOING)
+    selected = tuple(dict.fromkeys(args.case)) if args.case else default_cases
     try:
         return run_campaign(args, selected, profile_path, verify_reference)
     except (h.HarnessError, oracle.OracleError, OSError) as error:
@@ -1061,12 +1158,15 @@ def run_campaign(args, selected, profile_path, verify_reference):
                 for name, executable in (('gnu-first', binary), ('gnu-second', binary), ('candidate', candidate)):
                     subject.gnu_observations = None if name == 'candidate' else []
                     try:
-                        if case in FILE_WITNESS_CASES:
+                        if case in FILE_WITNESS_CASES or case == CATALOG_CLEAN_KEEP_GOING:
                             file_witness = {}
                             output = subject.observe(case, executable, file_witness=file_witness)
                             if case in BUILD_CASES:
                                 require(file_witness.keys() == set(build_phases(case)),
                                         'developer build file witness is incomplete')
+                            elif case == CATALOG_CLEAN_KEEP_GOING:
+                                require(file_witness.keys() == {'before', 'rejected', 'continued', 'retried'},
+                                        'catalog and clean transaction file witness is incomplete')
                             else:
                                 require(file_witness.keys() == {'before', 'rejected', 'retried'},
                                         'developer retry file witness is incomplete')
@@ -1091,6 +1191,9 @@ def run_campaign(args, selected, profile_path, verify_reference):
                     for index, phase in enumerate(build_phases(case)):
                         key = 'runs' if phase == 'unchanged' else phase + '_runs'
                         row[key] = run_records((name, phases[index][0]) for name, phases in runs)
+                elif case == CATALOG_CLEAN_KEEP_GOING:
+                    for index, key in enumerate(('rejected_runs', 'continued_runs', 'runs')):
+                        row[key] = run_records((name, phases[index]) for name, phases in runs)
                 elif (failure := FAILED_PHASE_REPORTS.get(case)) is not None:
                     row[failure] = run_records((name, blocked) for name, (blocked, _) in runs)
                     row['runs'] = run_records((name, retried) for name, (_, retried) in runs)
