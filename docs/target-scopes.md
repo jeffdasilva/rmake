@@ -91,6 +91,11 @@ In particular, the absent file alone does not make it a newer input
 in `$?`. A failed pattern search leaves the missing-rule diagnostic
 with the parent that actually needs the file.
 
+When a local pattern builds an explicitly requested `.INTERMEDIATE`
+file, an earlier consumer can still inspect its inputs. The parent
+that needs the recipe supplies its variables. Requesting the file as
+a goal protects it from intermediate cleanup.
+
 A directory search can also merge the logical name into an existing
 command-line file record without a matching `GPATH` entry. That destination
 uses its own scope until a consumer builds it. In a search that keeps the
