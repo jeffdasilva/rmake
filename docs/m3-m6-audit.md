@@ -1985,9 +1985,15 @@ The [pinned project corpus](project-integration.md) defines 20 profiles across
 ten projects, including serial builds and recursive builds with shared
 jobservers. Build profiles compare exact outputs across fresh builds,
 no-ops and incremental rebuilds, with independent executable checks.
-The runner accepts `--cc` for ten explicitly selected profiles across xxHash,
-zlib, bzip2, Lua and GNU Patch. For zlib, the runner verifies that the generated
-Makefile uses the selected compiler for the shared-library link as well.
+The [runner](../tools/integration.py) accepts `--cc` for explicitly selected
+profiles across xxHash, zlib, bzip2, Lua, GNU Patch, GNU gzip and GNU Make.
+With an explicit compiler, both GNU Make profiles compare its arguments
+for every object and link during the fresh build and version rebuild. The
+FIFO build disables the upstream string comparison warning in this mode.
+In the separate SDK campaign, `--cc`
+selects the downstream module compiler alone. For zlib, the runner verifies
+that the generated Makefile uses the selected compiler for the shared-library
+link as well.
 The Lua link retry checks also accept an alternate compiler when the caller
 selects the pipe or FIFO profile explicitly.
 
