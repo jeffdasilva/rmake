@@ -9,6 +9,7 @@ from contextlib import suppress
 import dataclasses
 import hashlib
 import http.client
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -21,6 +22,7 @@ import tarfile
 import tempfile
 import urllib.error
 import urllib.request
+import zipfile
 
 import conformance as h
 import integration_records
@@ -1301,6 +1303,101 @@ def gzip_installed_alias_fallback(step, work, files, command, noop_baseline, wat
             'link_counts': [initial_links, 1, 2], 'retained_files': final}
 
 
+MINIZIP_DIRECTORY = 'contrib/minizip'
+MINIZIP_OBJECTS = ('ioapi.o', 'miniunz.o', 'minizip.o', 'unzip.o', 'zip.o')
+MINIZIP_PAYLOAD = b'bundled MiniZip payload\n'
+MINIZIP_SMOKE = (
+    'mkdir .rmake-minizip-user\n'
+    'cd .rmake-minizip-user\n'
+    'printf "%s\\n" "bundled MiniZip payload" > payload.txt\n'
+    'touch -t 200001010000 payload.txt\n'
+    '../contrib/minizip/minizip packaged payload.txt\n'
+    'mv payload.txt original.txt\n'
+    '../contrib/minizip/miniunz -l packaged.zip\n'
+    '../contrib/minizip/miniunz packaged.zip\n'
+    'cmp -s original.txt payload.txt\n'
+    'printf "%s\\n" "extracted payload matches"\n'
+)
+
+
+def minizip_link_retry(step, work, files, command, watched):
+    partial_outputs = tuple(f'{MINIZIP_DIRECTORY}/{name}' for name in (*MINIZIP_OBJECTS, 'miniunz'))
+    zip_name = f'{MINIZIP_DIRECTORY}/minizip'
+    if any('work/' + name in files for name in (*partial_outputs, zip_name, '.rmake-minizip-user')):
+        raise h.HarnessError('MiniZip retry needs unused build outputs and a fresh archive workspace')
+    blocker = work / zip_name
+    blocker.mkdir()
+    marker = blocker / 'keep'
+    marker.write_bytes(b'owned MiniZip output obstruction\n')
+    # Make must try the recipe even though a directory occupies the output name.
+    os.utime(blocker, ns=(SOURCE_TIME,) * 2)
+    marker_name = str(marker.relative_to(work))
+    blocked = h.snapshot({'work/' + zip_name: blocker})
+    build = set(watched) | {path.name for path in work.glob('*.o')}
+    original = retained_file_metadata(work, build)
+    before = original | retained_file_metadata(work, (marker_name,))
+
+    make = [*command[:-1], '-C', MINIZIP_DIRECTORY]
+    failed = step('minizip-link-failed', [*make, '-k', 'all'], expected_status=2)
+    partial = {'work/' + name: failed.filesystem.get('work/' + name, {}) for name in partial_outputs}
+    diagnostics = failed.stderr.splitlines()
+    if (failed.stdout or not any(line.endswith(b': cannot open output file minizip: Is a directory')
+                                 for line in diagnostics)
+            or diagnostics[-2:] != [b'make: *** [Makefile:20: minizip] Error 1',
+                                    b"make: Target 'all' not remade because of errors."]
+            or any(entry.get('type') != 'file' or not base64.b64decode(entry['content']).startswith(b'\x7fELF')
+                   for entry in partial.values())
+            or not partial[f'work/{MINIZIP_DIRECTORY}/miniunz']['mode'] & 0o111
+            or failed.filesystem != files | blocked | partial
+            or retained_file_metadata(work, before) != before):
+        raise h.HarnessError('failed MiniZip link must retain its objects, independent extractor and zlib build')
+
+    retained = original | retained_file_metadata(work, partial_outputs)
+    marker.unlink()
+    blocker.rmdir()
+    retry = step('minizip-link-retry', [*make, 'all'])
+    zipped = retry.filesystem.get('work/' + zip_name, {})
+    if (not validate_smoke(retry, b'') or zipped.get('type') != 'file' or not zipped['mode'] & 0o111
+            or not base64.b64decode(zipped['content']).startswith(b'\x7fELF')
+            or retry.filesystem != files | partial | {'work/' + zip_name: zipped}
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('MiniZip retry must link just the archiver and preserve the completed build')
+    retained |= retained_file_metadata(work, (zip_name,))
+
+    smoke = step('minizip-archive-smoke', ['/bin/sh', '-ec', MINIZIP_SMOKE], 10)
+    user_dir = 'work/.rmake-minizip-user'
+    archive_key = user_dir + '/packaged.zip'
+    archive = smoke.filesystem.get(archive_key, {})
+    payload = {'type': 'file', 'mode': 0o644, 'size': len(MINIZIP_PAYLOAD),
+               'sha256': hashlib.sha256(MINIZIP_PAYLOAD).hexdigest(),
+               'content': base64.b64encode(MINIZIP_PAYLOAD).decode('ascii')}
+    expected = retry.filesystem | {user_dir: {'type': 'directory', 'mode': 0o755}, archive_key: archive,
+                                   user_dir + '/original.txt': payload, user_dir + '/payload.txt': payload}
+    if (not successful(smoke) or smoke.stderr or b'01-01-00  00:00' not in smoke.stdout
+            or not smoke.stdout.endswith(b'extracted payload matches\n') or archive.get('type') != 'file'
+            or smoke.filesystem != expected or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('MiniZip and MiniUnz must create, list and extract the original archive payload')
+    try:
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(archive['content']))) as generated:
+            entries = generated.infolist()
+            if (len(entries) != 1 or entries[0].filename != 'payload.txt'
+                    or entries[0].date_time != (2000, 1, 1, 0, 0, 0)
+                    or entries[0].compress_type != zipfile.ZIP_DEFLATED
+                    or entries[0].file_size != len(MINIZIP_PAYLOAD)
+                    or generated.read(entries[0]) != MINIZIP_PAYLOAD):
+                raise h.HarnessError('generated MiniZip archive differs from the independent package input')
+    except zipfile.BadZipFile as error:
+        raise h.HarnessError('generated MiniZip archive cannot be read') from error
+
+    preserved = retained | retained_file_metadata(
+        work, ('.rmake-minizip-user/original.txt', '.rmake-minizip-user/payload.txt', '.rmake-minizip-user/packaged.zip'))
+    noop = step('minizip-build-noop', [*make, 'all'])
+    if (not validate_smoke(noop, b'') or noop.filesystem != expected
+            or retained_file_metadata(work, preserved) != preserved):
+        raise h.HarnessError('MiniZip build no-op must preserve its tools, archive and extracted file')
+    return {'archive_sha256': archive['sha256'], 'retained_build': retained, 'preserved_outputs': preserved}
+
+
 def configuration_errors(profile, value):
     errors = []
     if value.stderr or not configuration_stdout_matches(profile, value.stdout):
@@ -1451,6 +1548,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     gzip_alias = project['id'] == 'gzip-1.14'
     if gzip_alias:
         expected_steps += 6
+    minizip_recovery = project['id'] == 'zlib-1.3.2-parallel-relink'
+    if minizip_recovery:
+        expected_steps += 4
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -1758,6 +1858,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 run['installed_alias_fallback'] = gzip_installed_alias_fallback(
                     step, runtime / 'work', steps[-1].filesystem, command, noop_observation,
                     project['watched'], environment['PATH'])
+            if minizip_recovery:
+                run['minizip_link_recovery'] = minizip_link_retry(
+                    step, runtime / 'work', steps[-1].filesystem, command, project['watched'])
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:
