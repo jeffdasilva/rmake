@@ -329,3 +329,7 @@ When the wildcard function finds archive members, the scan interns each
 complete member name, including any leading dot-directory spelling. The
 function then returns the archive spelling for each match. Unmatched member
 patterns add no names to this cache.
+
+An explicit default-goal value that resolves to one name enters the file
+table when its original spelling has no record. The database then shows
+an implicit rule's selected goal as well as its prerequisites.

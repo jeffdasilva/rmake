@@ -7399,6 +7399,12 @@ impl Engine {
                             self.fatal_system(rmake_core::messages::Message::MultipleDefaultGoals);
                             return 2;
                         }
+                        // The default goal becomes a file record before an
+                        // implicit search or a missing-rule diagnosis.
+                        if let Some(history) = self.database.database_history() {
+                            history.intern(&goals[0]);
+                        }
+                        self.database.file_records.insert(&goals[0]);
                         goals
                     }
                 }
