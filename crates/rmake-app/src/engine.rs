@@ -15780,8 +15780,13 @@ impl Engine {
                             // that already ruled out this prerequisite.
                             let probe_alias =
                                 relative_directory && self.filesystem.borrow().has_impossible();
+                            // Implicit archive inputs check their directory even
+                            // when an explicit record makes the member eligible.
+                            let archive_input =
+                                rmake_core::filenames::archive_parts(name).is_some();
                             if !dependency.is_wait_barrier()
                                 && (probe_alias
+                                    || archive_input
                                     || self.discarded_recipe_owner(target).is_some()
                                     || candidate.rule.group.is_some()
                                     || refresh_declared_directory

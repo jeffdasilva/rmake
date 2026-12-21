@@ -79,6 +79,9 @@ independently authored archive and database probes.
 
 | rmake change | GNU Make 4.4.1 source | Behavior investigated |
 | --- | --- | --- |
+| `bb0ffb77c` | `src/rule.c`, `convert_to_pattern` and `convert_suffix_rule` | An explicit grouped suffix declaration contributes a separate single-output pattern, including the archive-member pattern. |
+| `5b254a1fb` and `1c3da505a` | `src/remake.c`, `f_mtime` and `notice_finished_file`, and `src/file.c`, `print_file` | An absent archive leaves the member clock unchecked in ordinary and query database output. A present archive with a missing member has a known absent clock. |
+| `7ba417ad5` | `src/remake.c`, `f_mtime` | First observation of an archive member enters an unknown container name into the filename table and string cache. |
 | `e69946f4a` | `src/read.c`, `parse_file_seq` | Separate archive member tokens have their leading `./` removed before assembly. A member attached to the opening parenthesis keeps its spelling. |
 | `6302b52f7` | `src/remake.c`, `f_mtime`, and `src/ar.c`, `ar_member_date` | An archive member timestamp visit looks up the container before scanning. The member date scan can look up the same container again. |
 | `e904b9a45` | `src/ar.c`, `ar_glob_match`, `src/read.c`, `parse_file_seq`, and `src/function.c`, `func_wildcard` and `string_glob` | Matching archive members are interned under their full names before the wildcard function emits the archive spellings. |
