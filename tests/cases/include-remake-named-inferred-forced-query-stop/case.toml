@@ -1,0 +1,12 @@
+id = "include-remake-named-inferred-forced-query-stop"
+requirement = "includes.remake"
+candidate = "required"
+description = "A forced prerequisite that exits with query status stops a serial required named include before inferred expansion."
+provenance = "Original fixture with a recipe expansion observation, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j1", "-q", "x.config", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = "read []\n"
+stderr = ""
