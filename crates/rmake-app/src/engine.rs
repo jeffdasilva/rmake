@@ -9997,6 +9997,9 @@ impl Engine {
             && self.database.rules.get(searched).is_some_and(|rule| {
                 !rule.record_only && rule.implicit_pattern.is_none() && rule.secondary.is_none()
             });
+        let first_nested_search = first_parent_inspection
+            && searched_secondary
+            && !self.path_observations.contains_key(target);
         let prepared =
             if searched_secondary || rmake_core::filenames::archive_parts(target).is_some() {
                 match self.prepare_search_name(target) {
@@ -10020,13 +10023,19 @@ impl Engine {
         // A tentative name needs an ordinary visit to choose its final clock.
         let permanent_secondary =
             searched_secondary && !self.gpath_dirs.is_empty() && prepared.is_some();
-        let tentative_secondary = searched_secondary
-            && self.gpath_dirs.is_empty()
-            && prepared.is_none()
-            && self
-                .path_observations
-                .get(target)
-                .is_some_and(|observed| matches!(observed, Some((Some(_), Some(_)))));
+        let tentative_secondary =
+            if searched_secondary && self.gpath_dirs.is_empty() && prepared.is_none() {
+                match self.path_observations.get(target) {
+                    Some(Some((Some(_), time))) => *time,
+                    _ => None,
+                }
+            } else {
+                None
+            };
+        // A nested inspection has already selected the intermediate path
+        // when it discovers the searched file. Use that clock now and visit
+        // the ordinary file when another occurrence reaches it.
+        let tentative_inspection = tentative_secondary.filter(|_| first_nested_search);
         let target = prepared.as_deref().unwrap_or(target);
         // The input of an assumed-old intermediate may itself be
         // intermediate. Only its age and its own inputs matter here.
@@ -10062,7 +10071,7 @@ impl Engine {
                 needs_rebuild: Some(stamp) > time,
             };
         }
-        let direct = tentative_secondary
+        let direct = (tentative_secondary.is_some() && tentative_inspection.is_none())
             || depth >= 512
             || (!recheck
                 && (self.assumed_time(target).is_some()
@@ -10093,7 +10102,9 @@ impl Engine {
             // A previous implicit selection may already have made this
             // a searched input. Compare its physical age with this consumer
             // without changing the spelling of the installed rule.
-            let stamp = self.intermediate_time(target).and_then(|local| {
+            let observed_stamp = tentative_inspection
+                .map_or_else(|| self.intermediate_time(target), |stamp| Ok(Some(stamp)));
+            let stamp = observed_stamp.and_then(|local| {
                 // Keep only actual local observations. A directory search
                 // may still change a missing input's name and ownership.
                 if recheck
