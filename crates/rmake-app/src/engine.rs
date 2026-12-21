@@ -8003,7 +8003,7 @@ impl Engine {
                                     self.load_remakes_without_fallback(&read_files[start..])
                                 }))
                             && (self.simple_named_remake(file, name, &read_files[..index], modes)
-                                || self.named_implicit_remake_with_worker(file, name)
+                                || self.named_implicit_remake_can_overlap(file, name, read_files)
                                 || (named_double_colon_dry_run
                                     && self.simple_named_double_colon_dry_run(file, name))
                                 || (named_assumed_dry_run
@@ -8789,10 +8789,14 @@ impl Engine {
                             || {
                                 no_recipe_fallback
                                     || if self.is_makefile_goal(name, named_sources) {
-                                        self.named_implicit_remake_with_worker(file, name)
+                                        self.named_implicit_remake_can_overlap(
+                                            file, name, read_files,
+                                        )
                                     } else {
                                         file.missing
-                                            && self.implicit_mode_remake_rule(file, name).is_some()
+                                            && self
+                                                .implicit_mode_remake_rule(file, name)
+                                                .is_some_and(|rule| rule.secondary.is_none())
                                     }
                             },
                             |rule| {
@@ -8826,23 +8830,60 @@ impl Engine {
             return None;
         }
         let rule = candidates.pop()?.rule;
-        (rule.secondary.is_none() && !rule.terminal && rule.recipes.is_some()).then_some(rule)
+        (!rule.terminal && rule.recipes.is_some()).then_some(rule)
     }
 
-    fn named_implicit_remake_with_worker(&self, file: &Makefile, name: &[u8]) -> bool {
-        // For a named include the goal mode also applies during remake. A real
-        // recursive prerequisite can still overlap work from its inferred owner.
-        self.implicit_mode_remake_rule(file, name)
-            .is_some_and(|rule| {
-                rule.dependencies.iter().any(|dep| {
-                    self.database.rules.get(&dep.name).is_some_and(|worker| {
-                        worker
-                            .recipes
-                            .as_ref()
-                            .is_some_and(|recipes| recipes.iter().any(recipe_is_recursive))
-                    })
-                })
+    fn named_implicit_remake_can_overlap(
+        &self,
+        file: &Makefile,
+        name: &[u8],
+        read_files: &[(Makefile, bool)],
+    ) -> bool {
+        let Some(rule) = self.implicit_mode_remake_rule(file, name) else {
+            return false;
+        };
+        if let Some(secondary) = &rule.secondary {
+            let [(primary, false), (include, false)] = read_files else {
+                return false;
+            };
+            let ([clause], [dependency]) = (secondary.as_slice(), rule.dependencies.as_slice())
+            else {
+                return false;
+            };
+            let primary_name = rmake_core::filenames::without_dot_prefix(&primary.name);
+            // A lone implicit include can expand its worker during the real
+            // visit. Admission must not evaluate that deferred prerequisite.
+            return std::ptr::eq(file, include)
+                && !primary.missing
+                && !primary.optional
+                && primary.location.is_none()
+                && !self.has_requested_goal_name(primary_name)
+                && !self.database.rules.contains_key(primary_name)
+                && !self.database.loaded_modules.contains_key(primary_name)
+                && self.database.implicit_candidates(primary_name).is_empty()
+                && !self.options.check_symlink_times
+                && self.assumptions.is_none()
+                && rule.group.is_none()
+                && clause.index == 0
+                && !dependency.order_only
+                && dependency
+                    .name
+                    .trim_ascii()
+                    .split(|byte| byte.is_ascii_whitespace())
+                    .next()
+                    .is_some_and(|word| word.contains(&b'%'));
+        }
+
+        // A real recursive prerequisite can overlap its named owner's input
+        // even when the requested mode simulates ordinary recipes.
+        rule.dependencies.iter().any(|dep| {
+            self.database.rules.get(&dep.name).is_some_and(|worker| {
+                worker
+                    .recipes
+                    .as_ref()
+                    .is_some_and(|recipes| recipes.iter().any(recipe_is_recursive))
             })
+        })
     }
 
     fn grouped_remake_comparison_times<'a>(
