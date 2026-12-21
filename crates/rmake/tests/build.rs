@@ -1503,6 +1503,59 @@ fn nested_vpath_secondary_is_inspected_before_its_first_ordinary_visit() {
 }
 
 #[test]
+fn parallel_searched_secondaries_settle_before_their_consumers() {
+    for (route, first_clock, leaf, first_goal) in [
+        ("VPATH = src\n", 20, "leaf", None),
+        ("VPATH = src\nGPATH = src\n", 16, "src/leaf", None),
+        ("VPATH = src\nGPATH = src\n", 16, "src/leaf", Some("leaf")),
+    ] {
+        let makefile = format!(
+            "{route}.SECONDARY: x y leaf\n\
+             out: x y ; @$(file >>events,out $^ $?):\n\
+             other: y ; @$(file >>events,other $^ $?):\n\
+             x y: leaf ; @$(file >>events,mid=$@ $^ $?):\n\
+             leaf: seed ; @$(file >>events,leaf=$@ $^ $?):\n"
+        );
+        let expected = format!(
+            "leaf={leaf} seed seed\nmid=x {leaf} {leaf}\nmid=y {leaf} {leaf}\nout x y \nother y \n"
+        );
+        for args in [
+            ["-j2", "--jobserver-style=pipe"],
+            ["-j3", "--jobserver-style=fifo"],
+        ] {
+            let project = Project::new(makefile.as_bytes());
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [
+                ("out", first_clock),
+                ("other", 12),
+                ("src/leaf", 15),
+                ("seed", 17),
+            ] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+            let result = project
+                .command()
+                .args(args)
+                .args(first_goal)
+                .args(["out", "other"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(0), "{result:?}");
+            assert!(
+                result.stdout.is_empty() && result.stderr.is_empty(),
+                "{result:?}"
+            );
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                expected.as_bytes()
+            );
+            assert_eq!(fs::read(project.0.join("src/leaf")).unwrap(), b"src/leaf");
+            assert!(!project.0.join("leaf").exists());
+        }
+    }
+}
+
+#[test]
 fn repeated_intermediate_inputs_prune_the_original_record_during_inspection() {
     for (search, name) in [
         ("VPATH = src", "leaf"),
