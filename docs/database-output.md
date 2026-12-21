@@ -73,6 +73,12 @@ rules, file records, directory observations, scope identity, update outcomes,
 timestamps and cache statistics. Late `MAKEFLAGS` selection can use events
 captured before the request.
 
+For a required makefile with no remake rule, GNU Make 4.4.1's `complain`
+path in `src/remake.c` can stop before recording the update. The dump retains
+the unsuccessful implicit search and says the file has not been updated.
+Keep-going and actual recipe failures have separate controls that record the
+failed update.
+
 The first combined database/locale checkpoint passed 640 Rust and 727 tooling
 checks with strict Clippy. Frozen development and optimized builds both pass
 41 complete database profiles, six native rounding/registration profiles,

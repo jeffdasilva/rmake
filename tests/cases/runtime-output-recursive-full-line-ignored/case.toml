@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-output-recursive-full-line-ignored"
+requirement = "runtime.output-sync"
+candidate = "required"
+description = "An ignored recursive replay failure retains its diagnostics and allows the parent tail to run."
+provenance = "Original GNU Make 4.4.1 comparison with real descriptor errors and complete filesystem observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-Oline"]
+
+[expected]
+exit_code = 0
+stdout = "before\nafter\n"
+stderr = "fwrite(): No space left on device\nmake[1]: write error: stdout\nmake: [Makefile:3: all] Error 1 (ignored)\n"
