@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 import re
 import platform
 import shlex
+import shutil
 import stat
 import sys
 import tarfile
@@ -506,6 +507,73 @@ def zlib_shared_alias_retry(step, work, files, command):
             or retained_file_metadata(work, retained, allow_symlinks=True) != retained):
         raise h.HarnessError('repaired shared library and clients must pass the upstream test and remain unchanged')
     return {'shared_before': before, 'shared_after': recovered, 'retained': retained}
+
+
+BZIP2_PIC_SOURCES = ('blocksort.c', 'huffman.c', 'crctable.c', 'randtable.c', 'compress.c', 'decompress.c', 'bzlib.c')
+BZIP2_SONAME_ERROR = (b"rm: cannot remove 'libbz2.so.1.0': Is a directory\n"
+                     b'make: *** [Makefile-libbz2_so:40: all] Error 1\n')
+BZIP2_SHARED_SMOKE = (
+    'set -e\n'
+    'LD_LIBRARY_PATH="$PWD/shared-build"; export LD_LIBRARY_PATH\n'
+    'LD_TRACE_LOADED_OBJECTS=1 ./shared-build/bzip2-shared | '
+    'awk \'$1 == "libbz2.so.1.0" { print $3 }\'\n'
+    'test ! -e .rmake-bzip2-input && test ! -e .rmake-bzip2-static.bz2 && test ! -e .rmake-bzip2-shared.bz2\n'
+    'printf \'%s\\n\' \'shared bzip2 input\' > .rmake-bzip2-input\n'
+    './bzip2 -c .rmake-bzip2-input > .rmake-bzip2-static.bz2\n'
+    './shared-build/bzip2-shared -c .rmake-bzip2-input > .rmake-bzip2-shared.bz2\n'
+    'cmp .rmake-bzip2-static.bz2 .rmake-bzip2-shared.bz2\n'
+    './shared-build/bzip2-shared -dc .rmake-bzip2-shared.bz2\n'
+    'rm .rmake-bzip2-input .rmake-bzip2-static.bz2 .rmake-bzip2-shared.bz2\n'
+)
+
+
+def bzip2_shared_recovery(step, work, files, command, watched):
+    shared = work / 'shared-build'
+    shared.mkdir()
+    for name in (*BZIP2_PIC_SOURCES, 'bzlib.h', 'bzlib_private.h', 'bzip2.c', 'Makefile-libbz2_so'):
+        shutil.copy2(work / name, shared / name)
+    prepared = files | h.snapshot({'work/shared-build': shared})
+    static = retained_file_metadata(work, watched)
+
+    link = shared / 'libbz2.so.1.0'
+    link.mkdir()
+    marker = link / 'keep'
+    marker.write_bytes(b'owned bzip2 SONAME obstruction\n')
+    link_key = 'work/shared-build/libbz2.so.1.0'
+    blocker = h.snapshot({link_key: link})
+    blocked = retained_file_metadata(work, ('shared-build/libbz2.so.1.0/keep',))
+
+    driver = [*command[:-1], '-s', '-C', 'shared-build', '-f', 'Makefile-libbz2_so',
+              'CFLAGS=-O1 -g0 -D_FILE_OFFSET_BITS=64 -fPIC', 'all']
+    failed = step('bzip2-shared-link-failed', driver, expected_status=2)
+    objects = tuple('shared-build/' + name.removesuffix('.c') + '.o' for name in BZIP2_PIC_SOURCES)
+    linked = ('shared-build/libbz2.so.1.0.8', 'shared-build/bzip2-shared')
+    outputs = h.snapshot({'work/' + name: work / name for name in (*objects, *linked)})
+    if (failed.stdout or not failed.stderr.endswith(BZIP2_SONAME_ERROR)
+            or failed.filesystem != prepared | blocker | outputs
+            or any(not (work / name).read_bytes().startswith(b'\x7fELF') for name in linked)
+            or retained_file_metadata(work, static | blocked) != static | blocked):
+        raise h.HarnessError('bzip2 shared build must complete both ELF outputs before the blocked SONAME link fails')
+
+    pic = retained_file_metadata(work, objects)
+    before_retry = retained_file_metadata(work, linked)
+    marker.unlink()
+    link.rmdir()
+    retried = step('bzip2-shared-link-retry', driver)
+    expected = prepared | outputs | {link_key: {'mode': 0o777, 'type': 'symlink', 'target': 'libbz2.so.1.0.8'}}
+    after_retry = retained_file_metadata(work, linked)
+    if (retried.stdout or retried.filesystem != expected
+            or any(after_retry[name]['mtime_ns'] <= before_retry[name]['mtime_ns'] for name in linked)
+            or retained_file_metadata(work, static | pic) != static | pic):
+        raise h.HarnessError('bzip2 shared retry must relink and restore its SONAME without recompiling the PIC objects')
+
+    smoke = step('bzip2-shared-smoke', ['/bin/sh', '-c', BZIP2_SHARED_SMOKE], 10)
+    if (not validate_smoke(smoke, os.fsencode(link) + b'\nshared bzip2 input\n')
+            or smoke.filesystem != expected
+            or retained_file_metadata(work, static | pic | after_retry) != static | pic | after_retry):
+        raise h.HarnessError('bzip2 shared executable must load the local library and match the static compressor')
+    return {'preserved_static': static, 'preserved_pic': pic, 'linked_before_retry': before_retry,
+            'linked_after_retry': after_retry, 'soname': str(link.relative_to(work))}
 
 
 def blocked_install(step, work, files, install_command, retained):
@@ -1000,6 +1068,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     if configuration is not None:
         expected_steps += 1
         row['configuration_command'] = [str(runtime / 'bin/make'), *configuration['args']]
+    bzip2_shared = project['id'] == 'bzip2-1.0.8'
+    if bzip2_shared:
+        expected_steps += 3
     expected_stdout = {}
     if 'expected_build_stdout_hex' in project:
         expected_stdout.update(dict.fromkeys(
@@ -1252,6 +1323,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             elif project.get('recover_config_header'):
                 run['config_header_recovery'] = recover_patch_header(
                     step, project, runtime / 'work', fresh_observation.filesystem, smoke.filesystem, command)
+            elif bzip2_shared:
+                run['shared_library_recovery'] = bzip2_shared_recovery(
+                    step, runtime / 'work', smoke.filesystem, command, project['watched'])
             elif uninstall is not None:
                 run['staged_reinstall_witness'] = staged_reinstall(
                     step, runtime / 'work', smoke.filesystem, uninstall['removed'], install_command,
