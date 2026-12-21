@@ -1142,6 +1142,68 @@ def check_patch_submakes(runtime, command, children, calls):
             raise h.HarnessError('unexpected GNU Patch submake flags')
 
 
+def zlib_static_uninstall_retry(step, work, files, command, watched):
+    if 'work/stage' in files:
+        raise h.HarnessError('static zlib install requires an unused stage')
+    prefix = 'stage/usr/local/'
+    payload = {prefix + name: source for name, source in {
+        'include/zlib.h': 'zlib.h',
+        'include/zconf.h': 'zconf.h',
+        'lib/libz.a': 'libz.a',
+        'lib/pkgconfig/zlib.pc': 'zlib.pc',
+        'share/man/man3/zlib.3': 'zlib.3',
+    }.items()}
+    staged = {'work/' + name: dict(files['work/' + source], mode=0o644) for name, source in payload.items()}
+    directories = {str(parent): {'type': 'directory', 'mode': 0o755}
+                   for name in staged for parent in PurePosixPath(name).parents
+                   if parent.is_relative_to('work/stage')}
+    build = set(watched) | set(payload.values()) | {path.name for path in work.glob('*.o')}
+    original = retained_file_metadata(work, build)
+    install = [*command[:-1], '-s', *STAGED_INSTALL_ARGS]
+    uninstall = [*install[:-1], 'uninstall']
+    installed = step('zlib-static-install', install)
+    stage_without_payload = files | directories
+    if (not validate_smoke(installed, b'') or installed.filesystem != stage_without_payload | staged
+            or retained_file_metadata(work, build) != original):
+        raise h.HarnessError('static zlib install must stage only the archive, headers, manual and pkg-config file')
+
+    metadata_name = prefix + 'lib/pkgconfig/zlib.pc'
+    metadata = work / metadata_name
+    unrelated = metadata.with_name('keep')
+    unrelated.write_bytes(b'unowned static zlib package file\n')
+    unrelated_name = str(unrelated.relative_to(work))
+    stage_without_payload |= h.snapshot({'work/' + unrelated_name: unrelated})
+    retained = original | retained_file_metadata(work, (unrelated_name,))
+    saved = metadata.with_name('.rmake-zlib.pc')
+    metadata.rename(saved)
+    metadata.mkdir()
+    marker = metadata / 'blocker'
+    marker.write_bytes(b'owned zlib uninstall obstruction\n')
+    saved_name = str(saved.relative_to(work))
+    before = retained | retained_file_metadata(work, (saved_name, str(marker.relative_to(work))))
+    blocked = h.snapshot({'work/' + metadata_name: metadata, 'work/' + saved_name: saved})
+    failed = step('zlib-static-uninstall-failed', uninstall, expected_status=2)
+    error = (b"rm: cannot remove 'zlib.pc': Is a directory\n"
+             b'make: *** [Makefile:353: uninstall] Error 1\n')
+    if (failed.stdout or failed.stderr != error or failed.filesystem != stage_without_payload | blocked
+            or retained_file_metadata(work, before) != before):
+        raise h.HarnessError('blocked zlib uninstall must remove only the archive, headers and manual')
+
+    marker.unlink()
+    metadata.rmdir()
+    saved.rename(metadata)
+    removed = step('zlib-static-uninstall-retry', uninstall)
+    if (not validate_smoke(removed, b'') or removed.filesystem != stage_without_payload
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('static zlib uninstall retry must remove only the remaining pkg-config file')
+    reinstalled = step('zlib-static-reinstall', install)
+    if (not validate_smoke(reinstalled, b'') or reinstalled.filesystem != stage_without_payload | staged
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('static zlib reinstall must restore the package while retaining its build and unowned file')
+    return {'removed_before_failure': sorted(set(payload) - {metadata_name}), 'reinstalled': sorted(payload),
+            'retained_files': retained}
+
+
 def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpected_gnu=False,
              install_retry=False, zlib_consumer=False):
     configuration = project.get('configuration')
@@ -1159,6 +1221,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     gzip_modes = project.get('configure_mode_recovery')
     if gzip_modes:
         expected_steps += 6
+    zlib_static_stage = project['id'] == 'zlib-1.3.2'
+    if zlib_static_stage:
+        expected_steps += 4
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -1453,6 +1518,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             if gzip_modes:
                 run['configure_mode_recovery'] = gzip_configure_modes(
                     step, project, runtime / 'work', smoke.filesystem, command)
+            if zlib_static_stage:
+                run['static_uninstall_recovery'] = zlib_static_uninstall_retry(
+                    step, runtime / 'work', smoke.filesystem, command, project['watched'])
             if clean_input is not None:
                 retained = clean_retained_paths(smoke.filesystem, clean_rebuild.get('retain_build_files', ()))
                 expected_clean = clean_input | {name: smoke.filesystem[name] for name in retained}
