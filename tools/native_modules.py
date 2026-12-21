@@ -554,6 +554,35 @@ def loader_debug_models() -> list[Model]:
               symlinks={'alias.so': 'probe.so'} if alias else {})
         for ident, args, makefile, dso, alias, status, stdout, stderr, seen in cases
     ]
+    malformed = b'ordinary text in place of a shared object\n' * 4
+    local = Module('loader_debug.c', 'probe.so')
+    searched = Module('loader_debug.c', 'search/probe.so')
+    search_cases = (
+        ('cwd-open-failure-falls-back', b'probe.so', {'probe.so': malformed}, (searched,),
+         0, verbose + lookup + opened + setup + ready + all, b'', b'anchor\nctor\nsetup\ngoal\ndtor\n'),
+        ('cwd-success-precedes-search', b'probe.so', {'search/probe.so': malformed}, (local,),
+         0, verbose + lookup + opened + setup + ready + all, b'', b'anchor\nctor\nsetup\ngoal\ndtor\n'),
+        ('final-open-error', b'probe.so', {'probe.so': malformed, 'search/probe.so': malformed}, (),
+         2, verbose + lookup, b'Makefile:2: search/probe.so: invalid ELF header\n'
+         b'Makefile:2: *** probe.so: failed to load.  Stop.\n', b'anchor\n'),
+        ('qualified-path-does-not-search', b'named/probe.so', {'named/probe.so': malformed}, (searched,),
+         2, verbose + b'Loading symbol probe_gmk_setup from named/probe.so\n',
+         b'Makefile:2: named/probe.so: invalid ELF header\n'
+         b'Makefile:2: *** named/probe.so: failed to load.  Stop.\n', b'anchor\n'),
+        ('symbol-failure-does-not-search', b'probe.so', {}, (Module('no_setup.c', 'probe.so'), searched),
+         2, verbose + lookup + b'Loaded shared object probe.so\n',
+         b'Makefile:2: *** Failed to load symbol probe_gmk_setup from probe.so: '
+         b'./probe.so: undefined symbol: probe_gmk_setup.  Stop.\n', b'anchor\n'),
+    )
+    result.extend(
+        Model('native-loader-search-' + ident,
+              {'Makefile': prologue + b'load ' + operand + b'\n' + read + run_all,
+               'seen': b'anchor\n', **files},
+              {'exit_code': status, 'stdout_hex': stdout.hex(), 'stderr_hex': stderr.hex()}, seen, modules,
+              args=('-rR', '--no-print-directory', '--debug=v'),
+              environment={'GNUMAKEFLAGS': '', 'LD_LIBRARY_PATH': 'search'})
+        for ident, operand, files, modules, status, stdout, stderr, seen in search_cases
+    )
     cache_load = (b'before := $(wildcard *.input missing/*.input)\n'
                   b'load ./probe_api.so\n')
     cache_tail = b'after := $(wildcard *.input missing/*.input)\nall: ; @:\n'

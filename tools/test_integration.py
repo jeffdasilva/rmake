@@ -53,6 +53,35 @@ class IntegrationTests(unittest.TestCase):
                 self.assertTrue(bytes.fromhex(project['smoke_stdout_hex']))
                 for name in [project['header'], *project['watched']]: i.safe_name(name)
 
+    def test_patch_submakes_reject_wrong_driver_directory_arguments_and_fifo(self):
+        runtime = Path('/tmp/fixture/runtime')
+        gnu = Path('/reference/make')
+        candidate = Path('/candidate/rmake')
+        children = (candidate, gnu, candidate, gnu)
+        command = [str(runtime / 'bin/make'), '-j4', 'CC=/usr/bin/cc', 'V=1', 'all']
+        auth = f'fifo:{runtime}/tmp/GMfifo42'
+        flags = f's -j4 -Orecurse --jobserver-auth={auth} --no-print-directory -- '
+        fifo = {'auth': auth, 'device': 17, 'inode': 7, 'mode': 0o600}
+        calls = [
+            {'level': level, 'workdir': directory, 'argv': [goal], 'binary': str(binary),
+             'group': 42, 'jobserver': fifo,
+             'flags': flags + ('V=1 CC=/usr/bin/cc' if level in ('1', '3') else 'CC=/usr/bin/cc V=1')}
+            for level, directory, goal, binary in (
+                ('1', '.', 'all-recursive', candidate), ('2', 'lib', 'all', gnu),
+                ('3', 'lib', 'all-recursive', candidate), ('4', 'lib', 'all-am', gnu),
+                ('2', 'src', 'all', gnu), ('2', 'tests', 'all', gnu), ('2', '.', 'all-am', gnu))
+        ]
+        i.check_patch_submakes(runtime, command, children, calls)
+        with self.assertRaisesRegex(h.HarnessError, 'number'):
+            i.check_patch_submakes(runtime, command, children, calls[:-1])
+        for field, value, error in (
+                ('workdir', 'src', 'directory'), ('argv', ['clean'], 'arguments'),
+                ('binary', str(candidate), 'driver'), ('jobserver', dict(fifo, inode=8), 'jobserver'),
+                ('flags', '-j4', 'flags')):
+            with self.subTest(field=field), self.assertRaisesRegex(h.HarnessError, error):
+                modified = [*calls[:3], dict(calls[3], **{field: value}), *calls[4:]]
+                i.check_patch_submakes(runtime, command, children, modified)
+
     def test_configuration_anchor_checks_the_suffix_without_changing_raw_output(self):
         suffix = b'* Busybox Configuration\noption enabled\n'
         profile = {'stdout_anchor': '* Busybox Configuration\n',
@@ -64,6 +93,24 @@ class IntegrationTests(unittest.TestCase):
         self.assertFalse(i.configuration_stdout_matches(profile, b'no marker\n'))
         self.assertTrue(i.configuration_stdout_matches(
             {'stdout_sha256': hashlib.sha256(suffix).hexdigest()}, suffix))
+
+    def test_gzip_staging_rejects_a_missing_or_copied_uncompress(self):
+        payload = i.gzip_stage_payload()
+        before = {f'work/{Path(name).name}': {'sha256': 'source'} for name in payload if not name.endswith('/uncompress')}
+        staged = {f'work/stage/{name}': {'type': 'file', 'mode': mode, 'sha256': 'source'}
+                  for name, mode in payload.items()}
+        hardlinks = [f'work/stage/{i.GZIP_STAGE_BIN}/{name}' for name in ('gunzip', 'uncompress')]
+        for name in hardlinks:
+            staged[name]['hardlinks'] = hardlinks
+        directories = {str(parent): {'type': 'directory'} for name in staged for parent in Path(name).parents
+                       if parent.is_relative_to('work/stage')}
+        complete = before | staged | directories
+        i.check_gzip_install(before, complete, payload)
+        with self.assertRaisesRegex(h.HarnessError, 'exact staged layout'):
+            i.check_gzip_install(before, {k: v for k, v in complete.items() if k != hardlinks[1]}, payload)
+        with self.assertRaisesRegex(h.HarnessError, 'does not link'):
+            unlinked = {**complete, hardlinks[1]: dict(complete[hardlinks[1]], hardlinks=[])}
+            i.check_gzip_install(before, unlinked, payload)
 
     def test_parallel_gzip_profile_reuses_only_the_reviewed_source(self):
         plan = json.loads(i.MANIFEST.read_text())
@@ -165,6 +212,8 @@ class IntegrationTests(unittest.TestCase):
     def test_guarded_project_stops_before_next_phase_engine_or_project_and_retains_raw(self):
         plan = json.loads(i.MANIFEST.read_text())
         project, source = i.project_profiles(plan)['gzip-1.14-parallel-fifo']
+        # Exercise the shared build phases independently of the gzip configure lifecycle.
+        project = dict(project, configure_mode_recovery=False)
         phases = ('fresh', 'fresh-smoke', 'noop', 'rebuild', 'smoke')
         build_output = bytes.fromhex(project['expected_build_stdout_hex'])
         stdout = dict.fromkeys(phases, build_output)
@@ -446,6 +495,16 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(parallel['expected_build_stdout_hex'], '')
         self.assertEqual(parallel['expected_build_stderr_hex'], '')
 
+    def test_only_fifo_gnu_patch_recovers_the_generated_configuration_header(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        self.assertEqual([name for name, (project, _) in cases.items() if project.get('recover_config_header')],
+                         ['patch-2.8-parallel-fifo'])
+        fifo, serial = cases['patch-2.8-parallel-fifo']
+        self.assertIs(serial, cases['patch-2.8'][0])
+        self.assertEqual(fifo['header'], 'config.h')
+        self.assertEqual(fifo['watched'], ['src/version.o', 'src/patch'])
+
     def test_archive_recovery_requires_relinked_consumers_and_unmodified_objects(self):
         action = {'output': 'libx.a', 'relink': ['left', 'right'], 'preserve': ['one.o']}
         for fault in ('none', 'unchanged', 'older', 'object', 'content', 'noop'):
@@ -497,13 +556,28 @@ class IntegrationTests(unittest.TestCase):
                     self.assertEqual(errors, [])
                     self.assertEqual(witness['before'], witness['after'])
 
-    def test_clean_rebuild_is_opt_in_for_the_pinned_xxhash_profile(self):
+    def test_clean_rebuild_runs_for_only_the_reviewed_profiles(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))
         enabled = {name: profile['clean_rebuild']
                    for name, (profile, _) in cases.items() if 'clean_rebuild' in profile}
-        self.assertEqual(set(enabled), {'xxhash-0.8.3'})
+        self.assertEqual(set(enabled), {'xxhash-0.8.3', 'gnu-make-4.4.1-parallel-fifo'})
         self.assertEqual(enabled['xxhash-0.8.3']['stdout_lines'][-1], 'cleaning completed')
         self.assertIn('@MAKE@ -C tests/collisions clean', enabled['xxhash-0.8.3']['stdout_lines'])
+        gnu = enabled['gnu-make-4.4.1-parallel-fifo']
+        self.assertEqual(gnu['stdout_lines'], ['Making clean in lib', 'Making clean in po', 'Making clean in doc'])
+        self.assertIn('src/.deps/*.Po', gnu['retain_build_files'])
+
+    def test_clean_retention_matches_anchored_regular_files(self):
+        files = {'work/src/.deps/first.Po': {'type': 'file'},
+                 'work/src/.deps/.dirstamp': {'type': 'file'},
+                 'work/src/other/second.Po': {'type': 'file'},
+                 'work/sub/work/src/.deps/third.Po': {'type': 'file'},
+                 'work/src/.deps/link': {'type': 'symlink'}}
+        self.assertEqual(i.clean_retained_paths(files, ['src/.deps/*.Po', 'src/.deps/.dirstamp']),
+                         {'work/src/.deps/first.Po', 'work/src/.deps/.dirstamp'})
+        for pattern in ('src/.deps/missing', 'src/.deps/link', '../outside'):
+            with self.subTest(pattern=pattern), self.assertRaises(h.HarnessError):
+                i.clean_retained_paths(files, [pattern])
 
     def test_shared_zlib_profile_uses_the_pinned_archive_and_safe_install(self):
         plan = json.loads(i.MANIFEST.read_text())
@@ -939,6 +1013,18 @@ class IntegrationTests(unittest.TestCase):
                     replace(good, leftover_processes=True)):
             self.assertFalse(i.validate_smoke(bad, expected))
 
+    def test_xxhash_manifest_runs_only_in_the_default_clean_rebuild_profile(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        profiles = {name: project for name, (project, _) in cases.items()
+                    if project.get('clean_rebuild', {}).get('manifest_smoke')}
+        self.assertEqual(set(profiles), {'xxhash-0.8.3'})
+        xxhash = profiles['xxhash-0.8.3']
+        witness = xxhash['clean_rebuild']['manifest_smoke']
+        self.assertTrue((i.MANIFEST.parent / i.safe_name(witness['script'])).is_file())
+        self.assertIn(b'1 computed checksum did NOT match\n', bytes.fromhex(xxhash['smoke_stdout_hex']))
+        self.assertNotIn(b'FAILED', bytes.fromhex(witness['verify_stdout_hex']))
+
     def test_noop_and_rebuild_freshness_are_independent_requirements(self):
         self.assertEqual(i.freshness_errors({'a': 10}, {'a': 10}, {'a': 11}), [])
         for noop, rebuilt in (({'a': 11}, {'a': 12}), ({'a': 10}, {'a': 10}), ({'a': 10}, {})):
@@ -1062,6 +1148,28 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(saved['compiler'], {'path': str(compiler)})
             self.assertEqual(saved['build_tools']['cc'], {'path': '/usr/bin/cc'})
 
+    def test_gzip_keeps_only_the_verified_configured_compiler_assignment(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        for name in i.GZIP_PROFILES:
+            with self.subTest(profile=name):
+                project, _ = cases[name]
+                configured = i.with_compiler(project, plan, Path('/compiler path/cc'))
+                self.assertEqual(configured['args'], [arg for arg in project['args'] if not arg.startswith('CC=')])
+                self.assertIn('CC=/usr/bin/cc', project['args'])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('Makefile', 'lib/Makefile', 'tests/Makefile'):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'CC = rmake-gzip-cc -std=gnu23\n')
+            self.assertEqual(i.gzip_configured_compiler(root, 'rmake-gzip-cc'), 'rmake-gzip-cc -std=gnu23')
+            for assignment in (b'CC = cc\n', b'CC = rmake-gzip-cc\n',
+                               b'CC = rmake-gzip-cc -std=gnu23\nCC = cc\n'):
+                with self.subTest(assignment=assignment):
+                    (root / 'lib/Makefile').write_bytes(assignment)
+                    self.assertIsNone(i.gzip_configured_compiler(root, 'rmake-gzip-cc'))
+
     def test_compiler_override_keeps_each_build_mode_and_reuses_the_pinned_archive(self):
         plan = json.loads(i.MANIFEST.read_text())
         cases = i.project_profiles(plan)
@@ -1150,6 +1258,48 @@ class IntegrationTests(unittest.TestCase):
                 self.assertEqual(saved['compiler'], {'path': str(compiler)})
                 self.assertEqual(saved['manifest'], plan)
 
+    def test_patch_configure_rejects_compiler_fallback_before_any_make_run(self):
+        for fallback in (None, 'src/Makefile'):
+            with self.subTest(fallback=fallback), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                compiler = root / 'clang'
+                compiler.touch(mode=0o755)
+                fixture = root / 'fixture'
+                fixture.mkdir()
+                report = root / 'report.json'
+
+                def configure(_command, cwd, env, _timeout):
+                    self.assertEqual(env['CC'], str(compiler))
+                    self.assertEqual(env['CFLAGS'], '-O1 -g0')
+                    for name in ('Makefile', 'lib/Makefile', 'src/Makefile', 'tests/Makefile'):
+                        makefile = cwd / name
+                        makefile.parent.mkdir(exist_ok=True)
+                        selected = '/usr/bin/cc' if name == fallback else compiler
+                        makefile.write_text(f'CC = {selected}\n')
+                    return b'configured\n', b'', 0, None, False
+
+                with (
+                    patch.object(i, 'archive_for', return_value=root / 'source.tar.gz'),
+                    patch.object(i, 'extract', return_value=fixture),
+                    patch.object(h, 'capture', side_effect=configure),
+                    patch.object(h, 'executable_identity', side_effect=lambda path: {'path': str(path)}),
+                    patch.object(i, 'campaign', return_value={'id': i.PATCH_PROFILES[1], 'passed': True}) as campaign,
+                ):
+                    status = i.main(['--case', i.PATCH_PROFILES[1], '--cc', str(compiler), '--report', str(report)],
+                                    verify_reference=lambda _path: {'profile_id': 'test'})
+
+                saved = json.loads(report.read_bytes())
+                self.assertEqual(saved['compiler'], {'path': str(compiler)})
+                if fallback:
+                    self.assertEqual(status, 1)
+                    campaign.assert_not_called()
+                    self.assertIn('GNU Patch configure did not select the requested compiler', saved['error'])
+                    self.assertEqual(saved['projects'][0]['runs'], [])
+                else:
+                    self.assertEqual(status, 0)
+                    campaign.assert_called_once()
+                    self.assertIn(f'CC={compiler}', campaign.call_args.args[0]['args'])
+
     def test_zlib_compiler_rejects_unrepresentable_resolved_path_before_download(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1205,6 +1355,16 @@ class IntegrationTests(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(h.HarnessError):
                 i.with_compiler({'id': 'bzip2-1.0.8', 'args': args}, {'args': ['CC=/usr/bin/cc']}, Path('/bin/cc'))
 
+    def test_default_lua_fifo_smoke_exchanges_stock_and_rebuilt_bytecode(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        profiles = {name: project for name, (project, _) in cases.items() if project.get('bytecode_smoke')}
+        self.assertEqual(set(profiles), {'lua-5.4.9-parallel-fifo'})
+        fifo = profiles['lua-5.4.9-parallel-fifo']
+        script = i.MANIFEST.parent / i.safe_name(fifo['bytecode_smoke'])
+        self.assertTrue(script.is_file())
+        self.assertEqual(bytes.fromhex(fifo['smoke_stdout_hex']), b'Lua 5.4-rmake|1,2,3\nLua 5.4|1,2,3\n')
+
     def test_lua_compiler_preserves_the_language_flag_outside_the_quoted_path(self):
         plan = json.loads(i.MANIFEST.read_text())
         for name in ('lua-5.4.9', 'lua-5.4.9-parallel-fifo'):
@@ -1218,7 +1378,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_explicit_cc_rejects_unqualified_selections_before_archive_or_execution(self):
         for selection in ([], ['--case', 'sed-4.10'], ['--case', 'xxhash-0.8.3', '--bootstrap-only'],
-                          ['--case', 'zlib-1.3.2', '--case', 'gzip-1.14']):
+                          ['--case', 'zlib-1.3.2', '--case', 'busybox-1.37.0']):
             with self.subTest(selection=selection):
                 with patch.object(i, 'archive_for') as archive, patch.object(h, 'executable_identity') as execute:
                     with self.assertRaises(SystemExit) as error:

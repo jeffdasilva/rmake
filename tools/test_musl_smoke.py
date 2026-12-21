@@ -1216,37 +1216,115 @@ class MuslProjectReportsTests(unittest.TestCase):
                 reference_archive.write_bytes(b'pinned archive placeholder')
                 project, _ = profiles[profile_id]
                 semantic_change = project.get('header_rebuild')
+                patch_recovery = project.get('recover_config_header')
+                configuration = ('config.status', 'Makefile', 'lib/Makefile', 'src/Makefile', 'tests/Makefile')
                 phases = ('fresh', 'noop', 'rebuild', 'smoke')
+                if patch_recovery:
+                    phases = (*phases, 'recover-config-header', 'config-recovery-noop', 'config-recovery-smoke')
                 if semantic_change is not None:
                     phases = ('fresh', 'fresh-smoke', *phases[1:])
+                clean = project.get('clean_rebuild')
+                retained = tuple(pattern.replace('*', 'fixture')
+                                 for pattern in (clean or {}).get('retain_build_files', ()))
+                if clean:
+                    phases = (*phases, 'clean', 'rebuild-after-clean', 'clean-rebuild-smoke')
                 prepare = ('configure',) if 'configure' in project else ()
+                mode_recovery = project.get('configure_mode_recovery')
+                if mode_recovery:
+                    phases += ('configure-query', 'configure-dry-run', 'configure-touch-failed', 'configure-retry',
+                               'configure-warm-query', 'configure-retry-smoke')
                 prior_run = phases if failing_run == 2 else ()
                 scheduled = (*prepare, *prior_run, 'failure')
                 pending = iter(scheduled)
 
                 def extract(source, archive, destination):
                     fixture = destination / source['topdir']
+                    if patch_recovery:
+                        for name in (*configuration, 'stamp-h1', 'config.log'):
+                            path = fixture / name
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            contents = b'configured input\n'
+                            if name == 'config.status':
+                                contents = b'#!/bin/sh\n\n' + integration.PATCH_CONFIG_LOG_SITE + b'\n'
+                            path.write_bytes(contents)
                     header = fixture / project['header']
-                    header.parent.mkdir(parents=True)
+                    header.parent.mkdir(parents=True, exist_ok=True)
                     header.write_bytes(bytes.fromhex(semantic_change['before_hex']) if semantic_change else b'/* source */\n')
+                    for name in retained:
+                        path = fixture / name
+                        if path != header and path.name != '.dirstamp':
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            path.write_bytes(b'configured input\n')
                     return fixture
 
                 def capture(_command, cwd, _environment, _timeout):
                     phase = next(pending)
+                    if mode_recovery:
+                        if phase == 'configure':
+                            for name in ('Makefile', 'Makefile.in', 'config.status', 'config.log', 'version.c', 'version.h'):
+                                (cwd / name).write_bytes(b'configured input\n')
+                        if phase == 'configure-query':
+                            (cwd / 'Makefile').write_bytes(b'configured input\n' + integration.GZIP_TEMPLATE_MARKER)
+                            (cwd / 'config.log').write_bytes(b'configured input\nconfig.status: creating Makefile\n')
+                            return integration.GZIP_CONFIG_QUERY, b'', 1, None, False
+                        if phase == 'configure-dry-run':
+                            return b'rm -f version.c\ncc -o gzip zip.o\n', b'', 0, None, False
+                        if phase == 'configure-touch-failed':
+                            self.assertTrue((cwd / 'version.c').is_dir())
+                            self.assertEqual((cwd / 'version.c/keep').read_bytes(), b'owned gzip version obstruction\n')
+                            return b'', integration.GZIP_TOUCH_ERROR, 2, None, False
+                        if phase == 'configure-retry':
+                            (cwd / 'version.c').write_bytes(b'configured input\n')
+                            os.utime(cwd / 'gzip', ns=(integration.SOURCE_TIME + 5,) * 2)
+                        if phase in ('configure-retry', 'configure-warm-query', 'configure-retry-smoke'):
+                            field = 'smoke_stdout_hex' if phase == 'configure-retry-smoke' else 'expected_build_stdout_hex'
+                            return bytes.fromhex(project[field]), b'', 0, None, False
                     if phase == 'failure':
                         return failure
-                    if phase in ('fresh', 'rebuild'):
-                        stamp = integration.SOURCE_TIME + (1 if phase == 'fresh' else 3)
+                    if phase == 'clean':
+                        for name in project['watched']:
+                            (cwd / name).unlink()
+                    if phase == 'fresh':
+                        for name in retained:
+                            path = cwd / name
+                            if path.name == '.dirstamp' or path.suffix == '.Po':
+                                path.parent.mkdir(parents=True, exist_ok=True)
+                                path.write_bytes(b'generated dependency state\n')
+                    build_clocks = {'fresh': 1, 'rebuild': 3, 'rebuild-after-clean': 5}
+                    if phase in build_clocks:
+                        stamp = integration.SOURCE_TIME + build_clocks[phase]
                         for name in project['watched']:
                             path = cwd / name
                             path.parent.mkdir(parents=True, exist_ok=True)
                             path.write_bytes(b'!<arch>\n' if path.suffix == '.a' else b'\x7fELF')
                             os.utime(path, ns=(stamp, stamp))
+                    if phase == 'recover-config-header':
+                        header = cwd / project['header']
+                        self.assertFalse(header.exists())
+                        header.write_bytes(bytes.fromhex(semantic_change['before_hex']))
+                        with (cwd / 'config.log').open('ab') as stream:
+                            transcript = integration.PATCH_CONFIG_LOG_ADDITION.replace(
+                                b'@HOST@', os.fsencode(os.uname().nodename))
+                            stream.write(transcript.replace(b'@LINE@', b'3'))
+                        stamp = integration.SOURCE_TIME + 5
+                        for name in (project['header'], 'stamp-h1', *project['watched']):
+                            os.utime(cwd / name, ns=(stamp, stamp))
+                        stdout = b'config.status: creating config.h\n' + bytes.fromhex(project['expected_build_stdout_hex'])
+                        return stdout, b'', 0, None, False
+                    if phase == 'config-recovery-noop':
+                        return bytes.fromhex(project['expected_build_stdout_hex']), b'', 0, None, False
+                    if phase == 'config-recovery-smoke':
+                        return bytes.fromhex(semantic_change['fresh_smoke_stdout_hex']), b'', 0, None, False
                     build_phases = ('fresh', 'noop', 'rebuild')
-                    expected = dict.fromkeys(build_phases, project.get('expected_build_stdout_hex', ''))
+                    expected = dict.fromkeys((*build_phases, 'rebuild-after-clean'),
+                                             project.get('expected_build_stdout_hex', ''))
                     expected['smoke'] = project['smoke_stdout_hex']
                     if semantic_change is not None:
                         expected['fresh-smoke'] = semantic_change['fresh_smoke_stdout_hex']
+                    if clean:
+                        transcript = ('\n'.join(clean['stdout_lines']) + '\n').encode()
+                        expected['clean'] = transcript.replace(b'@MAKE@', os.fsencode(_command[0])).hex()
+                        expected['clean-rebuild-smoke'] = project['smoke_stdout_hex']
                     stderr = project.get('expected_build_stderr_hex', '') if phase in build_phases else ''
                     return bytes.fromhex(expected.get(phase, '')), bytes.fromhex(stderr), 0, None, False
 
@@ -1289,6 +1367,12 @@ class MuslProjectReportsTests(unittest.TestCase):
                 self.assertFalse(Path(partial['runtime_root']).parent.exists())
                 [row] = partial['projects']
                 self.assertEqual(row['unexpected_gnu'], {'run': failing_run, 'phase': 'fresh'})
+                if patch_recovery and failing_run == 2:
+                    witness = row['runs'][0]['config_header_recovery']
+                    self.assertEqual(set(witness['preserved_configuration']), set(configuration))
+                    self.assertEqual(set(witness['recovered_outputs']), {project['header'], 'stamp-h1', *project['watched']})
+                    for name, identity in witness['recovered_outputs'].items():
+                        self.assertGreater(identity['mtime_ns'], witness['edited_outputs'][name]['mtime_ns'])
                 if prepare:
                     raw = integration.integration_records.restore(row['preparation'], base=destination.parent)
                     self.assertEqual(json.loads(raw), {'stdout_hex': '', 'stderr_hex': '', 'status': 0,
@@ -1296,11 +1380,30 @@ class MuslProjectReportsTests(unittest.TestCase):
                 else:
                     self.assertIsNone(row['preparation'])
                 self.assertEqual([len(run['parts']) for run in row['runs']], [len(phases)] * (failing_run - 1) + [1])
+                if clean and failing_run == 2:
+                    witness = row['runs'][0]['clean_rebuild_witness']
+                    self.assertTrue(witness['matches_edited_input'])
+                    self.assertTrue(witness['matches_pre_clean_build'])
+                    self.assertEqual(set(witness['retained_before']), set(retained))
+                    self.assertEqual(witness['retained_before'], witness['retained_after'])
                 [part] = row['runs'][-1]['parts']
                 observed = json.loads(integration.integration_records.restore(part, base=destination.parent))
                 self.assertEqual(observed, {'stdout_hex': failure[0].hex(), 'stderr_hex': failure[1].hex(),
                                             'returncode': -9, 'limit': 'timeout', 'leftover_processes': False,
                                             'filesystem': {}, 'filesystem_complete': False})
+                if mode_recovery and failing_run == 2:
+                    completed = row['runs'][0]['configure_mode_recovery']
+                    self.assertTrue(completed['obstruction_inode'])
+                    self.assertIn('version.c/keep', completed['retained_during_failed_touch'])
+                    for phase, status in (('configure-query', 1), ('configure-touch-failed', 2)):
+                        raw = integration.integration_records.restore(row['runs'][0]['parts'][phases.index(phase)],
+                                                                      base=destination.parent)
+                        observation = json.loads(raw)
+                        self.assertEqual(observation['returncode'], status)
+                        self.assertTrue(observation.get('filesystem_complete', True))
+                    for name in ('version.c', 'gzip'):
+                        self.assertGreater(completed['build_outputs_after'][name]['mtime_ns'],
+                                           completed['build_outputs_before'][name]['mtime_ns'])
 
     def test_developer_flows_use_the_private_profile_and_keep_the_result(self):
         for status in (0, 1):
@@ -1354,6 +1457,61 @@ class MuslProjectReportsTests(unittest.TestCase):
             self.assertEqual(observations['busybox'], {'report': str(busybox), 'passed': False})
             self.assertNotIn('developer_flows', observations)
 
+
+    def test_mixed_lua_uses_verified_pair_and_guards_later_developer_flows(self):
+        for status in (0, 1):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                summary, report, flows = (root / name for name in ('profile.json', 'lua-mixed.json', 'flows.json'))
+                with (
+                    self.mock_runtime(root) as (reference, candidate, verify, observe),
+                    patch.object(smoke.integration, 'main', return_value=status) as mixed,
+                    patch.object(smoke.developer_flows, 'main', return_value=0) as developer_flows,
+                ):
+                    self.assertEqual(smoke.run(root, summary, 'revision', lua_mixed_report=report,
+                                               developer_flows_report=flows), status == 0)
+                    arguments = ('--mixed-lua', '--oracle', str(reference), '--candidate', str(candidate),
+                                 '--cache', str(root / 'integration-cache'), '--report', str(report))
+                    self.assertEqual(mixed.call_args.args, (arguments,))
+                    verifier = mixed.call_args.kwargs['verify_reference']
+                    self.assertIs(verifier.func, verify)
+                    self.assertEqual(verifier.keywords['profile_path'], root / 'oracle/profile.json')
+                    if status == 0:
+                        developer_flows.assert_called_once()
+                        self.assertIs(developer_flows.call_args.kwargs['verify_reference'], verifier)
+                    else:
+                        developer_flows.assert_not_called()
+                    self.assertEqual(observe.call_count, 2 if status == 0 else 1)
+
+                observations = json.loads(summary.read_bytes())['cases']
+                self.assertEqual(observations['lua_mixed'], {'report': str(report), 'passed': status == 0})
+                self.assertEqual(observations['passed'], status == 0)
+                self.assertEqual('developer_flows' in observations, status == 0)
+
+    def test_cli_routes_mixed_lua_to_an_independent_report(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            summary = root / 'profile.json'
+            mixed = root / 'lua-mixed.json'
+            argv = ['musl_smoke.py', '--report', str(summary), '--lua-mixed-report']
+            with (
+                patch.object(smoke.platform, 'system', return_value='Linux'),
+                patch.object(smoke.platform, 'machine', return_value='x86_64'),
+                patch.object(smoke, 'run', return_value=True) as run,
+            ):
+                with patch.object(sys, 'argv', [*argv, str(mixed)]):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs['lua_mixed_report'], mixed)
+                with (
+                    patch.object(sys, 'argv', [*argv, str(mixed), '--lua-report', str(mixed)]),
+                    redirect_stderr(io.StringIO()) as stderr,
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    smoke.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('--lua-mixed-report must differ', stderr.getvalue())
+                run.assert_called_once()
+
     def test_cli_routes_project_profiles_to_distinct_reports(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -1377,7 +1535,8 @@ class MuslProjectReportsTests(unittest.TestCase):
                         'gzip_fifo_report': None, 'zstd_pipe_report': None, 'bzip2_report': None,
                         'sed_report': None, 'developer_flows_report': None, 'busybox_report': None,
                         'gnu_make_fifo_report': None, 'gnu_patch_fifo_report': None,
-                        'startup_database_short_fraction': False, 'native_stdio': False}
+                        'startup_database_short_fraction': False, 'native_stdio': False,
+                        'lua_mixed_report': None}
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
                 patch.object(smoke.platform, 'machine', return_value='x86_64'),

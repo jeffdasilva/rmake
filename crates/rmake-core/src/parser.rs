@@ -643,6 +643,7 @@ pub struct Database {
     recipe_prefix_setter_removed: bool,
     pub warnings: Vec<(Location, Diagnostic)>,
     pub makefiles: Vec<Makefile>,
+    missing_source_opens: HashSet<Vec<u8>>,
     /// Module identities remain distinct while sharing makefile remake traversal.
     pub loaded_modules: HashMap<Vec<u8>, Location>,
     pub(crate) implicit_rules: Vec<(Pattern, Rule)>,
@@ -4065,7 +4066,7 @@ impl Database {
                         .diagnostic_location(Some(location))
                         .unwrap_or(location)
                         .clone(),
-                    message: error.diagnostic(),
+                    message: context.freeze_diagnostic(error.diagnostic()),
                 })?;
                 self.pattern_assignments.push(PatternAssignment {
                     pattern,
@@ -6198,6 +6199,20 @@ impl Database {
         name
     }
 
+    /// A failed makefile open sets the reader's missing clock until a later
+    /// successful open resets it. Native module loads have a separate clock.
+    pub fn record_makefile_open(&mut self, name: &[u8], opened: bool) {
+        if opened {
+            self.missing_source_opens.remove(name);
+        } else {
+            self.missing_source_opens.insert(name.to_vec());
+        }
+    }
+
+    pub fn makefile_open_missing(&self, name: &[u8]) -> bool {
+        self.missing_source_opens.contains(name)
+    }
+
     fn enter_include_source<'a>(&mut self, name: &'a [u8]) -> &'a [u8] {
         // A search directory or HOME expansion can supply a leading dot
         // prefix after the include operand was normalized.
@@ -6353,6 +6368,7 @@ impl Database {
                     match result {
                         Ok(included) => {
                             let name = self.enter_include_source(&included.name);
+                            self.record_makefile_open(name, true);
                             context.include_open_result(name, true);
                             let source: SourceName = path.as_slice().into();
                             let record = self.makefiles.len();
@@ -6398,6 +6414,7 @@ impl Database {
                             } else {
                                 selected.to_vec()
                             };
+                            self.record_makefile_open(&name, false);
                             context.include_open_result(&name, false);
                             self.makefiles.push(Makefile {
                                 name,

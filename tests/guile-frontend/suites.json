@@ -11,9 +11,9 @@
     {
       "name": "phase",
       "plan": "phase.json",
-      "plan_sha256": "adfd84d54d6a6dd3e2657609ca3ca26cb5b622a2b69fe84a83000b332d07018b",
+      "plan_sha256": "4cbd7e5fa6f620853f3b34ebca88189a99f6a842d8d5504c1cd07383204e694a",
       "schema": "phase",
-      "count": 9,
+      "count": 14,
       "source": "phase.c",
       "source_sha256": "dcd75e5fcf04add0efc3d1997a95267b792aba190dcbe2035e0f53ba10875f65"
     },
@@ -89,9 +89,9 @@
     {
       "name": "bridge-effects",
       "plan": "bridge-effects.json",
-      "plan_sha256": "ff5407ebf0e14b318d36afc1d714ee158730ce0a1f24880bef775ed1dba1243d",
+      "plan_sha256": "45d8ae649f3ef32524b62b13c8067469ab78e645bd3f76377be44b3b5b6d1469",
       "schema": "files",
-      "count": 8
+      "count": 12
     },
     {
       "name": "gmk-var-shape",
