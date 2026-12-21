@@ -42,12 +42,15 @@ PYTHON ?= python3
 PREFIX ?= /usr/local
 DESTDIR ?=
 CATALOG_INSTALL_DIR ?= $(PREFIX)/share/rmake/locale
+INTEGRATION_STAGED_GZIP_REPORT ?= artifacts/integration/staged-gzip-development.json
 INTEGRATION_CASE ?=
 INTEGRATION_REPORT ?= artifacts/integration/development.json
+INTEGRATION_GNU_SDK_REPORT ?= artifacts/integration/gnu-sdk-module-development.json
 INTEGRATION_RETRY_REPORT ?= artifacts/integration/retry-development.json
 INTEGRATION_INSTALL_RETRY_REPORT ?= artifacts/integration/install-retry-development.json
 INTEGRATION_ZLIB_CONSUMER_REPORT ?= artifacts/integration/zlib-consumer-development.json
 INTEGRATION_MIXED_LUA_REPORT ?= artifacts/integration/mixed-lua-development.json
+INTEGRATION_MIXED_PATCH_REPORT ?= artifacts/integration/mixed-patch-development.json
 STDIN_CASE ?=
 RESOURCE_FILE_SIZE_CASE ?=
 STDOUT_FILE_SIZE_CASE ?=
@@ -167,10 +170,13 @@ help:
 		'  test-m4-release Run optimized corpus, stateful, archive-fault and self-host gates' \
 		'  test-m5-release Run the optimized Linux runtime and rule checks' \
 		'  test-integration Compare real-project builds, rebuilds and executable smokes' \
+		'  test-integration-gnu-sdk-module Build and load a module against the staged GNU Make SDK' \
 		'  test-integration-retry Check recursive Lua link failures and retries' \
+		'  test-integration-mixed-patch Alternate GNU Make and rmake through the GNU Patch FIFO build' \
 		'  test-integration-install-retry Check a blocked zlib staged install and retry' \
 		'  test-integration-zlib-consumer Build a static client against staged zlib headers and archive' \
 		'  test-integration-mixed-lua Alternate GNU Make and rmake for Lua builds, retries and cleanup' \
+		'  test-integration-staged-gzip Check the installed GNU gzip commands and package removal' \
 		'' \
 		'Check Makefile language and rule behavior' \
 		'  test-oracle     Validate fixtures against two oracle executions' \
@@ -476,9 +482,11 @@ endif
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=build-profile-isolation DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-profiles.json test-developer-flows
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=build-stale-lock-retry DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-lock-retry.json test-developer-flows
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=build-compile-error-retry DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-compile-retry.json test-developer-flows
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=release-compile-error-retry DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-release-compile-retry.json test-developer-flows
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=clean-parallel-pipe DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost.json test-developer-flows
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=clean-invalid-manifest-retry DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-clean-retry.json test-developer-flows
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=catalog-install-staged DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-catalog-install.json test-developer-flows
+	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=cold-bootstrap-oracle-archive-retry DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-cold-oracle-retry.json test-developer-flows
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" DEVELOPER_FLOW_CASE=doctor DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-doctor.json test-developer-flows
 	+"$(CANDIDATE)" -rR --no-print-directory build check-core
 	+"$(CANDIDATE)" -rR --no-print-directory "CANDIDATE=$(CANDIDATE)" "ORACLE=$(ORACLE)" "LOCALE_DATA_ROOT=$(LOCALE_DATA_ROOT)" NLS_CASE=nls-private-messages-warning CONFORMANCE_REPORT_VARIANT=selfhost test-nls
@@ -612,14 +620,26 @@ test-m4-release: release oracle-verify test-nls-release test-nls-directory-relea
 	+$(MAKE) --no-print-directory "CANDIDATE=$(M4_RELEASE)" test-selfhost test-graph-progress
 
 
+.PHONY: test-integration-staged-gzip
+test-integration-staged-gzip: build oracle-verify
+	$(PYTHON) tools/integration.py --staged-gzip --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_STAGED_GZIP_REPORT)"
+
 test-integration: build oracle-verify
 	$(PYTHON) tools/integration.py --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_REPORT)" $(if $(INTEGRATION_CASE),--case "$(INTEGRATION_CASE)")
+
+.PHONY: test-integration-mixed-patch
+test-integration-mixed-patch: build oracle-verify
+	$(PYTHON) tools/integration.py --mixed-patch --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_MIXED_PATCH_REPORT)"
 
 test-integration-retry: build oracle-verify
 	$(PYTHON) tools/integration.py --link-retry --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_RETRY_REPORT)"
 
 test-integration-install-retry: build oracle-verify
 	$(PYTHON) tools/integration.py --install-retry --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_INSTALL_RETRY_REPORT)"
+
+.PHONY: test-integration-gnu-sdk-module
+test-integration-gnu-sdk-module: build oracle-verify
+	$(PYTHON) tools/integration.py --gnu-sdk-module --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_GNU_SDK_REPORT)"
 
 test-integration-zlib-consumer: build oracle-verify
 	$(PYTHON) tools/integration.py --zlib-consumer --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_ZLIB_CONSUMER_REPORT)"

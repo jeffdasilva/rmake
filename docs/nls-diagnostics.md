@@ -328,6 +328,11 @@ after libc's errno detail. The [lock models](../tests/nls/output-lock.json) chec
 Japanese, C and French fallback, continued recipe output and preservation of the
 caller's mutex.
 
+An interruption while flushing synchronized recipe output also localizes each
+fatal wait diagnostic. The [completion gate](../tools/output_lock_completion.py)
+checks the diagnostic order, target deletion or preservation, and the borrowed
+mutex in C, French, German, Japanese and Brazilian Portuguese.
+
 ## Attribution and remaining work
 
 The shipped PO sources and MO binaries are unchanged declarative data from the

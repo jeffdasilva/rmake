@@ -96,6 +96,21 @@ each phase's file witness. Only the rejected phase has a non-null digest.
 Select it with `DEVELOPER_FLOW_CASE=build-compile-error-retry`. The self-hosted
 report is `artifacts/developer-flows/selfhost-compile-retry.json`.
 
+The `release-compile-error-retry` flow starts with both Cargo profiles
+built into the same private target directory. An error in a release-only
+Rust module makes `build release` fail after the warm development build
+finishes. Both existing executables must keep their bytes, modes, identities
+and timestamps, and both must still run. Only the release build may cache
+the diagnostic. The reports retain both dependency-file digests and confirm
+that the module belongs only to the release profile.
+
+After restoring the module and its timestamp, the gate changes the compiled
+library prefix and retries the release goal. The release executable must
+change, the cached diagnostic must disappear, and a warm retry must preserve
+both outputs. Select the flow with
+`DEVELOPER_FLOW_CASE=release-compile-error-retry`. The self-hosted report is
+`artifacts/developer-flows/selfhost-release-compile-retry.json`.
+
 The fixture runs warm oracle bootstrap and retries it after a real advisory
 lock conflict in the same disposable workspace. It compares both transcripts
 and checks that the installed oracle and lock file are preserved. The integrity
@@ -106,6 +121,18 @@ and `-n`, `-q`, `-t` guards) and a manifest validation retry. Cargo rejects a
 duplicate workspace resolver without changing either target tree. The fixture
 restores the manifest bytes and modification time, then retries in the same
 workspace and checks that only the selected compiled target is removed.
+
+The `cold-bootstrap-oracle-archive-retry` flow starts without an installed
+oracle and rejects a corrupt copy of the GNU source archive in its private
+cache. It checks that the rejected run leaves the archive, lock, and absent
+install intact. The retry uses a verified archive to build and install GNU
+Make in the same fixture. The gate compares every installed file. It verifies
+each generated profile and compares the GNU executable after accounting for the
+ELF build-ID note and the temporary source directory embedded by the compiler.
+The report retains each profile and original executable digest and transcript.
+Select the flow with
+`DEVELOPER_FLOW_CASE=cold-bootstrap-oracle-archive-retry`. The self-hosted
+report is `artifacts/developer-flows/selfhost-cold-oracle-retry.json`.
 
 The report retains three filesystem observations per engine for the catalog
 destination retry and the invalid-manifest clean retry. The entries include
@@ -122,5 +149,5 @@ completion time is the only variable transcript field. No latency is collected
 by this gate.
 
 This gate needs a provisioned pinned Rust toolchain and verified GNU oracle.
-It is separate from cold downloading/installing and timing benchmarks.
+The cold bootstrap retry reuses the verified source cache when available.
 Use `DEVELOPER_FLOW_CASE=clean-parallel-pipe` for one case.
