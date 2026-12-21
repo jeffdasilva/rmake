@@ -1,5 +1,5 @@
 {
-  "classification": "59 GNU2-qualified structural NLS models. Only machine-specific input LOCPATH is supplied by the verified test profile.",
+  "classification": "67 GNU2-qualified structural NLS models. Only machine-specific input LOCPATH is supplied by the verified test profile.",
   "original_models_sha256": "bfbf1aba4a8f821ef33bbc2014a2a4fbc00649a4498988b455794582bad4766c",
   "reference_catalog_sha256": "dd9f6c8d75cf94c0f4a01e4ad3ee2b833b4b552f13d0adf461b83a1356ed17a4",
   "rows": [
@@ -1407,6 +1407,195 @@
         "stdout": "",
         "stderr": "",
         "seen": "continued\n"
+      }
+    },
+    {
+      "id": "C-malformed-else-if-reader-eof",
+      "files": {
+        "seen": "616e63686f720a",
+        "Makefile": "2e44454641554c545f474f414c203a3d20616c6c0a696665712028612c62290a656c736520696665710a656e6469660a242866696c65203e3e7365656e2c7265636f7665726564290a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a"
+      },
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LC_ALL": "C",
+        "LANG": "C"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout_hex": "",
+        "stderr_hex": "4d616b6566696c653a333a2065787472616e656f757320746578742061667465722027656c736527206469726563746976650a4d616b6566696c653a373a202a2a2a206d697373696e672027656e646966272e202053746f702e0a",
+        "seen_hex": "616e63686f720a7265636f76657265640a"
+      }
+    },
+    {
+      "id": "fr-malformed-else-if-reader-eof",
+      "files": {
+        "seen": "616e63686f720a",
+        "Makefile": "2e44454641554c545f474f414c203a3d20616c6c0a696665712028612c62290a656c736520696665710a656e6469660a242866696c65203e3e7365656e2c7265636f7665726564290a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a"
+      },
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "-Otarget"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout_hex": "",
+        "stderr_hex": "4d616b6566696c653a333a207465787465207375706572666c7520617072c3a873206c612064697265637469766520c2abc2a0656c7365c2a0c2bb0a4d616b6566696c653a373a202a2a2a20c2abc2a0656e646966c2a0c2bb206d616e7175616e742e20417272c3aa742e0a",
+        "seen_hex": "616e63686f720a7265636f76657265640a"
+      }
+    },
+    {
+      "id": "C-malformed-else-if-reader-recovery",
+      "files": {
+        "seen": "616e63686f720a",
+        "Makefile": "2e44454641554c545f474f414c203a3d20616c6c0a696665712028612c62290a656c736520696665712028242866696c65203e3e7365656e2c6c6566742d6f706572616e64292c62726f6b656e0a656e6469660a242866696c65203e3e7365656e2c7265636f7665726564290a656e6469660a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a"
+      },
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LC_ALL": "C",
+        "LANG": "C"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 0,
+        "stdout_hex": "",
+        "stderr_hex": "4d616b6566696c653a333a2065787472616e656f757320746578742061667465722027656c736527206469726563746976650a",
+        "seen_hex": "616e63686f720a6c6566742d6f706572616e640a7265636f76657265640a676f616c0a"
+      }
+    },
+    {
+      "id": "fr-malformed-else-if-recipe-eval",
+      "files": {
+        "seen": "616e63686f720a",
+        "Makefile": "646566696e652042524f4b454e0a696665712028612c62290a656c736520696665710a656e6469660a242866696c65203e3e7365656e2c7265636f7665726564290a656e6465660a616c6c3a203b204024286576616c20242876616c75652042524f4b454e29293a0a"
+      },
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "-Otarget"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout_hex": "",
+        "stderr_hex": "4d616b6566696c653a373a207465787465207375706572666c7520617072c3a873206c612064697265637469766520c2abc2a0656c7365c2a0c2bb0a4d616b6566696c653a373a202a2a2a20c2abc2a0656e646966c2a0c2bb206d616e7175616e742e20417272c3aa742e0a",
+        "seen_hex": "616e63686f720a7265636f76657265640a"
+      }
+    },
+    {
+      "id": "fr-malformed-else-if-anonymous-eval",
+      "files": {
+        "seen": "616e63686f720a",
+        "Makefile": "616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a"
+      },
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1",
+        "--eval",
+        "ifeq (a,b)\nelse ifeq\nendif\n$(file >>seen,recovered)\n"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout_hex": "",
+        "stderr_hex": "6d616b653a207465787465207375706572666c7520617072c3a873206c612064697265637469766520c2abc2a0656c7365c2a0c2bb0a6d616b653a202a2a2a20c2abc2a0656e646966c2a0c2bb206d616e7175616e742e20417272c3aa742e0a",
+        "seen_hex": "616e63686f720a7265636f76657265640a"
+      }
+    },
+    {
+      "id": "fr-malformed-else-if-included-source",
+      "files": {
+        "seen": "616e63686f720a",
+        "Makefile": "2e44454641554c545f474f414c203a3d20616c6c0a696e636c756465206272616e63682e6d6b0a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a",
+        "branch.mk": "696665712028612c62290a656c736520696665710a656e6469660a242866696c65203e3e7365656e2c7265636f7665726564290a"
+      },
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout_hex": "",
+        "stderr_hex": "6272616e63682e6d6b3a323a207465787465207375706572666c7520617072c3a873206c612064697265637469766520c2abc2a0656c7365c2a0c2bb0a6272616e63682e6d6b3a353a202a2a2a20c2abc2a0656e646966c2a0c2bb206d616e7175616e742e20417272c3aa742e0a",
+        "seen_hex": "616e63686f720a7265636f76657265640a"
+      }
+    },
+    {
+      "id": "C-malformed-else-if-untaken-control",
+      "files": {
+        "seen": "616e63686f720a",
+        "Makefile": "2e44454641554c545f474f414c203a3d20616c6c0a696665712028612c61290a242866696c65203e3e7365656e2c6669727374290a656c736520696665710a656e6469660a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a"
+      },
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LC_ALL": "C",
+        "LANG": "C"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 0,
+        "stdout_hex": "",
+        "stderr_hex": "",
+        "seen_hex": "616e63686f720a66697273740a676f616c0a"
+      }
+    },
+    {
+      "id": "C-malformed-else-if-fatal-operand-control",
+      "files": {
+        "seen": "616e63686f720a",
+        "Makefile": "2e44454641554c545f474f414c203a3d20616c6c0a696665712028612c62290a656c73652069666571202824286572726f72206f706572616e642d6572726f72292c796573290a656e6469660a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a"
+      },
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LC_ALL": "C",
+        "LANG": "C"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout_hex": "",
+        "stderr_hex": "4d616b6566696c653a333a202a2a2a206f706572616e642d6572726f722e202053746f702e0a",
+        "seen_hex": "616e63686f720a"
       }
     }
   ]
