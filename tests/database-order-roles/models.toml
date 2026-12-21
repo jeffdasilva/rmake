@@ -60,6 +60,47 @@ records = ["all:"]
 flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
 
 [[case]]
+id = "parallel-group-touch-existing-owner"
+makefile = '''
+all peer &: n ; @$(file >seen,unexpected):
+'''
+records = ["all: n"]
+flags = ["-p", "-t", "-B", "-j2", "--jobserver-style=pipe"]
+existing = true
+
+[[case]]
+id = "parallel-double-group-touch-existing-owner"
+makefile = '''
+all peer &:: n ; @$(file >seen,unexpected-head):
+all peer &:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-B", "-j2", "--jobserver-style=pipe"]
+existing = true
+
+[[case]]
+id = "parallel-double-colon-dry-touch-existing-owner"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-n", "-B", "-j2", "--jobserver-style=pipe"]
+existing = true
+
+[[case]]
+id = "parallel-group-touch-after-forced-command"
+makefile = '''
+seen peer &:
+	+@printf 'forced\n' >seen
+	@false
+'''
+records = []
+seen_hex = "666f726365640a"
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+explicit_goal = false
+
+[[case]]
 id = "order-first"
 makefile = '''
 all: | n gate n gate ; @printf '%s\n' 'values[$<][$+][$^][$?][$|]' > seen
@@ -312,6 +353,58 @@ flags = ["-p", "-q"]
 status = 1
 
 [[case]]
+id = "double-colon-touch-existing-owner"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-B"]
+existing = true
+
+[[case]]
+id = "double-colon-dry-touch-existing-owner"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-n", "-B"]
+existing = true
+
+[[case]]
+id = "double-colon-touch-current-head"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: force ; @$(file >seen,unexpected-tail):
+.PHONY: force
+'''
+records = ["all:: n", "all:: force"]
+flags = ["-p", "-t"]
+existing = true
+
+[[case]]
+id = "double-colon-current-touch-control"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t"]
+existing = true
+
+[[case]]
+id = "double-colon-dry-touch-recursive-tail-control"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; +@$(file >seen,tail)true
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-n", "-B"]
+seen_hex = "7461696c0a"
+existing = true
+
+[[case]]
 id = "secondary-recipe-role-promotion"
 makefile = '''
 .SECONDEXPANSION:
@@ -388,6 +481,53 @@ all: $$(N) ; @$(file >>seen,$^):
 '''
 records = ["all: n | n z"]
 flags = ["-p", "-t"]
+
+[[case]]
+id = "explicit-group-touch-existing-owner"
+makefile = '''
+all peer &: n ; @$(file >seen,unexpected):
+'''
+records = ["all: n"]
+flags = ["-p", "-t", "-B"]
+existing = true
+
+[[case]]
+id = "explicit-double-group-touch-existing-owner"
+makefile = '''
+all peer &:: n ; @$(file >seen,unexpected-head):
+all peer &:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-B"]
+existing = true
+
+[[case]]
+id = "implicit-group-touch-existing-owner"
+makefile = '''
+a% peer% &: n ; @$(file >seen,unexpected):
+'''
+records = ["all: n"]
+flags = ["-p", "-t", "-B"]
+existing = true
+directory_identity = true
+
+[[case]]
+id = "explicit-group-dry-touch-existing-owner"
+makefile = '''
+all peer &: n ; @$(file >seen,unexpected):
+'''
+records = ["all: n"]
+flags = ["-p", "-t", "-n", "-B"]
+existing = true
+
+[[case]]
+id = "explicit-group-current-touch-control"
+makefile = '''
+all n &: z ; @$(file >seen,unexpected):
+'''
+records = ["all: z"]
+flags = ["-p", "-t"]
+existing = true
 
 [[case]]
 id = "secondary-waits-stop-at-partition-boundaries"
@@ -538,6 +678,39 @@ unused: n ; @:
 '''
 records = ["unused: n", "all:"]
 flags = ["-p"]
+
+[[case]]
+id = "named-secondary-assumed-old-missing"
+makefile = '''
+all: header ; @$(file >seen,parent):
+header: ; @$(file >seen,unexpected):
+.SECONDARY: header
+'''
+records = ["all: header"]
+flags = ["-p", "-B", "-o", "header"]
+seen_hex = "706172656e740a"
+
+[[case]]
+id = "global-secondary-assumed-old-existing"
+makefile = '''
+all: n ; @$(file >seen,parent):
+n: ; @$(file >seen,unexpected):
+.SECONDARY:
+'''
+records = ["all: n"]
+flags = ["-p", "-B", "-o", "n"]
+seen_hex = "706172656e740a"
+existing = true
+
+[[case]]
+id = "ordinary-assumed-old-missing"
+makefile = '''
+all: header ; @$(file >seen,parent):
+header: ; @$(file >seen,unexpected):
+'''
+records = ["all: header"]
+flags = ["-p", "-B", "-o", "header"]
+seen_hex = "706172656e740a"
 
 [[case]]
 id = "named-secondary-missing-query-parent"
