@@ -1,0 +1,12 @@
+id = "include-remake-inferred-vpath-optional-restart"
+requirement = "includes.remake"
+candidate = "required"
+description = "A parallel optional include with a searched input overlaps its inferred update with the later worker and triggers a reread."
+provenance = "Original fixture using bounded worker coordination and fixed remake timestamps, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 0
+stdout = "read []\nrm x.mid\nread [1]\ngoal yes\n"
+stderr = ""

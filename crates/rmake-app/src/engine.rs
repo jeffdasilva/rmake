@@ -21749,8 +21749,7 @@ impl Engine {
 
     fn early_inferred_end(&self, state: &RuleState) -> Option<usize> {
         if !self.parallel_graph()
-            || self.remaking
-            || self.active_makefile_remake.is_some()
+            || (!self.remaking && self.active_makefile_remake.is_some())
             || state.rule.implicit_pattern.is_none()
         {
             return None;
