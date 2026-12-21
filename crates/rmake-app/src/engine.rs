@@ -19815,9 +19815,13 @@ impl Engine {
                             let observed_group_touch = completion == DatabaseResult::PhysicalTouch
                                 && rule.group.is_some()
                                 && !self.explicit_touch_remake_group(target, rule, false)
-                                && outcome.ran
-                                && outcome.completion == CompletionTime::Refresh
-                                && outcome.time.is_some_and(|after| after != before);
+                                && ((outcome.ran
+                                    && outcome.completion == CompletionTime::Refresh
+                                    && outcome.time.is_some_and(|after| after != before))
+                                    || (single_declaration
+                                        && self
+                                            .settled_grouped_double_peer_time(target)
+                                            .is_some_and(|after| after != before)));
                             outcome.terminal_verdict().is_none()
                                 && !outcome.fatal
                                 && (recorded_clock || observed_group_touch)
@@ -19831,7 +19835,7 @@ impl Engine {
         self.assumptions.is_none()
             && rule.group.as_ref().is_some_and(|group| {
                 group.implicit_identity.is_none()
-                    && ((physical && group.double_id.is_none())
+                    && (physical
                         || group.targets.iter().all(|peer| {
                             peer == target
                                 || !self.makefile_names.contains(self.aliases.resolve(peer))
