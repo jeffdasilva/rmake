@@ -1252,7 +1252,7 @@ struct MovedArchiveRecord {
 }
 
 enum MergedGoalReport {
-    CompletedSource(Vec<u8>),
+    CompletedSource { name: Vec<u8>, had_recipe: bool },
     CompletedVisitedSource(Vec<u8>),
     UnattemptedDestination,
 }
@@ -1262,6 +1262,7 @@ struct MergedGoalOwners {
     source: FileRecordId,
     destination: FileRecordId,
     destination_unattempted: bool,
+    source_had_recipe: bool,
 }
 
 struct TargetReads<'a> {
@@ -9283,7 +9284,7 @@ impl Engine {
             };
             let completed_source = match merged_report {
                 Some(
-                    MergedGoalReport::CompletedSource(name)
+                    MergedGoalReport::CompletedSource { name, .. }
                     | MergedGoalReport::CompletedVisitedSource(name),
                 ) => Some(name.as_slice()),
                 _ => None,
@@ -9313,7 +9314,7 @@ impl Engine {
             {
                 return;
             }
-            let has_recipe = rule.is_some_and(|rule| {
+            let declared_recipe = rule.is_some_and(|rule| {
                 rule.recipes.is_some()
                     || rule.double_colon.as_ref().is_some_and(|branches| {
                         if outcome.time.is_some()
@@ -9342,7 +9343,13 @@ impl Engine {
                         }
                         branches.iter().any(|branch| branch.recipes.is_some())
                     })
-            }) && !self.special(b".PHONY", identity, false);
+            });
+            // The queued source keeps its own recipe state even when its
+            // new name already has a recipe in the destination record.
+            let has_recipe = match merged_report {
+                Some(MergedGoalReport::CompletedSource { had_recipe, .. }) => *had_recipe,
+                _ => declared_recipe,
+            } && !self.special(b".PHONY", identity, false);
             let goal = reported_goal;
             let message = if has_recipe {
                 rmake_core::messages::Message::UpToDate(goal)
@@ -11938,15 +11945,30 @@ impl Engine {
                 && (self.gpath_match(archive, path) || self.other_file_record(path, archive))
             {
                 let name = [path.as_slice(), b"(", member, b")"].concat();
-                let settled_container =
-                    if location.container_time.is_some() && self.gpath_match(archive, path) {
-                        self.settled_archive_record(archive)
+                let (settled_container, merged_owners) =
+                    if location.container_time.is_none() || !self.gpath_match(archive, path) {
+                        (None, None)
+                    } else if let Some(source) = self.completed_assumed_archive(archive, path) {
+                        let owners = self.database.file_records.id(path).map(|destination| {
+                            MergedGoalOwners {
+                                source,
+                                destination,
+                                destination_unattempted: true,
+                                source_had_recipe: self
+                                    .database
+                                    .rules
+                                    .get(archive)
+                                    .is_some_and(|rule| rule.recipes.is_some()),
+                            }
+                        });
+                        (Some(source), owners)
                     } else {
-                        None
+                        let settled = self.settled_archive_record(archive);
+                        let merged = settled
+                            .and_then(|_| self.late_goal_merge_owners(archive, path))
+                            .filter(|owners| owners.destination_unattempted);
+                        (settled, merged)
                     };
-                let merged_owners = settled_container
-                    .and_then(|_| self.late_goal_merge_owners(archive, path))
-                    .filter(|owners| owners.destination_unattempted);
                 let retained_owner = if self.database.file_records.contains(path) {
                     merged_owners.map(|owners| owners.destination)
                 } else {
@@ -12117,6 +12139,43 @@ impl Engine {
                 .insert(name.clone(), Some((None, time)));
             return Ok(Some(name));
         }
+    }
+
+    fn completed_assumed_archive(&mut self, archive: &[u8], path: &[u8]) -> Option<FileRecordId> {
+        self.assumed_time(archive)?;
+        if self.file_traversals.has_outcome(path)
+            || self.assumed_time(path).is_some()
+            || [archive, path].into_iter().any(|name| {
+                self.visiting.contains(name)
+                    || self.pending(name)
+                    || self.aliases.contains_source_or_destination(name)
+                    || self
+                        .database
+                        .rules
+                        .get(name)
+                        .is_some_and(|rule| rule.double_colon.is_some() || rule.group.is_some())
+            })
+        {
+            return None;
+        }
+        let owner = self.database.file_records.id(archive)?;
+        // -W changes the clock but only an earlier visit can complete the file.
+        // -o marks it updated even before its first visit. Materialize that
+        // completion before GPATH changes the name used for later visits.
+        match self.file_traversals.outcome(archive) {
+            Some(outcome) if !outcome.ran && outcome.terminal_verdict().is_none() => {}
+            None if self.ignores_file_rules(archive) => {
+                self.file_traversals.set_outcome(
+                    archive,
+                    Outcome {
+                        completion: CompletionTime::Preserve,
+                        ..Outcome::default()
+                    },
+                );
+            }
+            _ => return None,
+        }
+        Some(owner)
     }
 
     fn settled_archive_record(&self, archive: &[u8]) -> Option<FileRecordId> {
@@ -13502,7 +13561,10 @@ impl Engine {
 
     fn record_merged_goal_reports(&mut self, owners: MergedGoalOwners, name: &[u8]) {
         let source = if owners.destination_unattempted {
-            MergedGoalReport::CompletedSource(name.to_vec())
+            MergedGoalReport::CompletedSource {
+                name: name.to_vec(),
+                had_recipe: owners.source_had_recipe,
+            }
         } else {
             MergedGoalReport::CompletedVisitedSource(name.to_vec())
         };
@@ -13569,6 +13631,11 @@ impl Engine {
             source,
             destination,
             destination_unattempted,
+            source_had_recipe: rule.recipes.is_some()
+                || rule
+                    .double_colon
+                    .as_ref()
+                    .is_some_and(|branches| branches.iter().any(|branch| branch.recipes.is_some())),
         })
     }
 

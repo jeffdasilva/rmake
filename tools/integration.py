@@ -1391,7 +1391,12 @@ def check_lua_archive_age(step, work, files, command):
     # The upstream archive rule expands AR alone. Keep its flags in AR when
     # comparing the built-in recipe with the project's own two-object build.
     search = [*command[:-1], '-f', 'src/Makefile', 'VPATH=src', 'BASE_O=src/lapi.o src/lcode.o',
-              'ARFLAGS=', '-n', '-W', 'liblua.a']
+              'ARFLAGS=', '-n']
+    assumed = [*search, '-W', 'liblua.a']
+    # A newer object makes the archive recipe necessary after a member lookup,
+    # unless -o or a prior goal already completed that archive.
+    changed = [*search, 'GPATH=src', '-W', 'src/lcode.o']
+    member = b'ar rcsD  src/liblua.a src/lapi.o\n'
     goals = ['liblua.a(lapi.o)', 'liblua.a']
     retained = retained_file_metadata(
         work, ('src/liblua.a', 'src/lapi.o', 'src/lcode.o', 'src/lua.o', 'src/lua', 'src/luac'))
@@ -1399,9 +1404,13 @@ def check_lua_archive_age(step, work, files, command):
     for label, args, status, output in (
         ('lua-archive-assumed-query', [*local, '-q', 'lua'], 1, b''),
         ('lua-archive-member-plan', [*local, '-n', 'liblua.a(lapi.o)', 'lua'], 0, b'ar rcsD liblua.a lapi.o\n'),
-        ('lua-archive-vpath-plan', [*search, *goals], 0,
+        ('lua-archive-vpath-plan', [*assumed, *goals], 0,
          b'ar rcsD  liblua.a src/lapi.o\nar rcsD liblua.a src/lapi.o src/lcode.o\nranlib liblua.a\n'),
-        ('lua-archive-gpath-plan', [*search, 'GPATH=src', *goals], 0, b'ar rcsD  src/liblua.a src/lapi.o\n'),
+        ('lua-archive-gpath-plan', [*assumed, 'GPATH=src', *goals], 0, member),
+        ('lua-archive-gpath-rebuild', [*changed, '-W', 'liblua.a', *goals], 0,
+         member + b'ar rcsD src/liblua.a src/lapi.o src/lcode.o\nranlib src/liblua.a\n'),
+        ('lua-archive-gpath-old', [*changed, '-o', 'liblua.a', *goals], 0, member),
+        ('lua-archive-gpath-cached', [*changed, '-W', 'liblua.a', 'liblua.a', *goals], 0, member),
     ):
         commands[label] = args
         result = step(label, args, expected_status=status)
@@ -1992,7 +2001,7 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         expected_steps += 7
     lua_archive_age = project['id'] == LUA_PROFILES[0]
     if lua_archive_age:
-        expected_steps += 4
+        expected_steps += 7
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
