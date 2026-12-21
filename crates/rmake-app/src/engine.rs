@@ -21795,12 +21795,17 @@ impl Engine {
     }
 
     fn ready_inferred_update(&self, state: &RuleState) -> bool {
+        // The deferred update belongs to the recipe owner's prerequisites.
+        // A grouped peer can have an independently inspected input list.
+        let has_peer_inputs = state.group.as_ref().is_some_and(|group| {
+            group.recipe_rule.dependencies.len() != state.rule.dependencies.len()
+        });
         if !self.parallel_graph()
             || self.remaking
             || self.active_makefile_remake.is_some()
             || MakefileModes::from_options(&self.options).active()
             || !self.no_implicit_search_paths()
-            || state.group.is_some()
+            || has_peer_inputs
             || state.rule.implicit_pattern.is_none()
         {
             return false;
