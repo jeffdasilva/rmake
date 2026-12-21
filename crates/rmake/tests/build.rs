@@ -2525,6 +2525,66 @@ fn an_explicit_secondary_uses_the_first_matching_selective_vpath_directory() {
 }
 
 #[test]
+fn an_explicit_secondary_retains_the_selected_ordered_search_path() {
+    for search in ["vpath %.o alt src", "vpath %.o alt\nvpath %.o src"] {
+        for (retained, source_clock, alternate_clock, stdout, events) in [
+            (
+                "src",
+                15,
+                None,
+                "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
+                "mid=y Y src/leaf.o src/leaf.o\nother y \n",
+            ),
+            (
+                "alt",
+                5,
+                Some(26),
+                "expand alt/leaf.o-X\n",
+                "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
+            ),
+        ] {
+            let source = format!(
+                "{search}\nGPATH = {retained}\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+                 x: scope = X\n\
+                 y: scope = Y\n\
+                 out: x y ; @$(file >>events,out $^ $?):\n\
+                 other: y ; @$(file >>events,other $^ $?):\n\
+                 x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+                 leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
+            );
+            let project = Project::new(source.as_bytes());
+            fs::create_dir(project.0.join("src")).unwrap();
+            fs::create_dir(project.0.join("alt")).unwrap();
+            for (name, clock) in [
+                ("out", 20),
+                ("other", 12),
+                ("seed", 10),
+                ("src/leaf.o", source_clock),
+            ] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+            if let Some(clock) = alternate_clock {
+                project.file("alt/leaf.o", b"alt", 1_600_000_000 + clock, 0);
+            }
+
+            let result = project
+                .command_with_builtins()
+                .args(["out", "other"])
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes()
+            );
+            assert!(!project.0.join("leaf.o").exists());
+        }
+    }
+}
+
+#[test]
 fn a_completed_named_secondary_keeps_its_expansion_on_a_later_check() {
     for (command, seed_time, rebuilt) in [
         (":", 10, false),
