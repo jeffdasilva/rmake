@@ -1383,6 +1383,24 @@ def lua_package_files(files):
             for name, source in LUA_PACKAGE_FILES.items()}
 
 
+def check_lua_archive_age(step, work, files, command):
+    # The project supplies "ar rcsD" as AR. The built-in member recipe
+    # expands AR and ARFLAGS separately, so give it the same operation once.
+    args = [word for word in command[:-1] if not word.startswith('AR=')]
+    args += ['-C', 'src', 'AR=ar', 'ARFLAGS=rcsD', '-W', 'liblua.a']
+    retained = retained_file_metadata(work, ('src/liblua.a', 'src/lapi.o', 'src/lua.o', 'src/lua', 'src/luac'))
+    for label, goals, status, output in (
+        ('lua-archive-assumed-query', ['-q', 'lua'], 1, b''),
+        ('lua-archive-member-plan', ['-n', 'liblua.a(lapi.o)', 'lua'], 0, b'ar rcsD liblua.a lapi.o\n'),
+    ):
+        result = step(label, [*args, *goals], expected_status=status)
+        if result.stdout != output or result.stderr:
+            raise h.HarnessError(label + ': unexpected archive update or interpreter link')
+        if result.filesystem != files or retained_file_metadata(work, retained) != retained:
+            raise h.HarnessError(label + ': archive query or dry-run changed the Lua build')
+    return {'args': args, 'retained': retained}
+
+
 def stage_stock_lua(step, work, files, command):
     if 'work/stage' in files:
         raise h.HarnessError('stock Lua install requires a fresh stage')
@@ -1961,6 +1979,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     renamed_package = project['id'] == 'gnu-make-4.4.1'
     if renamed_package:
         expected_steps += 7
+    lua_archive_age = project['id'] == LUA_PROFILES[0]
+    if lua_archive_age:
+        expected_steps += 2
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -2250,6 +2271,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             if zlib_static_stage:
                 run['static_uninstall_recovery'] = zlib_static_uninstall_retry(
                     step, runtime / 'work', smoke.filesystem, command, project['watched'])
+            if lua_archive_age:
+                run['archive_age'] = check_lua_archive_age(
+                    step, runtime / 'work', steps[-1].filesystem, command)
             if clean_input is not None:
                 cleaned = step('clean', [*command[:-1], 'clean'])
                 absent = {name: not os.path.lexists(runtime / 'work' / safe_name(name))

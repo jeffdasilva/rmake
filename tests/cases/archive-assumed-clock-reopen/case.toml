@@ -1,0 +1,12 @@
+id = "archive-assumed-clock-reopen"
+requirement = "archives.observation-order"
+candidate = "required"
+description = "The local archive rule can see a newer prerequisite after a member lookup replaces its assumed age."
+provenance = "Independently authored archive fixture checked against GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-W", "lib.a", "lib.a(one.o)", "client"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout_hex = "6d616b653a20276c69622e61286f6e652e6f292720697320757020746f20646174652e0a617263686976652066726f6d20736f757263650a"
+stderr_hex = ""

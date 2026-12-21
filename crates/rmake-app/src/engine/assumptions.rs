@@ -4,6 +4,7 @@
 //! Invocation-only logical file ages. They never become filesystem timestamps.
 use super::*;
 const OLD: u8 = 1;
+const ARCHIVE_OBSERVED: u8 = 2;
 const DOUBLE_COLON: u8 = 4;
 pub(super) enum CachedDoubleColonInput {
     Unvisited(SystemTime),
@@ -81,6 +82,7 @@ impl Files {
         }
     }
     fn bind_record(database: &mut Database, name: &[u8], bits: &mut u8) {
+        *bits &= !ARCHIVE_OBSERVED;
         database.file_records.insert(name);
         if database
             .rules
@@ -105,7 +107,7 @@ impl Files {
     }
     fn time(&self, name: &[u8]) -> Option<SystemTime> {
         self.entries.get(name).and_then(|entry| {
-            if entry.bits & DOUBLE_COLON != 0 {
+            if entry.bits & (DOUBLE_COLON | ARCHIVE_OBSERVED) != 0 {
                 None
             } else if self.new_active && entry.new_count != 0 {
                 Some(self.new)
@@ -280,6 +282,30 @@ impl Engine {
             .and_then(|files| files.cached_double_colon_pass.get(name))
             .is_some_and(Option::is_some)
     }
+    pub(super) fn observe_archive_age(&mut self, name: &[u8], time: Option<SystemTime>) {
+        let Some(files) = &mut self.assumptions else {
+            return;
+        };
+        let Some(entry) = files.entries.get_mut(name) else {
+            return;
+        };
+        if entry.bits & DOUBLE_COLON != 0
+            || (entry.bits & OLD == 0 && (!files.new_active || entry.new_count == 0))
+        {
+            return;
+        }
+        // GNU's member lookup reads the container's physical time even when
+        // an option supplied its initial age. Keep -o's completed status and
+        // any prior visit, but use this observation for later dependents.
+        entry.bits |= ARCHIVE_OBSERVED;
+        if let Some(outcome) = self.file_traversals.outcome_mut(name) {
+            outcome.time = time;
+        } else {
+            self.path_observations
+                .insert(name.to_vec(), Some((None, time)));
+        }
+    }
+
     pub(super) fn release_assumed_new(&mut self, name: &[u8]) {
         if let Some(files) = &mut self.assumptions {
             files.release_new(name);

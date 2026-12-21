@@ -2023,6 +2023,14 @@ adds a missing-archive check. Both programs must relink against the restored
 library while every object file keeps its identity and timestamps. The next
 build checks that all those products stay current.
 
+The [Lua pipe build](project-integration.md#lua) checks that reading an archive
+member replaces the container's assumed-new age before deciding whether to
+relink the recovered interpreter. The local archive fixtures also check a
+[prior visit](../tests/cases/archive-assumed-clock-cached/Makefile),
+[old recipe suppression](../tests/cases/archive-assumed-clock-old/Makefile)
+and a [skipped member](../tests/cases/archive-assumed-clock-skipped-member/Makefile).
+Searched archive aliases need additional checks.
+
 The [recursive Lua retry check](project-integration.md#recursive-link-failure-and-retry)
 compares a failed link over the pipe and FIFO jobservers. It requires the
 three recursive diagnostic lines, the missing executable and unchanged

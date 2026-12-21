@@ -1,0 +1,12 @@
+id = "archive-assumed-clock-missing-member"
+requirement = "archives.observation-order"
+candidate = "required"
+description = "Even an absent member refreshes the archive time when both old and new options apply to the same container."
+provenance = "Independently authored archive fixture checked against GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-o", "lib.a", "-W", "lib.a", "lib.a(absent.o)", "client"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout_hex = "6d616b653a20276c69622e6128616273656e742e6f292720697320757020746f20646174652e0a6d616b653a2027636c69656e742720697320757020746f20646174652e0a"
+stderr_hex = ""
