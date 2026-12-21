@@ -1,0 +1,12 @@
+id = "include-remake-named-inferred-query-already-outdated"
+requirement = "includes.remake"
+candidate = "required"
+description = "A serial required named include expands its inferred input after another prerequisite answers the query."
+provenance = "Original fixture with a recipe expansion observation, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j1", "-q", "x.config", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = "read []\n"
+stderr = ""
