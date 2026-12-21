@@ -33,6 +33,8 @@ SOURCE_TIME = 1600000000000000000
 PATCH_FIFO = 'patch-2.8-parallel-fifo'
 IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9._-]*')
 LUA_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
+GNU_SDK_FIFO = 'gnu-make-4.4.1-parallel-fifo'
+GNU_SDK_PROFILES = ('gnu-make-4.4.1', GNU_SDK_FIFO)
 ZLIB_SHARED = 'zlib-1.3.2-staged-shared'
 ZLIB_PROFILES = ('zlib-1.3.2', 'zlib-1.3.2-parallel-relink', ZLIB_SHARED)
 PATCH_PROFILES = ('patch-2.8', 'patch-2.8-parallel-fifo')
@@ -857,14 +859,76 @@ SDK_BUILD_STDOUT = b'compile sdk_probe.o\nlink sdk_probe.so\n'
 SDK_SMOKE_STDOUT = b'SDK=[installed-sdk:module]\nLOADED=[sdk_probe.so]\n'
 
 
-def staged_sdk_module(step, work, files, command):
+def refresh_sdk_header(step, work, expected, command, build, load_args, staged, retained):
+    source_name = 'src/gnumake.h'
+    source = work / source_name
+    guard = b'#endif  /* _GNUMAKE_H_ */\n'
+    original = source.read_bytes()
+    if original.count(guard) != 1:
+        raise h.HarnessError('GNU Make SDK refresh requires the pinned public header guard')
+    source.write_bytes(original.replace(guard, b'#define RMAKE_SDK_REFRESH_SUFFIX ":refreshed-header"\n\n' + guard))
+    source_snapshot = h.snapshot({'work/' + source_name: source})
+    header_key = 'work/' + SDK_HEADER
+    target = dict(source_snapshot['work/' + source_name], mode=0o644)
+    refreshed_tree = expected | source_snapshot | {header_key: target}
+    preserve = {name: metadata for name, metadata in retained.items() if name != SDK_HEADER}
+    preserve |= retained_file_metadata(work, ('make', 'src/version.o', source_name))
+
+    installed = step('sdk-refresh-header', [*command[:-1], 'DESTDIR=stage', 'install-includeHEADERS'])
+    header = retained_file_metadata(work, (SDK_HEADER,))[SDK_HEADER]
+    if (installed.filesystem != refreshed_tree or retained_file_metadata(work, preserve) != preserve
+            or header['mtime_ns'] <= max(retained[name]['mtime_ns'] for name in SDK_OUTPUTS)):
+        raise h.HarnessError('GNU Make SDK refresh must stage the newer header without rebuilding the module')
+    preserve[SDK_HEADER] = header
+
+    query = step('sdk-refresh-query', [*build, '-q', 'sdk_probe.so'], expected_status=1)
+    old_module = step('sdk-retained-load', [staged, *load_args], 30)
+    if (query.filesystem != refreshed_tree or old_module.filesystem != refreshed_tree
+            or retained_file_metadata(work, preserve) != preserve):
+        raise h.HarnessError('GNU Make SDK refresh query or retained load changed the workspace')
+
+    rebuilt = step('sdk-refresh-build', [*build, 'sdk_probe.so'])
+    products = {name: rebuilt.filesystem.get('work/' + name, {}) for name in SDK_OUTPUTS}
+    module_outputs = retained_file_metadata(work, SDK_OUTPUTS)
+    if (any(entry.get('type') != 'file' for entry in products.values())
+            or any(module_outputs[name]['mtime_ns'] <= retained[name]['mtime_ns'] for name in SDK_OUTPUTS)
+            or products[SDK_OUTPUTS[1]] != expected['work/' + SDK_OUTPUTS[1]]
+            or any(products[name]['sha256'] == expected['work/' + name]['sha256']
+                   for name in (SDK_OUTPUTS[0], SDK_OUTPUTS[2]))
+            or rebuilt.filesystem != refreshed_tree | {'work/' + name: entry for name, entry in products.items()}):
+        raise h.HarnessError('GNU Make SDK refresh must recompile and relink against the staged dependency')
+    preserve |= module_outputs
+    for label, args in (
+        ('sdk-refreshed-staged-load', [staged, *load_args]),
+        ('sdk-refreshed-driver-load', [command[0], *load_args]),
+        ('sdk-refresh-noop', build),
+    ):
+        checked = step(label, args, 30)
+        if checked.filesystem != rebuilt.filesystem or retained_file_metadata(work, preserve) != preserve:
+            raise h.HarnessError(label + ': changed the refreshed GNU Make SDK build')
+    return {'header': header, 'header_sha256': target['sha256'],
+            'module_sha256': products[SDK_OUTPUTS[-1]]['sha256'], 'module_outputs': module_outputs}
+
+
+def staged_sdk_module(step, work, files, command, compiler, *, refresh=False):
     sdk_outputs = {f'work/{SDK_BINARY}': ('work/make', 0o755),
                    f'work/{SDK_HEADER}': ('work/src/gnumake.h', 0o644)}
     directories = {str(parent) for name in sdk_outputs for parent in PurePosixPath(name).parents
                    if parent.is_relative_to('work/stage')}
     if any(name in files for name in directories | sdk_outputs.keys()):
         raise h.HarnessError('GNU Make SDK requires a clean stage')
-    installed = step('sdk-install', [*command[:-1], *SDK_INSTALL])
+    if refresh:
+        # Separate the independent install goals while keeping the FIFO profile.
+        executable = step('sdk-install-executable', [*command[:-1], *SDK_INSTALL[:2]])
+        binary = f'work/{SDK_BINARY}'
+        bin_directories = {name: {'type': 'directory', 'mode': 0o755}
+                           for name in directories if PurePosixPath(binary).is_relative_to(name)}
+        if executable.filesystem != files | bin_directories | {binary: dict(files['work/make'], mode=0o755)}:
+            raise h.HarnessError('GNU Make program install must stage only the executable')
+        install = [SDK_INSTALL[0], SDK_INSTALL[2]]
+    else:
+        install = SDK_INSTALL
+    installed = step('sdk-install', [*command[:-1], *install])
     expected = files.copy()
     for name in directories:
         item = installed.filesystem.get(name, {})
@@ -876,7 +940,9 @@ def staged_sdk_module(step, work, files, command):
     if installed.filesystem != expected:
         raise h.HarnessError('GNU Make SDK install changed paths outside the executable and header')
 
-    build = [command[0], '-rR', '-s', '--no-print-directory', '-C', 'sdk-module']
+    build_args = [arg for arg in command[1:-1] if arg.startswith(('-j', '--jobserver-style=', '--output-sync='))]
+    cc = 'CC=' + shlex.quote(str(compiler)).replace('$', '$$')
+    build = [command[0], *build_args, '-rR', '-s', '--no-print-directory', '-C', 'sdk-module', cc]
     built = step('sdk-build', build)
     for name in SDK_OUTPUTS:
         item = built.filesystem.get('work/' + name, {})
@@ -898,10 +964,13 @@ def staged_sdk_module(step, work, files, command):
         value = step(label, args, 30)
         if value.filesystem != expected or retained_file_metadata(work, retained) != retained:
             raise h.HarnessError(label + ': modified the GNU Make SDK, module or build tree')
-    return {'installed_executable_sha256': expected['work/' + SDK_BINARY]['sha256'],
-            'header_sha256': expected['work/' + SDK_HEADER]['sha256'],
-            'module_sha256': expected['work/' + SDK_OUTPUTS[-1]]['sha256'],
-            'retained_files': retained, 'load_drivers': [staged, command[0]]}
+    witness = {'installed_executable_sha256': expected['work/' + SDK_BINARY]['sha256'],
+               'header_sha256': expected['work/' + SDK_HEADER]['sha256'],
+               'module_sha256': expected['work/' + SDK_OUTPUTS[-1]]['sha256'],
+               'retained_files': retained, 'load_drivers': [staged, command[0]]}
+    if refresh:
+        witness['refresh'] = refresh_sdk_header(step, work, expected, command, build, load_args, staged, retained)
+    return witness
 
 
 def xxhash_staged_sdk_retry(step, work, files, command):
@@ -1215,6 +1284,7 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     stop_on_unexpected_gnu = stop_on_unexpected_gnu or gzip_stage
     comparisons = []
     sdk_module = project.get('sdk_module', False)
+    sdk_refresh = sdk_module and project['id'] == GNU_SDK_FIFO
     stop_on_unexpected_gnu = stop_on_unexpected_gnu or sdk_module
     change = project.get('header_rebuild')
     expected_steps = 5 if change is not None else 4
@@ -1254,6 +1324,15 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         expected_stdout.update({'sdk-build': SDK_BUILD_STDOUT, 'sdk-noop': b'',
                                 'sdk-staged-load': SDK_SMOKE_STDOUT, 'sdk-driver-load': SDK_SMOKE_STDOUT})
     expected_stderr = {'sdk-install': b''} if sdk_module else {}
+    if sdk_refresh:
+        expected_steps += 8
+        refreshed_stdout = SDK_SMOKE_STDOUT.replace(b':module]', b':module:refreshed-header]')
+        expected_stdout.update({
+            'sdk-refresh-query': b'', 'sdk-retained-load': SDK_SMOKE_STDOUT,
+            'sdk-refresh-build': SDK_BUILD_STDOUT, 'sdk-refreshed-staged-load': refreshed_stdout,
+            'sdk-refreshed-driver-load': refreshed_stdout, 'sdk-refresh-noop': b'',
+        })
+        expected_stderr.update({'sdk-install-executable': b'', 'sdk-refresh-header': b''})
     if 'expected_build_stderr_hex' in project:
         expected_stderr.update(dict.fromkeys(
             ('fresh', 'noop', 'rebuild'), bytes.fromhex(project['expected_build_stderr_hex'])))
@@ -1465,9 +1544,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             rebuilt = {name: (runtime / 'work' / name).stat().st_mtime_ns for name in project['watched']}
             run['mtime_witness'] = {'fresh': fresh, 'noop': noop, 'header': stamp, 'rebuilt': rebuilt}
             check(freshness_errors(fresh, noop, rebuilt))
-            if sdk_module:
+            if sdk_module and not sdk_refresh:
                 run['sdk_module_witness'] = staged_sdk_module(
-                    step, runtime / 'work', rebuilt_observation.filesystem, command)
+                    step, runtime / 'work', rebuilt_observation.filesystem, command, project['sdk_compiler'])
             if install_command is not None:
                 step('install', install_command)
             if gzip_scripts:
@@ -1564,6 +1643,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             if document_stamp:
                 run['documentation_stamp_retry'] = gnu_document_stamp_retry(
                     step, runtime / 'work', steps[-1].filesystem, command, project['watched'])
+            if sdk_refresh:
+                run['sdk_module_witness'] = staged_sdk_module(
+                    step, runtime / 'work', steps[-1].filesystem, command, project['sdk_compiler'], refresh=True)
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:
@@ -1878,7 +1960,7 @@ def main(argv=None, *, verify_reference=None):
     campaign_mode.add_argument('--zlib-consumer', action='store_true',
                                help='build and update a static client against the staged zlib headers and archive')
     parser.add_argument('--cc', type=Path,
-                        help='C compiler for explicitly selected profiles: ' + ', '.join(ALTERNATE_CC_PROFILES))
+                        help='C compiler for explicitly selected profiles, or the downstream GNU Make SDK module')
     parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
                         help='retain the first unexpected GNU phase and stop before any further project execution')
     args = parser.parse_args(argv)
@@ -1931,25 +2013,31 @@ def main(argv=None, *, verify_reference=None):
             parser.error('--mixed-lua-archive-retry requires the pinned Lua FIFO build tools and inputs')
         case, source = cases[name]
         cases = {name: (dict(case, archive_retry=True), source)}
+    compiler_profiles = GNU_SDK_PROFILES if args.gnu_sdk_module else ALTERNATE_CC_PROFILES
     if args.cc is not None and (
-            args.bootstrap_only or not args.case or not set(args.case).issubset(ALTERNATE_CC_PROFILES)):
-        parser.error('--cc requires explicit --case selections from ' + ', '.join(ALTERNATE_CC_PROFILES))
+            args.bootstrap_only or not args.case or not set(args.case).issubset(compiler_profiles)):
+        parser.error('--cc requires explicit --case selections from ' + ', '.join(compiler_profiles))
     if args.gnu_sdk_module:
-        project_id = 'gnu-make-4.4.1'
-        if args.bootstrap_only or args.cc is not None or (args.case and set(args.case) != {project_id}):
-            parser.error('--gnu-sdk-module requires the pinned serial GNU Make project and native module compiler')
-        project, source = cases[project_id]
-        cases = {project_id: (dict(project, sdk_module=True), source)}
+        if args.bootstrap_only or (args.case and not set(args.case).issubset(GNU_SDK_PROFILES)):
+            parser.error('--gnu-sdk-module requires a pinned GNU Make SDK profile')
+        cases = {name: (dict(cases[name][0], sdk_module=True), cases[name][1]) for name in GNU_SDK_PROFILES}
     selected = [(case, source) for name, (case, source) in cases.items()
                 if not args.case or name in args.case]
     sources = {source['id']: source for _, source in selected}
     compiler = Path('/usr/bin/cc')
+    sdk_compiler = compiler
     try:
         if args.cc is not None:
-            compiler = args.cc.resolve(strict=True)
-            if not compiler.is_file() or not os.access(compiler, os.X_OK):
+            alternate = args.cc.resolve(strict=True)
+            if not alternate.is_file() or not os.access(alternate, os.X_OK):
                 raise h.HarnessError('selected C compiler is not executable')
-            selected = [(with_compiler(project, plan, compiler), source) for project, source in selected]
+            if args.gnu_sdk_module:
+                sdk_compiler = alternate
+            else:
+                compiler = alternate
+                selected = [(with_compiler(project, plan, compiler), source) for project, source in selected]
+        if args.gnu_sdk_module:
+            selected = [(dict(project, sdk_compiler=sdk_compiler), source) for project, source in selected]
         archives = {name: archive_for(source, args.cache) for name, source in sources.items()}
         if args.bootstrap_only:
             with tempfile.TemporaryDirectory(prefix='rmake-integration-source-check-') as tmp:
@@ -1969,6 +2057,8 @@ def main(argv=None, *, verify_reference=None):
         if args.mixed_patch and args.candidate and identities[0]['sha256'] == identities[-1]['sha256']:
             raise h.HarnessError('--mixed-patch requires a candidate distinct from the GNU reference')
         compiler_identity = h.executable_identity(compiler)
+        if args.gnu_sdk_module:
+            sdk_compiler_identity = h.executable_identity(sdk_compiler)
         build_tools = {name: h.executable_identity(Path('/usr/bin') / name)
                        for name in ('cc', 'as', 'ar', 'ld')}
     except (h.HarnessError, oracle.OracleError, OSError, ValueError) as error:
@@ -2013,6 +2103,7 @@ def main(argv=None, *, verify_reference=None):
     report['build_tools'] = build_tools
     if args.gnu_sdk_module:
         report['classification'] = 'staged GNU Make SDK and native module interoperability'
+        report['sdk_module_compiler'] = sdk_compiler_identity
     shell = Path('/bin/sh').resolve()
     report['shell'] = {'path': str(shell), 'sha256': h.sha256_file(shell)}
     if args.staged_gzip:
@@ -2062,6 +2153,9 @@ def main(argv=None, *, verify_reference=None):
                     elif args.cc is not None and project['id'] in PATCH_PROFILES and not patch_compiler_matches(
                             fixture, compiler):
                         error = 'GNU Patch configure did not select the requested compiler in all recursive Makefiles'
+                    elif args.gnu_sdk_module and b'CC = ' + os.fsencode(compiler) not in (
+                            fixture / 'Makefile').read_bytes().splitlines():
+                        error = 'GNU Make configure did not select the SDK compiler'
                     if error:
                         report['projects'].append({'id': project['id'], 'preparation': preparation,
                                                    'runs': [], 'differences': [], 'passed': False})
