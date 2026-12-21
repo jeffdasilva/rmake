@@ -9257,24 +9257,13 @@ impl Engine {
     }
 
     fn report_goal(&self, goal: &[u8], started_command: bool, outcome: Outcome, cached: bool) {
-        let parallel_head = self
-            .parallel_goal_rule(goal)
-            .and_then(Self::explicit_double_colon_head);
-        // A later declaration can fail under -k after the first succeeded.
-        // Use the head's status for this goal summary while preserving the
-        // combined failure for the invocation's exit status.
-        let outcome = if !started_command
-            && outcome.failed
-            && !outcome.fatal
-            && self.options.keep_going
-            && parallel_head.is_some()
-        {
-            self.database_branch_outcomes
-                .get(&(self.aliases.resolve(goal).to_vec(), 0))
-                .copied()
-                .unwrap_or(outcome)
-        } else {
+        // Keep the invocation verdict separate from the successful first
+        // declaration reported by a repeated goal under keep-going.
+        let outcome = if started_command {
             outcome
+        } else {
+            self.successful_parallel_goal_head(goal, outcome)
+                .unwrap_or(outcome)
         };
         if outcome.fatal || (outcome.failed && cached) {
             return;
@@ -9397,7 +9386,10 @@ impl Engine {
             // new name already has a recipe in the destination record.
             let has_recipe = match merged_report {
                 Some(MergedGoalReport::CompletedSource { had_recipe, .. }) => *had_recipe,
-                _ => parallel_head.map_or(declared_recipe, |head| head.recipes.is_some()),
+                _ => self
+                    .parallel_goal_rule(goal)
+                    .and_then(Self::explicit_double_colon_head)
+                    .map_or(declared_recipe, |head| head.recipes.is_some()),
             } && !self.special(b".PHONY", identity, false);
             let goal = reported_goal;
             let message = if has_recipe {
@@ -13758,6 +13750,18 @@ impl Engine {
         self.database.rules.get(name)
     }
 
+    fn successful_parallel_goal_head(&self, target: &[u8], outcome: Outcome) -> Option<Outcome> {
+        if !outcome.failed || outcome.fatal || !self.options.keep_going {
+            return None;
+        }
+        self.parallel_goal_rule(target)
+            .and_then(Self::explicit_double_colon_head)?;
+        self.database_branch_outcomes
+            .get(&(self.aliases.resolve(target).to_vec(), 0))
+            .copied()
+            .filter(|head| !head.failed && !head.fatal)
+    }
+
     fn ordinary_parallel_goal(&self, goal: &[u8]) -> bool {
         self.parallel_goal_rule(goal).is_some_and(|rule| {
             rule.double_colon.is_none()
@@ -17710,6 +17714,10 @@ impl Engine {
                 state.depth = depth;
                 state.combined.debug_reentered_double_colon = true;
             }
+            // A prerequisite visit may finish a recipe started by the
+            // command line. The parent reads the first declaration even
+            // when the last declaration finishes during this call.
+            let earlier_goal = state.depth == 0 && depth != 0;
             // The initial scan already visited this chain through another
             // goal. The first consumer owns any remaining declarations.
             if shared_goal && state.awaiting_recipe {
@@ -17724,7 +17732,18 @@ impl Engine {
                     return outcome;
                 }
             }
-            return self.resume_double_colon(target);
+            let result = self.resume_double_colon(target);
+            if earlier_goal && let Some(head) = self.successful_parallel_goal_head(target, result) {
+                return if self.pending(target) {
+                    head
+                } else {
+                    self.file_traversals
+                        .outcome(target)
+                        .copied()
+                        .unwrap_or(head)
+                };
+            }
+            return result;
         }
         if shared_goal
             && let Some(state) = self.pending_rules.get(target)
@@ -20425,6 +20444,24 @@ impl Engine {
                         state.combined.late_input_failed = true;
                         return state.combined;
                     }
+                }
+                // A later consumer of an earlier command-line goal sees the
+                // first declaration's result. The goal itself still returns
+                // the combined failure, even under keep-going.
+                if state.depth == 0
+                    && let Some(mut head) =
+                        self.successful_parallel_goal_head(target, state.combined)
+                {
+                    // The last recipe can replace or remove the head's file.
+                    if state.combined.ran && !state.phony && !head.search_after_update {
+                        head.time = self.modified(target);
+                    }
+                    self.file_traversals.set_outcome(target, head);
+                    // A consumer can finish the chain before the next goal
+                    // scan has a chance to record the aggregate failure.
+                    self.parallel_failed = true;
+                    state.combined.late_input_failed = true;
+                    return state.combined;
                 }
                 self.file_traversals.set_outcome(target, state.combined);
                 return state.combined;

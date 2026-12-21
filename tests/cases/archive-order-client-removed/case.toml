@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "archive-order-client-removed"
+requirement = "archives.observation-order"
+candidate = "required"
+description = "A failing recipe can remove the archive written earlier, making even a newer client stale."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-k", "lib.a", "client", "release"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "make: Nothing to be done for 'release'.\n"
+stderr = "make: *** [Makefile:5: lib.a] Error 1\n"
