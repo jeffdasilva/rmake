@@ -7640,6 +7640,7 @@ impl Engine {
             let pass_epoch = self.graph_epoch;
             let mut first_goal = true;
             let mut ready_summary = false;
+            let mut merged_reports = HashMap::new();
             for goal in &mut requested {
                 let deferred = !stopped_on_failure
                     && !fatal
@@ -7683,6 +7684,7 @@ impl Engine {
                     {
                         let observed = self.observe_updated(&goal.name, outcome);
                         self.report_goal(&goal.name, false, observed, true);
+                        merged_reports.insert(goal.name.as_slice(), observed);
                         goal.shared_recipe = SharedRecipe::Reported;
                     }
                     if settled && (outcome.late_input_failed || self.options.question) {
@@ -7700,6 +7702,15 @@ impl Engine {
                     // needs its summary in the final scan. Keep any repeated
                     // goal after that summary in command-line order.
                     ready_summary |= settled && !goal.started_command;
+                } else if matches!(goal.shared_recipe, SharedRecipe::SharedDeclarations)
+                    && self.graph_abort.is_none()
+                    && let Some(&observed) = merged_reports.get(goal.name.as_slice())
+                {
+                    // Only replay a summary already emitted by a repeat in
+                    // this pass. A consumer can also finish the merge, but
+                    // its own summary must then keep its earlier position.
+                    self.report_goal(&goal.name, false, observed, true);
+                    goal.shared_recipe = SharedRecipe::Reported;
                 } else if self.debug_pass != last_goal_pass
                     && let Some(outcome) = self.shared_recipe_visit(goal, ready_summary)
                 {
