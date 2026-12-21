@@ -23790,7 +23790,20 @@ impl Engine {
             outcome.question_outdated && outcome.completion == CompletionTime::Preserve;
         if let Some((id, owner_branch)) = group.double_colon {
             self.active_group_branches.remove(&id);
-            if !(group.ordinary && unstarted_query) {
+            let ordinary_read_peer = unstarted_query
+                && self.remaking
+                && self
+                    .database
+                    .rules
+                    .get(target)
+                    .and_then(|rule| rule.double_colon.as_ref())
+                    .is_some_and(|branches| branches.len() == 1)
+                && group.members.iter().any(|(peer, _, _)| {
+                    peer != target
+                        && self.makefile_names.contains(peer)
+                        && !self.has_requested_goal_name(peer)
+                });
+            if !(unstarted_query && (group.ordinary || ordinary_read_peer)) {
                 self.completed_group_branches.insert(id, cached);
             }
             let database_requested = self.output.database_requested();
@@ -23856,6 +23869,24 @@ impl Engine {
                     } else {
                         self.observed_modified(&peer, false, false)
                     };
+                    if self.remaking
+                        && !owner
+                        && branches.len() == 1
+                        && self.makefile_names.contains(&peer)
+                        && self.has_requested_goal_name(&peer)
+                        && !self.has_requested_goal_name(target)
+                        && outcome.ran
+                        && !outcome.failed
+                        && outcome.completion == CompletionTime::Refresh
+                        && self.file_traversals.outcome(&peer).is_some_and(|prior| {
+                            prior.question_outdated && !prior.failed && !prior.fatal
+                        })
+                    {
+                        // The ordinary read replaces the query of its named peer.
+                        let mut settled = completed;
+                        settled.ran = false;
+                        self.file_traversals.set_outcome(&peer, settled);
+                    }
                     // A failed group can still sample a changed single read peer.
                     // Keep that observation without changing owner refresh policy.
                     if self.remaking
