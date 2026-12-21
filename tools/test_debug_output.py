@@ -268,8 +268,8 @@ class DebugOutputTests(unittest.TestCase):
 
     def test_static_inventory_and_retained_history_hashes(self):
         models = d.models()
-        self.assertEqual(len(models), 1047)
-        self.assertEqual(len({model.id for model in models}), 1047)
+        self.assertEqual(len(models), 1050)
+        self.assertEqual(len({model.id for model in models}), 1050)
         self.assertEqual(sum(m.id.startswith('debug-old-file-') for m in models), 10)
         self.assertEqual(sum(m.id.startswith('debug-phony-assumed-') for m in models), 13)
         self.assertEqual(sum(m.id.startswith('debug-newer-query-') for m in models), 11)
@@ -285,6 +285,9 @@ class DebugOutputTests(unittest.TestCase):
         self.assertEqual({m.id for m in models if m.id.startswith('debug-reconsidered-source-')},
                          {'debug-reconsidered-source-ordinary', 'debug-reconsidered-source-question',
                           'debug-reconsidered-source-what-if-global', 'debug-reconsidered-source-what-if-named'})
+        self.assertEqual({m.id for m in models if m.id.startswith('debug-inferred-source-reinspection-')},
+                         {'debug-inferred-source-reinspection-current', 'debug-inferred-source-reinspection-stale',
+                          'debug-inferred-source-reinspection-explicit-control'})
         shared = [m for m in models if m.id.startswith('debug-shared-goal-order-')]
         self.assertEqual(len(shared), 6)
         self.assertTrue(all(m.wait_after_first_reap for m in shared))

@@ -43,7 +43,7 @@ with `--oracle PATH` and its verified profile with `--oracle-profile PATH`.
 Without the profile option, the runner uses the current checkout's profile.
 
 To compare an alternate C compiler, select any combination of xxHash, zlib,
-bzip2 and Lua profiles. Supply the compiler executable and name each profile
+bzip2, Lua and GNU Patch profiles. Supply the compiler executable and name each profile
 explicitly.
 
 ```sh
@@ -233,6 +233,17 @@ their identity and timestamps.
 The native AArch64 glibc job runs both Lua profiles with the optimized rmake
 build and uploads the reports for the pipe and FIFO comparisons.
 
+### Mixed recursive Lua archive failure and retry
+
+Run `make test-integration-mixed-lua-archive-retry` for a separate FIFO
+failure in the Lua build. A directory blocks `liblua.a`, so the real
+archiver fails at the inner Make. Both existing executables must run with
+the archive blocked, and all objects must keep their bytes and identity.
+After the directory is removed, the archive and both executables must be
+recreated with their original bytes. The report checks their newer clocks,
+an unchanged no-op, both executable smokes, and the recursive handoffs in
+each direction.
+
 ### Recursive link failure and retry
 
 Run `make test-integration-retry` to exercise a failed link under both Lua
@@ -272,6 +283,11 @@ python3 tools/integration.py --mixed-lua --case lua-5.4.9-parallel-fifo \
   --candidate target/release/rmake --report artifacts/integration/mixed-lua-fifo.json
 ```
 
+The x86-64 dynamic musl job runs this campaign with its verified GNU Make
+and rmake executables. The Lua programs use the host C compiler, and the
+recursive probe uses the host Python interpreter. The job retains the
+mixed comparison separately from the ordinary Lua reports.
+
 Both the two-slot pipe profile and four-slot FIFO profile run by default
 in this separate campaign. The runner compares two all-GNU runs, a GNU
 parent calling rmake and then GNU, and an rmake parent calling GNU and
@@ -309,9 +325,25 @@ name. Its reports capture the FIFO path and its escaped spelling in
 [GNU gzip 1.14](https://lists.gnu.org/archive/html/info-gnu/2025-04/msg00007.html)
 uses a common configure preparation with dependency tracking. The profiles build
 through `lib` and the top-level executable targets and watch `zip.o` and `gzip`.
+Both GNU gzip profiles accept `--cc` with an explicit case selection. A private
+compiler launcher lets configure use the selected executable even if its path
+has spaces. The build uses the generated compiler binding, including any C
+dialect option selected by configure. The report records that binding and
+requires it to agree in the root, library, and tests Makefiles.
+
 The `tailor.h` change replaces the compressed frame's Linux OS byte `3` with
 `255`. Executable checks verify both values and a nonempty round trip. The
 parallel profile also requires the exact upstream recursive announcements.
+
+Run `make test-integration-staged-gzip` to install the rebuilt serial profile
+in a disposable `DESTDIR=stage`. The gate checks all 25 installed files
+against their built inputs, including the `gunzip` and `uncompress` hardlink
+and the executable and manual modes. It runs `gzip`, `gunzip`, `zcat` and
+`uncompress` with only the staged directory on `PATH` and checks the rebuilt
+frame and recovered payload. Uninstall must preserve the build and an
+unrelated staged file. Reinstall must reproduce the package and pass the
+installed command checks again. The pinned upstream install hook requires a
+staging path without spaces.
 
 [GNU Patch 2.8](https://lists.gnu.org/archive/html/info-gnu/2025-03/msg00014.html)
 configures once per profile and builds through `lib`, `src` and `tests`. It watches
@@ -322,6 +354,18 @@ exact directory announcements. The x86-64 dynamic musl job runs this FIFO
 profile with musl GNU Make and rmake and retains the full comparison report.
 The project executable uses the host compiler, and recipes use the host shell.
 
+Both GNU Patch profiles accept an explicitly selected compiler. The runner
+passes the compiler to `configure` and checks the generated `CC` setting in
+the top-level, library, source and test Makefiles before starting either
+Make engine. The compiler path uses the same character set as zlib.
+
+```sh
+python3 tools/integration.py --cc /usr/bin/clang-19 \
+  --case patch-2.8 --case patch-2.8-parallel-fifo \
+  --candidate target/release/rmake --stop-on-unexpected-gnu \
+  --report artifacts/integration/patch-clang.json
+```
+
 The GNU Make profiles use the same release archive as the pinned reference,
 with their own dependency-tracking configuration and Guile/NLS disabled.
 They watch `src/version.o` and `make`. Changing `PACKAGE_VERSION` in `src/config.h`
@@ -329,8 +373,25 @@ must rebuild both outputs. The fresh and rebuilt executables report their
 respective versions and execute a small original Makefile from stdin. Here the
 built GNU executable is an integration output checked by the suite. The parallel
 profile also compares the `lib`, `po` and `doc` announcements.
+
+Run `make test-integration-gnu-sdk-module` to check a downstream native module
+against the pinned GNU Make SDK. After the version rebuild, the upstream
+install targets stage just `make` and `gnumake.h`. The module build must
+generate a dependency on that staged header, and a repeated build must
+preserve the module and its inputs. The staged GNU Make and the selected
+driver both load the same module and check its callback result and
+`.LOADED` entry. The SDK stays in the disposable stage.
 The native AArch64 glibc job runs that FIFO profile with the optimized
 rmake build and retains the full comparison report.
+
+Run `make test-integration-mixed-patch` to alternate GNU Make and rmake at
+each recursion depth of the pinned GNU Patch FIFO build. Two repeat GNU runs
+establish the reference before the mixed runs start with each engine in turn.
+The report retains the seven handoffs from each fresh build, no-op, and
+version rebuild. Each handoff must use the selected binary, directory,
+target, and exported flags, and share the original private FIFO. The
+campaign compares the full build streams and filesystem and verifies the
+watched timestamps and both executable checks.
 
 ### GNU sed
 

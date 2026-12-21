@@ -1,0 +1,12 @@
+id = "include-remake-named-optional-inferred-query-already-outdated"
+requirement = "includes.remake"
+candidate = "required"
+description = "An optional named include retains its inferred input as the cause after a different prerequisite first answers the query."
+provenance = "Original fixture with a recipe expansion observation, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-q", "x.config", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "read []\n"
+stderr = "make: *** No rule to make target 'x.mid', needed by 'x.config'.  Stop.\n"

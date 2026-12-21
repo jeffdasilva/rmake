@@ -96,6 +96,21 @@ each phase's file witness. Only the rejected phase has a non-null digest.
 Select it with `DEVELOPER_FLOW_CASE=build-compile-error-retry`. The self-hosted
 report is `artifacts/developer-flows/selfhost-compile-retry.json`.
 
+The `release-compile-error-retry` flow starts with both Cargo profiles
+built into the same private target directory. An error in a release-only
+Rust module makes `build release` fail after the warm development build
+finishes. Both existing executables must keep their bytes, modes, identities
+and timestamps, and both must still run. Only the release build may cache
+the diagnostic. The reports retain both dependency-file digests and confirm
+that the module belongs only to the release profile.
+
+After restoring the module and its timestamp, the gate changes the compiled
+library prefix and retries the release goal. The release executable must
+change, the cached diagnostic must disappear, and a warm retry must preserve
+both outputs. Select the flow with
+`DEVELOPER_FLOW_CASE=release-compile-error-retry`. The self-hosted report is
+`artifacts/developer-flows/selfhost-release-compile-retry.json`.
+
 The fixture runs warm oracle bootstrap and retries it after a real advisory
 lock conflict in the same disposable workspace. It compares both transcripts
 and checks that the installed oracle and lock file are preserved. The integrity
