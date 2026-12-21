@@ -9974,10 +9974,14 @@ impl Engine {
     ) -> Inspection {
         let searched = self.aliases.resolve(target);
         let modes = MakefileModes::from_options(&self.options);
-        // Retain the permanent search name while comparing a secondary
-        // against the ultimate consumer. Its update still happens later.
-        let permanent_secondary = !self.gpath_dirs.is_empty()
-            && self.serial_goal_execution()
+        // A question pass with no work pending can observe the same
+        // searched clocks before admitting any updates.
+        let idle_query = modes.only_question()
+            && !self.remaking
+            && self.parallel_jobs.is_empty()
+            && self.pending_rules.is_empty()
+            && self.pending_double_colon.is_empty();
+        let searched_secondary = (self.serial_goal_execution() || idle_query)
             && self.active_makefile_remake.is_none()
             && (!modes.active() || modes.only_question())
             && !self.always_make()
@@ -9986,12 +9990,13 @@ impl Engine {
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
             && self.single_global_vpath_route()
+            && (!self.gpath_dirs.is_empty() || modified(target).is_none())
             && (self.secondary_input(target) || self.secondary_input(searched))
             && self.database.rules.get(searched).is_some_and(|rule| {
                 !rule.record_only && rule.implicit_pattern.is_none() && rule.secondary.is_none()
             });
         let prepared =
-            if permanent_secondary || rmake_core::filenames::archive_parts(target).is_some() {
+            if searched_secondary || rmake_core::filenames::archive_parts(target).is_some() {
                 match self.prepare_search_name(target) {
                     Ok(prepared) => prepared,
                     Err(()) => {
@@ -10009,7 +10014,17 @@ impl Engine {
             } else {
                 None
             };
-        let permanent_secondary = permanent_secondary && prepared.is_some();
+        // A permanent name stays available during the freshness check.
+        // A tentative name needs an ordinary visit to choose its final clock.
+        let permanent_secondary =
+            searched_secondary && !self.gpath_dirs.is_empty() && prepared.is_some();
+        let tentative_secondary = searched_secondary
+            && self.gpath_dirs.is_empty()
+            && prepared.is_none()
+            && self
+                .path_observations
+                .get(target)
+                .is_some_and(|observed| matches!(observed, Some((Some(_), Some(_)))));
         let target = prepared.as_deref().unwrap_or(target);
         // The input of an assumed-old intermediate may itself be
         // intermediate. Only its age and its own inputs matter here.
@@ -10045,7 +10060,8 @@ impl Engine {
                 needs_rebuild: Some(stamp) > time,
             };
         }
-        let direct = depth >= 512
+        let direct = tentative_secondary
+            || depth >= 512
             || (!recheck
                 && (self.assumed_time(target).is_some()
                     || self.file_traversals.has_outcome(target)))
@@ -21561,10 +21577,9 @@ impl Engine {
                     // recursive command can still be running under -q.
                     let answered =
                         !pending && state.outcome.question_outdated && !self.options.keep_going;
-                    // A missing input must also stop the pass before another
-                    // recursive line can replace the error with a query result.
-                    let stop_on_failure =
-                        query && (child.fatal || (child.failed && !self.options.keep_going));
+                    // A stopping failure interrupts this pass before
+                    // another intermediate can begin its recipe.
+                    let stop_on_failure = child.fatal || (child.failed && !self.options.keep_going);
                     if answered || stop_on_failure {
                         break;
                     }
@@ -23370,7 +23385,6 @@ impl Engine {
                 } else if execution.touch != TouchCompletion::None
                     && !self.remaking
                     && !self.parallel_graph()
-                    && branch.is_none()
                     && rule.grouped_targets().is_none()
                     && execution.status == Status::Success
                     && outcome.completion == CompletionTime::AssumeNew
