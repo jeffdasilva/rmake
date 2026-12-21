@@ -3385,8 +3385,12 @@ impl Database {
                                     .unwrap_or(error);
                             ParseError {
                                 unlocated: error.is_unlocated(),
-                                location: location.clone(),
-                                message: error.diagnostic(),
+                                location: context
+                                    .eval_argument_location
+                                    .as_deref()
+                                    .unwrap_or(location)
+                                    .clone(),
+                                message: context.freeze_diagnostic(error.diagnostic()),
                             }
                         })? + 1
                     }
