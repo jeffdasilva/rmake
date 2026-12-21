@@ -90,6 +90,7 @@ independently authored archive and database probes.
 | `96f3b35f1` | `src/read.c`, `parse_file_seq`, and `src/ar.c`, `ar_glob` | A successful archive-member chain leaves `.WAIT` pending. An unmatched member or ordinary filename consumes the marker. |
 | `a3f2eed40` | `src/remake.c`, `complain`, `remake_file` and `f_mtime` | A fatal missing rule interrupts the active record chain before completion. An absent archive returns before setting the member's modification time. |
 | Implicit archive directory state | `src/implicit.c`, `pattern_search`, and `src/dir.c`, `file_impossible_p` and `find_directory` | The impossible-name check opens or refreshes the directory before a declared archive prerequisite can bypass the membership test. |
+| Serial `.WAIT` and repeated archive prerequisites | `src/remake.c`, `update_file_1` and `check_dep` | An idle barrier does not revisit the completed prefix. Every prerequisite occurrence still compares its modification time after the update check, including repeated references to a member whose container is absent. |
 
 The Rust changes and regression programs for this follow-up were written for
 rmake. No GNU implementation or test material was copied or translated.

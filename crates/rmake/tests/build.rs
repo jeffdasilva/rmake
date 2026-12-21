@@ -299,6 +299,49 @@ fn archive_glob_wait_leaves_matching_members_runnable() {
 }
 
 #[test]
+fn database_observes_each_archive_prerequisite_without_revisiting_an_idle_wait() {
+    let two_members =
+        b"prior\nlib.a(first.o)\nlib.a(second.o)\ntail()\nparent:first.o second.o tail\n";
+    let repeated_member = b"prior\nlib.a(first.o)\ntail()\nparent:first.o tail\n";
+    for (prerequisites, lookups, expected) in [
+        (
+            "lib.a(first.o) lib.a(second.o) .WAIT tail",
+            40,
+            two_members.as_slice(),
+        ),
+        (
+            "lib.a(first.o) tail lib.a(first.o)",
+            37,
+            repeated_member.as_slice(),
+        ),
+        (
+            "lib.a(first.o) .WAIT tail lib.a(first.o)",
+            37,
+            repeated_member.as_slice(),
+        ),
+    ] {
+        let source = format!(
+            "all: {prerequisites} ; @$(file >>seen,parent:$^):\n\
+             lib.a(first.o) lib.a(second.o) tail: ; @$(file >>seen,$@($%)):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file("seen", b"prior\n", 1_600_000_000, 0);
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            stats.lines().next().unwrap(),
+            format!("# Load=8/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"),
+            "{prerequisites}"
+        );
+        assert_eq!(fs::read(project.0.join("seen")).unwrap(), expected);
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
 fn database_places_archive_glob_wait_before_first_fallback() {
     let prereqs = "lib.a(first.o) .WAIT banks*.a(s*.o) plain";
     let first_only = FIXED_TWO_MEMBER_ARCHIVE.split_once("second.o/").unwrap().0;
