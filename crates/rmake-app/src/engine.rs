@@ -23148,10 +23148,10 @@ impl Engine {
             }
         }
         // A queried implicit intermediate can have no output even after its
-        // inferred input settled. Keep the optional include current when its
+        // inferred input settled. Keep the loaded include current when its
         // own clock still covers those inputs and the real worker's result.
         if self.parallel_makefile_remakes
-            && self.optional_remake()
+            && self.remaking
             && self.options.question
             && !self.always_make()
             && !outcome.failed
