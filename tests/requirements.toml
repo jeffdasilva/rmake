@@ -1645,6 +1645,20 @@ reference = "docs/command-line-eval.md"
 cases = ["eval-arguments-0", "eval-arguments-1000"]
 
 [[requirements]]
+id = "cli.trace.recursive-absent-intermediate"
+title = "Dry-run and query trace reasons after a recursive intermediate stays absent"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+candidate_required = 3
+fixture_count = 3
+reference = "docs/trace.md"
+cases = [
+  "trace-recursive-absent-intermediate-dry-duplicate",
+  "trace-recursive-absent-intermediate-query-newer",
+  "trace-recursive-absent-intermediate-dry-materialized",
+]
+
+[[requirements]]
 id = "cli.assignment-effects"
 title = "Database-aware command-line assignment effects and late default initialization"
 status = "fixture-ready"

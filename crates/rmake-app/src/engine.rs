@@ -22943,8 +22943,34 @@ impl Engine {
                         .discarded_recipe_owner(self.resolved_name_ref(dependency))
                         .is_none()
                     || seen_recipe_names.insert(self.resolved_name(dependency));
+                // A recursive recipe can run in these modes without creating
+                // its intermediate. The inspection can make the parent stale,
+                // but the observed file still has no changed timestamp.
+                let unchanged_recursive_intermediate = child.time.is_none()
+                    && child.ran_refresh()
+                    && !child.failed
+                    && !child.search_after_update
+                    && comparison.is_some()
+                    && !phony
+                    && branch.is_none()
+                    && group.is_none()
+                    && (self.options.dry_run || self.options.question)
+                    && !self.options.touch
+                    && !self.always_make()
+                    && self.serial_goal_execution()
+                    && self.active_makefile_remake.is_none()
+                    && self.local_implicit_context()
+                    && self.plain_intermediate_input(dependency)
+                    && (self.special(b".INTERMEDIATE", dependency, false)
+                        || self.secondary_input(dependency))
+                    && !self.special(b".PHONY", dependency, false)
+                    && self
+                        .file_traversals
+                        .visit(dependency)
+                        .is_some_and(|visit| visit.existing_intermediate == Some(false));
                 if first_recipe_name
                     && (timestamp_stale || changed)
+                    && !unchanged_recursive_intermediate
                     && !unchanged_phony
                     && capture_automatic
                     && !occurrence.hidden
