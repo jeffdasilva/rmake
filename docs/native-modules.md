@@ -65,6 +65,12 @@ unload. Verbose debug output reports those operations when they occur. BASIC
 debug output reports the raw loader error for an optional object that could
 not be opened.
 
+The Linux loader comparisons check basename lookup with both a cwd object and
+an object on `LD_LIBRARY_PATH`. An invalid cwd object can fall through to the
+search path. If both opens fail, the diagnostic retains the final loader
+error and the original operand. Explicit paths and symbol lookup after a
+successful open have separate failure controls.
+
 ## Registration and expansion context
 
 The function registry belongs to the active expansion context. Scoped snapshots
