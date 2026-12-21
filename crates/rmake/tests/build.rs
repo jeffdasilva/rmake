@@ -3188,6 +3188,98 @@ fn inferred_secondaries_use_the_updating_parent_without_repeating_expansion() {
 }
 
 #[test]
+fn requested_inferred_intermediate_keeps_its_file_and_uses_the_updating_scope() {
+    let source = std::str::from_utf8(INFERRED_SECONDARY_CLIENTS)
+        .unwrap()
+        .replace(".SECONDARY:", ".INTERMEDIATE:");
+    for (flags, present, has_y, status, stdout, events) in [
+        (
+            "-j2",
+            false,
+            false,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j1",
+            true,
+            false,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 -n",
+            true,
+            false,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\n:\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 -kq",
+            false,
+            false,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 -B",
+            true,
+            true,
+            0,
+            "expand leaf.o-X\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nout x y x y\nmid=z Z leaf.o leaf.o\nother y z y z\n",
+        ),
+        (
+            "-j2 -o seed",
+            true,
+            true,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "mid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+    ] {
+        let project = Project::new(source.as_bytes());
+        for (name, age) in [("out", 20), ("other", 12), ("seed", 10)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + age, 0);
+        }
+        if present {
+            project.file("leaf.o", b"original", 1_600_000_005, 0);
+        }
+        if has_y {
+            project.file("y", b"y", 1_600_000_014, 0);
+        }
+        let result = project
+            .command()
+            .arg("--jobserver-style=pipe")
+            .args(flags.split_ascii_whitespace())
+            .args(["out", "other", "leaf.o"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{flags}: {result:?}");
+        assert!(result.stderr.is_empty(), "{flags}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{flags}");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes(),
+            "{flags}"
+        );
+        let leaf = project.0.join("leaf.o");
+        if present {
+            assert_eq!(fs::read(leaf).unwrap(), b"original");
+        } else {
+            assert!(!leaf.exists(), "{flags}");
+        }
+        assert_eq!(project.0.join("y").exists(), has_y);
+        assert!(!project.0.join("x").exists());
+        assert!(!project.0.join("z").exists());
+    }
+}
+
+#[test]
 fn missing_secondary_without_an_applicable_pattern_keeps_its_diagnostic_parent() {
     let source = std::str::from_utf8(INFERRED_SECONDARY_CLIENTS).unwrap();
     let (base, _) = source.split_once("%.o:").unwrap();
