@@ -1354,6 +1354,61 @@ class MuslProjectReportsTests(unittest.TestCase):
             self.assertEqual(observations['busybox'], {'report': str(busybox), 'passed': False})
             self.assertNotIn('developer_flows', observations)
 
+
+    def test_mixed_lua_uses_verified_pair_and_guards_later_developer_flows(self):
+        for status in (0, 1):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                summary, report, flows = (root / name for name in ('profile.json', 'lua-mixed.json', 'flows.json'))
+                with (
+                    self.mock_runtime(root) as (reference, candidate, verify, observe),
+                    patch.object(smoke.integration, 'main', return_value=status) as mixed,
+                    patch.object(smoke.developer_flows, 'main', return_value=0) as developer_flows,
+                ):
+                    self.assertEqual(smoke.run(root, summary, 'revision', lua_mixed_report=report,
+                                               developer_flows_report=flows), status == 0)
+                    arguments = ('--mixed-lua', '--oracle', str(reference), '--candidate', str(candidate),
+                                 '--cache', str(root / 'integration-cache'), '--report', str(report))
+                    self.assertEqual(mixed.call_args.args, (arguments,))
+                    verifier = mixed.call_args.kwargs['verify_reference']
+                    self.assertIs(verifier.func, verify)
+                    self.assertEqual(verifier.keywords['profile_path'], root / 'oracle/profile.json')
+                    if status == 0:
+                        developer_flows.assert_called_once()
+                        self.assertIs(developer_flows.call_args.kwargs['verify_reference'], verifier)
+                    else:
+                        developer_flows.assert_not_called()
+                    self.assertEqual(observe.call_count, 2 if status == 0 else 1)
+
+                observations = json.loads(summary.read_bytes())['cases']
+                self.assertEqual(observations['lua_mixed'], {'report': str(report), 'passed': status == 0})
+                self.assertEqual(observations['passed'], status == 0)
+                self.assertEqual('developer_flows' in observations, status == 0)
+
+    def test_cli_routes_mixed_lua_to_an_independent_report(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            summary = root / 'profile.json'
+            mixed = root / 'lua-mixed.json'
+            argv = ['musl_smoke.py', '--report', str(summary), '--lua-mixed-report']
+            with (
+                patch.object(smoke.platform, 'system', return_value='Linux'),
+                patch.object(smoke.platform, 'machine', return_value='x86_64'),
+                patch.object(smoke, 'run', return_value=True) as run,
+            ):
+                with patch.object(sys, 'argv', [*argv, str(mixed)]):
+                    self.assertEqual(smoke.main(), 0)
+                self.assertEqual(run.call_args.kwargs['lua_mixed_report'], mixed)
+                with (
+                    patch.object(sys, 'argv', [*argv, str(mixed), '--lua-report', str(mixed)]),
+                    redirect_stderr(io.StringIO()) as stderr,
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    smoke.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn('--lua-mixed-report must differ', stderr.getvalue())
+                run.assert_called_once()
+
     def test_cli_routes_project_profiles_to_distinct_reports(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -1377,7 +1432,8 @@ class MuslProjectReportsTests(unittest.TestCase):
                         'gzip_fifo_report': None, 'zstd_pipe_report': None, 'bzip2_report': None,
                         'sed_report': None, 'developer_flows_report': None, 'busybox_report': None,
                         'gnu_make_fifo_report': None, 'gnu_patch_fifo_report': None,
-                        'startup_database_short_fraction': False, 'native_stdio': False}
+                        'startup_database_short_fraction': False, 'native_stdio': False,
+                        'lua_mixed_report': None}
             with (
                 patch.object(smoke.platform, 'system', return_value='Linux'),
                 patch.object(smoke.platform, 'machine', return_value='x86_64'),
