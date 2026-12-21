@@ -1,0 +1,11 @@
+id = "intermediate-remake-cleanup-dry-created"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A parallel dry run removes the intermediate that the failing makefile remake actually produced."
+provenance = "Original remake fixture checked against GNU Make 4.4.1. The filesystem comparison distinguishes actual removal from a printed dry-run command."
+args = ["-rR", "--no-print-directory", "-j2", "-n", "all"]
+
+[expected]
+exit_code = 2
+stdout = "rm stamp\n"
+stderr = "make: *** [Makefile:3: Makefile] Error 1\n"
