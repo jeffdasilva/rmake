@@ -1,0 +1,12 @@
+id = "include-remake-named-after-optional-restart"
+requirement = "includes.remake"
+candidate = "required"
+description = "After a real restart removes a named source, its optional read stays quiet and its named open warning appears once."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-f", "Makefile", "-f", "watched.mk"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "read[]:[Makefile]\nread[1]:[Makefile]\n"
+stderr = "make: watched.mk: No such file or directory\nmake: *** No rule to make target 'watched.mk'.  Stop.\n"
