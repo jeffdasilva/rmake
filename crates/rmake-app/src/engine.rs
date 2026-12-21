@@ -18267,8 +18267,10 @@ impl Engine {
             let inspected_missing = inferred_missing
                 || (visit.existing_intermediate.is_none() && self.idle_local_secondary(target));
             let inspected_local = inferred_missing || self.inspected_local_secondary(target);
+            // Forcing the recipe does not turn its earlier inspection
+            // into the update. Keep the same parent-selection rules.
             if (visit.existing_intermediate != Some(true) && !inspected_missing)
-                || (self.always_make() && !self.local_secondary_rule(target))
+                || (self.always_make() && !self.local_secondary_rule(target) && !inspected_local)
                 || !self.scoped_intermediate_input(target)
                 || parent.branch.is_some()
                 || !self.marked_intermediate(parent.target)
