@@ -183,6 +183,42 @@ class DebugOutputTests(unittest.TestCase):
             wrong = replace(good, stdout=early)
             self.assertFalse(d.assess(model, case, runtime, filesystem, [wrong] * 3)['passed'])
 
+    def test_paired_workers_wait_for_the_parent_before_either_release(self):
+        model = replace(self.model, wait_after_first_reap=True,
+                        release_sequence=(('first', b'start\n'), ('last', b'next\n')))
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            work = runtime / 'work'
+            work.mkdir()
+            proc = runtime / 'proc'
+            children = proc / '123/task/123/children'
+            children.parent.mkdir(parents=True)
+            children.write_text('201 202')
+            for name, pid in [('first', '201'), ('last', '202')]:
+                (work / (name + '.started')).write_bytes(b'started\n')
+                (work / (name + '.pid')).write_text(pid)
+                (proc / pid).mkdir()
+                (proc / pid / 'stat').write_bytes(b'0 (worker) S' + b' 1' * 19)
+
+            def execute(case, root, binary, *, observe):
+                observe(123, b'start\n')
+                self.assertFalse((work / 'first.release').exists())
+                observe(123, b'start\n')
+                self.assertEqual((work / 'first.release').read_bytes(), b'yes\n')
+                (work / 'first.done').touch()
+                children.write_text('202')
+                (proc / '201').rename(proc / 'reaped')
+                observe(123, b'start\nnext\n')
+                self.assertFalse((work / 'last.release').exists())
+                observe(123, b'start\nnext\n')
+                self.assertEqual((work / 'last.release').read_bytes(), b'yes\n')
+                return self.good
+
+            with patch.object(d.h, 'execute', side_effect=execute), \
+                    patch.object(d, 'Path', side_effect=lambda root, *parts: proc.joinpath(*parts)), \
+                    patch.object(d, 'blocking_child_wait', side_effect=[False, True, False, True]):
+                d.execute_model(model, self.case, runtime, Path('/engine'))
+
     def test_two_barrier_release_waits_for_tail_and_both_started_workers(self):
         model = next(row for row in d.models()
                      if row.id == 'debug-implicit-group-frontier-two-barriers-pipe-all')
