@@ -22,9 +22,9 @@ class StartupReplayTests(unittest.TestCase):
 
     def test_required_profile_matrix_and_exact_historical_reproducer(self):
         family = next(r for r in tomllib.loads((ROOT / 'tests/requirements.toml').read_text())['requirements'] if r['id'] == 'cli.startup-replay')
-        self.assertEqual(family['fixture_count'], 67)
-        self.assertEqual(family['candidate_required'], 67)
-        self.assertEqual(len(set(family['cases'])), 67)
+        self.assertEqual(family['fixture_count'], 69)
+        self.assertEqual(family['candidate_required'], 69)
+        self.assertEqual(len(set(family['cases'])), 69)
         for profile in ('defaults', 'r', 'big-r', 'r-big-r'):
             for operation in ('file-effect', 'restart-value', 'append', 'append-simple', 'conditional', 'name-effects', 'computed-name', 'include'):
                 self.assertEqual(self.case(profile + '-' + operation).candidate, 'required')
