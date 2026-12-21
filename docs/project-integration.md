@@ -159,6 +159,25 @@ The native AArch64 glibc and x86-64 dynamic musl jobs run the staged shared
 zlib profile with their optimized Make engines and retain the raw comparison
 records. The host C compiler builds the staged library.
 
+### Build a client with the staged zlib shared library
+
+Run `make test-integration-zlib-shared-consumer` to build and run a
+C client against the installed headers and shared library. The client uses
+explicit paths into the stage for headers and linking. Its runtime search
+path is relative to the executable. The client checks that the loaded
+zlib symbol resolves to the staged library before reporting its version.
+
+After the upstream version edit and reinstall, the original executable
+must keep its inode, bytes and timestamp. It must report the original
+compiled header version and the updated shared library version, while
+still resolving the library in the stage. The compiler-generated header
+dependencies then trigger recompilation and relinking. The rebuilt client
+reports the new version for both. The final no-op preserves the client
+outputs and installed inputs.
+
+The report defaults to `artifacts/integration/zlib-shared-consumer-development.json`.
+Use `INTEGRATION_ZLIB_SHARED_CONSUMER_REPORT` to select another path.
+
 ### Staged installation failure and retry
 
 Run `make test-integration-install-retry` for a separate check of

@@ -801,6 +801,41 @@ class IntegrationTests(unittest.TestCase):
                 i.main(['--zlib-consumer', *extra])
             archive.assert_not_called()
 
+    def test_shared_zlib_consumer_routes_the_reviewed_fixture_and_is_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = root / 'fixture'
+            fixture.mkdir()
+            report = root / 'report.json'
+            original = i.MANIFEST.parent / 'zlib-shared-consumer'
+            with (
+                patch.object(i, 'archive_for', return_value=root / 'source.tar.gz') as archive,
+                patch.object(i, 'extract', return_value=fixture),
+                patch.object(h, 'capture', return_value=(b'', b'', 0, None, False)),
+                patch.object(h, 'executable_identity', side_effect=lambda path: {'path': str(path)}),
+                patch.object(i, 'campaign', return_value={'id': i.ZLIB_SHARED, 'passed': True}) as campaign,
+            ):
+                self.assertEqual(i.main(['--zlib-shared-consumer', '--report', str(report)],
+                                        verify_reference=lambda _path: {'profile_id': 'test'}), 0)
+            archive.assert_called_once()
+            self.assertEqual(campaign.call_args.args[0]['id'], i.ZLIB_SHARED)
+            self.assertTrue(campaign.call_args.kwargs['zlib_consumer'])
+            self.assertTrue(campaign.call_args.kwargs['shared_consumer'])
+            for name in ('Makefile', 'check.c'):
+                self.assertEqual((fixture / 'consumer' / name).read_bytes(), (original / name).read_bytes())
+            self.assertEqual(json.loads(report.read_bytes())['classification'],
+                             'staged zlib shared consumer and generated header dependencies')
+
+        for extra in (['--zlib-consumer'], ['--case', 'zlib-1.3.2'], ['--bootstrap-only']):
+            with (
+                self.subTest(extra=extra),
+                patch.object(i, 'archive_for') as archive,
+                patch('sys.stderr', new_callable=io.StringIO),
+                self.assertRaises(SystemExit),
+            ):
+                i.main(['--zlib-shared-consumer', *extra])
+            archive.assert_not_called()
+
     def test_busybox_build_reuses_the_config_source_and_pins_the_reviewed_edits(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))
         config, source = cases['busybox-1.37.0']

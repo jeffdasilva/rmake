@@ -621,23 +621,31 @@ def staged_gzip_commands(step, work, files, command, smoke_command, watched):
 
 
 CONSUMER_FILES = ('consumer/check.o', 'consumer/check.d', 'consumer/check')
-CONSUMER_INPUTS = ('consumer/Makefile', 'consumer/check.c', 'stage/usr/include/zlib.h',
-                   'stage/usr/include/zconf.h', 'stage/usr/lib/libz.a')
+CONSUMER_SOURCES = ('consumer/Makefile', 'consumer/check.c', 'stage/usr/include/zlib.h',
+                    'stage/usr/include/zconf.h')
+CONSUMER_ARCHIVE = 'stage/usr/lib/libz.a'
+SHARED_CONSUMER_LIBRARY = 'stage/usr/lib/libz.so.1.3.2'
+CONSUMER_INPUTS = (*CONSUMER_SOURCES, CONSUMER_ARCHIVE)
 CONSUMER_FRESH = b'header=1.3.2\narchive=1.3.2\ncrc32=cbf43926\n'
 CONSUMER_REBUILT = b'header=1.3.2-rmake\narchive=1.3.2-rmake\ncrc32=cbf43926\n'
+SHARED_CONSUMER_FRESH = b'header=1.3.2\nshared=1.3.2\nstaged=yes\ncrc32=cbf43926\n'
+SHARED_CONSUMER_RETAINED = b'header=1.3.2\nshared=1.3.2-rmake\nstaged=yes\ncrc32=cbf43926\n'
+SHARED_CONSUMER_REBUILT = b'header=1.3.2-rmake\nshared=1.3.2-rmake\nstaged=yes\ncrc32=cbf43926\n'
 
 
-def staged_consumer(step, work, files, command, *, previous=None):
+def staged_consumer(step, work, files, command, *, previous=None, shared=False):
     """Build against installed files. Only the generated check.d declares headers."""
-    if any(files.get('work/' + name, {}).get('type') != 'file' for name in CONSUMER_INPUTS):
+    library = SHARED_CONSUMER_LIBRARY if shared else CONSUMER_ARCHIVE
+    input_files = (*CONSUMER_SOURCES, library) if shared else CONSUMER_INPUTS
+    if any(files.get('work/' + name, {}).get('type') != 'file' for name in input_files):
         raise h.HarnessError('consumer requires regular source and staged inputs')
     if previous is None and any('work/' + name in files for name in CONSUMER_FILES):
         raise h.HarnessError('consumer requires a fresh output directory')
-    inputs = retained_file_metadata(work, CONSUMER_INPUTS)
+    inputs = retained_file_metadata(work, input_files)
     if previous is not None:
         if retained_file_metadata(work, CONSUMER_FILES) != previous['outputs']:
             raise h.HarnessError('upstream rebuild or reinstall modified the existing consumer')
-        # A statically linked client must still identify the previous library.
+        # The retained client keeps its compiled header version across reinstall.
         retained = step('consumer-retained', ['./consumer/check'], 10)
         if retained.filesystem != files:
             raise h.HarnessError('running the retained consumer changed the workspace')
@@ -661,11 +669,12 @@ def staged_consumer(step, work, files, command, *, previous=None):
     if not executable.stat().st_mode & 0o111 or not executable.read_bytes().startswith(b'\x7fELF'):
         raise h.HarnessError('consumer did not produce an executable')
     outputs = retained_file_metadata(work, CONSUMER_FILES)
-    hashes = {name: expected['work/' + name]['sha256'] for name in (
-        'consumer/check.o', 'consumer/check', 'stage/usr/lib/libz.a')}
+    hashes = {name: expected['work/' + name]['sha256']
+              for name in ('consumer/check.o', 'consumer/check', library)}
     if previous is not None:
         if any(digest == previous['sha256'][name] for name, digest in hashes.items()):
-            raise h.HarnessError('consumer rebuild did not replace the archive, object and executable')
+            kind = 'shared library' if shared else 'archive'
+            raise h.HarnessError(f'consumer rebuild did not replace the {kind}, object and executable')
         if any(metadata['mtime_ns'] <= previous['outputs'][name]['mtime_ns']
                for name, metadata in outputs.items()):
             raise h.HarnessError('consumer rebuild did not refresh its outputs')
@@ -947,7 +956,7 @@ def check_patch_submakes(runtime, command, children, calls):
 
 
 def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpected_gnu=False,
-             install_retry=False, zlib_consumer=False):
+             install_retry=False, zlib_consumer=False, shared_consumer=False):
     configuration = project.get('configuration')
     environment_plan = configuration['environment'] if configuration is not None else plan['environment']
     snapshot_limits = build_snapshot_limits(project)
@@ -1057,12 +1066,16 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         if project['id'] != ZLIB_SHARED or uninstall is None or install_retry:
             raise h.HarnessError('consumer requires the staged shared zlib profile')
         expected_steps += 6
+        if shared_consumer:
+            fresh, retained, rebuilt = SHARED_CONSUMER_FRESH, SHARED_CONSUMER_RETAINED, SHARED_CONSUMER_REBUILT
+        else:
+            fresh, retained, rebuilt = CONSUMER_FRESH, CONSUMER_FRESH, CONSUMER_REBUILT
         expected_stdout.update({
             'consumer-fresh': b'compile check.o\nlink check\n',
-            'consumer-fresh-run': CONSUMER_FRESH,
-            'consumer-retained': CONSUMER_FRESH,
+            'consumer-fresh-run': fresh,
+            'consumer-retained': retained,
             'consumer-rebuild': b'compile check.o\nlink check\n',
-            'consumer-rebuild-run': CONSUMER_REBUILT,
+            'consumer-rebuild-run': rebuilt,
             'consumer-noop': b'',
         })
     mixed_patch = project.get('mixed_patch', False)
@@ -1183,7 +1196,7 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             if zlib_consumer:
                 consumer_command = [*command[:-1], '-rR', '-C', 'consumer', 'check']
                 run['consumer_fresh'] = staged_consumer(
-                    step, runtime / 'work', noop_observation.filesystem, consumer_command)
+                    step, runtime / 'work', noop_observation.filesystem, consumer_command, shared=shared_consumer)
             header_name = safe_name(project['header'])
             header = runtime / 'work' / header_name
             header.write_bytes(rebuilt_header(project, header.read_bytes()))
@@ -1237,7 +1250,7 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 if zlib_consumer:
                     run['consumer_rebuilt'] = staged_consumer(
                         step, runtime / 'work', reinstall_smoke.filesystem, consumer_command,
-                        previous=run['consumer_fresh'])
+                        previous=run['consumer_fresh'], shared=shared_consumer)
             if bzip2_samples:
                 run['release_sample_recovery'] = bzip2_release_sample_retry(
                     step, runtime / 'work', smoke.filesystem, command)
@@ -1602,11 +1615,18 @@ def main(argv=None, *, verify_reference=None):
                                help='recover a blocked Lua archive through mixed recursive FIFO builds')
     campaign_mode.add_argument('--zlib-consumer', action='store_true',
                                help='build and update a static client against the staged zlib headers and archive')
+    campaign_mode.add_argument('--zlib-shared-consumer', action='store_true',
+                               help='build and update a dynamically linked client against staged zlib')
     parser.add_argument('--cc', type=Path,
                         help='C compiler for explicitly selected profiles: ' + ', '.join(ALTERNATE_CC_PROFILES))
     parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
                         help='retain the first unexpected GNU phase and stop before any further project execution')
     args = parser.parse_args(argv)
+    consumer_fixture = None
+    if args.zlib_consumer:
+        consumer_fixture = 'zlib-consumer'
+    if args.zlib_shared_consumer:
+        consumer_fixture = 'zlib-shared-consumer'
     if args.report is None:
         filename = 'staged-gzip.json' if args.staged_gzip else 'report.json'
         if args.link_retry:
@@ -1615,8 +1635,8 @@ def main(argv=None, *, verify_reference=None):
             filename = 'gnu-sdk-module.json'
         elif args.install_retry:
             filename = 'install-retry.json'
-        elif args.zlib_consumer:
-            filename = 'zlib-consumer.json'
+        elif consumer_fixture:
+            filename = f'{consumer_fixture}.json'
         elif args.mixed_lua:
             filename = 'mixed-lua.json'
         elif args.mixed_patch:
@@ -1638,9 +1658,9 @@ def main(argv=None, *, verify_reference=None):
             option = '--mixed-lua' if args.mixed_lua else '--link-retry'
             parser.error(f'{option} requires the pinned Lua build tools and inputs')
         cases = {name: cases[name] for name in LUA_PROFILES}
-    if args.install_retry or args.zlib_consumer:
+    if args.install_retry or consumer_fixture:
         if args.bootstrap_only:
-            option = '--install-retry' if args.install_retry else '--zlib-consumer'
+            option = '--install-retry' if args.install_retry else f'--{consumer_fixture}'
             parser.error(f'{option} requires running the staged shared zlib build')
         cases = {ZLIB_SHARED: cases[ZLIB_SHARED]}
     if args.mixed_patch:
@@ -1733,8 +1753,9 @@ def main(argv=None, *, verify_reference=None):
         report['expected_install_failure'] = {
             'returncode': 2, 'stdout_hex': cases[ZLIB_SHARED][0]['staged_install']['stdout_hex'],
             'stderr_hex': INSTALL_ERROR.hex()}
-    if args.zlib_consumer:
-        report['classification'] = 'staged zlib static consumer and generated header dependencies'
+    if consumer_fixture:
+        linkage = 'shared' if args.zlib_shared_consumer else 'static'
+        report['classification'] = f'staged zlib {linkage} consumer and generated header dependencies'
     report['build_tools'] = build_tools
     if args.gnu_sdk_module:
         report['classification'] = 'staged GNU Make SDK and native module interoperability'
@@ -1793,10 +1814,10 @@ def main(argv=None, *, verify_reference=None):
                         raise h.HarnessError(error)
                 configuration = project.get('configuration')
                 if configuration is None:
-                    if args.zlib_consumer:
+                    if consumer_fixture:
                         (fixture / 'consumer').mkdir()
                         for name in ('Makefile', 'check.c'):
-                            source_file = MANIFEST.parent / 'zlib-consumer' / name
+                            source_file = MANIFEST.parent / consumer_fixture / name
                             (fixture / 'consumer' / name).write_bytes(source_file.read_bytes())
                     (fixture / 'empty.input').write_bytes(b'')
                     for path in fixture.rglob('*'):
@@ -1810,7 +1831,8 @@ def main(argv=None, *, verify_reference=None):
                 else:
                     row = campaign(project, fixture, runtime, binaries, plan, parts,
                                    stop_on_unexpected_gnu=args.stop_on_unexpected_gnu,
-                                   install_retry=args.install_retry, zlib_consumer=args.zlib_consumer)
+                                   install_retry=args.install_retry, zlib_consumer=consumer_fixture is not None,
+                                   shared_consumer=args.zlib_shared_consumer)
                 row['preparation'] = preparation
                 report['projects'].append(row)
                 print(('PASS ' if row['passed'] else 'FAIL ') + project['id'], flush=True)
