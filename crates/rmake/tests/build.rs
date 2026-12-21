@@ -3372,6 +3372,65 @@ fn requested_inferred_intermediate_keeps_its_file_and_uses_the_updating_scope() 
 }
 
 #[test]
+fn requested_secondary_without_a_recipe_compares_inputs_before_running_consumers() {
+    let (clients, _) = std::str::from_utf8(INFERRED_SECONDARY_CLIENTS)
+        .unwrap()
+        .split_once("\n%.o:")
+        .unwrap();
+    const CURRENT: &str = "rmake: 'out' is up to date.\nrmake: 'other' is up to date.\nrmake: Nothing to be done for 'leaf.o'.\n";
+    for (args, inputs, seed, stdout, events) in [
+        ("-j1", "seed", 10, CURRENT, None),
+        ("-j2", "seed", 10, CURRENT, None),
+        ("-j2 -W unrelated", "seed", 10, CURRENT, None),
+        ("-j2 -t", "seed", 10, CURRENT, None),
+        ("-j2 -n", "| seed", 30, CURRENT, None),
+        ("-j2 -kq", "seed", 10, "", None),
+        ("-j2 -kq", "", 30, "", None),
+        (
+            "-j2",
+            "$$(info expanded $$(scope)) seed",
+            15,
+            "expanded X\nrmake: 'out' is up to date.\nrmake: Nothing to be done for 'leaf.o'.\n",
+            Some("mid=y Y leaf.o leaf.o\nmid=z Z leaf.o leaf.o\nother y z \n"),
+        ),
+        (
+            "-j2",
+            "seed",
+            30,
+            "rmake: Nothing to be done for 'leaf.o'.\n",
+            Some(
+                "mid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \nmid=z Z leaf.o leaf.o\nother y z \n",
+            ),
+        ),
+    ] {
+        let source = format!("{clients}\nleaf.o: {inputs}\n");
+        let project = Project::new(source.as_bytes());
+        for (name, age) in [("out", 20), ("other", 12), ("seed", seed)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + age, 0);
+        }
+        let result = project
+            .command()
+            .arg("--jobserver-style=pipe")
+            .args(args.split_ascii_whitespace())
+            .args(["out", "other", "leaf.o"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(0), "{args} {inputs}: {result:?}");
+        assert!(result.stderr.is_empty(), "{args} {inputs}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{args} {inputs} {seed}");
+        let log = project.0.join("events");
+        if let Some(events) = events {
+            assert_eq!(fs::read(log).unwrap(), events.as_bytes(), "{args} {seed}");
+        } else {
+            assert!(!log.exists(), "{args} {inputs} {seed}");
+        }
+        for path in ["leaf.o", "x", "y", "z"] {
+            assert!(!project.0.join(path).exists(), "{args} {inputs} {path}");
+        }
+    }
+}
+
+#[test]
 fn unrelated_assumed_clock_does_not_repeat_a_failed_secondary_search() {
     let project = Project::new(INFERRED_SECONDARY_CLIENTS);
     project.file("out", b"out", 1_600_000_020, 0);
