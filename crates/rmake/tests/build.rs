@@ -2647,6 +2647,135 @@ fn a_named_secondary_uses_the_observed_file_even_with_an_unrelated_gpath() {
 }
 
 #[test]
+fn a_second_consumer_visits_the_named_search_destination_after_inspection() {
+    for (args, seed, status, stdout, events) in [
+        (
+            "-j2 -n out src/leaf.o",
+            10,
+            0,
+            "expand src/leaf.o-GLOBAL\nrmake: 'out' is up to date.\n:\n",
+            "leaf=src/leaf.o GLOBAL seed seed\n",
+        ),
+        (
+            "out other src/leaf.o",
+            10,
+            0,
+            "expand src/leaf.o-GLOBAL\nrmake: 'out' is up to date.\nrmake: 'src/leaf.o' is up to date.\n",
+            "leaf=src/leaf.o Y seed seed\n",
+        ),
+        (
+            "-j2 -n out other src/leaf.o",
+            10,
+            0,
+            "expand src/leaf.o-GLOBAL\nrmake: 'out' is up to date.\n:\n:\n:\nrmake: 'src/leaf.o' is up to date.\n",
+            "leaf=src/leaf.o Y seed seed\nmid=y Y src/leaf.o src/leaf.o\nother y y\n",
+        ),
+        (
+            "-rR -j2 -q out other src/leaf.o",
+            10,
+            1,
+            "expand src/leaf.o-GLOBAL\n",
+            "leaf=src/leaf.o Y seed seed\n",
+        ),
+        (
+            "-j2 out other src/leaf.o",
+            30,
+            0,
+            "expand src/leaf.o-GLOBAL\nrmake: 'other' is up to date.\nrmake: 'src/leaf.o' is up to date.\n",
+            "leaf=src/leaf.o X seed seed\nmid=x X src/leaf.o src/leaf.o\nmid=y Y src/leaf.o src/leaf.o\nout x y \n",
+        ),
+    ] {
+        let project = Project::new(
+            b"GPATH = src alt\nvpath %.o alt src\n.SECONDARY: x y leaf.o\n\
+              .SECONDEXPANSION:\nscope := GLOBAL\nx: scope = X\ny: scope = Y\n\
+              out: x y ; @$(file >>events,out $^ $?):\n\
+              other: y ; @$(file >>events,other $^ $?):\n\
+              x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+              leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+        );
+        for dir in ["alt", "src"] {
+            fs::create_dir(project.0.join(dir)).unwrap();
+        }
+        for (name, clock) in [
+            ("out", 20),
+            ("other", 12),
+            ("seed", seed),
+            ("src/leaf.o", 5),
+        ] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command_with_builtins()
+            .arg("--jobserver-style=pipe")
+            .args(args.split_ascii_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{args}: {result:?}");
+        assert!(result.stderr.is_empty(), "{args}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{args}");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes(),
+            "{args}"
+        );
+        for name in ["leaf.o", "x", "y"] {
+            assert!(!project.0.join(name).exists(), "{args}: {name}");
+        }
+    }
+}
+
+#[test]
+fn touch_uses_the_winning_path_before_selecting_the_secondary_scope() {
+    for (goal, leaf, stdout, touched) in [
+        (
+            "leaf.o",
+            5,
+            "expand src/leaf.o-X\nrmake: 'out' is up to date.\ntouch src/leaf.o\n",
+            false,
+        ),
+        (
+            "src/leaf.o",
+            25,
+            "expand src/leaf.o-X\ntouch x\ntouch y\ntouch out\nrmake: 'src/leaf.o' is up to date.\n",
+            true,
+        ),
+    ] {
+        let project = Project::new(
+            b"GPATH = src alt\nvpath %.o alt src\n.SECONDARY: x y leaf.o\n\
+              .SECONDEXPANSION:\nscope := GLOBAL\nx: scope = X\ny: scope = Y\n\
+              out: x y ; @false\nx y: leaf.o ; @false\n\
+              leaf.o: $$(info expand $$@-$$(scope)) seed ; @false\n",
+        );
+        for dir in ["alt", "src"] {
+            fs::create_dir(project.0.join(dir)).unwrap();
+        }
+        for (name, clock) in [("out", 20), ("seed", 10), ("src/leaf.o", leaf)] {
+            project.file(name, b"prior", 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command_with_builtins()
+            .args(["-t", "out", goal])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{goal}: {result:?}");
+        assert!(result.stderr.is_empty(), "{goal}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{goal}");
+        for name in ["x", "y"] {
+            assert_eq!(project.0.join(name).exists(), touched, "{goal}: {name}");
+        }
+        for (name, clock, expected) in [("out", 20, touched), ("src/leaf.o", leaf, !touched)] {
+            let path = project.0.join(name);
+            assert_eq!(fs::read(&path).unwrap(), b"prior");
+            assert_eq!(
+                fs::metadata(path).unwrap().mtime() > (1_600_000_000 + clock) as i64,
+                expected
+            );
+        }
+        assert!(!project.0.join("leaf.o").exists());
+    }
+}
+
+#[test]
 fn an_explicit_secondary_uses_the_first_matching_selective_vpath_directory() {
     for search in ["vpath %.o alt src", "vpath %.o alt\nvpath %.o src"] {
         for (first_exists, stdout, events) in [
