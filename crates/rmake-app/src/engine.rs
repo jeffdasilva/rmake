@@ -23357,7 +23357,16 @@ impl Engine {
                     .iter()
                     .map(|name| self.resolved_name(name))
                     .collect();
-                let newer: Vec<_> = newer.iter().map(|name| self.resolved_name(name)).collect();
+                let newer: Vec<_> = if group.is_none()
+                    && display_rule.is_some()
+                    && (comparison.is_none() || always_make)
+                {
+                    // An absent target or -B makes each retained normal
+                    // prerequisite newer, even after a shuffled drop.
+                    normal.clone()
+                } else {
+                    newer.iter().map(|name| self.resolved_name(name)).collect()
+                };
                 let autos = (!recipes.is_empty()).then(|| {
                     AutomaticValues {
                         first: if rule.default_recipe || target == b".DEFAULT" {

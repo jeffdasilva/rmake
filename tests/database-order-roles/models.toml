@@ -345,6 +345,38 @@ records = ["unused: unused", "all:"]
 flags = ["-p", "-n"]
 
 [[case]]
+id = "seeded-cycle-recipe-sees-retained-newer-inputs"
+makefile = "all: z all | n ; @printf '%s\\n' '$<|$^|$+|$?|$|' >seen\n"
+records = ["all: z all"]
+flags = ["-p", "--shuffle=7"]
+stderr = "make: Circular all <- all dependency dropped.\n"
+seen_hex = "7a7c7a20616c6c7c7a20616c6c7c7a20616c6c7c0a"
+
+[[case]]
+id = "seeded-cycle-dry-run-sees-retained-newer-inputs"
+makefile = "all: z all | n ; @printf '%s\\n' '$<|$^|$+|$?|$|' >seen\n"
+records = ["all: z all"]
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe", "--shuffle=7"]
+stderr = "make: Circular all <- all dependency dropped.\n"
+
+[[case]]
+id = "seeded-cycle-forced-recipe-sees-retained-newer-inputs"
+makefile = "all: z all | n ; @printf '%s\\n' '$<|$^|$+|$?|$|' >seen\n"
+records = ["all: z all"]
+flags = ["-p", "-B", "--shuffle=7"]
+stderr = "make: Circular all <- all dependency dropped.\n"
+seen_hex = "7a7c7a20616c6c7c7a20616c6c7c7a20616c6c7c0a"
+existing = true
+
+[[case]]
+id = "reverse-cycle-newer-order-only-control"
+makefile = "all: z all | n ; @printf '%s\\n' '$<|$^|$+|$?|$|' >seen\n"
+records = ["all: z | n"]
+flags = ["-p", "--shuffle=reverse"]
+stderr = "make: Circular all <- all dependency dropped.\n"
+seen_hex = "7a7c7a7c7a7c7a7c6e0a"
+
+[[case]]
 id = "wait-follows-promoted-occurrence"
 makefile = '''
 all: z | n .WAIT z ; @$(file >>seen,$@:$<:$^:$+:$|:$*):
