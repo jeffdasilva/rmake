@@ -9959,10 +9959,10 @@ impl Engine {
 
     fn missing_requested_secondary(&self, target: &[u8]) -> bool {
         self.has_requested_goal_name(target)
-            && !self.options.touch
             && !self.remaking
             && self.active_makefile_remake.is_none()
             && ((self.local_implicit_context()
+                && !self.options.touch
                 && (self.serial_goal_execution() || self.idle_query()))
                 || (self.can_inspect_searched_goal()
                     && self.assumptions.is_none()
@@ -9982,9 +9982,12 @@ impl Engine {
     }
 
     fn can_inspect_searched_goal(&self) -> bool {
+        // A dry run or touch can still have a running recursive recipe.
+        // Leave the visit to the scheduler until the pending queue drains.
         self.serial_goal_execution()
-            || self.idle_query()
-            || (self.ordinary_implicit_update() && self.update_queue_is_idle())
+            || (!self.remaking
+                && self.active_makefile_remake.is_none()
+                && self.update_queue_is_idle())
     }
 
     fn named_search_destination(&self, target: &[u8]) -> bool {
@@ -10160,14 +10163,15 @@ impl Engine {
         // An idle parallel pass observes searched clocks before admitting
         // updates. A pending scan keeps its existing scheduler state.
         let searched_query = modes.question && !modes.touch;
-        let idle_parallel =
-            (searched_query || self.parallel_searched_secondary_input(target) || observed_alias)
-                && !self.remaking
-                && self.update_queue_is_idle();
+        let idle_parallel = (searched_query
+            || dry_search
+            || modes.touch
+            || self.parallel_searched_secondary_input(target)
+            || observed_alias)
+            && !self.remaking
+            && self.update_queue_is_idle();
         let serial = self.serial_goal_execution();
-        let searched_touch = serial && modes.touch;
         let inspect_named = self.can_inspect_searched_goal()
-            && !modes.touch
             && searched == target
             && parent.branch.is_none()
             && self.marked_intermediate(parent.target)
@@ -10179,7 +10183,7 @@ impl Engine {
                 .is_some_and(|rule| rule.secondary.is_some());
         let searched_secondary = (serial || idle_parallel)
             && self.active_makefile_remake.is_none()
-            && (!modes.active() || searched_query || dry_search || searched_touch)
+            && (!modes.active() || searched_query || dry_search || modes.touch)
             && !self.always_make()
             && self.searched_secondary_rule_allowed(searched)
             && self.assumptions.is_none()
@@ -10293,7 +10297,22 @@ impl Engine {
                 needs_rebuild: Some(stamp) > time,
             };
         }
-        let direct = build_named_alias
+        // The first check through a missing intermediate can inspect an
+        // existing alias. A second consumer revisiting that intermediate
+        // reaches the destination itself and sees its final update.
+        let revisit_destination = !first_parent_inspection
+            && aliased_secondary
+            && parent.branch.is_none()
+            && self.marked_intermediate(parent.target)
+            && self.named_search_destination(target)
+            && self.can_inspect_searched_goal()
+            && self.has_explicit_recipe(target)
+            && self
+                .file_traversals
+                .visit(target)
+                .is_some_and(|visit| visit.existing_intermediate == Some(true));
+        let direct = revisit_destination
+            || build_named_alias
             || (tentative_secondary.is_some() && tentative_inspection.is_none())
             || depth >= 512
             || (!recheck
@@ -18060,7 +18079,10 @@ impl Engine {
             let idle_search =
                 self.parallel_searched_secondary_input(target) && self.update_queue_is_idle();
             let observed_scope = !modes.touch
-                && (!self.parallel_graph() || self.idle_query() || idle_search)
+                && (!self.parallel_graph()
+                    || self.idle_query()
+                    || idle_search
+                    || (modes.only_dry_run() && self.update_queue_is_idle()))
                 && !self.remaking
                 && self.active_makefile_remake.is_none()
                 && self.searched_secondary_rule_allowed(target)

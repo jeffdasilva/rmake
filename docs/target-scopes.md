@@ -79,9 +79,17 @@ A directory search can also merge the logical name into an existing
 command-line file record without a matching `GPATH` entry. That destination
 uses its own scope until a consumer builds it. In a search that keeps the
 logical name, only the winning directory matters. An unrelated `GPATH`
-entry leaves a tentative match tentative, and a local file still shadows
-the search. If the file is missing everywhere, a later consumer can check
-the original inputs without repeating the named goal’s secondary expansion.
+entry has no effect, and a local file still shadows the search. If the
+file is missing everywhere, a later consumer can check the original inputs
+without repeating the named goal's secondary expansion.
+
+For example, suppose `out` depends on missing secondary files `x` and `y`,
+both of which depend on `leaf.o`. A search finds the command-line goal
+`src/leaf.o`. When `out` is current its inspection can expand the leaf's
+inputs in the goal's own scope. If another goal then checks `y`, the visit
+can run the leaf's recipe in the scope of `y`. A dry run can still expand
+the recipe and perform `file` effects. Touch mode uses the selected name
+and applies timestamps only to the files that need an update.
 
 A secondary expansion can prepare prerequisites under one parent before
 another consumer triggers the recipe. The recipe can inherit the later
