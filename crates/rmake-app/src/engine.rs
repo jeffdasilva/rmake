@@ -13464,8 +13464,18 @@ impl Engine {
                 target,
             )));
         }
-        if self.database.file_records.contains(archive) || self.directory_member(archive)? {
-            self.database.file_records.insert(archive);
+        let known_container = self.database.file_records.contains(archive);
+        let history = self.database.database_history();
+        if let Some(history) = history {
+            history.record_file_lookup(archive);
+        }
+        if known_container || self.directory_member(archive)? {
+            if !known_container {
+                if let Some(history) = history {
+                    history.intern(archive);
+                }
+                self.database.file_records.insert(archive);
+            }
             self.name_time(archive);
         }
         if rmake_linux::archive::date(archive, member)

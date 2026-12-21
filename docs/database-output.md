@@ -320,7 +320,9 @@ cleanup; an interrupted ordinary run does not publish a misleading dump.
 
 The local archive timestamp models count the lookup of the container before
 entering a new file record, followed by the lookup made when reading each
-member date. A missing container leaves its member timestamp unchecked.
+member date. An implicit rule's archive viability check also looks up the
+container before entering a newly found archive. A missing container leaves
+its member timestamp unchecked.
 The prerequisite models also check the lookup after a question verdict and
 the final prerequisite age read after an ordinary recipe leaves the archive
 absent.

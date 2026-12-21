@@ -298,6 +298,39 @@ fn database_observes_archive_container_before_reading_each_member() {
 }
 
 #[test]
+fn database_records_the_first_archive_lookup_during_implicit_search() {
+    let project = Project::new(
+        b".DEFAULT_GOAL := result.out\n\
+          %.out: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,$@:$^):\n",
+    );
+    project.file(
+        "lib.a",
+        FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+        1_600_000_000,
+        0,
+    );
+    let output = project.command().args(["-j1", "-p"]).output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("\nresult.out: lib.a(first.o) lib.a(second.o)\n"));
+    assert!(
+        stdout.contains(
+            "\n# files hash-table stats:\n# Load=7/1024=1%, Rehash=0, Collisions=0/30=0%\n"
+        )
+    );
+    assert!(stdout.contains("\n# strcache performance: lookups = 22 / hit rate = 36%\n"));
+    assert_eq!(
+        fs::read(project.0.join("seen")).unwrap(),
+        b"result.out:first.o second.o\n"
+    );
+    assert_eq!(
+        fs::read(project.0.join("lib.a")).unwrap(),
+        FIXED_TWO_MEMBER_ARCHIVE.as_bytes()
+    );
+}
+
+#[test]
 fn database_caches_full_names_from_archive_wildcard_matches() {
     let cases = [
         ("lib.a( miss*.o )", (0, 0, 0), "lib.a(miss*.o)"),
