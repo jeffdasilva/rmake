@@ -1,0 +1,12 @@
+id = "archive-assumed-clock-selective-old"
+requirement = "archives.observation-order"
+candidate = "required"
+description = "A selective search refreshes the original archive name while its old option still suppresses the recipe."
+provenance = "Independently authored archive fixture checked against GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-o", "lib.a", "lib.a(one.o)", "client"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout_hex = "6d616b653a202773746167652f6c69622e61286f6e652e6f292720697320757020746f20646174652e0a6c696e6b20636c69656e742066726f6d206c69622e610a"
+stderr_hex = ""
