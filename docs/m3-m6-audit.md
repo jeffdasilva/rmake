@@ -1219,6 +1219,13 @@ can therefore skip a missing prerequisite as well. A destination with
 [its own single-colon rule](../tests/cases/rule-double-held-input-explicit/Makefile)
 still reports the conflicting rename.
 
+After the input takes over, the repeated goal reports the archive before
+an earlier client resumes its [link command](../tests/cases/rule-double-merged-report-link/Makefile)
+or [reports a current file](../tests/cases/rule-double-merged-report-vpath/Makefile).
+This also applies if the [client started the archive recipe](../tests/cases/rule-double-merged-report-client/Makefile).
+A [member reported earlier](../tests/cases/rule-double-merged-report-member/Makefile)
+keeps its original position.
+
 When the shared intermediate is already visible while its recipe runs,
 the waiting goal rechecks the physical input as well. An input newer than
 the goal can force a rebuild even if the recipe left the intermediate at
