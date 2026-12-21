@@ -317,3 +317,21 @@ of the rule owner. The selected failure and cancellation models cover recipe
 exit, actual signal, `.DELETE_ON_ERROR`, and aliases. The database keeps the
 declared peer spelling and reports its observed physical timestamp after
 cleanup; an interrupted ordinary run does not publish a misleading dump.
+
+The local archive timestamp models count the lookup of the container before
+entering a new file record, followed by the lookup made when reading each
+member date. An implicit rule's archive viability check also looks up the
+container before entering a newly found archive. A missing container leaves
+its member timestamp unchecked.
+The prerequisite models also check the lookup after a question verdict and
+the final prerequisite age read after an ordinary recipe leaves the archive
+absent.
+
+When the wildcard function finds archive members, the scan interns each
+complete member name, including any leading dot-directory spelling. The
+function then returns the archive spelling for each match. Unmatched member
+patterns add no names to this cache.
+
+An explicit default-goal value that resolves to one name enters the file
+table when its original spelling has no record. The database then shows
+an implicit rule's selected goal as well as its prerequisites.
