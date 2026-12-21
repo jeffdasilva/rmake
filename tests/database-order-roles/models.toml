@@ -13,6 +13,77 @@ records = ["unused: n | n", "all: n z n n n | gate gate"]
 seen_hex = "76616c7565735b6e5d5b6e207a206e5d5b6e207a5d5b6e207a5d5b676174655d0a"
 
 [[case]]
+id = "parallel-required-remake-failure-clock"
+makefile = '''
+.DEFAULT_GOAL := all
+include failed.mk
+failed.mk: gate ; @false
+all: ; @:
+'''
+records = ["all:"]
+flags = ["-p", "-k", "-j2", "--jobserver-style=pipe"]
+status = 2
+stderr = "Makefile:2: failed.mk: No such file or directory\nmake: *** [Makefile:3: failed.mk] Error 1\nMakefile:2: Failed to remake makefile 'failed.mk'.\n"
+explicit_goal = false
+
+[[case]]
+id = "parallel-named-remake-failure-clock"
+makefile = '''
+.DEFAULT_GOAL := all
+failed.mk: gate ; @false
+all: ; @:
+'''
+records = ["all:"]
+flags = ["-p", "-k", "-j2", "--jobserver-style=pipe", "-f", "failed.mk"]
+status = 2
+stderr = "make: failed.mk: No such file or directory\nmake: *** [Makefile:2: failed.mk] Error 1\nmake: Failed to remake makefile 'failed.mk'.\n"
+explicit_goal = false
+
+[[case]]
+id = "parallel-required-remake-failure-stopped-control"
+makefile = '''
+.DEFAULT_GOAL := all
+include failed.mk
+failed.mk: gate ; @false
+all: ; @:
+'''
+records = ["all:"]
+flags = ["-p", "-j2", "--jobserver-style=pipe"]
+status = 2
+stderr = "Makefile:2: failed.mk: No such file or directory\nmake: *** [Makefile:3: failed.mk] Error 1\n"
+explicit_goal = false
+
+[[case]]
+id = "parallel-optional-remake-failure-clock-control"
+makefile = '''
+.DEFAULT_GOAL := all
+-include failed.mk
+failed.mk: gate ; @false
+all: ; @:
+'''
+records = ["all:"]
+flags = ["-p", "-k", "-j2", "--jobserver-style=pipe"]
+explicit_goal = false
+
+[[case]]
+id = "parallel-remake-refresh-replaces-worker-clock"
+makefile = '''
+.DEFAULT_GOAL := all
+INIT := $(file >seen,# initial)$(shell touch -d @1600000000 seen)
+include seen
+seen: force ; @printf '%s\n' '# early' >seen; touch -d @1600000002 seen; printf '%s\n' $$$$ >worker.pid; false
+Makefile: force ; @steps=0; while test ! -s worker.pid || kill -0 "$$(cat worker.pid)" 2>/dev/null; do steps=$$((steps + 1)); test $$steps -lt 200 || exit 71; sleep .01; done; rm worker.pid; printf '%s\n' '# later' >seen; touch -d @1600000000 seen
+force: ; @:
+all: ; @:
+'''
+records = ["all:"]
+seen_hex = "23206c617465720a"
+flags = ["-p", "-k", "-j2", "--jobserver-style=pipe"]
+status = 2
+stderr = "make: *** [Makefile:4: seen] Error 1\nMakefile:3: Failed to remake makefile 'seen'.\n"
+explicit_goal = false
+
+[[case]]
 id = "up-to-date"
 makefile = '''
 all: n z n | n gate n gate ; @printf '%s\n' 'values[$<][$+][$^][$?][$|]' > seen
@@ -737,6 +808,63 @@ makefile = '''
 all: child ; @:
 child: n ; @:
 .SECONDARY: child
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-intermediate-nested-leaf-skipped"
+makefile = '''
+all: child ; @:
+child: n ; @touch -r n child
+.INTERMEDIATE: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-intermediate-nested-leaf-updated"
+makefile = '''
+all: child ; @:
+child: n ; @touch -r n child; printf built > seen
+.INTERMEDIATE: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+seen_hex = "6275696c74"
+
+[[case]]
+id = "named-intermediate-nested-declared-leaf-query"
+makefile = '''
+all: child ; @:
+child: n ; @:
+n:
+.SECONDARY: child
+.INTERMEDIATE: n
+'''
+records = ["all: child"]
+flags = ["-p", "-q"]
+existing = true
+
+[[case]]
+id = "named-intermediate-direct-leaf"
+makefile = '''
+all: n ; @:
+.INTERMEDIATE: n
+'''
+records = ["all: n"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-intermediate-nested-leaf-with-recipe"
+makefile = '''
+all: child ; @:
+child: n ; @touch -r n child
+n: ; @:
+.INTERMEDIATE: child n
 '''
 records = ["all: child"]
 flags = ["-p"]
@@ -2676,3 +2804,44 @@ lib.a(item.o): ; @printf '%s\n' ran > seen
 records = []
 flags = ["-n", "-p"]
 explicit_goal = false
+
+[[case]]
+id = "required-command-makefile-no-rule"
+makefile = '''
+all: ; @:
+'''
+records = ["all:"]
+flags = ["-p", "-f", "missing.mk"]
+status = 2
+stderr = '''
+make: missing.mk: No such file or directory
+make: *** No rule to make target 'missing.mk'.  Stop.
+'''
+
+[[case]]
+id = "required-command-makefile-no-rule-keep-going"
+makefile = '''
+all: ; @:
+'''
+records = ["all:"]
+flags = ["-p", "-k", "-f", "missing.mk"]
+status = 2
+stderr = '''
+make: missing.mk: No such file or directory
+make: *** No rule to make target 'missing.mk'.
+make: Failed to remake makefile 'missing.mk'.
+'''
+
+[[case]]
+id = "required-command-makefile-failed-recipe"
+makefile = '''
+all: ; @:
+missing.mk: ; @false
+'''
+records = ["all:"]
+flags = ["-p", "-f", "missing.mk"]
+status = 2
+stderr = '''
+make: missing.mk: No such file or directory
+make: *** [Makefile:2: missing.mk] Error 1
+'''

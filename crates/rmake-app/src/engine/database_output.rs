@@ -427,8 +427,8 @@ impl Engine {
         let selected_intermediate = self.intermediates.contains(name);
         let visit = self.file_traversals.visit(name);
         let initial_presence = visit.and_then(|visit| visit.existing_intermediate);
-        let inspected_secondary =
-            branch.is_none() && visit.is_some_and(|visit| visit.searched_as_secondary);
+        let inspected_intermediate =
+            branch.is_none() && visit.is_some_and(|visit| visit.searched_as_intermediate);
         let existing_intermediate = initial_presence == Some(true);
         let existing_inferred_leaf =
             existing_intermediate && rule.is_none() && !named_intermediate && !named_secondary;
@@ -438,7 +438,7 @@ impl Engine {
                 && branch.is_none()
                 && rule.is_some_and(|rule| rule.implicit_pattern.is_some()));
         // Attachment can give a named intermediate the global marker as well.
-        view.intermediate = inspected_secondary
+        view.intermediate = inspected_intermediate
             || (selected_intermediate
                 && !existing_inferred_leaf
                 && (!rule_not_intermediate || named_intermediate || named_secondary))
@@ -508,7 +508,7 @@ impl Engine {
         } else {
             self.file_traversals.outcome(name)
         };
-        if inspected_secondary && outcome.is_none() {
+        if inspected_intermediate && outcome.is_none() {
             // Timestamp inspection alone does not confer secondary status.
             view.secondary = named_secondary;
         }
