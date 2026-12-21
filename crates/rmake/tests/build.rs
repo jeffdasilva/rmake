@@ -2782,6 +2782,64 @@ fn database_records_the_named_grouped_include_touch_before_restart() {
 }
 
 #[test]
+fn database_records_touches_of_two_named_grouped_includes() {
+    const OLD: u64 = 1_600_000_000;
+    const NEW_CLOCK: &str = "#  Last modified 2514-05-30 01:53:03.107374182";
+    let includes = [
+        ("generated.mk", b"a := original\n"),
+        ("peer.mk", b"b := original\n"),
+    ];
+    for jobs in ["-j1", "-j"] {
+        let project = Project::new(
+            b".DEFAULT_GOAL := all\n\
+              include generated.mk peer.mk\n\
+              ifeq ($(MAKE_RESTARTS),)\n\
+              generated.mk peer.mk &: input ; @$(file >effects,$@):\n\
+              endif\n\
+              all: ; @:\n",
+        );
+        project.file("input", b"input\n", OLD + 100, 0);
+        let initial = includes.map(|(name, bytes)| {
+            project.file(name, bytes, OLD, 0);
+            fs::metadata(project.0.join(name)).unwrap()
+        });
+        let output = project
+            .command()
+            .env("TZ", "UTC0")
+            .args([jobs, "-p", "-t", "generated.mk", "peer.mk"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{jobs}: {:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{jobs}: {:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let dumps: Vec<_> = stdout.split("\n# Files\n").skip(1).collect();
+        let [before_restart, after_restart] = dumps.as_slice() else {
+            panic!("{jobs}: expected two database dumps");
+        };
+        for ((name, bytes), metadata) in includes.into_iter().zip(initial) {
+            assert!(stdout.lines().any(|line| line == format!("touch {name}")));
+            let header = format!("{name}:");
+            for (dump, logical) in [(*before_restart, true), (*after_restart, false)] {
+                let clock = dump
+                    .lines()
+                    .skip_while(|line| !line.starts_with(&header))
+                    .take_while(|line| !line.is_empty())
+                    .find(|line| line.starts_with("#  Last modified "))
+                    .unwrap();
+                assert_eq!(clock == NEW_CLOCK, logical, "{jobs} {name}");
+            }
+            let path = project.0.join(name);
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            let settled = fs::metadata(path).unwrap();
+            assert_eq!(settled.ino(), metadata.ino());
+            assert_eq!(settled.mode(), metadata.mode());
+            assert!(settled.mtime() > metadata.mtime());
+        }
+        assert!(!project.0.join("effects").exists());
+    }
+}
+
+#[test]
 fn database_records_inferred_children_of_grouped_targets() {
     for (inputs, statistics) in [
         ("%.mid", "# Load=10/1024=1%, Rehash=0, Collisions=0/37=0%"),
