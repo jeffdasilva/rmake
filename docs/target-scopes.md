@@ -111,6 +111,14 @@ the leaf recipe with the variables of `z` after it expanded inputs with
 those of `y`. A query can expand the recipe without advancing the file's
 clock. A successful touch counts as an update for subsequent consumers.
 
+An assumed timestamp affects the freshness check separately from variable
+inheritance. With `-W y`, the first pass can see that `y` is newer without
+visiting its recipe or expanding its inputs. Another parent can therefore
+expand a shared input first. A dry run can simulate an update without
+creating the input, which still cannot be newer than the assumed-new `y`.
+With `-o y`, a sibling's earlier observation of an existing shared input
+survives the visit through `y`.
+
 ## Assignment timing and stored values
 
 | Form | Observed behavior |
