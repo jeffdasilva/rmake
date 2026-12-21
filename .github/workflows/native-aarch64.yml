@@ -546,6 +546,16 @@ jobs:
             --candidate target/release/rmake --report artifacts/integration/aarch64-gnu-make-fifo-optimized.json
           python3 tools/integration.py --case busybox-1.37.0-executable --stop-on-unexpected-gnu \
             --candidate target/release/rmake --report artifacts/integration/aarch64-busybox-optimized.json
+      - name: Check mixed recursive Lua builds with spaces in TMPDIR
+        timeout-minutes: 5
+        run: |
+          lua_tmp=$(mktemp -d "$RUNNER_TEMP/rmake mixed Lua.XXXXXX")
+          trap 'rmdir -- "$lua_tmp" || true' EXIT
+          export TMPDIR="$lua_tmp"
+          python3 tools/integration.py --mixed-lua --candidate target/debug/rmake \
+            --report artifacts/integration/aarch64-lua-mixed-spaced-development.json
+          python3 tools/integration.py --mixed-lua --candidate target/release/rmake \
+            --report artifacts/integration/aarch64-lua-mixed-spaced-optimized.json
       - name: Check the Guile-enabled application
         timeout-minutes: 15
         shell: bash

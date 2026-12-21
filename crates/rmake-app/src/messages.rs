@@ -21,6 +21,16 @@ pub fn diagnostic(message: &Diagnostic) -> Cow<'_, [u8]> {
         None => Cow::Borrowed(message.as_bytes()),
     }
 }
+pub fn wait_without_children() -> Vec<u8> {
+    const ECHILD: i32 = 10;
+    let error = std::io::Error::from_raw_os_error(ECHILD);
+    let detail = rmake_linux::filesystem::source_error_detail(&error);
+    system(Message::SourceError {
+        path: b"wait",
+        detail: &detail,
+    })
+}
+
 pub fn stop() -> Vec<u8> {
     system(Message::Stop)
 }

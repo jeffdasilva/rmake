@@ -139,7 +139,7 @@ def cases(selection):
     debug_options = json.loads((DATA / "debug-options.json").read_bytes())
     suites = (data, structure, producers, loader, include, remake, repeat, replay, low_resolution,
               touch_open, cleanup, wait_notice, intermediate, file_io, output_lock, debug_options)
-    if tuple(len(suite["rows"]) for suite in suites) != (30, 67, 317, 19, 20, 14, 13, 18, 16, 15, 26, 8, 18, 12, 8, 10):
+    if tuple(len(suite["rows"]) for suite in suites) != (30, 67, 330, 24, 20, 14, 13, 18, 16, 15, 26, 8, 18, 12, 13, 10):
         raise h.HarnessError("unexpected NLS model inventory")
     shuffle_option = json.loads((DATA / "shuffle-option.json").read_bytes())
     if len(shuffle_option["rows"]) != 14 or shuffle_option["fixture_sha256"]:
@@ -170,9 +170,10 @@ def cases(selection):
     fixtures["producer_native.c"] = new_fixtures["producer_native.c"]
     fixtures["signal_locale.c"] = new_fixtures["signal_locale.c"]
     loader_fixtures = loader["fixture_sha256"]
-    if set(loader_fixtures) != {"nls_control.c", "loader_probe.c"} or loader_fixtures["nls_control.c"] != fixtures["nls_control.c"]:
+    if (set(loader_fixtures) != {"nls_control.c", "loader_probe.c", "lookup_fault.c"}
+            or loader_fixtures["nls_control.c"] != fixtures["nls_control.c"]):
         raise h.HarnessError("loader fixture inventory or shared source identity differs")
-    fixtures["loader_probe.c"] = loader_fixtures["loader_probe.c"]
+    fixtures.update(loader_fixtures)
     include_fixtures = include["fixture_sha256"]
     if set(include_fixtures) != {"nls_control.c", "include_errno.c"} or include_fixtures["nls_control.c"] != fixtures["nls_control.c"]:
         raise h.HarnessError("include fixture inventory or shared source identity differs")
@@ -277,9 +278,11 @@ def interrupt_intermediate(case, runtime, executable, name, retains_directory):
 def loader_witness(case, runtime, kind):
     if kind not in ("open", "symbol"):
         raise h.HarnessError("unknown raw loader witness")
+    environment = dict(case.environment)
+    environment.pop("LD_PRELOAD", None)
     out, err, status, limit, leftovers = h.capture(
         [sys.executable, "-c", LOADER_WITNESS, kind], runtime / "work",
-        h.clean_environment(runtime, case.environment), 5,
+        h.clean_environment(runtime, environment), 5,
     )
     if status or err or limit or leftovers or not out or b"\n" in out:
         raise h.HarnessError("could not witness the raw loader error")
