@@ -22917,8 +22917,13 @@ impl Engine {
                 .is_some_and(|edges| edges.contains(&index));
             if !order_only {
                 stale |= inspected_stale;
+                // A deeper input can make this parent stale even when its
+                // intermediate recipe completes without creating a file.
+                // Preserve that decision without treating the edge as changed.
                 let timestamp_stale = self.prerequisite_stale(dependency, comparison, child)
-                    || (inspected_stale && !self.parallel_graph());
+                    || (inspected_stale
+                        && !self.parallel_graph()
+                        && (child.time.is_some() || !child.ran_refresh()));
                 // The final clock is visible in $? and verbose output, but
                 // does not replace an earlier implicit group freshness check.
                 let edge = changed_edges.as_ref().and_then(|edges| edges.get(&index));
