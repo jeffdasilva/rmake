@@ -421,6 +421,45 @@ fn database_compares_grouped_archive_inputs_for_the_recipe_owner() {
 }
 
 #[test]
+fn database_observes_a_cached_archive_query_on_each_prerequisite_edge() {
+    for (goals, present, lookups) in [
+        (["all"].as_slice(), false, 32),
+        (["all"].as_slice(), true, 27),
+        (["all", "peer"].as_slice(), false, 39),
+        (["all", "peer"].as_slice(), true, 28),
+    ] {
+        let project = Project::new(
+            b"all peer &: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,owner:$@:$^):\n\
+              lib.a(first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n",
+        );
+        project.file("seen", b"anchor\n", 1_600_000_000, 0);
+        if present {
+            project.file("lib.a", b"!<arch>\n", 1_600_000_000, 0);
+        }
+        let output = project
+            .command()
+            .args(["-j1", "-p", "-q"])
+            .args(goals)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            stats.lines().next().unwrap(),
+            format!("# Load=8/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"),
+            "goals={goals:?}, archive present={present}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"anchor\nlib.a(first.o)\n"
+        );
+        assert_eq!(project.0.join("lib.a").exists(), present);
+    }
+}
+
+#[test]
 fn database_observes_each_archive_prerequisite_without_revisiting_an_idle_wait() {
     let two_members =
         b"prior\nlib.a(first.o)\nlib.a(second.o)\ntail()\nparent:first.o second.o tail\n";
