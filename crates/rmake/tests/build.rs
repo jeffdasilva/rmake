@@ -2976,6 +2976,106 @@ fn a_named_secondary_uses_the_scope_of_the_consumer_that_needs_it() {
 }
 
 #[test]
+fn inferred_secondaries_use_the_updating_parent_without_repeating_expansion() {
+    let source = br#".SECONDARY: x y z leaf.o
+.SECONDEXPANSION:
+scope := GLOBAL
+x: scope = X
+y: scope = Y
+z: scope = Z
+
+out: x .WAIT y ; @$(file >>events,out $^ $?):
+other: y .WAIT z ; @$(file >>events,other $^ $?):
+x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):
+%.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):
+"#;
+    // The same existing leaf can be inspected under x and updated under
+    // y or z. Visiting y as a goal first also changes the next age check.
+    for (args, has_y, seed, leaf, status, stdout, events) in [
+        (
+            "-j2 out other z leaf.o",
+            false,
+            10,
+            5,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\n",
+        ),
+        (
+            "-j2 -kq out other leaf.o",
+            false,
+            10,
+            5,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 out other z leaf.o",
+            true,
+            30,
+            15,
+            0,
+            "expand leaf.o-X\nrmake: 'z' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nout x y \nmid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+        (
+            "-j2 y out other leaf.o",
+            false,
+            30,
+            15,
+            0,
+            "expand leaf.o-Y\nrmake: 'out' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=z Z leaf.o leaf.o\nother y z \n",
+        ),
+        (
+            "-j1 other z out",
+            false,
+            30,
+            15,
+            0,
+            "expand leaf.o-Y\nrmake: 'z' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=z Z leaf.o leaf.o\nother y z \nmid=x X leaf.o leaf.o\nout x y \n",
+        ),
+        (
+            "-j2 -n other z out",
+            false,
+            10,
+            5,
+            0,
+            "expand leaf.o-Y\nrmake: 'other' is up to date.\n:\n:\n:\n:\n:\n",
+            "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y x y\n",
+        ),
+    ] {
+        let project = Project::new(source);
+        for (name, age) in [("out", 20), ("other", 12), ("seed", seed), ("leaf.o", leaf)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + age, 0);
+        }
+        if has_y {
+            project.file("y", b"y", 1_600_000_014, 0);
+        }
+        let result = project
+            .command()
+            .arg("--jobserver-style=pipe")
+            .args(args.split_ascii_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{args}: {result:?}");
+        assert!(result.stderr.is_empty(), "{args}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{args} {seed} {has_y}");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes(),
+            "{args} {seed} {has_y}"
+        );
+        assert_eq!(fs::read(project.0.join("leaf.o")).unwrap(), b"leaf.o");
+        assert_eq!(project.0.join("y").exists(), has_y);
+        assert!(!project.0.join("x").exists());
+        assert!(!project.0.join("z").exists());
+    }
+}
+
+#[test]
 fn explicit_intermediates_inherit_the_updating_scope_and_keep_requested_files() {
     let source = br#".INTERMEDIATE: x y z leaf.o
 .SECONDEXPANSION:
