@@ -1,0 +1,12 @@
+id = "include-remake-grouped-query-overlaps-optional-failure"
+requirement = "includes.remake"
+candidate = "required"
+description = "A named grouped query settles while the earlier optional worker is still running."
+provenance = "Original fixture with fixed clocks, bounded worker coordination, and independent GNU Make 4.4.1 controls."
+args = ["-rR", "--no-print-directory", "-j2", "-k", "-q", "--jobserver-style=pipe", "good.cfg"]
+timeout_seconds = 8
+
+[expected]
+exit_code = 1
+stdout = "reading []\n"
+stderr = ""

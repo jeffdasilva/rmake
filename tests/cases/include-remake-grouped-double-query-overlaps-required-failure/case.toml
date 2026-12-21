@@ -1,0 +1,12 @@
+id = "include-remake-grouped-double-query-overlaps-required-failure"
+requirement = "includes.remake"
+candidate = "required"
+description = "A named grouped double-colon query settles before the earlier required worker reports failure."
+provenance = "Original fixture with fixed clocks, bounded worker coordination, and independent GNU Make 4.4.1 controls."
+args = ["-rR", "--no-print-directory", "-j2", "-k", "-q", "-n", "--jobserver-style=fifo", "good.cfg"]
+timeout_seconds = 8
+
+[expected]
+exit_code = 1
+stdout = "reading []\n"
+stderr = "make: *** [Makefile:9: bad.cfg] Error 3\n"
