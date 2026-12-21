@@ -1,0 +1,12 @@
+id = "error-deferred-intermediate-expansion-stop"
+requirement = "errors.recipes"
+candidate = "required"
+description = "A fatal recipe expansion stops a deferred intermediate pass before a later sibling expands."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "Makefile:5: *** fatal deferred expansion.  Stop.\n"

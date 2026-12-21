@@ -425,10 +425,10 @@ impl Engine {
         let named_intermediate = self.special(b".INTERMEDIATE", name, false);
         let named_secondary = self.special(b".SECONDARY", name, false);
         let selected_intermediate = self.intermediates.contains(name);
-        let initial_presence = self
-            .file_traversals
-            .visit(name)
-            .and_then(|visit| visit.existing_intermediate);
+        let visit = self.file_traversals.visit(name);
+        let initial_presence = visit.and_then(|visit| visit.existing_intermediate);
+        let inspected_secondary =
+            branch.is_none() && visit.is_some_and(|visit| visit.searched_as_secondary);
         let existing_intermediate = initial_presence == Some(true);
         let existing_inferred_leaf =
             existing_intermediate && rule.is_none() && !named_intermediate && !named_secondary;
@@ -438,9 +438,10 @@ impl Engine {
                 && branch.is_none()
                 && rule.is_some_and(|rule| rule.implicit_pattern.is_some()));
         // Attachment can give a named intermediate the global marker as well.
-        view.intermediate = (selected_intermediate
-            && !existing_inferred_leaf
-            && (!rule_not_intermediate || named_intermediate || named_secondary))
+        view.intermediate = inspected_secondary
+            || (selected_intermediate
+                && !existing_inferred_leaf
+                && (!rule_not_intermediate || named_intermediate || named_secondary))
             || (!detached_head
                 && named_intermediate
                 && if branch.is_none() {
@@ -507,6 +508,10 @@ impl Engine {
         } else {
             self.file_traversals.outcome(name)
         };
+        if inspected_secondary && outcome.is_none() {
+            // Timestamp inspection alone does not confer secondary status.
+            view.secondary = named_secondary;
+        }
         if let Some(leaf) = outcome.and_then(|outcome| outcome.database_assumed_old_vpath_leaf) {
             view.implicit_tried |= matches!(leaf, AssumedOldVpathLeaf::Unruled);
             view.secondary |= !no_intermediates;
@@ -628,8 +633,10 @@ impl Engine {
         // a recipe changes the file, so use the update outcome as well.
         let intermediate_unvisited = outcome.is_none()
             && (matches!(view.time, FileTime::Unchecked)
-                || (timestamp.is_none() && matches!(view.time, FileTime::Missing))
-                || (published_age.is_some() && !view.phony && matches!(view.time, FileTime::Old)));
+                || (timestamp.is_none() && matches!(view.time, FileTime::Missing)));
+        // An assumed-old completion has no physical observation that could
+        // clear the intermediate bit set by the secondary declaration.
+        let secondary_assumed_old = matches!(view.time, FileTime::Old);
         // A secondary file absent at its first observation keeps the
         // intermediate marker, even when its recipe creates it later.
         let secondary_missing = if branch.is_some() {
@@ -642,6 +649,7 @@ impl Engine {
         };
         if (named_secondary || globally_intermediate)
             && (intermediate_unvisited
+                || secondary_assumed_old
                 || secondary_missing
                 || (self.options.question
                     && timestamp.is_none()
