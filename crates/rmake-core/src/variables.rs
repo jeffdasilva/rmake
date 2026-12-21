@@ -6186,7 +6186,13 @@ fn expansion_reference_span_with(
     let close = if input[opening] == b'(' { b')' } else { b'}' };
     let first = body.iter().position(|byte| *byte == close);
     let prefix = &body[..first.unwrap_or(body.len())];
-    if let Some(end) = prefix.iter().position(gnu_whitespace)
+    // End of input can terminate a function name in an incomplete reference.
+    // A closing delimiter still makes a bare name a variable reference.
+    let name_end = prefix
+        .iter()
+        .position(gnu_whitespace)
+        .or_else(|| first.is_none().then_some(prefix.len()));
+    if let Some(end) = name_end
         && is_function(&prefix[..end])
     {
         let end = reference_end(input, opening).map_err(|_| ExpandError::UnterminatedFunction {
@@ -6940,6 +6946,28 @@ mod tests {
         assert_eq!(
             store.expand(b"$(call $(NAME),a)").unwrap(),
             b"[ \x0buser]/a"
+        );
+    }
+
+    #[test]
+    fn incomplete_function_names_at_end_of_input() {
+        let mut store = VariableStore::new();
+        store
+            .define_literal(b"word", b"value", Origin::File)
+            .unwrap();
+        for (input, close) in [(b"$(word".as_slice(), b')'), (b"${word", b'}')] {
+            assert_eq!(
+                store.expand(input),
+                Err(ExpandError::UnterminatedFunction {
+                    function: b"word".to_vec(),
+                    close,
+                })
+            );
+        }
+        assert_eq!(store.expand(b"$(word) ${word}").unwrap(), b"value value");
+        assert_eq!(
+            store.expand(b"$(word_UNKNOWN"),
+            Err(ExpandError::UnterminatedReference)
         );
     }
 
