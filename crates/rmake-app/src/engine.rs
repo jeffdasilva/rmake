@@ -7133,6 +7133,20 @@ impl Engine {
                         let before = grouped_before.or(*before);
                         changed |= after.is_some() && after != before;
                         *refresh_timestamp = false;
+                        if parallel_remakes
+                            && self.options.keep_going
+                            && !self.aliases.contains_source_or_destination(name)
+                            && self.database.rules.get(name).is_some_and(|rule| {
+                                rule.double_colon.is_none() && rule.group.is_none()
+                            })
+                        {
+                            // The final refresh replaces the worker's time.
+                            // Another remake can change the file after it reaps.
+                            self.database_unchecked_times.get_mut().remove(name);
+                            if let Some(outcome) = self.file_traversals.outcome_mut(name) {
+                                outcome.time = after;
+                            }
+                        }
                     }
                 }
             }
