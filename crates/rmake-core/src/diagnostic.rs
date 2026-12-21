@@ -158,6 +158,12 @@ pub enum FilesystemEffect<'a> {
     /// Interned rule filenames differ from the wildcard function's archive
     /// results. Return NUL-separated complete names to preserve member blanks.
     ArchiveGlob(&'a [u8]),
+    /// Also report the first unmatched member retained in the result. A
+    /// prerequisite barrier passes over matched archive-member chains.
+    ArchiveGlobWithFirstFallback {
+        pattern: &'a [u8],
+        first_fallback: &'a std::cell::Cell<Option<usize>>,
+    },
     /// Rule search keeps unmatched patterns and transports names with NULs.
     RuleGlob(&'a [u8]),
     /// Include search keeps unmatched patterns and complete names, with no

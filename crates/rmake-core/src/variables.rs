@@ -8424,6 +8424,7 @@ mod tests {
                 FilesystemEffect::Realpath(path) => paths.push(path.to_vec()),
                 FilesystemEffect::Wildcard(_)
                 | FilesystemEffect::ArchiveGlob(_)
+                | FilesystemEffect::ArchiveGlobWithFirstFallback { .. }
                 | FilesystemEffect::RuleGlob(_)
                 | FilesystemEffect::IncludeGlob(_)
                 | FilesystemEffect::Tilde(_)

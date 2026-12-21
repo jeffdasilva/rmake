@@ -263,6 +263,86 @@ const FIXED_TWO_MEMBER_ARCHIVE: &str = concat!(
 );
 
 #[test]
+fn archive_glob_wait_leaves_matching_members_runnable() {
+    let project = Project::new(
+        b".PHONY: all tail lib.a(first.o) lib.a(second.o)\n\
+          all: lib.a( f*.o .WAIT s*.o ) tail\n\
+          lib.a(first.o):\n\
+          \t@i=0; while [ ! -e second.started ] && [ \"$$i\" -lt 150 ]; do \
+          i=$$((i+1)); sleep 0.01; done; test -e second.started && printf first > first.done\n\
+          lib.a(second.o):\n\
+          \t@printf second > second.started\n\
+          tail:\n\
+          \t@test -e first.done && test -e second.started && printf tail > tail.done\n",
+    );
+    project.file(
+        "lib.a",
+        FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+        1_600_000_000,
+        0,
+    );
+    let output = project
+        .command()
+        .args(["-j2", "--jobserver-style=pipe", "-Otarget"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    for (name, contents) in [
+        ("first.done", b"first".as_slice()),
+        ("second.started", b"second".as_slice()),
+        ("tail.done", b"tail".as_slice()),
+    ] {
+        assert_eq!(fs::read(project.0.join(name)).unwrap(), contents);
+    }
+}
+
+#[test]
+fn database_places_archive_glob_wait_before_first_fallback() {
+    let prereqs = "lib.a(first.o) .WAIT banks*.a(s*.o) plain";
+    let first_only = FIXED_TWO_MEMBER_ARCHIVE.split_once("second.o/").unwrap().0;
+    for secondary in [false, true] {
+        let rule = if secondary {
+            format!(
+                ".DEFAULT_GOAL := all.out\n\
+                 .SECONDEXPANSION:\n\
+                 MEMBERS = {prereqs}\n\
+                 %.out: $$(MEMBERS) ; @:\n"
+            )
+        } else {
+            format!("all: {prereqs} ; @:\n")
+        };
+        let source = format!("{rule}banks1.a(s*.o): ; @$(file >>seen,fallback):\n");
+        let project = Project::new(source.as_bytes());
+        for (path, archive) in [
+            ("lib.a", FIXED_TWO_MEMBER_ARCHIVE),
+            ("banks0.a", FIXED_TWO_MEMBER_ARCHIVE),
+            ("banks1.a", first_only),
+        ] {
+            project.file(path, archive.as_bytes(), 1_600_000_000, 0);
+        }
+        project.file("plain", b"present\n", 1_600_000_000, 0);
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(
+            output.status.success(),
+            "secondary={secondary}: {:?}",
+            output.stderr
+        );
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let target = if secondary { "all.out" } else { "all" };
+        assert!(
+            stdout.contains(&format!(
+                "\n{target}: lib.a(first.o) banks0.a(second.o) .WAIT banks1.a(s*.o) plain\n"
+            )),
+            "{stdout}"
+        );
+        assert_eq!(fs::read(project.0.join("seen")).unwrap(), b"fallback\n");
+    }
+}
+
+#[test]
 fn database_observes_archive_container_before_reading_each_member() {
     for declared in [false, true] {
         let source = format!(
