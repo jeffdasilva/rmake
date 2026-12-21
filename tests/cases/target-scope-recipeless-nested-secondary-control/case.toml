@@ -1,0 +1,12 @@
+id = "target-scope-recipeless-nested-secondary-control"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A recipe-less secondary reached only through an intermediate keeps that intermediate's scope."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "seed=LEFT\nleft=LEFT\nfirst=FIRST\n"
+stderr = ""

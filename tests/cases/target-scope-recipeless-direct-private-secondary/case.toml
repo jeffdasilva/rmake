@@ -1,0 +1,12 @@
+id = "target-scope-recipeless-direct-private-secondary"
+requirement = "scope.target-specific"
+candidate = "required"
+description = "A private variable stays local to an explicit goal that directly visits an inspected recipe-less secondary."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "first"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "seed=GLOBAL\nleft=LEFT\nfirst=FIRST\n"
+stderr = ""
