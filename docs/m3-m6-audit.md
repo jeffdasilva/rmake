@@ -182,6 +182,13 @@ NUL boundaries, rebinding and cancellation.
 
 **Evidence**
 
+- Static-pattern fields use filename parsing without expanding tildes or
+  globs. A spaced archive group contributes one pattern per member. Each
+  filename token loses leading `./` components before archive grouping. The
+  reader records each spelling before checking the number
+  of patterns and records any spelling produced by percent unquoting before
+  checking for a wildcard. The database checks cover direct reading and nested
+  `eval`, including the cache statistics retained after either check fails.
 - [Target scopes](target-scopes.md), [pattern scopes](pattern-scopes.md) and
   [conditional delimiters](conditional-whitespace.md). The target gate includes
   recipe-time `eval` in the active file scope, nested declarations and shell status.
