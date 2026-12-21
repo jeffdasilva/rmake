@@ -345,6 +345,49 @@ fn archive_timestamp_reads_preserve_real_pruning_diagnostics() {
 }
 
 #[test]
+fn archive_timestamp_reads_preserve_pruning_during_makefile_rebuild() {
+    for (prerequisites, prune_count) in [
+        ("lib.a(first.o)", 0),
+        ("lib.a(first.o) .WAIT lib.a(first.o)", 1),
+    ] {
+        let source = format!(
+            "include rebuilt.mk\n\
+             ifeq ($(MAKE_RESTARTS),)\n\
+             rebuilt.mk: {prerequisites} ; @$(file >rebuilt.mk,recorded = 1)$(file >>seen,include):\n\
+             lib.a(first.o): ; @$(file >>seen,$@($%)):\n\
+             endif\n\
+             all: ; @$(file >>seen,root):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        let output = project
+            .command()
+            .args(["-j1", "--debug=a"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            stdout
+                .lines()
+                .filter(|line| line.trim_start() == "Pruning file 'lib.a(first.o)'.")
+                .count(),
+            prune_count,
+            "{stdout}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("rebuilt.mk")).unwrap(),
+            b"recorded = 1\n"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"lib.a(first.o)\ninclude\nroot\n"
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
 fn database_observes_each_archive_prerequisite_without_revisiting_an_idle_wait() {
     let two_members =
         b"prior\nlib.a(first.o)\nlib.a(second.o)\ntail()\nparent:first.o second.o tail\n";
