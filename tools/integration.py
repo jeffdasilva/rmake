@@ -360,6 +360,81 @@ def validate_smoke(value, expected):
     return successful(value) and value.stdout == expected and not value.stderr
 
 
+GZIP_SCRIPT_ERROR = (b"rm: cannot remove 'zgrep-t': Is a directory\n"
+                     b'make: *** [Makefile:2606: zgrep] Error 1\n')
+GZIP_SCRIPT_STDOUT = (b'zgrep (gzip) 1.14-rmake-script\n'
+                      b'zdiff (gzip) 1.14-rmake-script\n'
+                      b'tagged line\n')
+GZIP_SCRIPT_SMOKE = (
+    'PATH="$PWD:$PATH"; export PATH\n'
+    './zgrep --version | sed -n \'1p\'\n'
+    './zdiff --version | sed -n \'1p\'\n'
+    'test ! -e .rmake-script-a.gz && test ! -e .rmake-script-b.gz\n'
+    'printf \'%s\\n\' \'tagged line\' \'other line\' | ./gzip -c > .rmake-script-a.gz\n'
+    'cp .rmake-script-a.gz .rmake-script-b.gz\n'
+    './zgrep \'^tagged \' .rmake-script-a.gz\n'
+    './zdiff .rmake-script-a.gz .rmake-script-b.gz\n'
+    'rm .rmake-script-a.gz .rmake-script-b.gz\n'
+)
+
+
+def gzip_script_generation_retry(step, work, files, command, watched):
+    scripts = ('zgrep', 'zdiff')
+    outputs_before = retained_file_metadata(work, scripts)
+    generated = {}
+    edited = {}
+    for name in scripts:
+        template = work / (name + '.in')
+        content = template.read_bytes()
+        key = 'work/' + name
+        original = base64.b64decode(files[key]['content'])
+        if content.count(b'@VERSION@') != 1 or original.count(b'(gzip) 1.14') != 1:
+            raise h.HarnessError('gzip script and template must each identify the pinned version')
+        template.write_bytes(content.replace(b'@VERSION@', b'@VERSION@-rmake-script'))
+        edited.update(h.snapshot({key + '.in': template}))
+        replacement = original.replace(b'(gzip) 1.14', b'(gzip) 1.14-rmake-script')
+        generated[key] = dict(files[key], mode=0o555, size=len(replacement),
+                              sha256=hashlib.sha256(replacement).hexdigest(),
+                              content=base64.b64encode(replacement).decode('ascii'))
+
+    obstruction = work / 'zgrep-t'
+    obstruction.mkdir()
+    marker = obstruction / 'keep'
+    marker.write_bytes(b'owned gzip script generation obstruction\n')
+    protected = retained_file_metadata(work, (*watched, 'zcat', 'zcmp', 'zgrep.in', 'zdiff.in'))
+    kept = retained_file_metadata(work, ('zgrep-t/keep',))
+    expected_failure = files | edited | h.snapshot({'work/zgrep-t': obstruction})
+    expected_failure['work/zdiff'] = generated['work/zdiff']
+    del expected_failure['work/zgrep']
+
+    driver = [*command[:-1], '-s']
+    failed = step('script-generation-failed', [*driver, '-k', *scripts], expected_status=2)
+    sibling = retained_file_metadata(work, ('zdiff',))
+    if (failed.stdout != b'  GEN      zgrep\n  GEN      zdiff\n' or failed.stderr != GZIP_SCRIPT_ERROR
+            or failed.filesystem != expected_failure
+            or retained_file_metadata(work, kept) != kept or retained_file_metadata(work, protected) != protected
+            or sibling['zdiff']['mtime_ns'] <= outputs_before['zdiff']['mtime_ns']):
+        raise h.HarnessError('failed gzip suffix recipe must remove the stale script and generate its sibling')
+    marker.unlink()
+    obstruction.rmdir()
+
+    retried = step('script-generation-retry', [*driver, *scripts])
+    expected_retry = files | edited | generated
+    outputs_after = retained_file_metadata(work, scripts)
+    if (retried.stdout != b'  GEN      zgrep\n' or retried.stderr or retried.filesystem != expected_retry
+            or outputs_after['zgrep']['mtime_ns'] <= outputs_before['zgrep']['mtime_ns']
+            or outputs_after['zdiff'] != sibling['zdiff'] or retained_file_metadata(work, protected) != protected):
+        raise h.HarnessError('gzip suffix recipe retry must generate only the missing script')
+    noop = step('script-generation-noop', [*driver, *scripts])
+    smoke = step('generated-script-smoke', ['/bin/sh', '-ec', GZIP_SCRIPT_SMOKE], 10)
+    if (noop.stdout or noop.stderr or noop.filesystem != expected_retry or smoke.filesystem != expected_retry
+            or not validate_smoke(smoke, GZIP_SCRIPT_STDOUT)
+            or retained_file_metadata(work, outputs_after | protected) != outputs_after | protected):
+        raise h.HarnessError('regenerated gzip scripts must run without changing the build tree')
+    return {'initial_scripts': outputs_before, 'sibling_after_failure': sibling,
+            'scripts_after_retry': outputs_after, 'retained': protected}
+
+
 def freshness_errors(fresh, noop, rebuilt):
     errors = []
     if fresh != noop:
@@ -1016,6 +1091,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     if configuration is not None:
         expected_steps += 1
         row['configuration_command'] = [str(runtime / 'bin/make'), *configuration['args']]
+    gzip_scripts = project['id'] == 'gzip-1.14'
+    if gzip_scripts:
+        expected_steps += 4
     bzip2_shared = project['id'] == 'bzip2-1.0.8'
     if bzip2_shared:
         expected_steps += 3
@@ -1242,6 +1320,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                     step, runtime / 'work', rebuilt_observation.filesystem, command)
             if install_command is not None:
                 step('install', install_command)
+            if gzip_scripts:
+                run['generated_script_recovery'] = gzip_script_generation_retry(
+                    step, runtime / 'work', steps[-1].filesystem, command, project['watched'])
             smoke = step('smoke', smoke_command, 10)
             if alias_recovery and validate_smoke(smoke, bytes.fromhex(project['smoke_stdout_hex'])):
                 run['cli_alias_recovery'] = xxhash_alias_recovery(

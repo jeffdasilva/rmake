@@ -364,6 +364,12 @@ the failure while preserving the build. A normal retry must recreate the
 version source and relink gzip. The following query and executable check must
 leave the recovered build unchanged.
 
+The serial gzip profile also rebuilds `zgrep` and `zdiff` through the upstream
+`.in` suffix rule. A blocked `zgrep-t` makes the recipe remove the stale
+script and fail while keep-going regenerates `zdiff`. Retry must create only
+`zgrep`. Both generated scripts must report the updated version and run
+against compressed input with the existing gzip executable.
+
 Run `make test-integration-staged-gzip` to install the rebuilt serial profile
 in a disposable `DESTDIR=stage`. The gate checks all 25 installed files
 against their built inputs, including the `gunzip` and `uncompress` hardlink
