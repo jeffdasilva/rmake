@@ -1672,6 +1672,7 @@ struct RuleState {
     replay_cached_after_recipe: bool,
     last_debug_pass: u64,
     stopped: bool,
+    optional_tail_deferred: bool,
     stale: bool,
     unchanged_recipe_less_prerequisites: bool,
     outcome: Outcome,
@@ -20831,6 +20832,7 @@ impl Engine {
             replay_cached_after_recipe,
             last_debug_pass: self.debug_pass,
             stopped: false,
+            optional_tail_deferred: false,
             stale,
             unchanged_recipe_less_prerequisites,
             outcome: Outcome {
@@ -21354,21 +21356,35 @@ impl Engine {
                 && !state.outcome.fatal
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
-            // A serial optional remake can reach its first deferred
-            // prerequisite after a prerequisite failure stops inspection.
+            // A failed optional worker can stop several frames sharing the
+            // remake. Resume only the frame that observed its own failure.
+            let stopped_remake = self.remake_stopped();
+            let own_optional_failure = stopped_remake
+                && (0..state.next).any(|position| {
+                    let index = state.order.get(position).copied().unwrap_or(position);
+                    let dep = &state.rule.dependencies[index];
+                    !dep.is_wait_barrier()
+                        && self
+                            .file_traversals
+                            .outcome(&dep.name)
+                            .is_some_and(|child| {
+                                child.ran && child.failed && !child.fatal && !child.blocked
+                            })
+                });
             let finish_optional_pass = self.remaking
                 && self.optional_remake()
-                && !self.parallel_graph()
+                && (!stopped_remake || own_optional_failure)
                 && state.stopped
                 && state.outcome.failed
                 && !state.outcome.fatal
-                && !self.options.keep_going
+                && (!self.options.keep_going || own_optional_failure)
                 && !self.options.question
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
-            if finish_optional_pass {
+            if finish_optional_pass && !state.optional_tail_deferred {
                 let end = state.rule.dependencies.len();
                 self.defer_unvisited_intermediates(&mut state, end);
+                state.optional_tail_deferred = true;
             }
             let remaking_source = self.remaking || self.active_makefile_remake.is_some();
             let continue_updates = state.outcome.failed
@@ -21473,14 +21489,27 @@ impl Engine {
                         considered.remove(self.aliases.resolve(dependency));
                     }
                     let mut initial_time = None;
-                    let mut child = self.build_recording_initial_time(
-                        dependency,
-                        Some(state.scope_parent(target)),
-                        state.depth + 1,
-                        observe.then_some(&mut initial_time),
-                        visit,
-                        None,
-                    );
+                    let mut build = |engine: &mut Self| {
+                        engine.build_recording_initial_time(
+                            dependency,
+                            Some(state.scope_parent(target)),
+                            state.depth + 1,
+                            observe.then_some(&mut initial_time),
+                            visit,
+                            None,
+                        )
+                    };
+                    let mut child = if finish_optional_pass && own_optional_failure {
+                        // Admit this deferred update without releasing the
+                        // stop retained by other frames of the optional owner.
+                        let mut remake = state.remake.clone();
+                        if let Some(remake) = &mut remake {
+                            remake.stopped = None;
+                        }
+                        self.with_makefile_remake(remake, build)
+                    } else {
+                        build(self)
+                    };
                     let pending = self.pending(dependency);
                     if pending && deferred_barrier.is_none() && state.order.is_empty() {
                         deferred_barrier = Some(

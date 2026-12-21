@@ -1,0 +1,11 @@
+id = "include-remake-stop-parallel-intermediate-query"
+requirement = "includes.remake"
+candidate = "required"
+description = "A missing input in a parallel optional remake still allows its first intermediate during real remake execution under query mode."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs. The differential snapshot compares file effects."
+args = ["-rR", "--no-print-directory", "-j2", "-q"]
+
+[expected]
+exit_code = 1
+stdout = ""
+stderr = ""
