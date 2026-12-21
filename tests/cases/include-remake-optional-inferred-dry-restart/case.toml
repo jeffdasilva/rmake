@@ -1,0 +1,12 @@
+id = "include-remake-optional-inferred-dry-restart"
+requirement = "includes.remake"
+candidate = "required"
+description = "Dry run still remakes an unnamed optional include in parallel and rereads its generated value."
+provenance = "Original fixture with bounded worker coordination and deterministic remake clocks, checked independently with the pinned GNU Make 4.4.1 reference."
+args = ["-rR", "--no-print-directory", "-j2", "-n"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 0
+stdout = "read []\nrm x.mid\nread [1]\necho goal yes\n"
+stderr = ""
