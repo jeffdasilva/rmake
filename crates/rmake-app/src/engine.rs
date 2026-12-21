@@ -21412,21 +21412,15 @@ impl Engine {
             // intermediates. This publishes their verdicts and expands any
             // grouped peers even when an input already answered the query.
             let query = self.options.question && !self.remaking && !self.forced_query_stop;
-            // Keep-going can retain deferred work after serial inspection
-            // or after a parallel update reaches a .WAIT under .SECONDARY.
+            // A stale ordinary goal under -k still needs its deferred
+            // prerequisites after a nonfatal failure, including inferred ones.
             let continuing = self.options.keep_going
                 && !state.outcome.fatal
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
-            let resume_ordinary = !self.remaking
-                && self.active_makefile_remake.is_none()
-                && (!self.parallel_graph() || self.intermediate_policy.all_secondary);
-            let continue_updates = state.outcome.failed
-                && continuing
-                && (query
-                    || (!self.options.question
-                        && (resume_ordinary || self.named_parallel_updates(&state))));
-            let can_build = (!state.outcome.failed || continue_updates)
+            let resume_ordinary =
+                !self.options.question && !self.remaking && self.active_makefile_remake.is_none();
+            let can_build = (!state.outcome.failed || (continuing && (query || resume_ordinary)))
                 && (!state.outcome.question_outdated || query);
             // A kept failure can still expose a pre-completed -o visit.
             // Reporting that visit never authorizes a new recipe.
@@ -21726,12 +21720,10 @@ impl Engine {
         }
     }
 
-    fn ordinary_parallel_intermediate_updates(&self) -> bool {
-        self.parallel_graph() && !self.remaking && self.active_makefile_remake.is_none()
-    }
-
     fn named_parallel_updates(&self, state: &RuleState) -> bool {
-        self.ordinary_parallel_intermediate_updates()
+        self.parallel_graph()
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
             && state
                 .deferred_intermediates
                 .iter()
