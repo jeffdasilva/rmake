@@ -53,6 +53,35 @@ class IntegrationTests(unittest.TestCase):
                 self.assertTrue(bytes.fromhex(project['smoke_stdout_hex']))
                 for name in [project['header'], *project['watched']]: i.safe_name(name)
 
+    def test_patch_submakes_reject_wrong_driver_directory_arguments_and_fifo(self):
+        runtime = Path('/tmp/fixture/runtime')
+        gnu = Path('/reference/make')
+        candidate = Path('/candidate/rmake')
+        children = (candidate, gnu, candidate, gnu)
+        command = [str(runtime / 'bin/make'), '-j4', 'CC=/usr/bin/cc', 'V=1', 'all']
+        auth = f'fifo:{runtime}/tmp/GMfifo42'
+        flags = f's -j4 -Orecurse --jobserver-auth={auth} --no-print-directory -- '
+        fifo = {'auth': auth, 'device': 17, 'inode': 7, 'mode': 0o600}
+        calls = [
+            {'level': level, 'workdir': directory, 'argv': [goal], 'binary': str(binary),
+             'group': 42, 'jobserver': fifo,
+             'flags': flags + ('V=1 CC=/usr/bin/cc' if level in ('1', '3') else 'CC=/usr/bin/cc V=1')}
+            for level, directory, goal, binary in (
+                ('1', '.', 'all-recursive', candidate), ('2', 'lib', 'all', gnu),
+                ('3', 'lib', 'all-recursive', candidate), ('4', 'lib', 'all-am', gnu),
+                ('2', 'src', 'all', gnu), ('2', 'tests', 'all', gnu), ('2', '.', 'all-am', gnu))
+        ]
+        i.check_patch_submakes(runtime, command, children, calls)
+        with self.assertRaisesRegex(h.HarnessError, 'number'):
+            i.check_patch_submakes(runtime, command, children, calls[:-1])
+        for field, value, error in (
+                ('workdir', 'src', 'directory'), ('argv', ['clean'], 'arguments'),
+                ('binary', str(candidate), 'driver'), ('jobserver', dict(fifo, inode=8), 'jobserver'),
+                ('flags', '-j4', 'flags')):
+            with self.subTest(field=field), self.assertRaisesRegex(h.HarnessError, error):
+                modified = [*calls[:3], dict(calls[3], **{field: value}), *calls[4:]]
+                i.check_patch_submakes(runtime, command, children, modified)
+
     def test_configuration_anchor_checks_the_suffix_without_changing_raw_output(self):
         suffix = b'* Busybox Configuration\noption enabled\n'
         profile = {'stdout_anchor': '* Busybox Configuration\n',
