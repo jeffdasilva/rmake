@@ -1,0 +1,15 @@
+id = "include-remake-named-after-optional-preload"
+requirement = "includes.remake"
+candidate = "required"
+description = "A named startup operand following a missing MAKEFILES preload does not repeat the open warning on a parallel keep-going remake."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-k", "-j2", "-f", "Makefile", "-f", "watched.mk"]
+timeout_seconds = 5
+
+[environment]
+MAKEFILES = "./watched.mk"
+
+[expected]
+exit_code = 2
+stdout = "read[]:[Makefile]\n"
+stderr = "make: watched.mk: No such file or directory\nmake: *** No rule to make target 'unavailable', needed by 'watched.mk'.\nmake: Failed to remake makefile 'watched.mk'.\n"
