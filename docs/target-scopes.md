@@ -75,6 +75,14 @@ goal can inherit the scope of the final inspection. A permanent `GPATH`
 rename carries that parent into a later goal using the original spelling.
 An explicit operand for the permanent file supplies its own scope.
 
+For a local secondary selected by a pattern rule, the first inspection
+can expand the inputs under one parent while a later update uses another
+parent's variables. For example, an up-to-date goal can inspect `leaf.o`
+through `x`. A later request for `z` can build that same `leaf.o` under
+`z` without repeating the expansion. If the existing file was first
+visited for its own update, subsequent consumers compare its settled
+clock. A simulated update under `-n` supplies the assumed-new clock.
+
 A directory search can also merge the logical name into an existing
 command-line file record without a matching `GPATH` entry. That destination
 uses its own scope until a consumer builds it. In a search that keeps the
