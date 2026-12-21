@@ -65,6 +65,12 @@ Origin precedence applies within a binding layer. Scope selection is a separate 
 
 On descent, skip private bindings from ancestors; do not delete their names from the entire context. A private child `X=child` can expose the earlier parent's `X=parent` to a grandchild. Keep completed-target memoization: a shared prerequisite executes once with the first parent's context, including when command-line goal order chooses that parent.
 
+A later consumer can supply the scope for an inferred secondary that
+earlier freshness checks left unbuilt. Once the recipe's variables have
+been bound, subsequent visits reuse that scope. A consumer with two stale
+intermediate prerequisites still follows their declaration order and uses the
+first parent's scope for a shared inferred recipe.
+
 ## Assignment timing and stored values
 
 | Form | Observed behavior |
