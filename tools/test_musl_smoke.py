@@ -1226,6 +1226,11 @@ class MuslProjectReportsTests(unittest.TestCase):
                               'docstamp-retry', 'docstamp-recovered-query', 'docstamp-noop')
                 if document_stamp and failing_run == 2:
                     prior_run += doc_phases
+                bzip2_package = profile_id == 'bzip2-1.0.8'
+                package_phases = ('bzip2-stage-install-failed', 'bzip2-stage-install-retry',
+                                  'bzip2-stage-installed-smoke', 'bzip2-stage-build-noop')
+                if bzip2_package and failing_run == 2:
+                    prior_run += package_phases
                 scheduled = (*prepare, *prior_run, 'failure')
                 pending = iter(scheduled)
 
@@ -1239,6 +1244,9 @@ class MuslProjectReportsTests(unittest.TestCase):
                         for name in ('doc/Makefile', 'doc/make.texi', 'doc/version.texi', 'doc/stamp-vti',
                                      *integration.GNU_DOC_INFO):
                             (fixture / name).write_bytes(b'original documentation\n')
+                    if bzip2_package:
+                        for name in set(integration.BZIP2_STAGE_COPIES.values()) - {'bzip2', 'bzip2recover', 'libbz2.a'}:
+                            (fixture / name).write_bytes(b'pinned bzip2 package input\n')
                     return fixture
 
                 def capture(_command, cwd, _environment, _timeout):
@@ -1263,6 +1271,32 @@ class MuslProjectReportsTests(unittest.TestCase):
                             path.parent.mkdir(parents=True, exist_ok=True)
                             path.write_bytes(b'!<arch>\n' if path.suffix == '.a' else b'\x7fELF')
                             os.utime(path, ns=(stamp, stamp))
+                    if bzip2_package and phase in package_phases:
+                        stage = cwd / 'stage'
+                        obstruction = stage / 'man/man1/bzcmp.1'
+                        if phase == 'bzip2-stage-install-failed':
+                            self.assertTrue((obstruction / 'keep').is_file())
+                            for name in ('bzip2recover', 'bzip2recover.o'):
+                                (cwd / name).write_bytes(b'\x7fELF')
+                            (cwd / 'bzip2recover').chmod(0o755)
+                            for name, source in integration.BZIP2_STAGE_COPIES.items():
+                                target = stage / name
+                                target.parent.mkdir(parents=True, exist_ok=True)
+                                target.write_bytes((cwd / source).read_bytes())
+                                target.chmod(0o755 if name.startswith('bin/') else 0o644)
+                            for name, source in integration.BZIP2_STAGE_ALIASES.items():
+                                (stage / 'bin' / name).symlink_to(stage / 'bin' / source)
+                                if name != 'bzcmp':
+                                    (stage / f'man/man1/{name}.1').write_bytes(f'.so man1/{source}.1\n'.encode('ascii'))
+                            stderr = (b'/bin/sh: 1: cannot create ' + os.fsencode(obstruction)
+                                      + b': Is a directory\nmake: *** [Makefile:109: install] Error 2\n')
+                            return b'', stderr, 2, None, False
+                        if phase == 'bzip2-stage-install-retry':
+                            self.assertFalse(obstruction.exists())
+                            obstruction.write_bytes(b'.so man1/bzdiff.1\n')
+                        if phase == 'bzip2-stage-installed-smoke':
+                            return b'[stage] bzip2 payload\n[stage] bzip2 payload\n', b'', 0, None, False
+                        return b'', b'', 0, None, False
                     build_phases = ('fresh', 'noop', 'rebuild')
                     expected = dict.fromkeys(build_phases, project.get('expected_build_stdout_hex', ''))
                     expected['smoke'] = project['smoke_stdout_hex']
