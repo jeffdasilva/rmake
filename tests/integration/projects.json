@@ -559,7 +559,8 @@
         "LDFLAGS=-Wl,--build-id=none",
         "ARFLAGS=crD"
       ],
-      "expected_build_stdout_hex": "4d616b696e6720616c6c20696e206c69620a4d616b696e6720616c6c20696e207372630a4d616b696e6720616c6c20696e2074657374730a"
+      "expected_build_stdout_hex": "4d616b696e6720616c6c20696e206c69620a4d616b696e6720616c6c20696e207372630a4d616b696e6720616c6c20696e2074657374730a",
+      "recover_config_header": true
     },
     {
       "id": "zstd-1.5.7-pipe-fallback",

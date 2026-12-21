@@ -1,0 +1,11 @@
+id = "intermediate-parallel-inferred-keep-dry-run"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Parallel dry run reports the inferred recipe and cleanup after a forced command fails under keep-going."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-k", "-n"]
+
+[expected]
+exit_code = 2
+stdout = "false\necho copied; cp x.source x.mid\nrm x.mid\n"
+stderr = "make: *** [Makefile:6: broken] Error 1\n"
