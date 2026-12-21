@@ -2265,9 +2265,9 @@ the unchanged no-op filesystem and timestamps, and both compression round
 trips before and after the header rebuild.
 [Native dynamic musl Zstandard pipe-fallback job](https://github.com/jeffdasilva/rmake/actions/runs/47497002747/job/145602241596)
 
-The [developer-flow gate](../tests/developer-flows/README.md) defines 26
+The [developer-flow gate](../tests/developer-flows/README.md) defines 27
 top-level workflows under GNU Make and rmake. `make test-selfhost` selects
-nine of them, including all four Cargo build flows and a cold bootstrap
+ten of them, including all five Cargo build flows and a cold bootstrap
 retry after rejecting a corrupt cached GNU source archive. Other cases
 cover warm oracle bootstrap, catalog installation, cleanup modes, benchmark
 failures and positive untimed reports.
@@ -2284,6 +2284,9 @@ and subsequent no-op under a FIFO jobserver. A fourth flow runs the compiler
 on a source with a deliberate error under a pipe jobserver. It verifies
 that the previous executable still runs and that restoring the source and
 retrying clears the cached error and publishes the changed executable.
+The release-only compile retry checks both live profile outputs after a
+successful development goal and failed release compile. Restoring the module
+and retrying the release goal changes only the release executable.
 
 At `ff8b1cd25`, all 24 developer workflows matched two GNU runs in both
 default builds. Each build covered 36 phases, with three observations per
