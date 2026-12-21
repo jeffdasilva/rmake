@@ -792,7 +792,18 @@ completed grouped update can trigger a reread when the peer is
 or [removed](../tests/cases/include-remake-recipe-less-grouped-double-touch-required-removed/Makefile).
 The [question and touch control](../tests/cases/include-remake-recipe-less-grouped-double-query-touch-third-peer/Makefile)
 stays in the original pass after the grouped recipe changes the named
-file. Multi-command continuations still need qualification.
+file. A [trailing include with a recipe](../tests/cases/include-remake-grouped-touch-dependent-tail-current-clock/Makefile)
+can wait on the grouped owner through a normal or order-only prerequisite.
+Its other prerequisites are local files or phony leaves that run no recipe.
+Once that pass succeeds, pure touch uses the grouped member's completed
+read even at its original timestamp. If the trailing recipe fails, the
+[failing pass](../tests/cases/include-remake-grouped-query-touch-dependent-tail-kept-failure/Makefile)
+compares the peer timestamp sampled at reap with the timestamp from before
+the remakes. A later restoration preserves that comparison. The
+[unchanged sample control](../tests/cases/include-remake-grouped-touch-dependent-tail-failure-current-clock/Makefile)
+also checks a failed optional tail that retimes its own file. Independently
+runnable trailing prerequisites and multi-command continuations still need
+qualification.
 
 Extend coverage of expanded source identities and combinations of load limits,
 grouped remakes, build modes and debug output. Tests now cover
