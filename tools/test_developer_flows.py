@@ -440,6 +440,22 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
                 self.assertEqual((source.read_bytes(), developer_flows.file_identity(source.stat())), before)
                 self.assertFalse(subject.explicit_target.exists())
 
+    def test_release_rejection_requires_the_warm_development_goal(self):
+        self.installed_tools(X86)
+        subject = self.subject(X86)
+        source = subject.work / 'src/release_only.rs'
+        original = b'// private release input\n'
+        source.write_bytes(original)
+        identity = developer_flows.file_identity(source.stat())
+        commands = developer_flows.DEV_BUILD_LINE + developer_flows.BUILD_LINE
+        with mock.patch.object(subject, 'run', return_value=(commands, b'release error\n', 2, None, False)) as run:
+            with self.assertRaisesRegex(developer_flows.h.HarnessError, 'warm development build'):
+                subject.reject_compile_error(self.binary, ['-j1'], profile='release')
+        run.assert_called_once_with(self.binary, '-j1', 'build', 'release',
+                                    target=subject.explicit_target, expected_status=2)
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(developer_flows.file_identity(source.stat()), identity)
+
     def test_leftover_child_after_gnu_compiler_failure_stops_the_retry(self):
         build, smoke = self.compile_retry("child")
         with mock.patch.object(developer_flows.h, "capture", side_effect=smoke):
