@@ -21813,8 +21813,22 @@ impl Engine {
         if !self.parallel_graph()
             || self.remaking
             || self.active_makefile_remake.is_some()
-            || MakefileModes::from_options(&self.options).active()
             || state.rule.implicit_pattern.is_none()
+        {
+            return None;
+        }
+        // A forced or recursive prerequisite can still have a real
+        // worker while ordinary recipe execution is simulated.
+        if MakefileModes::from_options(&self.options).active()
+            && !state.rule.dependencies.iter().any(|dep| {
+                !dep.is_wait_barrier()
+                    && !state.dropped.contains(&dep.name)
+                    && self
+                        .parallel_jobs
+                        .primary
+                        .get(&dep.name)
+                        .is_some_and(|job| job.recursive && job.child.is_some())
+            })
         {
             return None;
         }
