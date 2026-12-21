@@ -8421,7 +8421,14 @@ impl Engine {
                                         && rule.group.is_none()
                                         && !dep.hidden
                                         && dep.is_wait_barrier())
-                                    || self.simple_remake_prerequisite(dep, earlier_sources)
+                                    || self.remake_prerequisite_with_mode(
+                                        dep,
+                                        earlier_sources,
+                                        !primary
+                                            && modes.question
+                                            && !modes.dry_run
+                                            && !modes.touch,
+                                    )
                             })))
                     && rule.recipes.is_some()
             })
@@ -8631,10 +8638,21 @@ impl Engine {
                 })
     }
 
+    // Ordinary and grouped workers need a real input. Only the named
+    // makefile mode below can opt into a simulated missing prerequisite.
     fn simple_remake_prerequisite(
         &self,
         dependency: &Dependency,
         earlier_sources: &[(Makefile, bool)],
+    ) -> bool {
+        self.remake_prerequisite_with_mode(dependency, earlier_sources, false)
+    }
+
+    fn remake_prerequisite_with_mode(
+        &self,
+        dependency: &Dependency,
+        earlier_sources: &[(Makefile, bool)],
+        simulate_missing: bool,
     ) -> bool {
         use rmake_core::filenames::{archive_parts, without_dot_prefix};
 
@@ -8673,12 +8691,27 @@ impl Engine {
                     && source.location.is_some()
                     && without_dot_prefix(&source.name) == name
             });
-        earlier_source
-            || (!self.always_make()
-                && !self.options.check_symlink_times
-                && self.assumed_time(name).is_none()
-                && (ordinary || (!self.makefile_names.contains(name) && !self.pending(name)))
-                && fs::metadata(os(name)).is_ok_and(|metadata| metadata.is_file()))
+        if earlier_source {
+            return true;
+        }
+        if self.always_make()
+            || self.options.check_symlink_times
+            || self.assumed_time(name).is_some()
+        {
+            return false;
+        }
+        let local_leaf = !self.makefile_names.contains(name) && !self.pending(name);
+        match fs::metadata(os(name)) {
+            Ok(metadata) => metadata.is_file() && (ordinary || local_leaf),
+            Err(error) => {
+                // The named query can visit a missing ordinary leaf without
+                // starting its recipe. Keep the expansion in the graph visit.
+                simulate_missing
+                    && ordinary
+                    && local_leaf
+                    && error.kind() == io::ErrorKind::NotFound
+            }
+        }
     }
 
     fn no_remake_recipe_fallback(&self) -> bool {
