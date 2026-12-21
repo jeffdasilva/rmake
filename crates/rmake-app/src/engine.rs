@@ -8092,14 +8092,6 @@ impl Engine {
         {
             return None;
         }
-        // A recipe-less source leaves grouped double-colon rereads to
-        // the peer's timestamp. Keep that case within the established shape.
-        if owner_group.double_id.is_some()
-            && source_rule.recipes.is_none()
-            && (read_files.len() > 3 || owner_group.targets.len() > 2)
-        {
-            return None;
-        }
         // Additional outputs are safe when they have no read or goal of
         // their own and share the same declared prerequisites.
         let mut members = HashSet::new();
@@ -20689,12 +20681,35 @@ impl Engine {
             }
             if let Some(id) = branch.grouped_double_id() {
                 if let Some(mut result) = self.completed_group_branches.get(&id).copied() {
+                    let touch_member_visit =
+                        self.grouped_touch_remake_owner.is_some() && state.depth == 0;
+                    if touch_member_visit
+                        && MakefileModes::from_options(&self.options).only_touch()
+                        && result.completion == CompletionTime::AssumeNew
+                        && result.ran
+                        && self
+                            .grouped_touch_remake_owner
+                            .as_deref()
+                            .and_then(|owner| self.file_traversals.visit(owner))
+                            .and_then(|visit| visit.parent.as_ref())
+                            .and_then(|parent| self.database.rules.get(&parent.target))
+                            .is_some_and(|source| source.recipes.is_none())
+                        && let Some(peer) = self
+                            .database_branch_outcomes
+                            .get(&(target.to_vec(), ordinal))
+                        && peer.database_result == DatabaseResult::ObservedGroup
+                        && peer.terminal_verdict().is_none()
+                    {
+                        // The owner's touch clock is logical. Its read peer
+                        // completed through the real grouped recipe and carries
+                        // its own physical observation, even at the old time.
+                        result = *peer;
+                        result.completion = CompletionTime::Refresh;
+                    }
                     // Commands executed for a previous goal must not suppress
                     // this goal's up-to-date diagnostic.
                     result.ran = false;
                     self.mark_remade_group_peer(target, state.phony, &mut result);
-                    let touch_member_visit =
-                        self.grouped_touch_remake_owner.is_some() && state.depth == 0;
                     if (serial_remake_root && result.remake_group_peer_updated)
                         || touch_member_visit
                     {

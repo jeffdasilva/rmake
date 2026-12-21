@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-recipe-less-grouped-double-touch-required-removed"
+requirement = "includes.remake"
+candidate = "required"
+description = "After touch completes the grouped worker, a removed required member reports its failed read on restart."
+provenance = "Original grouped include case checked with two pinned GNU Make 4.4.1 runs in reset workspaces."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-t", "child.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "read [] [old] [Makefile driver.mk extra.mk child.mk] [fixed fixed] [anchor]\ntouch peer.mk\nread [1] [] [Makefile driver.mk extra.mk] [touched fixed] [anchor group:peer.mk]\n"
+stderr = "driver.mk:2: child.mk: No such file or directory\nmake: *** No rule to make target 'child.mk'.  Stop.\n"
