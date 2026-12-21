@@ -21465,7 +21465,7 @@ impl Engine {
             let query = self.options.question && !self.remaking && !self.forced_query_stop;
             // A serial named implicit makefile can record its inferred input's
             // query verdict after another prerequisite already needs updating.
-            let inferred_remake_query = state.outcome.question_outdated
+            let serial_remake_query = state.outcome.question_outdated
                 && !state.outcome.failed
                 && self.options.question
                 && self.remaking
@@ -21487,6 +21487,22 @@ impl Engine {
                                 child.question_outdated && child.ran
                             })
                     }));
+            // A named makefile queried with parallel remakes can still have no
+            // running worker. Visit its inferred input after the ordinary verdict.
+            let idle_remake_query = self.parallel_makefile_remakes
+                && self.remaking
+                && self.options.question
+                && !self.forced_query_stop
+                && !waiting
+                && self.parallel_jobs.is_empty()
+                && state.outcome.question_outdated
+                && !state.outcome.failed
+                && !state.outcome.ran
+                && state.depth == 0
+                && state.branch.is_none()
+                && state.group.is_none()
+                && state.rule.implicit_pattern.is_some()
+                && self.makefile_names.contains(target);
             // With -k a failed input can coexist with other deferred work.
             // A parallel update pass may have yielded at .WAIT before
             // visiting other intermediates under a global .SECONDARY.
@@ -21510,6 +21526,7 @@ impl Engine {
                 && !self.remaking
                 && self.assumptions.is_some()
                 && self.output.debug_mask().has(crate::debug::Mask::VERBOSE);
+            let inferred_remake_query = serial_remake_query || idle_remake_query;
             if (state.stale || early_deferred_end.is_some())
                 && !state.deferred_intermediates.is_empty()
                 && (can_build || trace_old || inferred_remake_query)

@@ -1,0 +1,12 @@
+id = "include-remake-named-inferred-query-expansion-stops"
+requirement = "includes.remake"
+candidate = "required"
+description = "A fatal inferred recipe expansion stops a named include query after an ordinary prerequisite returns a query verdict."
+provenance = "Original fixture with fixed timestamps and a late expansion observation, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-k", "-q", "x.config"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "Makefile:8: *** deferred expansion stopped.  Stop.\n"
