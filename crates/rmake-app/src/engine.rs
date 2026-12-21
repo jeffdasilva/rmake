@@ -14751,11 +14751,10 @@ impl Engine {
         if self.single_global_vpath_route() {
             return true;
         }
-        if (!self.vpath_dirs.is_empty() && !self.gpath_dirs.is_empty())
-            || !self
-                .vpath_dirs
-                .iter()
-                .all(|directory| self.simple_vpath_directory(directory))
+        if !self
+            .vpath_dirs
+            .iter()
+            .all(|directory| self.simple_vpath_directory(directory))
         {
             return false;
         }
@@ -14769,11 +14768,15 @@ impl Engine {
         let mut directories = self.database.vpath_directories(logical);
         let Some(first) = directories.next() else {
             // Unrelated selective rules leave the global search order in force.
-            return !self.vpath_dirs.is_empty();
+            return self.gpath_dirs.is_empty() && !self.vpath_dirs.is_empty();
         };
         // The search keeps its declared order even when only one possible
         // destination can be retained. The selected file determines its name.
-        let mut supports_retention = self.gpath_dirs.is_empty();
+        let mut supports_retention = self.gpath_dirs.is_empty()
+            || self
+                .vpath_dirs
+                .iter()
+                .any(|directory| self.gpath_dirs.contains(directory.as_slice()));
         std::iter::once(first).chain(directories).all(|directory| {
             supports_retention |= self.gpath_dirs.contains(directory);
             self.simple_vpath_directory(directory)
