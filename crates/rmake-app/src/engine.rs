@@ -1745,6 +1745,7 @@ enum BuildVisit {
     Ordinary,
     InitialGoal,
     NamedRemakeWithoutPoll,
+    RemakeAfterWait,
     GoalPassStart,
     RevisitPrerequisite,
     DeferredQuery,
@@ -17828,7 +17829,8 @@ impl Engine {
             };
             if !traced_optional_failure
                 && self.remaking
-                && ((self.parallel_makefile_remakes && parent.is_none())
+                && (visit == BuildVisit::RemakeAfterWait
+                    || (self.parallel_makefile_remakes && parent.is_none())
                     || (!self.parallel_makefile_remakes
                         && self.options.keep_going
                         && parent.is_some())
@@ -17840,10 +17842,14 @@ impl Engine {
             {
                 use crate::debug::{Event, emit};
 
-                emit(
-                    &self.output,
-                    Event::Considering(considering_name, depth + 1),
-                );
+                if visit == BuildVisit::RemakeAfterWait {
+                    self.debug_consider(target, considering_name, depth + 1);
+                } else {
+                    emit(
+                        &self.output,
+                        Event::Considering(considering_name, depth + 1),
+                    );
+                }
                 emit(&self.output, Event::RecentlyFailed(target, depth + 1));
                 traced_optional_failure = true;
             }
@@ -17984,7 +17990,10 @@ impl Engine {
             if depth == 0 {
                 self.debug_pending_grouped_remake_read(target, 1);
             }
-            return self.resume_rule(target);
+            let remake_read = (self.grouped_touch_remake_owner.is_some()
+                && self.makefile_names.contains(target))
+            .then_some((depth, visit));
+            return self.resume_rule(target, remake_read);
         }
         if let Some(mut outcome) = self.file_traversals.outcome(target).copied() {
             if let Some(parent) = parent {
@@ -18039,6 +18048,13 @@ impl Engine {
                         emit(&self.output, Event::RecentlyFailed(target, debug_depth));
                     } else if visit == BuildVisit::PrerequisiteAfterRecipe
                         || outcome.debug_serial_group_peer
+                        || (parent.is_some()
+                            && self
+                                .grouped_touch_remake_owner
+                                .as_deref()
+                                .is_some_and(|owner| {
+                                    owner == target || self.makefile_names.contains(target)
+                                }))
                         || (!self.remaking && !outcome.fatal && !outcome.question_outdated)
                     {
                         // An ordinary visit introduces cached remake results
@@ -20503,7 +20519,7 @@ impl Engine {
         loop {
             if let Some(ordinal) = state.active {
                 if self.pending_rules.contains_key(target) {
-                    self.resume_rule(target);
+                    self.resume_rule(target, None);
                 }
                 let recipe_waiting = self.parallel_jobs.contains_key(target);
                 if self.pending_rules.contains_key(target) || recipe_waiting {
@@ -21397,7 +21413,7 @@ impl Engine {
             return self.finish_rule(target, state);
         }
         self.pending_rules.insert(target.to_vec(), state);
-        let outcome = self.resume_rule(target);
+        let outcome = self.resume_rule(target, None);
         if self.parallel_graph() {
             outcome
         } else {
@@ -21412,7 +21428,7 @@ impl Engine {
     /// Advance every currently reachable branch until a local barrier or its
     /// unfinished prerequisites require a yield. A suspended node is not on the
     /// DFS ancestry stack: shared pending prerequisites are not circular edges.
-    fn resume_rule(&mut self, target: &[u8]) -> Outcome {
+    fn resume_rule(&mut self, target: &[u8], remake_read: Option<(usize, BuildVisit)>) -> Outcome {
         // Shared subgraphs can be reached through many parents in one pass.
         // Reconsider a blocked frame only after a completion or a new outer
         // pass, never once per incoming edge (which can grow exponentially).
@@ -21421,10 +21437,21 @@ impl Engine {
         {
             return state.outcome;
         }
-        let state = self
+        let mut state = self
             .pending_rules
             .remove(target)
             .expect("pending rule frame");
+        if let Some((depth, visit)) = remake_read
+            && state.group.is_none()
+            && state.branch.is_none()
+        {
+            // Opening a dependency barrier can let another source resume
+            // this read and start its recipe before the root visit.
+            state.depth = depth;
+            if visit == BuildVisit::RemakeAfterWait && !state.stopped {
+                state.remake = self.active_makefile_remake.clone();
+            }
+        }
         self.with_makefile_remake(state.remake.clone(), |engine| {
             engine.resume_rule_state(target, state)
         })
@@ -22937,12 +22964,23 @@ impl Engine {
                     BuildVisit::InspectIntermediate
                 } else if first && state.replay_cached_after_recipe {
                     BuildVisit::PrerequisiteAfterRecipe
+                } else if first
+                    && self.grouped_touch_remake_owner.is_some()
+                    && self.makefile_names.contains(dependency)
+                    && (0..state.next.saturating_sub(1)).any(|position| {
+                        let input = state.order.get(position).copied().unwrap_or(position);
+                        state.rule.dependencies[input].is_wait_barrier()
+                    })
+                {
+                    BuildVisit::RemakeAfterWait
                 } else if !first
                     && !unknown_archive
                     && state.branch.is_none()
-                    && state.visited_prerequisites()
-                    && !(visit == PrerequisiteVisit::DebugReplay
-                        && self.grouped_touch_remake_owner.as_deref() == Some(dependency))
+                    && (if self.grouped_touch_remake_owner.as_deref() == Some(dependency) {
+                        visit == PrerequisiteVisit::Resume
+                    } else {
+                        state.visited_prerequisites()
+                    })
                 {
                     BuildVisit::RevisitPrerequisite
                 } else {
