@@ -191,8 +191,17 @@ pub fn split_order(input: &[u8]) -> (std::borrow::Cow<'_, [u8]>, Option<&[u8]>) 
 /// blank consumes one quoting backslash after collapsing pairs at that blank.
 /// Archive groups produce individual references before tilde/glob processing.
 pub fn sequence(input: &[u8]) -> Vec<Vec<u8>> {
+    collect_sequence(input, false)
+}
+
+/// Strip leading ./ from each token before attaching any archive prefix.
+pub(crate) fn sequence_without_dot_prefixes(input: &[u8]) -> Vec<Vec<u8>> {
+    collect_sequence(input, true)
+}
+
+fn collect_sequence(input: &[u8], strip_dot_prefixes: bool) -> Vec<Vec<u8>> {
     let mut result = Vec::new();
-    visit_sequence(input, |name, emit, _offset| {
+    visit_sequence(input, strip_dot_prefixes, |name, emit, _offset| {
         if emit {
             result.push(name);
         }
@@ -209,14 +218,26 @@ pub(crate) fn sequence_events(input: &[u8], archives: bool) -> Vec<(Vec<u8>, boo
             .collect();
     }
     let mut result = Vec::new();
-    visit_sequence(input, |name, emit, offset| {
-        result.push((name, emit, offset))
+    visit_sequence(input, false, |name, emit, offset| {
+        result.push((name, emit, offset));
     });
     result
 }
 
-fn visit_sequence(input: &[u8], mut visit: impl FnMut(Vec<u8>, bool, usize)) {
-    let tokens: Vec<_> = words(input).map(std::borrow::Cow::into_owned).collect();
+fn visit_sequence(
+    input: &[u8],
+    strip_dot_prefixes: bool,
+    mut visit: impl FnMut(Vec<u8>, bool, usize),
+) {
+    let tokens: Vec<_> = words(input)
+        .map(|token| {
+            if strip_dot_prefixes && token.starts_with(b"./") {
+                without_dot_prefix(&token).to_vec()
+            } else {
+                token.into_owned()
+            }
+        })
+        .collect();
     if tokens.len() < 2 || !tokens.iter().any(|token| token.contains(&b'(')) {
         for token in tokens {
             visit(token, true, 0);

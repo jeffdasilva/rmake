@@ -7333,25 +7333,27 @@ impl Database {
             let mut prereqs = &expanded[delimiter.tail_start..];
             let static_pattern = if let Some(second) = expanded_separator(prereqs, b':') {
                 let pattern_text = crate::filenames::target_colons(&prereqs[..second]);
-                let patterns: Vec<_> = crate::filenames::words(&pattern_text).collect();
-                if patterns.len() != 1 || !Pattern::new(&patterns[0]).has_wildcard() {
-                    let message = if patterns.is_empty() {
-                        Message::MissingTargetPattern
-                    } else if patterns.len() > 1 {
-                        Message::MultipleTargetPatterns
-                    } else {
-                        Message::TargetPatternWithoutPercent
-                    };
+                // The static-pattern field is a filename sequence without
+                // tilde or glob expansion. Record each name before validating
+                // the count, even when the reader will exit with an error.
+                let patterns = crate::filenames::sequence_without_dot_prefixes(&pattern_text);
+                if let Some(history) = &self.database_history {
+                    for name in &patterns {
+                        history.intern(name);
+                    }
+                }
+                let (pattern, message) = match patterns.as_slice() {
+                    [] => (None, Message::MissingTargetPattern),
+                    [name] => (
+                        Some(self.parsed_target_pattern(name)).filter(Pattern::has_wildcard),
+                        Message::TargetPatternWithoutPercent,
+                    ),
+                    _ => (None, Message::MultipleTargetPatterns),
+                };
+                let Some(pattern) = pattern else {
                     self.retain_native_reader_error(&location, context);
                     return Err(ParseError::system(location, message, context));
-                }
-                // Match the spelling registered for the pattern, with the
-                // same leading dot components removed as on the targets.
-                let name = crate::filenames::without_dot_prefix(&patterns[0]);
-                let pattern = Pattern::new(name);
-                if let Some(history) = &self.database_history {
-                    history.intern(name);
-                }
+                };
                 prereqs = &prereqs[second + 1..];
                 Some(pattern)
             } else {
