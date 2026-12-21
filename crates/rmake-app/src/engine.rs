@@ -23147,6 +23147,47 @@ impl Engine {
                 }
             }
         }
+        // A queried implicit intermediate can have no output even after its
+        // inferred input settled. Keep the optional include current when its
+        // own clock still covers those inputs and the real worker's result.
+        if self.parallel_makefile_remakes
+            && self.optional_remake()
+            && self.options.question
+            && !self.always_make()
+            && !outcome.failed
+            && !outcome.fatal
+            && outcome.ran
+            && outcome.question_outdated
+            && depth == 0
+            && branch.is_none()
+            && group.is_none()
+            && rule.implicit_pattern.is_some()
+            && before.is_some()
+            && dropped.is_empty()
+            && rule
+                .dependencies
+                .iter()
+                .filter(|dep| !dep.is_wait_barrier())
+                .all(|dep| {
+                    !dep.order_only
+                        && self
+                            .file_traversals
+                            .outcome(&dep.name)
+                            .is_some_and(|child| {
+                                if child.question_outdated {
+                                    child.time.is_none()
+                                        && self
+                                            .plain_inferred_leaf_time(&dep.name)
+                                            .is_some_and(|time| Some(time) <= comparison)
+                                } else {
+                                    child.time.is_some_and(|time| Some(time) <= comparison)
+                                }
+                            })
+                })
+        {
+            outcome.question_outdated = false;
+            stale = false;
+        }
         if self.retain_remake_failure()
             && (outcome.blocked || outcome.question_outdated)
             && !outcome.fatal
