@@ -8791,7 +8791,8 @@ impl Engine {
                                     || if self.is_makefile_goal(name, named_sources) {
                                         self.named_implicit_remake_with_worker(file, name)
                                     } else {
-                                        self.implicit_mode_remake_rule(file, name).is_some()
+                                        file.missing
+                                            && self.implicit_mode_remake_rule(file, name).is_some()
                                     }
                             },
                             |rule| {
@@ -8813,8 +8814,7 @@ impl Engine {
     }
 
     fn implicit_mode_remake_rule(&self, file: &Makefile, name: &[u8]) -> Option<Rule> {
-        if !file.missing
-            || file.location.is_none()
+        if file.location.is_none()
             || self.options.load_limit.is_some()
             || self.database.rules.contains_key(name)
             || self.database.rules.contains_key(b".DEFAULT".as_slice())
