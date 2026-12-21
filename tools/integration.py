@@ -772,6 +772,13 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             expected_steps += 3
             expected_stdout['uninstall'] = bytes.fromhex(uninstall['stdout_hex'])
             expected_stdout['reinstall'] = expected_stdout['install']
+    manifest_smoke = (clean_rebuild or {}).get('manifest_smoke')
+    clean_smoke_command = None
+    if manifest_smoke:
+        witness = MANIFEST.parent / safe_name(manifest_smoke['script'])
+        smoke_command = [sys.executable, str(witness), 'generate']
+        clean_smoke_command = [sys.executable, str(witness), 'verify']
+        row['manifest_smoke_sha256'] = h.sha256_file(witness)
     if install_retry:
         if project['id'] != ZLIB_SHARED or uninstall is None:
             raise h.HarnessError('installation retry requires the staged shared zlib profile')
@@ -930,6 +937,17 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 step('install', install_command)
             smoke = step('smoke', smoke_command, 10)
             expected_smoke = bytes.fromhex(project['smoke_stdout_hex'])
+            if manifest_smoke:
+                directory = safe_name(manifest_smoke['directory'])
+                artifact_files = [str(directory / safe_name(name)) for name in manifest_smoke['files']]
+                artifact_root = 'work/' + str(directory)
+                artifact_keys = {artifact_root, *('work/' + name for name in artifact_files)}
+                artifact_entries = {key: smoke.filesystem[key] for key in artifact_keys if key in smoke.filesystem}
+                if artifact_entries.keys() != artifact_keys or artifact_entries[artifact_root]['type'] != 'directory':
+                    raise h.HarnessError('checksum generation did not produce its complete witness')
+                clean_input.update(artifact_entries)
+                manifest_before = retained_file_metadata(runtime / 'work', artifact_files)
+                run['manifest_witness'] = {'before_clean': manifest_before}
             if not validate_smoke(smoke, expected_smoke):
                 check(['independent executable smoke bytes'])
             elif uninstall is not None:
@@ -966,8 +984,15 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 witness['matches_pre_clean_build'] = rebuilt_clean.filesystem == smoke.filesystem
                 if not witness['matches_pre_clean_build']:
                     check(['clean rebuild changed the complete build filesystem'])
-                clean_smoke = step('clean-rebuild-smoke', smoke_command, 10)
-                if not validate_smoke(clean_smoke, expected_smoke):
+                clean_smoke = step('clean-rebuild-smoke', clean_smoke_command or smoke_command, 10)
+                expected_clean_smoke = expected_smoke
+                if manifest_smoke:
+                    expected_clean_smoke = bytes.fromhex(manifest_smoke['verify_stdout_hex'])
+                    after = retained_file_metadata(runtime / 'work', artifact_files)
+                    run['manifest_witness']['after_rebuild'] = after
+                    if after != manifest_before or clean_smoke.filesystem != rebuilt_clean.filesystem:
+                        check(['clean and rebuild modified the checksum manifest or its inputs'])
+                if not validate_smoke(clean_smoke, expected_clean_smoke):
                     check(['independent clean rebuild executable smoke bytes'])
             if gzip_stage:
                 run['staged_reinstall_witness'] = staged_gzip_commands(

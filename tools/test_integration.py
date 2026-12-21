@@ -986,6 +986,18 @@ class IntegrationTests(unittest.TestCase):
                     replace(good, leftover_processes=True)):
             self.assertFalse(i.validate_smoke(bad, expected))
 
+    def test_xxhash_manifest_runs_only_in_the_default_clean_rebuild_profile(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        profiles = {name: project for name, (project, _) in cases.items()
+                    if project.get('clean_rebuild', {}).get('manifest_smoke')}
+        self.assertEqual(set(profiles), {'xxhash-0.8.3'})
+        xxhash = profiles['xxhash-0.8.3']
+        witness = xxhash['clean_rebuild']['manifest_smoke']
+        self.assertTrue((i.MANIFEST.parent / i.safe_name(witness['script'])).is_file())
+        self.assertIn(b'1 computed checksum did NOT match\n', bytes.fromhex(xxhash['smoke_stdout_hex']))
+        self.assertNotIn(b'FAILED', bytes.fromhex(witness['verify_stdout_hex']))
+
     def test_noop_and_rebuild_freshness_are_independent_requirements(self):
         self.assertEqual(i.freshness_errors({'a': 10}, {'a': 10}, {'a': 11}), [])
         for noop, rebuilt in (({'a': 11}, {'a': 12}), ({'a': 10}, {'a': 10}), ({'a': 10}, {})):
