@@ -1,0 +1,12 @@
+id = "error-deferred-intermediate-command-keep-control"
+requirement = "errors.recipes"
+candidate = "required"
+description = "Keep-going still expands independent deferred siblings after an ordinary shell failure."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-k"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "make: *** [Makefile:5: broken] Error 1\nmake: Target 'all' not remade because of errors.\n"

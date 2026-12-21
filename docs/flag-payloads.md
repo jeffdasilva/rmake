@@ -21,6 +21,13 @@ selected command assignments at file origin. This includes the public
 The change is visible in the same expansion, in later goals and when
 preparing a recursive child.
 
+A named target's conditional can retain the global canonical MAKEFLAGS binding
+during a read. The selected suffix then replays at the named declaration's
+origin. An ordinary target-local MAKEFLAGS binding supplies its own recursive
+flags. The startup replay fixtures check both the recursive child of a
+generated include's remake and the child launched after restart, including
+when POSIX mode switches recursive export to the hidden command-line snapshot.
+
 A file assignment in a recipe or secondary expansion can also write an
 explicit reference to the command assignments. The decoder consumes that
 reference in the selected scope, including inside an eager target assignment
