@@ -22,6 +22,85 @@ records = ["all: n z n | n gate n gate"]
 existing = true
 
 [[case]]
+id = "parallel-touch-records-physical-completion"
+makefile = "seen: ; @false\n"
+records = []
+seen_hex = ""
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+explicit_goal = false
+
+[[case]]
+id = "parallel-touch-records-simulated-completion"
+makefile = "all: ; @false\n"
+records = ["all:"]
+flags = ["-p", "-nt", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
+id = "parallel-touch-records-completion-after-forced-command"
+makefile = '''
+seen:
+	+@printf 'forced\n' >seen
+	@false
+'''
+records = []
+seen_hex = "666f726365640a"
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+explicit_goal = false
+
+[[case]]
+id = "parallel-touch-all-recursive-control"
+makefile = "all: ; +@printf 'recursive\\n'\n"
+records = ["all:"]
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
+id = "parallel-touch-phony-control"
+makefile = ".PHONY: all\nall: ; @false\n"
+records = ["all:"]
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
+id = "parallel-group-touch-existing-owner"
+makefile = '''
+all peer &: n ; @$(file >seen,unexpected):
+'''
+records = ["all: n"]
+flags = ["-p", "-t", "-B", "-j2", "--jobserver-style=pipe"]
+existing = true
+
+[[case]]
+id = "parallel-double-group-touch-existing-owner"
+makefile = '''
+all peer &:: n ; @$(file >seen,unexpected-head):
+all peer &:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-B", "-j2", "--jobserver-style=pipe"]
+existing = true
+
+[[case]]
+id = "parallel-double-colon-dry-touch-existing-owner"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-n", "-B", "-j2", "--jobserver-style=pipe"]
+existing = true
+
+[[case]]
+id = "parallel-group-touch-after-forced-command"
+makefile = '''
+seen peer &:
+	+@printf 'forced\n' >seen
+	@false
+'''
+records = []
+seen_hex = "666f726365640a"
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+explicit_goal = false
+
+[[case]]
 id = "order-first"
 makefile = '''
 all: | n gate n gate ; @printf '%s\n' 'values[$<][$+][$^][$?][$|]' > seen
