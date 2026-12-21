@@ -9723,8 +9723,7 @@ impl Engine {
             // Before its own goal pass, an explicit secondary can be inspected
             // through a consuming edge while no other update is pending.
             && (!self.has_requested_goal_name(target)
-                || (self.gpath_dirs.is_empty()
-                    && self.has_explicit_recipe(target)
+                || (self.has_explicit_recipe(target)
                     && self.update_queue_is_idle()
                     && self.assumptions.is_none()
                     && !self.always_make()
@@ -9968,8 +9967,20 @@ impl Engine {
             && self.modified(target).is_none()
     }
 
+    fn can_inspect_gpath_goal(&self) -> bool {
+        self.serial_goal_execution()
+            || self.idle_query()
+            || (self.ordinary_implicit_update() && self.update_queue_is_idle())
+    }
+
+    fn named_gpath_destination(&self, target: &[u8]) -> bool {
+        !self.gpath_dirs.is_empty()
+            && self.aliases.contains_source_or_destination(target)
+            && self.has_requested_goal_name(target)
+    }
+
     fn inspected_gpath_goal_can_rebind(&self, target: &[u8]) -> bool {
-        (self.serial_goal_execution() || self.idle_query())
+        self.can_inspect_gpath_goal()
             && !self.remaking
             && self.active_makefile_remake.is_none()
             && !self.options.touch
@@ -10015,7 +10026,7 @@ impl Engine {
                 || self.has_requested_goal_name(parent.target));
         let inspected_permanent = existing
             && !self.gpath_dirs.is_empty()
-            && (self.serial_goal_execution() || self.idle_query())
+            && self.can_inspect_gpath_goal()
             && self.searched_secondary_rule_allowed(target)
             && self.secondary_search_route_supported(target)
             && self.aliases.contains_source_or_destination(target)
@@ -10039,8 +10050,12 @@ impl Engine {
             let owner = OwnedScopeParent::new(parent, records.id(parent.target));
             self.inspected_goal_parents.insert(target.to_vec(), owner);
         }
+        // When search merges into an explicit command-line destination,
+        // that record has its own scope until a consumer actually builds it.
+        let named_destination = inspected_permanent && self.has_requested_goal_name(target);
         let visit = self.file_traversals.remember_visit(target, || FileVisit {
-            parent: Some(OwnedScopeParent::new(parent, records.id(parent.target))),
+            parent: (!named_destination)
+                .then(|| OwnedScopeParent::new(parent, records.id(parent.target))),
             quiet_consideration: None,
             existing_intermediate: existing.then_some(true),
             rebind_variables: false,
@@ -10138,11 +10153,10 @@ impl Engine {
                 && self.update_queue_is_idle();
         let serial = self.serial_goal_execution();
         let searched_touch = serial && modes.touch;
-        let inspect_named_gpath = !self.gpath_dirs.is_empty()
-            && (serial || self.idle_query())
+        let inspect_gpath = !self.gpath_dirs.is_empty()
+            && self.can_inspect_gpath_goal()
             && !modes.touch
             && searched == target
-            && self.has_requested_goal_name(target)
             && parent.branch.is_none()
             && self.marked_intermediate(parent.target)
             && self.has_explicit_recipe(target)
@@ -10172,7 +10186,7 @@ impl Engine {
                         || (!self.gpath_dirs.is_empty()
                             && if searched == target {
                                 !self.file_traversals.has_outcome(searched)
-                                    && (!self.has_requested_goal_name(target) || inspect_named_gpath)
+                                    && (!self.has_requested_goal_name(target) || inspect_gpath)
                             } else {
                                 // A settled alias can answer this edge by
                                 // its clock before expanding anything again.
@@ -10221,8 +10235,11 @@ impl Engine {
         // the ordinary file when another occurrence reaches it.
         let tentative_inspection = tentative_secondary.filter(|_| first_nested_search);
         let target = prepared.as_deref().unwrap_or(target);
-        let build_named_gpath = inspect_named_gpath
-            && modes.active()
+        // A newer named input is visited under the first consumer. In a
+        // parallel traversal this visit also establishes its expansion scope.
+        let build_named_gpath = inspect_gpath
+            && self.has_requested_goal_file(target)
+            && (modes.active() || self.parallel_graph())
             && permanent_secondary
             && self
                 .path_observations
@@ -14744,7 +14761,9 @@ impl Engine {
     }
 
     fn simple_vpath_directory(&self, directory: &[u8]) -> bool {
-        self.plain_implicit_basename(directory) && !matches!(directory, b"" | b"." | b"..")
+        directory
+            .split(|byte| *byte == b'/')
+            .all(|part| self.plain_implicit_basename(part) && !matches!(part, b"" | b"." | b".."))
     }
 
     fn secondary_search_route_supported(&self, target: &[u8]) -> bool {
@@ -17396,9 +17415,7 @@ impl Engine {
         let goal_clock = parent.is_none();
         if goal_clock && !self.inspected_goal_parents.is_empty() {
             let requested = self.aliases.resolve(target);
-            let named_permanent_file = !self.gpath_dirs.is_empty()
-                && self.aliases.contains_source_or_destination(requested)
-                && self.has_requested_goal_name(requested);
+            let named_permanent_file = self.named_gpath_destination(requested);
             let rebind_cached = self.missing_requested_secondary(requested)
                 || self.inspected_gpath_goal_can_rebind(requested);
             if let Some(owner) = self.inspected_goal_parents.remove(requested)
@@ -18021,6 +18038,23 @@ impl Engine {
         // A later update can inherit a different scope even though an
         // earlier inspection already expanded this file's prerequisites.
         let rebind_variables = parent.is_some_and(|parent| {
+            let Some(visit) = self.file_traversals.visit(target) else {
+                return false;
+            };
+            if visit.existing_intermediate != Some(true)
+                || self.always_make()
+                || !self.secondary_input(target)
+                || parent.branch.is_some()
+                || !self.marked_intermediate(parent.target)
+                || !self.target_contexts.contains_key(target)
+            {
+                return false;
+            }
+            let Some(previous) = visit.parent.as_ref() else {
+                // A directly named destination expanded in its own scope.
+                // Its first actual update can inherit the consumer's scope.
+                return self.named_gpath_destination(target) && self.can_inspect_gpath_goal();
+            };
             let modes = MakefileModes::from_options(&self.options);
             let idle_search =
                 self.parallel_searched_secondary_input(target) && self.update_queue_is_idle();
@@ -18042,26 +18076,13 @@ impl Engine {
                 && self.local_implicit_history_allowed()
                 && !self.parallel_graph();
             (ordinary_scope || tentative_scope)
-                && !self.always_make()
-                && self.secondary_input(target)
-                && parent.branch.is_none()
-                && self.marked_intermediate(parent.target)
-                && self.target_contexts.contains_key(target)
-                && self.file_traversals.visit(target).is_some_and(|visit| {
-                    visit.existing_intermediate == Some(true)
-                        && visit.parent.as_ref().is_some_and(|previous| {
-                            previous.target != parent.target
-                                && (self
-                                    .database
-                                    .rules
-                                    .get(target)
-                                    .is_some_and(|rule| rule.implicit_pattern.is_none())
-                                    || self.different_intermediate_consumers(
-                                        &previous.target,
-                                        parent.target,
-                                    ))
-                        })
-                })
+                && previous.target != parent.target
+                && (self
+                    .database
+                    .rules
+                    .get(target)
+                    .is_some_and(|rule| rule.implicit_pattern.is_none())
+                    || self.different_intermediate_consumers(&previous.target, parent.target))
         });
         let records = &self.database.file_records;
         let visit = self.file_traversals.remember_visit(target, || FileVisit {
