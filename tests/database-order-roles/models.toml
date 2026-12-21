@@ -274,6 +274,58 @@ flags = ["-p", "-q"]
 status = 1
 
 [[case]]
+id = "double-colon-touch-existing-owner"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-B"]
+existing = true
+
+[[case]]
+id = "double-colon-dry-touch-existing-owner"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-n", "-B"]
+existing = true
+
+[[case]]
+id = "double-colon-touch-current-head"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: force ; @$(file >seen,unexpected-tail):
+.PHONY: force
+'''
+records = ["all:: n", "all:: force"]
+flags = ["-p", "-t"]
+existing = true
+
+[[case]]
+id = "double-colon-current-touch-control"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t"]
+existing = true
+
+[[case]]
+id = "double-colon-dry-touch-recursive-tail-control"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; +@$(file >seen,tail)true
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-n", "-B"]
+seen_hex = "7461696c0a"
+existing = true
+
+[[case]]
 id = "secondary-recipe-role-promotion"
 makefile = '''
 .SECONDEXPANSION:
