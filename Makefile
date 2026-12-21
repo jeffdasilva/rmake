@@ -44,6 +44,7 @@ DESTDIR ?=
 CATALOG_INSTALL_DIR ?= $(PREFIX)/share/rmake/locale
 INTEGRATION_CASE ?=
 INTEGRATION_REPORT ?= artifacts/integration/development.json
+INTEGRATION_GNU_SDK_REPORT ?= artifacts/integration/gnu-sdk-module-development.json
 INTEGRATION_RETRY_REPORT ?= artifacts/integration/retry-development.json
 INTEGRATION_INSTALL_RETRY_REPORT ?= artifacts/integration/install-retry-development.json
 INTEGRATION_ZLIB_CONSUMER_REPORT ?= artifacts/integration/zlib-consumer-development.json
@@ -167,6 +168,7 @@ help:
 		'  test-m4-release Run optimized corpus, stateful, archive-fault and self-host gates' \
 		'  test-m5-release Run the optimized Linux runtime and rule checks' \
 		'  test-integration Compare real-project builds, rebuilds and executable smokes' \
+		'  test-integration-gnu-sdk-module Build and load a module against the staged GNU Make SDK' \
 		'  test-integration-retry Check recursive Lua link failures and retries' \
 		'  test-integration-install-retry Check a blocked zlib staged install and retry' \
 		'  test-integration-zlib-consumer Build a static client against staged zlib headers and archive' \
@@ -622,6 +624,10 @@ test-integration-retry: build oracle-verify
 
 test-integration-install-retry: build oracle-verify
 	$(PYTHON) tools/integration.py --install-retry --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_INSTALL_RETRY_REPORT)"
+
+.PHONY: test-integration-gnu-sdk-module
+test-integration-gnu-sdk-module: build oracle-verify
+	$(PYTHON) tools/integration.py --gnu-sdk-module --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_GNU_SDK_REPORT)"
 
 test-integration-zlib-consumer: build oracle-verify
 	$(PYTHON) tools/integration.py --zlib-consumer --oracle "$(ORACLE)" --candidate "$(CANDIDATE)" --report "$(INTEGRATION_ZLIB_CONSUMER_REPORT)"

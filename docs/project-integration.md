@@ -346,6 +346,14 @@ must rebuild both outputs. The fresh and rebuilt executables report their
 respective versions and execute a small original Makefile from stdin. Here the
 built GNU executable is an integration output checked by the suite. The parallel
 profile also compares the `lib`, `po` and `doc` announcements.
+
+Run `make test-integration-gnu-sdk-module` to check a downstream native module
+against the pinned GNU Make SDK. After the version rebuild, the upstream
+install targets stage just `make` and `gnumake.h`. The module build must
+generate a dependency on that staged header, and a repeated build must
+preserve the module and its inputs. The staged GNU Make and the selected
+driver both load the same module and check its callback result and
+`.LOADED` entry. The SDK stays in the disposable stage.
 The native AArch64 glibc job runs that FIFO profile with the optimized
 rmake build and retains the full comparison report.
 
