@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "archive-order-client-gpath-relink"
+requirement = "archives.observation-order"
+candidate = "required"
+description = "The client relinks with the permanent archive name after the first declaration succeeds and the second lacks an input."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-k", "lib.a", "lib.a(one.o)", "client", "release"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "make: 'lib.a(one.o)' is up to date.\nmake: Nothing to be done for 'release'.\n"
+stderr = "make: *** No rule to make target 'absent', needed by 'lib.a'.\nmake: Target 'lib.a' not remade because of errors.\n"

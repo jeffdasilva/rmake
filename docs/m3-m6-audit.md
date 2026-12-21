@@ -2061,8 +2061,17 @@ A [tentative merge](../tests/cases/archive-order-double-vpath-tail/Makefile)
 keeps the source spelling. A [permanent merge](../tests/cases/archive-order-double-gpath-head/Makefile)
 uses the searched name. Under keep-going, a [failed later recipe](../tests/cases/rule-double-parallel-tail-after-write/Makefile)
 can leave a successful first declaration to report while the invocation
-still fails. Grouped archive declarations and verbose visits to
-double-colon archives still need separate qualification.
+still fails.
+
+A [later client](../tests/cases/archive-order-client-gpath-relink/Makefile)
+can relink against that successful archive under keep-going. The
+[reverse goal order](../tests/cases/archive-order-client-parent-first/Makefile)
+checks that a client which starts the declarations sees their combined
+failure. A failing recipe can also [remove the archive](../tests/cases/archive-order-client-removed/Makefile)
+or [change its timestamp](../tests/cases/archive-order-client-replaced/Makefile)
+before the client checks it. Grouped archive declarations, verbose
+visits and the name in a failing recipe diagnostic after a permanent
+search still need separate qualification.
 
 The [recursive Lua retry check](project-integration.md#recursive-link-failure-and-retry)
 compares a failed link over the pipe and FIFO jobservers. It requires the
