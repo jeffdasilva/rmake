@@ -324,6 +324,16 @@ The `tailor.h` change replaces the compressed frame's Linux OS byte `3` with
 `255`. Executable checks verify both values and a nonempty round trip. The
 parallel profile also requires the exact upstream recursive announcements.
 
+Run `make test-integration-staged-gzip` to install the rebuilt serial profile
+in a disposable `DESTDIR=stage`. The gate checks all 25 installed files
+against their built inputs, including the `gunzip` and `uncompress` hardlink
+and the executable and manual modes. It runs `gzip`, `gunzip`, `zcat` and
+`uncompress` with only the staged directory on `PATH` and checks the rebuilt
+frame and recovered payload. Uninstall must preserve the build and an
+unrelated staged file. Reinstall must reproduce the package and pass the
+installed command checks again. The pinned upstream install hook requires a
+staging path without spaces.
+
 [GNU Patch 2.8](https://lists.gnu.org/archive/html/info-gnu/2025-03/msg00014.html)
 configures once per profile and builds through `lib`, `src` and `tests`. It watches
 `src/version.o` and `src/patch`. A version definition in `config.h` changes before

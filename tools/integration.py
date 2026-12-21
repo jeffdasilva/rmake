@@ -395,7 +395,8 @@ def blocked_install(step, work, files, install_command, retained):
     return {'path': name, 'before': before[name], 'after': after[name]}
 
 
-def staged_reinstall(step, work, files, removed, install_command, *, retry_build=None):
+def staged_reinstall(step, work, files, removed, install_command, *, retry_build=None,
+                     marker_name='stage/usr/lib/.integration-keep'):
     stage = work / 'stage'
     if stage.resolve(strict=True) != work.resolve(strict=True) / 'stage' or not stage.is_dir():
         raise h.HarnessError('staged uninstall requires a real disposable stage directory')
@@ -405,7 +406,6 @@ def staged_reinstall(step, work, files, removed, install_command, *, retry_build
     if installed != {prefix + str(safe_name(name)) for name in removed}:
         raise h.HarnessError('staged uninstall needs the exact installed payload')
 
-    marker_name = 'stage/usr/lib/.integration-keep'
     marker = work / marker_name
     with marker.open('xb') as stream:
         stream.write(b'preserve the unowned staged file\n')
@@ -436,6 +436,64 @@ def staged_reinstall(step, work, files, removed, install_command, *, retry_build
         witness['reinstalled_payload'] = {name: recovered['stage/' + name] for name in sorted(removed)}
         witness['noop_payload'] = {name: after['stage/' + name] for name in sorted(removed)}
     marker.unlink()
+    return witness
+
+
+GZIP_STAGE_SMOKE = MANIFEST.parent / 'gzip-staged.py'
+GZIP_STAGE_SMOKE_STDOUT = (b'gzip 1.14\nos-byte=255\n'
+                           b'gunzip, zcat, uncompress: gzip staged integration witness\n')
+GZIP_REMOVAL_TRACE = b'+ cd stage/usr/local/bin\n+ rm -f uncompress\n+ case remove-installed-links in\n'
+GZIP_INSTALL_TRACE = (GZIP_REMOVAL_TRACE + b'+ cd stage/usr/local/bin\n+ rm -f uncompress\n'
+                      b'+ case install-exec-hook in\n+ ln gunzip uncompress\n')
+GZIP_STAGE_BIN = 'usr/local/bin'
+GZIP_STAGE_MAN = 'usr/local/share/man/man1'
+GZIP_COMMANDS = ('gzip', 'gunzip', 'gzexe', 'uncompress', 'zcat', 'zcmp', 'zdiff', 'zegrep',
+                 'zfgrep', 'zforce', 'zgrep', 'zless', 'zmore', 'znew')
+GZIP_MANPAGES = ('gunzip.1', 'gzexe.1', 'gzip.1', 'zcat.1', 'zcmp.1', 'zdiff.1',
+                 'zforce.1', 'zgrep.1', 'zless.1', 'zmore.1', 'znew.1')
+
+
+def gzip_stage_payload():
+    return {**{f'{GZIP_STAGE_BIN}/{name}': 0o755 for name in GZIP_COMMANDS},
+            **{f'{GZIP_STAGE_MAN}/{name}': 0o644 for name in GZIP_MANPAGES}}
+
+
+def check_gzip_install(before, after, payload):
+    stage = 'work/stage'
+    staged = {name: entry for name, entry in after.items() if name == stage or name.startswith(stage + '/')}
+    keys = {f'{stage}/{name}' for name in payload}
+    directories = {str(parent) for name in keys for parent in PurePosixPath(name).parents
+                   if parent.is_relative_to(stage)}
+    if staged.keys() != keys | directories or any(staged[name]['type'] != 'directory' for name in directories):
+        raise h.HarnessError('GNU gzip did not install the exact staged layout')
+    if before != {name: entry for name, entry in after.items() if name not in staged}:
+        raise h.HarnessError('GNU gzip install changed the build outside its stage')
+    for name, mode in payload.items():
+        basename = PurePosixPath(name).name
+        source = 'gunzip' if basename == 'uncompress' else basename
+        entry = staged[f'{stage}/{name}']
+        if (entry['type'] != 'file' or entry['mode'] != mode
+                or entry['sha256'] != before.get('work/' + source, {}).get('sha256')):
+            raise h.HarnessError('unexpected installed GNU gzip bytes or mode: ' + name)
+    hardlinks = [f'{stage}/{GZIP_STAGE_BIN}/{name}' for name in ('gunzip', 'uncompress')]
+    if any(staged[name].get('hardlinks') != hardlinks for name in hardlinks):
+        raise h.HarnessError('installed uncompress does not link to gunzip')
+
+
+def staged_gzip_commands(step, work, files, command, smoke_command, watched):
+    install = [*command[:-1], 'DESTDIR=stage', 'install']
+    outputs = retained_file_metadata(work, watched)
+    payload = gzip_stage_payload()
+    installed = step('install', install)
+    check_gzip_install(files, installed.filesystem, payload)
+    smoke = step('installed-gzip-smoke', smoke_command, 10)
+    if smoke.filesystem != installed.filesystem:
+        raise h.HarnessError('GNU gzip smoke changed the installed tree')
+    witness = staged_reinstall(step, work, installed.filesystem, payload, install,
+                               marker_name=f'stage/{GZIP_STAGE_BIN}/.integration-keep')
+    reinstalled_smoke = step('reinstalled-gzip-smoke', smoke_command, 10)
+    if reinstalled_smoke.filesystem != installed.filesystem or retained_file_metadata(work, watched) != outputs:
+        raise h.HarnessError('GNU gzip smoke changed reinstalled or retained files')
     return witness
 
 
@@ -649,6 +707,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     snapshot_limits = build_snapshot_limits(project)
     case = h.Case(fixture, project['id'], 'integration.real-projects', 'required', (), 120, environment_plan, {})
     row = {'id': project['id'], 'runs': [], 'input': persist_part(parts, project['id'] + '-input', h.snapshot({'work': fixture}))}
+    gzip_stage = project.get('gzip_stage', False)
+    stop_on_unexpected_gnu = stop_on_unexpected_gnu or gzip_stage
     comparisons = []
     sdk_module = project.get('sdk_module', False)
     stop_on_unexpected_gnu = stop_on_unexpected_gnu or sdk_module
@@ -681,6 +741,13 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     if 'expected_build_stderr_hex' in project:
         expected_stderr.update(dict.fromkeys(
             ('fresh', 'noop', 'rebuild'), bytes.fromhex(project['expected_build_stderr_hex'])))
+    if gzip_stage:
+        expected_steps += 5
+        expected_stdout.update(dict.fromkeys(('installed-gzip-smoke', 'reinstalled-gzip-smoke'),
+                                             GZIP_STAGE_SMOKE_STDOUT))
+        expected_stderr.update(dict.fromkeys(('install', 'reinstall'), GZIP_INSTALL_TRACE))
+        expected_stderr['uninstall'] = GZIP_REMOVAL_TRACE
+        row['staged_gzip_smoke_sha256'] = h.sha256_file(GZIP_STAGE_SMOKE)
     clean_rebuild = project.get('clean_rebuild')
     if clean_rebuild is not None:
         expected_steps += 3
@@ -902,6 +969,10 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 clean_smoke = step('clean-rebuild-smoke', smoke_command, 10)
                 if not validate_smoke(clean_smoke, expected_smoke):
                     check(['independent clean rebuild executable smoke bytes'])
+            if gzip_stage:
+                run['staged_reinstall_witness'] = staged_gzip_commands(
+                    step, runtime / 'work', smoke.filesystem, command, [sys.executable, str(GZIP_STAGE_SMOKE)],
+                    project['watched'])
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:
@@ -1133,6 +1204,8 @@ def main(argv=None, *, verify_reference=None):
     parser.add_argument('--bootstrap-only', action='store_true')
     parser.add_argument('--case', action='append')
     campaign_mode = parser.add_mutually_exclusive_group()
+    campaign_mode.add_argument('--staged-gzip', action='store_true',
+                               help='exercise the installed GNU gzip command family and uninstall/reinstall')
     campaign_mode.add_argument('--link-retry', action='store_true',
                                help='test recursive Lua link failure and retry in a separate campaign')
     campaign_mode.add_argument('--mixed-patch', action='store_true',
@@ -1151,7 +1224,7 @@ def main(argv=None, *, verify_reference=None):
                         help='retain the first unexpected GNU phase and stop before any further project execution')
     args = parser.parse_args(argv)
     if args.report is None:
-        filename = 'report.json'
+        filename = 'staged-gzip.json' if args.staged_gzip else 'report.json'
         if args.link_retry:
             filename = 'retry.json'
         elif args.gnu_sdk_module:
@@ -1169,6 +1242,11 @@ def main(argv=None, *, verify_reference=None):
     if plan.get('schema_version') != 1:
         raise h.HarnessError('unknown integration manifest schema')
     cases = project_profiles(plan)
+    if args.staged_gzip:
+        if args.bootstrap_only or args.cc is not None:
+            parser.error('--staged-gzip requires the pinned serial GNU gzip build and staged install')
+        project, source = cases['gzip-1.14']
+        cases = {'gzip-1.14': (dict(project, gzip_stage=True), source)}
     if args.link_retry or args.mixed_lua:
         if args.bootstrap_only or (args.mixed_lua and args.cc is not None):
             option = '--mixed-lua' if args.mixed_lua else '--link-retry'
@@ -1266,6 +1344,8 @@ def main(argv=None, *, verify_reference=None):
         report['classification'] = 'staged GNU Make SDK and native module interoperability'
     shell = Path('/bin/sh').resolve()
     report['shell'] = {'path': str(shell), 'sha256': h.sha256_file(shell)}
+    if args.staged_gzip:
+        report['classification'] = 'GNU gzip staged commands and uninstall/reinstall'
     try:
         with tempfile.TemporaryDirectory(prefix='rmake-integration-') as tmp:
             root = Path(tmp)

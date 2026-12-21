@@ -94,6 +94,24 @@ class IntegrationTests(unittest.TestCase):
         self.assertTrue(i.configuration_stdout_matches(
             {'stdout_sha256': hashlib.sha256(suffix).hexdigest()}, suffix))
 
+    def test_gzip_staging_rejects_a_missing_or_copied_uncompress(self):
+        payload = i.gzip_stage_payload()
+        before = {f'work/{Path(name).name}': {'sha256': 'source'} for name in payload if not name.endswith('/uncompress')}
+        staged = {f'work/stage/{name}': {'type': 'file', 'mode': mode, 'sha256': 'source'}
+                  for name, mode in payload.items()}
+        hardlinks = [f'work/stage/{i.GZIP_STAGE_BIN}/{name}' for name in ('gunzip', 'uncompress')]
+        for name in hardlinks:
+            staged[name]['hardlinks'] = hardlinks
+        directories = {str(parent): {'type': 'directory'} for name in staged for parent in Path(name).parents
+                       if parent.is_relative_to('work/stage')}
+        complete = before | staged | directories
+        i.check_gzip_install(before, complete, payload)
+        with self.assertRaisesRegex(h.HarnessError, 'exact staged layout'):
+            i.check_gzip_install(before, {k: v for k, v in complete.items() if k != hardlinks[1]}, payload)
+        with self.assertRaisesRegex(h.HarnessError, 'does not link'):
+            unlinked = {**complete, hardlinks[1]: dict(complete[hardlinks[1]], hardlinks=[])}
+            i.check_gzip_install(before, unlinked, payload)
+
     def test_parallel_gzip_profile_reuses_only_the_reviewed_source(self):
         plan = json.loads(i.MANIFEST.read_text())
         cases = i.project_profiles(plan)
