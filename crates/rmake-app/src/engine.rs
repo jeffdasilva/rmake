@@ -1090,6 +1090,7 @@ struct FileVisit {
     // Ordinary pass plus one, recorded when verbose output was disabled.
     quiet_consideration: Option<NonZeroU64>,
     existing_intermediate: Option<bool>,
+    searched_as_secondary: bool,
 }
 
 // Scope is established before expansion. An update result can be
@@ -9910,6 +9911,7 @@ impl Engine {
             parent: Some(OwnedScopeParent::new(parent, records.id(parent.target))),
             quiet_consideration: None,
             existing_intermediate: existing.then_some(true),
+            searched_as_secondary: false,
         });
         // A nested recipe can start during a later inspection, before
         // the missing parent is built. An ordinary consumer supplies its
@@ -13828,7 +13830,20 @@ impl Engine {
         let branch = if let ImplicitSearchEntry::DoubleColon(branch) = entry {
             branch
         } else {
-            self.database_implicit.insert(target.to_vec());
+            let first_search = self.database_implicit.insert(target.to_vec());
+            if first_search
+                && matches!(entry, ImplicitSearchEntry::Intermediate)
+                && self.secondary_input(target)
+                && let Some(visit) = self
+                    .file_traversals
+                    .record_mut(target)
+                    .and_then(|record| record.visit.as_mut())
+                && visit.existing_intermediate == Some(true)
+            {
+                // An intermediate inspection tries the implicit rule before
+                // GNU reads the clock, preserving the intermediate marker.
+                visit.searched_as_secondary = true;
+            }
             None
         };
         // Retain the attempted lookup for the database. With no rules, only
@@ -17759,6 +17774,7 @@ impl Engine {
             parent: parent.map(|parent| OwnedScopeParent::new(parent, records.id(parent.target))),
             quiet_consideration,
             existing_intermediate: None,
+            searched_as_secondary: false,
         });
         visit.quiet_consideration = quiet_consideration;
         // An inspection can read an existing file's clock without using
@@ -26124,6 +26140,7 @@ mod tests {
             )),
             quiet_consideration: NonZeroU64::new(2),
             existing_intermediate: None,
+            searched_as_secondary: false,
         });
         assert!(files.remove_outcome(name).expect("initial outcome").ran);
         assert!(files.visit(name).is_some());
@@ -26434,6 +26451,7 @@ mod tests {
             )),
             quiet_consideration: None,
             existing_intermediate: None,
+            searched_as_secondary: false,
         });
         engine.file_traversals.set_outcome(
             leaf,
