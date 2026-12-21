@@ -1220,6 +1220,10 @@ class MuslProjectReportsTests(unittest.TestCase):
                 if semantic_change is not None:
                     phases = ('fresh', 'fresh-smoke', *phases[1:])
                 prepare = ('configure',) if 'configure' in project else ()
+                mode_recovery = project.get('configure_mode_recovery')
+                if mode_recovery:
+                    phases += ('configure-query', 'configure-dry-run', 'configure-touch-failed', 'configure-retry',
+                               'configure-warm-query', 'configure-retry-smoke')
                 prior_run = phases if failing_run == 2 else ()
                 scheduled = (*prepare, *prior_run, 'failure')
                 pending = iter(scheduled)
@@ -1233,6 +1237,26 @@ class MuslProjectReportsTests(unittest.TestCase):
 
                 def capture(_command, cwd, _environment, _timeout):
                     phase = next(pending)
+                    if mode_recovery:
+                        if phase == 'configure':
+                            for name in ('Makefile', 'Makefile.in', 'config.status', 'config.log', 'version.c', 'version.h'):
+                                (cwd / name).write_bytes(b'configured input\n')
+                        if phase == 'configure-query':
+                            (cwd / 'Makefile').write_bytes(b'configured input\n' + integration.GZIP_TEMPLATE_MARKER)
+                            (cwd / 'config.log').write_bytes(b'configured input\nconfig.status: creating Makefile\n')
+                            return integration.GZIP_CONFIG_QUERY, b'', 1, None, False
+                        if phase == 'configure-dry-run':
+                            return b'rm -f version.c\ncc -o gzip zip.o\n', b'', 0, None, False
+                        if phase == 'configure-touch-failed':
+                            self.assertTrue((cwd / 'version.c').is_dir())
+                            self.assertEqual((cwd / 'version.c/keep').read_bytes(), b'owned gzip version obstruction\n')
+                            return b'', integration.GZIP_TOUCH_ERROR, 2, None, False
+                        if phase == 'configure-retry':
+                            (cwd / 'version.c').write_bytes(b'configured input\n')
+                            os.utime(cwd / 'gzip', ns=(integration.SOURCE_TIME + 5,) * 2)
+                        if phase in ('configure-retry', 'configure-warm-query', 'configure-retry-smoke'):
+                            field = 'smoke_stdout_hex' if phase == 'configure-retry-smoke' else 'expected_build_stdout_hex'
+                            return bytes.fromhex(project[field]), b'', 0, None, False
                     if phase == 'failure':
                         return failure
                     if phase in ('fresh', 'rebuild'):
@@ -1301,6 +1325,19 @@ class MuslProjectReportsTests(unittest.TestCase):
                 self.assertEqual(observed, {'stdout_hex': failure[0].hex(), 'stderr_hex': failure[1].hex(),
                                             'returncode': -9, 'limit': 'timeout', 'leftover_processes': False,
                                             'filesystem': {}, 'filesystem_complete': False})
+                if mode_recovery and failing_run == 2:
+                    completed = row['runs'][0]['configure_mode_recovery']
+                    self.assertTrue(completed['obstruction_inode'])
+                    self.assertIn('version.c/keep', completed['retained_during_failed_touch'])
+                    for phase, status in (('configure-query', 1), ('configure-touch-failed', 2)):
+                        raw = integration.integration_records.restore(row['runs'][0]['parts'][phases.index(phase)],
+                                                                      base=destination.parent)
+                        observation = json.loads(raw)
+                        self.assertEqual(observation['returncode'], status)
+                        self.assertTrue(observation.get('filesystem_complete', True))
+                    for name in ('version.c', 'gzip'):
+                        self.assertGreater(completed['build_outputs_after'][name]['mtime_ns'],
+                                           completed['build_outputs_before'][name]['mtime_ns'])
 
     def test_developer_flows_use_the_private_profile_and_keep_the_result(self):
         for status in (0, 1):

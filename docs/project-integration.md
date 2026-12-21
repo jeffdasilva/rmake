@@ -343,6 +343,13 @@ requires it to agree in the root, library, and tests Makefiles.
 The `tailor.h` change replaces the compressed frame's Linux OS byte `3` with
 `255`. Executable checks verify both values and a nonempty round trip. The
 parallel profile also requires the exact upstream recursive announcements.
+After the versioned executable check, the FIFO build edits the root Makefile
+template. A query must regenerate the Makefile and report stale ordinary goals.
+The dry-run must plan the version source and executable rebuild without writing
+either. A directory then blocks the version source, and touch mode must report
+the failure while preserving the build. A normal retry must recreate the
+version source and relink gzip. The following query and executable check must
+leave the recovered build unchanged.
 
 Run `make test-integration-staged-gzip` to install the rebuilt serial profile
 in a disposable `DESTDIR=stage`. The gate checks all 25 installed files
