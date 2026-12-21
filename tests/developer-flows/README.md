@@ -143,6 +143,16 @@ removal. File contents are omitted.
 The native x86-64 dynamic musl job runs both recovery cases with its signed
 GNU reference profile and retains the report with the other native artifacts.
 
+Select the combined packaging and cleanup flow with
+`make test-developer-flows DEVELOPER_FLOW_CASE=catalog-install-clean-keep-going`.
+It starts with real compiled products in the explicit and default Cargo
+target trees. With a blocked catalog directory, `catalog-install clean`
+returns status 2 and preserves both trees. Repeating with `-k` returns
+status 2 and removes only the explicitly selected tree. After clearing the
+blocker, the same goals finish the package and report that cleanup removed
+zero files. All phases reuse the staging tree and preserve its unrelated
+file. The report retains each invocation and the stage and target witnesses.
+
 The three benchmark preconditions require the real oracle and release
 prerequisites, exact failures, and no result file. The positioned Cargo
 completion time is the only variable transcript field. No latency is collected

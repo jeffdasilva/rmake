@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-output-recursive-read-only-target"
+requirement = "runtime.output-sync"
+candidate = "required"
+description = "A real non-writable regular stdout reports the descriptor error during replay."
+provenance = "Original GNU Make 4.4.1 comparison with real descriptor errors and complete filesystem observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-Otarget"]
+
+[expected]
+exit_code = 2
+stdout = "before\n"
+stderr = "fwrite(): Bad file descriptor\nmake[1]: write error: stdout\nmake: *** [Makefile:3: all] Error 1\n"
