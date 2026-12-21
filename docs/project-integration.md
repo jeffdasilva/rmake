@@ -216,6 +216,13 @@ and `bzip2`. An edit to `bzlib.c` must rebuild all three, and a separate
 smoke command compresses and decompresses known text. The source archive was
 verified against the publisher key `EC3CFE88F6CA0788774F5C1D1AA44BE649DE760A`.
 
+The parallel FIFO profile also builds the upstream `bzip2recover` target, removes
+the executable and relinks it from the retained object. The restored command
+extracts the two compressed streams from the unmodified release `sample2.bz2`.
+The compressor decodes both streams in order and checks their combined bytes
+against `sample2.ref`. A subsequent no-op preserves the build and recovered
+streams.
+
 ### Lua
 
 Both [Lua 5.4.9](https://www.lua.org/ftp/) profiles build through the original
