@@ -36,7 +36,11 @@ PROFILE_BUILD = 'build-profile-isolation'
 LOCK_RETRY = 'build-stale-lock-retry'
 COMPILE_RETRY = 'build-compile-error-retry'
 RELEASE_COMPILE_RETRY = 'release-compile-error-retry'
-BUILD_RETRIES = (LOCK_RETRY, COMPILE_RETRY, RELEASE_COMPILE_RETRY)
+MIXED_RETRIES = {
+    f'build-mixed-{role}-{style}-retry': (role, style)
+    for role in ('parent', 'child') for style in ('pipe', 'fifo')
+}
+BUILD_RETRIES = (LOCK_RETRY, COMPILE_RETRY, RELEASE_COMPILE_RETRY, *MIXED_RETRIES)
 COMPILER_ERRORS = {
     'debug': ('src/main.rs', b'developer flow build failure'),
     'release': ('src/release_only.rs', b'developer flow release failure'),
@@ -146,6 +150,8 @@ class Subject:
     def __init__(self, root, binary, profile, candidate, *, profile_path=None):
         self.root = root
         self.candidate = candidate
+        self.reference = binary
+        self.mixed_inputs = ()
         self.benchmark_reports = {}
         self.bootstrap_source = None
         self.bootstrap_payload = None
@@ -239,9 +245,15 @@ class Subject:
             'profile': digest_tree(self.profile), 'source': digest_tree(self.work / 'src'),
             'neighbor': digest_tree(self.neighbor), 'home': digest_tree(self.home),
             'temporary': digest_tree(self.tmp),
+            'mixed_inputs': {name: h.sha256_file(self.root / name) for name in self.mixed_inputs},
         }
 
     def build_inputs(self, oracle_binary, selected):
+        if set(selected).intersection(MIXED_RETRIES):
+            self.mixed_inputs = ('mixed-build.mk', 'mixed-wire.py')
+            for name in self.mixed_inputs:
+                shutil.copy2(FIXTURE / name, self.root / name)
+            (self.root / 'submake').mkdir()
         if BOOTSTRAP_ARCHIVE_RETRY in selected:
             config = oracle.load_config()
             cache = ROOT / '.tools/downloads'
@@ -684,7 +696,45 @@ class Subject:
                 f'{phase} compiled {kind}: {smoke!r}')
         return {'executable': output, 'smoke': process_record(smoke)}
 
-    def reject_stale_lock(self, binary, args):
+    def check_mixed_wire(self, parent, child, style, prefix):
+        records = []
+        for level, engine in enumerate((parent, child), 1):
+            path = self.root / f'mixed-wire-{level}.json'
+            require(path.is_file() and not path.is_symlink(), f'missing jobserver witness at level {level}')
+            try:
+                record = json.loads(path.read_bytes())
+            except (ValueError, RecursionError) as error:
+                raise h.HarnessError(f'invalid jobserver witness at level {level}') from error
+            path.unlink()
+            require(isinstance(record, dict) and 'includedir' in record
+                    and all(isinstance(record.get(k), str) for k in ('engine', 'auth', 'flags'))
+                    and all(type(record.get(k)) is int for k in ('pid', 'device', 'inode')),
+                    f'incomplete jobserver witness at level {level}')
+            require(record['engine'] == str(engine.resolve()),
+                    f'wrong make executable at level {level}: {record["engine"]}')
+            require(record['includedir'] == (None if level == 1 else prefix),
+                    f'unexpected include directory at level {level}')
+            records.append(record)
+        outer, inner = records
+        require(outer['pid'] != inner['pid'], 'both Make levels named the same process')
+        auth = outer['auth']
+        if style == 'fifo':
+            fifo = self.tmp / f"GMfifo{outer['pid']}"
+            escaped = ''.join('\\' + c if c in ' \t\\' else c for c in str(fifo))
+            require(auth == 'fifo:' + escaped and not os.path.lexists(fifo),
+                    'expected the top-level jobserver FIFO and its removal')
+        else:
+            require(re.fullmatch(r'[0-9]+,[0-9]+', auth), 'expected a numbered jobserver pipe')
+        require(all(outer[k] == inner[k] for k in ('auth', 'device', 'inode')),
+                'recursive build did not share its jobserver')
+        header = f' -j2 -Orecurse --jobserver-auth={auth} --no-print-directory -- '
+        settings = ['RMAKE_INCLUDEDIR=' + prefix.replace(' ', r'\ '), 'MAKE=../submake/make']
+        require(outer['flags'] == header + ' '.join(settings)
+                and inner['flags'] == header + ' '.join(reversed(settings)),
+                'mixed build flags or override order changed')
+        return {'parent': outer, 'child': inner}
+
+    def reject_stale_lock(self, binary, args, *, mixed=False):
         lock = self.work / 'Cargo.lock'
         original, info = lock.read_bytes(), lock.stat()
         version = b'version = "0.0.0"'
@@ -692,11 +742,16 @@ class Subject:
         stale = original.replace(version, b'version = "0.0.1"')
         recipe = b'\t+$(CARGO) build --workspace --locked'
         line = (self.work / 'Makefile').read_bytes().splitlines().index(recipe) + 1
+        owner = 'make[1]' if mixed else 'make'
         diagnostic = (b'error: the lock file ' + os.fsencode(lock)
                       + b' needs to be updated but --locked was passed to prevent this\n'
                         b'If you want to try to generate the lock file without accessing the network, '
                         b'remove the --locked flag and use --offline instead.\n'
-                      + f'make: *** [Makefile:{line}: build] Error 101\n'.encode())
+                      + f'{owner}: *** [Makefile:{line}: build] Error 101\n'.encode())
+        if mixed:
+            driver = (self.root / 'mixed-build.mk').read_bytes().splitlines()
+            line = driver.index(b'\t+@$(MAKE) -f Makefile -f ../mixed-build.mk build') + 1
+            diagnostic += f'make: *** [../mixed-build.mk:{line}: build] Error 2\n'.encode()
         built = digest_tree(self.explicit_target)
         try:
             lock.write_bytes(stale)
@@ -793,13 +848,22 @@ class Subject:
         previous = {}
         release_only = case == RELEASE_COMPILE_RETRY
         paired = case == PROFILE_BUILD or release_only
+        mixed = case in MIXED_RETRIES
+        if mixed:
+            role, style = MIXED_RETRIES[case]
+            binary, child = (binary, self.reference) if role == 'parent' else (self.reference, binary)
+            submake = self.root / 'submake/make'
+            submake.symlink_to(child)
+        else:
+            style = 'fifo' if case == LOCK_RETRY else 'pipe'
         try:
             for phase in build_phases(case):
                 if not paired:
                     prefix = BUILD_PREFIXES['changed' if phase == 'rejected' else phase]
-                    style = 'fifo' if case == LOCK_RETRY else 'pipe'
                     args = ['-j2', f'--jobserver-style={style}']
-                    if case == COMPILE_RETRY:
+                    if mixed:
+                        args.extend(['--output-sync=recurse', 'MAKE=../submake/make', '-f', '../mixed-build.mk'])
+                    elif case == COMPILE_RETRY:
                         args.append('--output-sync=recurse')
                     args.append(f'RMAKE_INCLUDEDIR={prefix}')
                     goals = ['build']
@@ -823,9 +887,11 @@ class Subject:
                     elif case == COMPILE_RETRY:
                         process, err = self.reject_compile_error(binary, args)
                     else:
-                        process, err = self.reject_stale_lock(binary, args)
+                        process, err = self.reject_stale_lock(binary, args, mixed=mixed)
                 else:
                     process, err = self.build_command(binary, phase, args, goals)
+                if mixed:
+                    wire = self.check_mixed_wire(binary, child, style, prefix)
                 products = {}
                 for profile, message in expected.items():
                     changed = phase == 'changed' and profile == ('release' if paired else 'debug')
@@ -837,6 +903,10 @@ class Subject:
                 # Compare content hashes across drivers, but compare inode and
                 # timestamp only between stages of the same build.
                 hashes = {key: info['sha256'] for key, info in previous.items()}
+                if mixed and style == 'pipe':
+                    # Descriptor numbers, unlike live pipe inodes, must also
+                    # agree across the GNU and mixed executions.
+                    hashes['pipe_auth'] = wire['parent']['auth']
                 if release_only:
                     products['release']['diagnostic_sha256'] = self.compiler_diagnostic_digest(phase, profile='release')
                     hashes['compiler_diagnostic'] = products['release']['diagnostic_sha256']
@@ -854,8 +924,14 @@ class Subject:
                 if file_witness is not None:
                     witness = {'products': products} if paired else products['debug']
                     file_witness[phase] = {'args': args + goals, 'stderr_hex': err.hex(), **witness}
+                    if mixed:
+                        file_witness[phase]['jobserver'] = wire
                 samples.append((process, hashes))
         finally:
+            if mixed:
+                submake.unlink()
+                for level in (1, 2):
+                    (self.root / f'mixed-wire-{level}.json').unlink(missing_ok=True)
             if target.exists():
                 shutil.rmtree(target)
         require(not os.path.lexists(target), 'incremental build left its private Cargo target')
@@ -1083,7 +1159,7 @@ def run_campaign(args, selected, profile_path, verify_reference):
                         errors.append(f'{name}: {error}')
                 qualified = len(runs) == 3 and all(output == runs[0][1] for _, output in runs)
                 if case in BUILD_CASES and len(runs) == 3 and not qualified:
-                    errors.append('build transcripts, cached diagnostics or executable hashes differ across drivers')
+                    errors.append('build transcripts, cached diagnostics, jobserver or executable hashes differ across drivers')
                 row = {'id': case, 'pass': qualified, 'errors': errors}
                 if case in subject.benchmark_reports:
                     row['benchmark_report_sha256'] = subject.benchmark_reports[case]

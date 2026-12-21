@@ -2265,12 +2265,12 @@ the unchanged no-op filesystem and timestamps, and both compression round
 trips before and after the header rebuild.
 [Native dynamic musl Zstandard pipe-fallback job](https://github.com/jeffdasilva/rmake/actions/runs/47497002747/job/145602241596)
 
-The [developer-flow gate](../tests/developer-flows/README.md) defines 27
-top-level workflows under GNU Make and rmake. `make test-selfhost` selects
-ten of them, including all five Cargo build flows and a cold bootstrap
-retry after rejecting a corrupt cached GNU source archive. Other cases
-cover warm oracle bootstrap, catalog installation, cleanup modes, benchmark
-failures and positive untimed reports.
+The [developer-flow gate](../tests/developer-flows/README.md) compares the
+[top-level workflows](../tools/developer_flows.py) under GNU Make and rmake.
+`make test-selfhost` selects 14 of them, including all nine Cargo build flows
+and a cold bootstrap retry after rejecting a corrupt cached GNU source archive.
+Other cases cover warm oracle bootstrap, catalog installation, cleanup modes,
+benchmark failures and positive untimed reports.
 
 The incremental build flow changes the packager's `RMAKE_INCLUDEDIR`
 setting through the top-level Makefile. It checks the compiled path, a real
@@ -2287,6 +2287,12 @@ retrying clears the cached error and publishes the changed executable.
 The release-only compile retry checks both live profile outputs after a
 successful development goal and failed release compile. Restoring the module
 and retrying the release goal changes only the release executable.
+
+Four recursive builds repeat the stale lock recovery with rmake as parent
+or child of GNU Make under pipe and FIFO jobservers. Both levels must share
+the same live jobserver and preserve the command-line overrides. The gate
+checks both error locations, the rebuilt path with spaces, the warm no-op
+and FIFO cleanup against two runs with GNU Make at both levels.
 
 At `ff8b1cd25`, all 24 developer workflows matched two GNU runs in both
 default builds. Each build covered 36 phases, with three observations per
