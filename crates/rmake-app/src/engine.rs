@@ -14751,7 +14751,13 @@ impl Engine {
         if self.single_global_vpath_route() {
             return true;
         }
-        if !self.vpath_dirs.is_empty() || self.gpath_dirs.len() > 1 {
+        if self.gpath_dirs.len() > 1
+            || (!self.vpath_dirs.is_empty() && !self.gpath_dirs.is_empty())
+            || !self
+                .vpath_dirs
+                .iter()
+                .all(|directory| self.simple_vpath_directory(directory))
+        {
             return false;
         }
         // A permanent rename can already own the record whose original name
