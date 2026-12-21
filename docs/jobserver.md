@@ -50,9 +50,10 @@ replay and report details.
 
 A process has one implicit slot. Additional running targets acquire one byte
 each from the shared server. The owned permit stays with a recipe through
-continuations and recursive commands. The adapter returns the acquired byte
-after completion or a handled failure. Borrowed pools keep their existing
-identity and are never unlinked. The Linux adapter creates a private FIFO
+continuations and recursive commands. Ordinary completion, including a
+recipe failure, returns the protocol byte `+`. Bytes left in the queue
+keep their order. A handled interruption recovers the original acquired
+byte. Borrowed pools keep their existing identity and are never unlinked. The Linux adapter creates a private FIFO
 and removes it only if the path still names that FIFO.
 
 Pipe mode uses procfs to open a nonblocking reader while preserving the blocking

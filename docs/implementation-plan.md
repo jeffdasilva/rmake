@@ -56,8 +56,9 @@ technical evidence. The remaining acceptance work spans several areas.
 - Complete the project, compiler, profile and self-hosted developer-flow matrix.
 
 A few recorded resource differences remain explicit work. The
-[pipe-pressure gate](../tests/resource-fd-pipe/README.md) identifies noncanonical
-token and parent-fatal recovery questions. The
+[pipe-pressure gate](../tests/resource-fd-pipe/README.md) covers ordinary
+noncanonical token return through recursive builds and restarts. Borrowed
+token loss on a fatal parent signal remains open. The
 [process-limit gate](../tests/resource-nproc/README.md) records a combined
 process/descriptor-limit case in which GNU exhausts descriptors after failed
 shell captures while rmake releases them. These observations require resolution
