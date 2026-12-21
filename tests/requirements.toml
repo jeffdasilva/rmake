@@ -4009,3 +4009,17 @@ cases = [
   "optional-double-colon-goal-replay-repeated-verbose",
   "optional-double-colon-goal-replay-successful-tail-verbose",
 ]
+
+[[requirements]]
+id = "diagnostics.double-colon-kept-prerequisite-clock"
+title = "Double-colon goal database clocks after a kept prerequisite failure"
+status = "fixture-ready"
+candidate_status = "implemented-slice"
+reference = "docs/database-output.md"
+candidate_required = 3
+fixture_count = 3
+cases = [
+  "database-double-colon-kept-prerequisite-clock-retimed",
+  "database-double-colon-kept-prerequisite-clock-order-only-removed",
+  "database-double-colon-kept-prerequisite-clock-earlier-goal-failure",
+]

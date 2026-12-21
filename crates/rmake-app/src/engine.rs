@@ -20132,6 +20132,7 @@ impl Engine {
                     }
                     state.combined.database_result = DatabaseResult::ObservedDoubleColon;
                 }
+                self.retain_kept_double_colon_goal_time(target, &state);
                 let selected = self.searched_declaration_path(target);
                 state.combined.time = if self.physical_dry_run_declaration(target, &state) {
                     state.combined.completion = CompletionTime::Preserve;
@@ -24775,6 +24776,56 @@ impl Engine {
                                 && rule.recipes.is_some()
                         })
                 })
+    }
+
+    fn retain_kept_double_colon_goal_time(&mut self, target: &[u8], state: &DoubleColonState) {
+        if !self.output.database_requested()
+            || !self.options.keep_going
+            || !self.serial_goal_execution()
+            || self.active_makefile_remake.is_some()
+            || MakefileModes::from_options(&self.options).active()
+            || self.ordinary_queries.first_verdict.is_some()
+            || state.depth != 0
+            || state.phony
+            || state.synthetic_tail.is_some()
+            || !state.combined.blocked
+            || state.combined.fatal
+            || !self.local_implicit_context()
+            || !self.plain_implicit_basename(target)
+            || !self.database_unchecked_times.get_mut().contains(target)
+            || self.database_group_peer_times.contains_key(target)
+        {
+            return;
+        }
+        let Some([first, last]) = self
+            .database
+            .rules
+            .get(target)
+            .and_then(|rule| rule.double_colon.as_deref())
+        else {
+            return;
+        };
+        if first.group.is_some() || last.group.is_some() || last.secondary.is_some() {
+            return;
+        }
+        let name = target.to_vec();
+        let Some(head) = self.database_branch_outcomes.get(&(name.clone(), 0)) else {
+            return;
+        };
+        if !head.ran_refresh()
+            || head.failed
+            || self
+                .database_branch_outcomes
+                .get(&(name.clone(), 1))
+                .is_none_or(|tail| tail.ran)
+        {
+            return;
+        }
+        // The goal checks its successful first declaration after the kept
+        // prerequisite failure finishes the chain. Both records share the
+        // settled clock; the failure still owns the last branch's verdict.
+        self.database_group_peer_times
+            .insert(name, vec![GroupPeerTime::Observed(head.time); 2]);
     }
 
     fn retain_interrupted_double_colon_times(
