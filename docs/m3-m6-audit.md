@@ -189,6 +189,14 @@ NUL boundaries, rebinding and cancellation.
   of patterns and records any spelling produced by percent unquoting before
   checking for a wildcard. The database checks cover direct reading and nested
   `eval`, including the cache statistics retained after either check fails.
+- Archive target declarations, target-specific assignments and prerequisites
+  remove leading `./` from separate member tokens before joining them to the
+  archive name. A member spelling attached to the opening parenthesis keeps
+  its dots. Prerequisites produced by implicit secondary expansion and
+  extra prerequisites follow the same archive token and glob rules. Inside
+  an archive prerequisite group, a bare `.WAIT` sets a
+  barrier before the next prerequisite, while `./.WAIT` names a member.
+  The wildcard function preserves the original filename spelling.
 - [Target scopes](target-scopes.md), [pattern scopes](pattern-scopes.md) and
   [conditional delimiters](conditional-whitespace.md). The target gate includes
   recipe-time `eval` in the active file scope, nested declarations and shell status.

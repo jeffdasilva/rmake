@@ -16289,10 +16289,15 @@ impl Engine {
         if !name.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
             return Ok(ImplicitFilenames::Single(prerequisite(name)));
         }
+        let effect = if rmake_core::filenames::archive_parts(name).is_some() {
+            rmake_core::diagnostic::FilesystemEffect::ArchiveGlob(name)
+        } else {
+            rmake_core::diagnostic::FilesystemEffect::RuleGlob(name)
+        };
         let bytes = self
             .filesystem
             .borrow_mut()
-            .execute(rmake_core::diagnostic::FilesystemEffect::RuleGlob(name))
+            .execute(effect)
             .map_err(|error| match error {
                 rmake_core::diagnostic::FilesystemError::Caller(message) => {
                     ExpandError::FileError(message)
@@ -16326,8 +16331,8 @@ impl Engine {
             (normal.as_ref(), *order_only),
             (order.unwrap_or_default(), true),
         ] {
-            for name in rmake_core::filenames::sequence(text) {
-                if name == b".WAIT" {
+            for (name, wait_barrier) in rmake_core::filenames::prerequisite_sequence(text) {
+                if wait_barrier {
                     // A barrier belongs to this partition. It has no filename
                     // to intern or directory prefix to restore.
                     result.push(Dependency {
