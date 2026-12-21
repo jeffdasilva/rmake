@@ -1,0 +1,12 @@
+id = "include-remake-named-required-query-worker-failure-report"
+requirement = "includes.remake"
+candidate = "required"
+description = "A failed worker determines a required include's remake diagnostic after an ordinary query verdict and a real source write."
+provenance = "Original fixture with fixed clocks, a bounded forced-worker handshake, and a source rewrite, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-q", "-k", "x.config"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 2
+stdout = "read []\n"
+stderr = "make: *** [Makefile:11: partner] Error 3\nMakefile:5: Failed to remake makefile 'x.config'.\n"
