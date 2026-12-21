@@ -8182,6 +8182,7 @@ impl Engine {
         {
             return false;
         }
+        let ordinary_sources: HashSet<_> = pending.iter().copied().collect();
         let mut visited = HashSet::new();
         while let Some(target) = pending.pop() {
             if target == owner || !visited.insert(target) {
@@ -8215,10 +8216,15 @@ impl Engine {
                 if input.is_wait_barrier() {
                     continue;
                 }
-                if input.hidden || read_names.contains(input.name.as_slice()) {
+                let input_name = input.name.as_slice();
+                // Suffix roots share ordinary mode. Earlier reads can
+                // select a different mode while a worker is running.
+                if input.hidden
+                    || (read_names.contains(input_name) && !ordinary_sources.contains(input_name))
+                {
                     return false;
                 }
-                pending.push(input.name.as_slice());
+                pending.push(input_name);
             }
         }
         true
@@ -9258,6 +9264,19 @@ impl Engine {
                     .visit(target)
                     .and_then(|visit| visit.quiet_consideration)
                     .is_some_and(|pass| pass.get() == self.debug_pass.wrapping_add(1)))
+    }
+
+    fn debug_pending_grouped_remake_read(&mut self, target: &[u8], depth: usize) {
+        if self.grouped_touch_remake_owner.is_some()
+            && self.makefile_names.contains(target)
+            && self.debug_was_considered(target)
+            && let Some(frame) = self.pending_rules.get(target)
+            && frame.last_debug_pass == self.debug_pass
+        {
+            // A source and its dependent can both reach this pending
+            // include in the same remake pass.
+            self.debug_cached_prerequisite_visit(target, depth, frame.outcome);
+        }
     }
 
     fn debug_waiting_touch_member(&mut self, member: &[u8], owner: &[u8]) {
@@ -11036,13 +11055,15 @@ impl Engine {
                 let revisit_group_member = request.grouped_touch_peer.take().is_some()
                     && !self.file_traversals.has_outcome(name)
                     && !self.pending(name);
-                let needs_visit = if request.duplicate {
-                    !request.file.optional
-                        && !self.pending(name)
-                        && self.has_optional_remake_failure(name)
-                } else {
-                    revisit_group_member || self.graph_pending(name)
-                };
+                // A required read can have started as a prerequisite
+                // of an optional source and finished under its policy.
+                let retained_optional_failure = (request.duplicate
+                    || self.grouped_touch_remake_owner.is_some())
+                    && !request.file.optional
+                    && !self.pending(name)
+                    && self.has_optional_remake_failure(name);
+                let needs_visit = retained_optional_failure
+                    || (!request.duplicate && (revisit_group_member || self.graph_pending(name)));
                 if needs_visit {
                     request.initial =
                         self.with_makefile_remake(Some(request.context.clone()), |engine| {
@@ -17789,7 +17810,9 @@ impl Engine {
             {
                 traced_optional_failure = true;
             }
-            let cached_remake_parent = if (!self.remaking || !self.parallel_makefile_remakes)
+            let cached_remake_parent = if (!self.remaking
+                || !self.parallel_makefile_remakes
+                || self.grouped_touch_remake_owner.is_some())
                 && parent.is_none()
                 && self
                     .file_traversals
@@ -17958,6 +17981,9 @@ impl Engine {
             return outcome;
         }
         if self.pending_rules.contains_key(target) {
+            if depth == 0 {
+                self.debug_pending_grouped_remake_read(target, 1);
+            }
             return self.resume_rule(target);
         }
         if let Some(mut outcome) = self.file_traversals.outcome(target).copied() {
@@ -21770,10 +21796,12 @@ impl Engine {
                 if self.remaking
                     && resume_visit == PrerequisiteVisit::DebugReplay
                     && child.failed
-                    && self.remake_stopped()
+                    && (self.remake_stopped()
+                        || (self.grouped_touch_remake_owner.is_some()
+                            && self.graph_abort.is_some()))
                 {
-                    // A stopped optional parent reports through its first
-                    // failed child while later frames still settle internally.
+                    // A stopped remake reports through its first failed
+                    // child while later frames still settle internally.
                     resume_visit = PrerequisiteVisit::Resume;
                 }
             }
@@ -22603,15 +22631,16 @@ impl Engine {
             let outcome = if owns_frame {
                 self.build(dependency, Some(parent), state.depth + 1)
             } else {
-                let outcome = self
-                    .file_traversals
-                    .outcome(resolved)
-                    .copied()
-                    .unwrap_or_default();
+                let cached = self.file_traversals.outcome(resolved).copied();
+                let outcome = cached.unwrap_or_default();
                 if self.remaking
-                    && (outcome.failed || shared_touch_owner)
                     && visit == PrerequisiteVisit::DebugReplay
+                    && (outcome.failed
+                        || shared_touch_owner
+                        || (self.grouped_touch_remake_owner.is_some() && cached.is_some()))
                 {
+                    // Replay settled prerequisites before the failed edge
+                    // that stops this optional source.
                     self.debug_cached_prerequisite_visit(dependency, state.depth + 2, outcome);
                 }
                 outcome
@@ -22821,6 +22850,9 @@ impl Engine {
             }
             (child, pending)
         } else {
+            if first || visit == PrerequisiteVisit::DebugReplay {
+                self.debug_pending_grouped_remake_read(dependency, state.depth + 2);
+            }
             // Only the edge that actually saw an update can report the
             // changed timestamp independently of the final freshness test.
             let cached = self.file_traversals.outcome(dependency);
@@ -22926,6 +22958,7 @@ impl Engine {
                 )
             } else {
                 let outcome = cached.copied();
+                let mut traced_failure = false;
                 // A suspended required frame can first see a shared child's
                 // failed completion here, without entering the builder again.
                 if self.parallel_makefile_remakes
@@ -22936,10 +22969,23 @@ impl Engine {
                         outcome.filter(|outcome| outcome.failed && !outcome.fatal)
                     && let Some(cause) = self.optional_remake_failures.remove(dependency)
                 {
+                    if self.grouped_touch_remake_owner.is_some()
+                        && self.makefile_names.contains(dependency)
+                        && visit == PrerequisiteVisit::DebugReplay
+                    {
+                        let depth = state.depth + 2;
+                        self.debug_consider(dependency, dependency, depth);
+                        crate::debug::emit(
+                            &self.output,
+                            crate::debug::Event::RecentlyFailed(dependency, depth),
+                        );
+                        traced_failure = true;
+                    }
                     self.show_retained_optional_failure(dependency, Some(parent.target), cause);
                     self.record_graph_failure(outcome);
                 }
-                if visit == PrerequisiteVisit::DebugReplay
+                if !traced_failure
+                    && visit == PrerequisiteVisit::DebugReplay
                     && let Some(outcome) = outcome.or_else(|| {
                         // A running peer has no cached outcome until its owner finishes.
                         (!self.remaking && self.ordinary_group_peer_pending(dependency))

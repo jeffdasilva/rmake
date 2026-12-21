@@ -269,8 +269,12 @@ class DebugOutputTests(unittest.TestCase):
     def test_static_inventory_and_retained_history_hashes(self):
         models = d.models()
         model_ids = {model.id for model in models}
-        self.assertEqual(len(models), 1061)
-        self.assertEqual(len(model_ids), 1061)
+        self.assertEqual(len(models), 1065)
+        self.assertEqual(len(model_ids), 1065)
+        self.assertIn('debug-remake-grouped-query-touch-interdependent-cycle-required-report', model_ids)
+        self.assertIn('debug-remake-grouped-touch-interdependent-optional-failure', model_ids)
+        self.assertIn('debug-remake-grouped-dry-touch-interdependent-held-success', model_ids)
+        self.assertIn('debug-remake-grouped-touch-interdependent-cycle-failed-edge', model_ids)
         self.assertIn('debug-remake-grouped-touch-overlapping-required-failure-owner-first', model_ids)
         self.assertIn('debug-remake-grouped-touch-overlapping-required-failure-tail-first', model_ids)
         self.assertIn('debug-remake-grouped-dry-touch-overlapping-success-owner-first', model_ids)
