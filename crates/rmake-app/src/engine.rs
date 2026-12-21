@@ -5098,11 +5098,13 @@ impl Engine {
                 && !debug_before_remake.has(Mask::MAKEFILES)
                 && self.job_slots() > 1
                 && self.qualified_unrelated_assumption_dry_handoff(&read_files);
-            let grouped_touch_peer = if modes.touch && self.job_slots() > 1 {
-                self.grouped_touch_remake_peer(&read_files)
-            } else {
-                None
-            };
+            let (grouped_touch_peer, grouped_read_before_tail) =
+                if modes.touch && self.job_slots() > 1 {
+                    self.grouped_touch_remake_peer(&read_files)
+                        .map_or((None, None), |(peer, read)| (Some(peer), read))
+                } else {
+                    (None, None)
+                };
             let remakes_can_overlap = !ordinary_mode
                 || grouped_touch_peer.is_some()
                 || ((!debug_before_remake.has(Mask::MAKEFILES)
@@ -5167,6 +5169,14 @@ impl Engine {
                 .as_ref()
                 .filter(|_| self.parallel_makefile_remakes)
                 .cloned();
+            let grouped_read_before_tail = grouped_read_before_tail
+                .filter(|_| self.parallel_makefile_remakes)
+                .map(|name| (name, self.name_time(name)));
+            let defer_grouped_read = |engine: &Self, name: &[u8]| {
+                grouped_read_before_tail.is_some_and(|(read, _)| {
+                    name == read && engine.completed_grouped_touch_read_time(name).is_some()
+                })
+            };
             let use_required_source_head =
                 parallel_remakes && self.assumptions.is_some() && !modes.active();
             let all_required_sources = use_required_source_head
@@ -6547,9 +6557,12 @@ impl Engine {
                             .double_colon_before
                             .get(name)
                             .is_none_or(Option::is_none);
-                    let record_change = !result.question_outdated
+                    let defer_touch_peer = defer_grouped_read(self, name);
+                    let record_change = !defer_touch_peer
+                        && !result.question_outdated
                         && (live_modes.check_update(result) || discovered_source);
-                    let deferred_write = !record_change
+                    let deferred_write = !defer_touch_peer
+                        && !record_change
                         && result.ran_refresh()
                         && !result.question_outdated
                         && visit_modes.check_update(result);
@@ -7064,7 +7077,9 @@ impl Engine {
                             let completed_in_other_mode = !remake.modes.active()
                                 && result.ran
                                 && result.completion == CompletionTime::AssumeNew;
-                            if remake.modes.check_update(result) || completed_in_other_mode {
+                            if !defer_grouped_read(self, name)
+                                && (remake.modes.check_update(result) || completed_in_other_mode)
+                            {
                                 changed |= self.modified(name) != before
                                     || result.remake_group_peer_updated
                                     || (terminal_named_dry_reap
@@ -7249,6 +7264,14 @@ impl Engine {
             let failed_optional_only = optional_remake_failed && !failed;
             let use_failed_source_clocks =
                 !remake_question && (failed_optional_only || required_remake_failed);
+            if let Some((name, before)) = grouped_read_before_tail
+                && let Some(after) = self.completed_grouped_touch_read_time(name)
+            {
+                // A successful grouped read counts even at its original
+                // timestamp. A later failure compares the completed sample.
+                changed |= (modes.only_touch() && !unsuccessful_remake)
+                    || (use_failed_source_clocks && after != before);
+            }
             if !changed && use_failed_source_clocks {
                 // The failed pass also compares successful source records.
                 // Preserve the group's sample through later physical writes.
@@ -7985,7 +8008,21 @@ impl Engine {
         }
     }
 
-    fn grouped_touch_remake_peer(&self, read_files: &[(Makefile, bool)]) -> Option<Vec<u8>> {
+    fn completed_grouped_touch_read_time(&self, name: &[u8]) -> Option<Option<SystemTime>> {
+        self.database_branch_outcomes
+            .get(&(name.to_vec(), 0))
+            .filter(|outcome| {
+                outcome.ran
+                    && outcome.database_result == DatabaseResult::ObservedGroup
+                    && outcome.terminal_verdict().is_none()
+            })
+            .map(|outcome| outcome.time)
+    }
+
+    fn grouped_touch_remake_peer<'files>(
+        &self,
+        read_files: &'files [(Makefile, bool)],
+    ) -> Option<(Vec<u8>, Option<&'files [u8]>)> {
         let [(primary, false), includes @ ..] = read_files else {
             return None;
         };
@@ -8021,6 +8058,7 @@ impl Engine {
         });
         let source = updates.next()?;
         let named = updates.next()?;
+        let trailing = updates.next();
         if updates.next().is_some()
             || source.location.is_none()
             || source.optional
@@ -8083,6 +8121,40 @@ impl Engine {
             .then_some((group, &rule.dependencies))
         };
         let (owner_group, owner_inputs) = explicit_group(peer)?;
+        // A trailing include can wait for the owner when its other
+        // prerequisites cannot dispatch independent recipe work.
+        if let Some(trailing) = trailing {
+            let rule = self.database.rules.get(&trailing.name)?;
+            if owner_group.double_id.is_none()
+                || source_rule.recipes.is_some()
+                || trailing.location.is_none()
+                || self.has_requested_goal_name(&trailing.name)
+                || rule.secondary.is_some()
+                || rule.group.is_some()
+                || rule.double_colon.is_some()
+                || !rule.recipes.as_deref().is_none_or(single_command)
+                || !rule
+                    .dependencies
+                    .iter()
+                    .any(|dep| dep.name == peer && !dep.hidden)
+                || !rule.dependencies.iter().all(|dep| {
+                    !dep.hidden
+                        && (dep.name == peer
+                            || self.simple_remake_prerequisite(dep, &[])
+                            || (self.plain_implicit_basename(&dep.name)
+                                && self.special(b".PHONY", &dep.name, false)
+                                && self.database.rules.get(&dep.name).is_some_and(|leaf| {
+                                    leaf.secondary.is_none()
+                                        && leaf.group.is_none()
+                                        && leaf.double_colon.is_none()
+                                        && leaf.dependencies.is_empty()
+                                        && leaf.recipes.is_none()
+                                })))
+                })
+            {
+                return None;
+            }
+        }
         let named_name = named.name.as_slice();
         if !owner_group.targets.iter().any(|target| target == peer)
             || !owner_group
@@ -8114,7 +8186,7 @@ impl Engine {
                             && inputs == owner_inputs
                     })
             })
-            .then(|| peer.to_vec())
+            .then(|| (peer.to_vec(), trailing.map(|_| named_name)))
     }
 
     fn ordinary_mode_remakes_settle(
@@ -17789,12 +17861,17 @@ impl Engine {
                 state.depth = depth;
                 state.combined.debug_reentered_double_colon = true;
             }
-            // The completed command still belongs to this chain until
-            // its branch result is folded into the file outcome.
-            let settled_touch_owner = (self.grouped_touch_remake_owner.as_deref() == Some(target)
+            // The running or completed command still belongs to this chain
+            // until its branch result is folded into the file outcome.
+            let touch_owner_visit = if self.grouped_touch_remake_owner.as_deref() == Some(target)
                 && state.awaiting_recipe
-                && !self.parallel_jobs.contains_key(target))
-            .then_some(state.combined);
+            {
+                let running = self.parallel_jobs.contains_key(target);
+                (!running || visit != BuildVisit::RevisitPrerequisite)
+                    .then_some((state.combined, running))
+            } else {
+                None
+            };
             // The initial scan already visited this chain through another
             // goal. The first consumer owns any remaining declarations.
             if shared_goal && state.awaiting_recipe {
@@ -17809,7 +17886,7 @@ impl Engine {
                     return outcome;
                 }
             }
-            if let Some(outcome) = settled_touch_owner {
+            if let Some((outcome, running)) = touch_owner_visit {
                 use crate::debug::{Event, emit};
 
                 let debug_depth = depth + 1;
@@ -17819,7 +17896,9 @@ impl Engine {
                     self.debug_consider(target, considering_name, debug_depth);
                     emit(
                         &self.output,
-                        if outcome.failed || outcome.question_outdated {
+                        if running {
+                            Event::StillUpdating(target, debug_depth)
+                        } else if outcome.failed || outcome.question_outdated {
                             Event::RecentlyFailed(target, debug_depth)
                         } else {
                             Event::Already(target, debug_depth)
