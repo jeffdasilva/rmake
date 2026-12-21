@@ -119,9 +119,24 @@ the edited input tree and the watched outputs must be absent. Rebuilding
 must restore the same file bytes and modes and pass the checksum smoke
 again. The set of compiler objects can vary with the host architecture.
 
+After its clean rebuild, the xxHash profile also stages the upstream static
+SDK in a disposable `DESTDIR`. A directory blocks installation of `libxxhash.pc`.
+Keep-going must still stage the archive and public headers. Once the blocker is
+removed, retrying only the pkg-config install target must preserve the generated
+metadata, the built CLI, and the other staged files. A native client then
+reports the versions from both the installed header and the staged archive.
+
 The serial [zlib 1.3.2](https://zlib.net/) profile watches `adler32.o`, `libz.a`
 and `minigzip`, then checks a compression/decompression round trip. Both serial
 profiles append an original comment to their watched header to trigger a rebuild.
+
+The serial zlib profile also stages the static archive, headers, manual, and
+pkg-config file in a disposable `DESTDIR`. A directory blocks the final
+`zlib.pc` removal. The upstream uninstall must remove the other four files
+before reporting the obstruction. Removing the blocker and restoring the
+original pkg-config file lets a second uninstall finish in the same stage.
+Reinstall must reproduce the full package while preserving the build and
+an unrelated staged file.
 
 The parallel static zlib profile builds position-independent objects with
 `-O0 -g0 -fPIC`. After the header rebuild and compression check, the runner
@@ -314,9 +329,31 @@ name. Its reports capture the FIFO path and its escaped spelling in
 [GNU gzip 1.14](https://lists.gnu.org/archive/html/info-gnu/2025-04/msg00007.html)
 uses a common configure preparation with dependency tracking. The profiles build
 through `lib` and the top-level executable targets and watch `zip.o` and `gzip`.
+Both GNU gzip profiles accept `--cc` with an explicit case selection. A private
+compiler launcher lets configure use the selected executable even if its path
+has spaces. The build uses the generated compiler binding, including any C
+dialect option selected by configure. The report records that binding and
+requires it to agree in the root, library, and tests Makefiles.
+
 The `tailor.h` change replaces the compressed frame's Linux OS byte `3` with
 `255`. Executable checks verify both values and a nonempty round trip. The
 parallel profile also requires the exact upstream recursive announcements.
+
+The serial gzip profile also rebuilds `zgrep` and `zdiff` through the upstream
+`.in` suffix rule. A blocked `zgrep-t` makes the recipe remove the stale
+script and fail while keep-going regenerates `zdiff`. Retry must create only
+`zgrep`. Both generated scripts must report the updated version and run
+against compressed input with the existing gzip executable.
+
+Run `make test-integration-staged-gzip` to install the rebuilt serial profile
+in a disposable `DESTDIR=stage`. The gate checks all 25 installed files
+against their built inputs, including the `gunzip` and `uncompress` hardlink
+and the executable and manual modes. It runs `gzip`, `gunzip`, `zcat` and
+`uncompress` with only the staged directory on `PATH` and checks the rebuilt
+frame and recovered payload. Uninstall must preserve the build and an
+unrelated staged file. Reinstall must reproduce the package and pass the
+installed command checks again. The pinned upstream install hook requires a
+staging path without spaces.
 
 [GNU Patch 2.8](https://lists.gnu.org/archive/html/info-gnu/2025-03/msg00014.html)
 configures once per profile and builds through `lib`, `src` and `tests`. It watches
@@ -367,6 +404,22 @@ gnu-make-4.4.1-parallel-fifo --cc /path/to/cc` to `tools/integration.py`.
 
 The native AArch64 glibc job runs the ordinary GNU Make FIFO integration
 profile with the optimized rmake build and retains the comparison report.
+
+In the GNU Make FIFO profile, the upstream documentation recipe also updates
+`version.texi` from a controlled source date. A directory blocks the final
+`stamp-vti` copy. The failed recipe must leave the generated version file and
+remove its temporary files. Retry must create the stamp without rewriting the
+version file. Subsequent query and build invocations must preserve both files
+and the shipped Info manual.
+
+Run `make test-integration-mixed-patch` to alternate GNU Make and rmake at
+each recursion depth of the pinned GNU Patch FIFO build. Two repeat GNU runs
+establish the reference before the mixed runs start with each engine in turn.
+The report retains the seven handoffs from each fresh build, no-op, and
+version rebuild. Each handoff must use the selected binary, directory,
+target, and exported flags, and share the original private FIFO. The
+campaign compares the full build streams and filesystem and verifies the
+watched timestamps and both executable checks.
 
 ### GNU sed
 
