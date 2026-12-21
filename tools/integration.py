@@ -904,6 +904,88 @@ def staged_sdk_module(step, work, files, command):
             'retained_files': retained, 'load_drivers': [staged, command[0]]}
 
 
+def xxhash_staged_sdk_retry(step, work, files, command):
+    if any('work/' + name in files for name in ('libxxhash.pc', 'libxxhash.a', 'stage', 'sdk-client')):
+        raise h.HarnessError('xxHash SDK install requires fresh build and stage paths')
+    cli = retained_file_metadata(work, ('xxhsum', *(path.name for path in work.glob('*.o'))))
+    blocker_name = 'stage/usr/lib/pkgconfig/libxxhash.pc'
+    blocker = work / blocker_name
+    stage = work / 'stage'
+    blocker.mkdir(parents=True)
+    for directory in (stage, stage / 'usr', stage / 'usr/lib', blocker.parent):
+        directory.chmod(0o755)
+    marker = blocker / 'keep'
+    marker.write_bytes(b'owned xxHash pkg-config obstruction\n')
+    marker_metadata = retained_file_metadata(work, (blocker_name + '/keep',))
+    prepared = files | h.snapshot({'work/stage': stage})
+
+    template = files['work/libxxhash.pc.in']
+    metadata = base64.b64decode(template['content'])
+    substitutions = {b'@PREFIX@': b'/usr', b'@EXECPREFIX@': b'${prefix}',
+                     b'@INCLUDEDIR@': b'${prefix}/include',
+                     b'@LIBDIR@': b'${exec_prefix}/lib', b'@VERSION@': b'0.8.3'}
+    for token, value in substitutions.items():
+        metadata = metadata.replace(token, value)
+    pc = dict(template, mode=0o644, size=len(metadata), sha256=hashlib.sha256(metadata).hexdigest(),
+              content=base64.b64encode(metadata).decode('ascii'))
+
+    install = [*command[:-1], '-s', 'DESTDIR=stage', 'PREFIX=/usr']
+    failed = step('xxhash-sdk-install-failed',
+                  [*install, '-k', 'install_libxxhash.pc', 'install_libxxhash.a', 'install_libxxhash.includes'],
+                  expected_status=2)
+    archive = failed.filesystem.get('work/libxxhash.a', {})
+    if archive.get('type') != 'file' or not base64.b64decode(archive['content']).startswith(b'!<arch>\n'):
+        raise h.HarnessError('xxHash keep-going install did not build the static archive')
+    payload = {'work/libxxhash.pc': pc, 'work/libxxhash.a': archive,
+               'work/stage/usr/lib/libxxhash.a': dict(archive, mode=0o644),
+               'work/stage/usr/include': {'type': 'directory', 'mode': 0o755}}
+    for name in ('xxhash.h', 'xxh3.h'):
+        payload['work/stage/usr/include/' + name] = dict(files['work/' + name], mode=0o644)
+    error = (f"install: cannot overwrite directory '{blocker_name}' with non-directory\n"
+             'make: *** [Makefile:642: install_libxxhash.pc] Error 1\n').encode('ascii')
+    if (failed.stdout != b'creating pkgconfig\nInstalling pkgconfig\nInstalling libxxhash.a\n'
+            or failed.stderr != error or failed.filesystem != prepared | payload
+            or retained_file_metadata(work, cli | marker_metadata) != cli | marker_metadata):
+        raise h.HarnessError('failed xxHash SDK install must stage its archive and headers and preserve existing files')
+
+    installed = [name.removeprefix('work/') for name, entry in payload.items() if entry['type'] == 'file']
+    retained = cli | retained_file_metadata(work, installed)
+    marker.unlink()
+    blocker.rmdir()
+    expected = prepared | payload | {'work/' + blocker_name: pc}
+    del expected['work/' + blocker_name + '/keep']
+    retry = step('xxhash-sdk-install-retry', [*install, 'install_libxxhash.pc'])
+    if (not validate_smoke(retry, b'Installing pkgconfig\n') or retry.filesystem != expected
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('xxHash SDK retry must install only its generated pkg-config file')
+
+    client_dir = work / 'sdk-client'
+    client_dir.mkdir()
+    (client_dir / 'Makefile').write_text(
+        '.PHONY: check\n'
+        'check: client\n'
+        '\t./client\n'
+        'client: check.c ../stage/usr/include/xxhash.h ../stage/usr/lib/libxxhash.a\n'
+        '\t$(CC) $(CFLAGS) $(LDFLAGS) -I../stage/usr/include check.c ../stage/usr/lib/libxxhash.a -o $@\n')
+    (client_dir / 'check.c').write_text(
+        '#include <stdio.h>\n'
+        '#include <xxhash.h>\n'
+        'int main(void) {\n'
+        '    printf("%u %u\\n", XXH_VERSION_NUMBER, XXH_versionNumber());\n'
+        '    return 0;\n'
+        '}\n')
+    expected |= h.snapshot({'work/sdk-client': client_dir})
+    retained |= retained_file_metadata(work, (blocker_name, 'sdk-client/Makefile', 'sdk-client/check.c'))
+    checked = step('xxhash-sdk-client', [*command[:-1], '-s', '-rR', '-C', 'sdk-client', 'check'], 30)
+    executable = checked.filesystem.get('work/sdk-client/client', {})
+    if (not validate_smoke(checked, b'803 803\n') or executable.get('type') != 'file'
+            or not executable['mode'] & 0o111 or not base64.b64decode(executable['content']).startswith(b'\x7fELF')
+            or checked.filesystem != expected | {'work/sdk-client/client': executable}
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('client must build and run against the installed xxHash SDK')
+    return {'preserved': retained, 'installed_metadata_sha256': pc['sha256'], 'client_sha256': executable['sha256']}
+
+
 def rebuilt_header(project, original):
     change = project.get('header_rebuild')
     if change is None:
@@ -1124,6 +1206,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     alias_recovery = (clean_rebuild or {}).get('cli_alias_recovery')
     if alias_recovery:
         expected_steps += 4
+    xxhash_sdk = project['id'] == 'xxhash-0.8.3'
+    if xxhash_sdk:
+        expected_steps += 3
     if clean_rebuild is not None:
         expected_steps += 3
         stdout = ('\n'.join(clean_rebuild['stdout_lines']) + '\n').encode()
@@ -1401,6 +1486,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                         check(['clean and rebuild modified the checksum manifest or its inputs'])
                 if not validate_smoke(clean_smoke, expected_clean_smoke):
                     check(['independent clean rebuild executable smoke bytes'])
+                elif xxhash_sdk:
+                    run['staged_sdk_recovery'] = xxhash_staged_sdk_retry(
+                        step, runtime / 'work', clean_smoke.filesystem, command)
             if gzip_stage:
                 run['staged_reinstall_witness'] = staged_gzip_commands(
                     step, runtime / 'work', smoke.filesystem, command, [sys.executable, str(GZIP_STAGE_SMOKE)],
