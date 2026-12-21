@@ -23547,6 +23547,25 @@ impl Engine {
                         TouchCompletion::Physical => DatabaseResult::PhysicalTouch,
                     };
                 }
+                if execution.touch == TouchCompletion::Physical
+                    && self.remaking
+                    && !self.options.dry_run
+                    && !self.options.question
+                    && branch.is_none()
+                    && execution.status == Status::Success
+                    && outcome.completion == CompletionTime::AssumeNew
+                    && self.makefile_names.contains(target)
+                    && self.has_requested_goal_name(target)
+                    && let Some(group) = &rule.group
+                    && group.implicit_identity.is_none()
+                    && group.targets.iter().all(|peer| {
+                        peer == target || !self.makefile_names.contains(self.aliases.resolve(peer))
+                    })
+                {
+                    // The pre-restart dump retains the selected touch. The
+                    // next read observes the physical source time again.
+                    outcome.database_result = DatabaseResult::TouchedTarget;
+                }
                 if execution.simulated_completion_time {
                     outcome.database_result = DatabaseResult::SimulatedRecipeCompletion;
                 } else if execution.failed_serial_child && execution.status == Status::Failure {
