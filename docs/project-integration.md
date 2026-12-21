@@ -43,7 +43,7 @@ with `--oracle PATH` and its verified profile with `--oracle-profile PATH`.
 Without the profile option, the runner uses the current checkout's profile.
 
 To compare an alternate C compiler, select any combination of xxHash, zlib,
-bzip2 and Lua profiles. Supply the compiler executable and name each profile
+bzip2, Lua and GNU Patch profiles. Supply the compiler executable and name each profile
 explicitly.
 
 ```sh
@@ -272,6 +272,11 @@ python3 tools/integration.py --mixed-lua --case lua-5.4.9-parallel-fifo \
   --candidate target/release/rmake --report artifacts/integration/mixed-lua-fifo.json
 ```
 
+The x86-64 dynamic musl job runs this campaign with its verified GNU Make
+and rmake executables. The Lua programs use the host C compiler, and the
+recursive probe uses the host Python interpreter. The job retains the
+mixed comparison separately from the ordinary Lua reports.
+
 Both the two-slot pipe profile and four-slot FIFO profile run by default
 in this separate campaign. The runner compares two all-GNU runs, a GNU
 parent calling rmake and then GNU, and an rmake parent calling GNU and
@@ -299,6 +304,11 @@ including their identities and timestamps. The rebuilt interpreter must
 pass the version and sorting check again. An unexpected GNU observation
 stops the campaign before another engine starts.
 
+The native AArch64 glibc job runs both jobserver profiles with the development
+and optimized Make engines using a temporary directory with spaces in its
+name. Its reports capture the FIFO path and its escaped spelling in
+`MAKEFLAGS` at both recursive levels.
+
 ### GNU gzip, Patch and Make
 
 [GNU gzip 1.14](https://lists.gnu.org/archive/html/info-gnu/2025-04/msg00007.html)
@@ -316,6 +326,18 @@ apply a unified diff to produce the expected file. The parallel profile retains
 exact directory announcements. The x86-64 dynamic musl job runs this FIFO
 profile with musl GNU Make and rmake and retains the full comparison report.
 The project executable uses the host compiler, and recipes use the host shell.
+
+Both GNU Patch profiles accept an explicitly selected compiler. The runner
+passes the compiler to `configure` and checks the generated `CC` setting in
+the top-level, library, source and test Makefiles before starting either
+Make engine. The compiler path uses the same character set as zlib.
+
+```sh
+python3 tools/integration.py --cc /usr/bin/clang-19 \
+  --case patch-2.8 --case patch-2.8-parallel-fifo \
+  --candidate target/release/rmake --stop-on-unexpected-gnu \
+  --report artifacts/integration/patch-clang.json
+```
 
 The GNU Make profiles use the same release archive as the pinned reference,
 with their own dependency-tracking configuration and Guile/NLS disabled.
