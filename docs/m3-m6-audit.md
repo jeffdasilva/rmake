@@ -1981,7 +1981,7 @@ interfaces retain their separate compatibility and correctness requirements.
 
 **Evidence**
 
-The [pinned project corpus](project-integration.md) defines 20 profiles across
+The [pinned project corpus](project-integration.md) defines 21 profiles across
 ten projects, including serial builds and recursive builds with shared
 jobservers. Build profiles compare exact outputs across fresh builds,
 no-ops and incremental rebuilds, with independent executable checks.
