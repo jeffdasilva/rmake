@@ -9257,6 +9257,25 @@ impl Engine {
     }
 
     fn report_goal(&self, goal: &[u8], started_command: bool, outcome: Outcome, cached: bool) {
+        let parallel_head = self
+            .parallel_goal_rule(goal)
+            .and_then(Self::explicit_double_colon_head);
+        // A later declaration can fail under -k after the first succeeded.
+        // Use the head's status for this goal summary while preserving the
+        // combined failure for the invocation's exit status.
+        let outcome = if !started_command
+            && outcome.failed
+            && !outcome.fatal
+            && self.options.keep_going
+            && parallel_head.is_some()
+        {
+            self.database_branch_outcomes
+                .get(&(self.aliases.resolve(goal).to_vec(), 0))
+                .copied()
+                .unwrap_or(outcome)
+        } else {
+            outcome
+        };
         if outcome.fatal || (outcome.failed && cached) {
             return;
         }
@@ -9365,17 +9384,11 @@ impl Engine {
                             && merged_report.is_none()
                             && !self.aliases.contains_source_or_destination(goal)
                             && rmake_core::filenames::archive_parts(goal).is_none()
-                            && branches.iter().all(|branch| {
-                                branch.group.is_none()
-                                    && branch.stem.is_none()
-                                    && branch.secondary.is_none()
-                                    && branch.implicit_pattern.is_none()
-                                    && !branch.default_recipe
-                            })
+                            && let Some(head) = Self::explicit_double_colon_head(rule)
                         {
                             // A previous prerequisite or goal visit does not
                             // change which declaration supplies the summary.
-                            return branches.first().is_some_and(|head| head.recipes.is_some());
+                            return head.recipes.is_some();
                         }
                         branches.iter().any(|branch| branch.recipes.is_some())
                     })
@@ -9384,7 +9397,7 @@ impl Engine {
             // new name already has a recipe in the destination record.
             let has_recipe = match merged_report {
                 Some(MergedGoalReport::CompletedSource { had_recipe, .. }) => *had_recipe,
-                _ => declared_recipe,
+                _ => parallel_head.map_or(declared_recipe, |head| head.recipes.is_some()),
             } && !self.special(b".PHONY", identity, false);
             let goal = reported_goal;
             let message = if has_recipe {
@@ -13625,8 +13638,14 @@ impl Engine {
     }
 
     fn late_goal_merge_owners(&self, from: &[u8], to: &[u8]) -> Option<MergedGoalOwners> {
+        let parallel_head = self
+            .parallel_goal_rule(from)
+            .and_then(Self::explicit_double_colon_head);
         let eligible = if self.parallel_graph() {
             self.parallel_search_goal(from)
+                || (parallel_head.is_some()
+                    && self.vpath_searchable(from)
+                    && !self.special(b".PHONY", from, false))
         } else {
             self.gpath_match(from, to)
         };
@@ -13685,11 +13704,14 @@ impl Engine {
             source,
             destination,
             destination_unattempted,
-            source_had_recipe: rule.recipes.is_some()
-                || rule
-                    .double_colon
-                    .as_ref()
-                    .is_some_and(|branches| branches.iter().any(|branch| branch.recipes.is_some())),
+            source_had_recipe: if let Some(head) = parallel_head {
+                head.recipes.is_some()
+            } else {
+                rule.recipes.is_some()
+                    || rule.double_colon.as_ref().is_some_and(|branches| {
+                        branches.iter().any(|branch| branch.recipes.is_some())
+                    })
+            },
         })
     }
 
@@ -13721,22 +13743,43 @@ impl Engine {
         }
     }
 
-    fn ordinary_parallel_goal(&self, goal: &[u8]) -> bool {
+    fn parallel_goal_rule(&self, goal: &[u8]) -> Option<&Rule> {
         if !self.parallel_graph()
             || !self.ordinary_implicit_update()
             || self.assumptions.is_some()
             || !self.has_requested_goal_name(goal)
         {
-            return false;
+            return None;
         }
         let name = self.aliases.resolve(goal);
-        rmake_core::filenames::archive_parts(name).is_none()
-            && self.database.rules.get(name).is_some_and(|rule| {
-                rule.double_colon.is_none()
-                    && rule.group.is_none()
-                    && rule.implicit_pattern.is_none()
+        if rmake_core::filenames::archive_parts(name).is_some() {
+            return None;
+        }
+        self.database.rules.get(name)
+    }
+
+    fn ordinary_parallel_goal(&self, goal: &[u8]) -> bool {
+        self.parallel_goal_rule(goal).is_some_and(|rule| {
+            rule.double_colon.is_none()
+                && rule.group.is_none()
+                && rule.implicit_pattern.is_none()
+                && !self.special(b".PHONY", self.aliases.resolve(goal), false)
+        })
+    }
+
+    // The first declaration determines whether to report an up-to-date
+    // goal, even when a later declaration supplies the only recipe.
+    fn explicit_double_colon_head(rule: &Rule) -> Option<&Rule> {
+        let branches = rule.double_colon.as_ref()?;
+        branches.first().filter(|_| {
+            branches.iter().all(|branch| {
+                branch.group.is_none()
+                    && branch.stem.is_none()
+                    && branch.secondary.is_none()
+                    && branch.implicit_pattern.is_none()
+                    && !branch.default_recipe
             })
-            && !self.special(b".PHONY", name, false)
+        })
     }
 
     // Observe the completed file at its own position in the goal scan.
