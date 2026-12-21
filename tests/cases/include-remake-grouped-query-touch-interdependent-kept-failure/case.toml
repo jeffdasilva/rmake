@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-grouped-query-touch-interdependent-kept-failure"
+requirement = "includes.remake"
+candidate = "required"
+description = "A failed optional include blocks a required read through a recipe-less intermediary. The grouped peer's earlier timestamp still causes a reread after the failed recipe restores its clock."
+provenance = "Original interdependent include remake checked with two pinned GNU Make 4.4.1 runs in reset workspaces."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-k", "-q", "-t", "child.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "pass [] value [old] done []\npass [1] value [new] done [owner.done tail1.done]\n"
+stderr = "make: *** No rule to make target 'tail1.mk', needed by 'middle.mk'.\nMakefile:7: Failed to remake makefile 'tail2.mk'.\n"

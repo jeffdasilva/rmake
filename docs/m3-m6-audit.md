@@ -815,8 +815,19 @@ it ends the pass at its original clock. A required worker reaped under the
 retained mode then supplies a logical completion clock, even if its recipe
 leaves every makefile timestamp fixed. A stopped optional include waits for
 its already-running grouped prerequisite before reporting its own failure.
-References from one trailing include to another, inferred prerequisites
-and multi-command continuations still need qualification.
+Ordinary trailing sources can also depend on one another through normal
+or order-only prerequisites. The [reverse-order chain](../tests/cases/include-remake-grouped-touch-interdependent-reverse-same-clock/Makefile)
+reads three files before updating them in dependency order at their
+original clocks. The [kept failure](../tests/cases/include-remake-grouped-query-touch-interdependent-kept-failure/Makefile)
+reports the intermediary that depended on the failed optional read and
+rereads using the grouped peer's earlier sample. Held traces cover an
+optional failure while the owner is still running and a successful
+dependent read after both workers finish. A cycle control preserves the
+single dropped edge and the prerequisite visits before a stopped failure.
+A required read first reached through an optional source reports its
+cached failure with the original prerequisite's consumer when revisited.
+Verbose traversal through an ordinary trailing source's `.WAIT` barrier,
+inferred prerequisites and multi-command continuations still need qualification.
 
 Extend coverage of expanded source identities and combinations of load limits,
 grouped remakes, build modes and debug output. Tests now cover
