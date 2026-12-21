@@ -3,6 +3,63 @@
 schema_version = 1
 
 [[case]]
+id = "reader-preload-open-fails-before-abort"
+makefile = "invalid syntax\n"
+records = []
+flags = ["-p", "MAKEFILES=missing.mk"]
+status = 2
+stderr = "Makefile:1: *** missing separator.  Stop.\n"
+explicit_goal = false
+
+[[case]]
+id = "reader-eval-include-open-fails-before-abort"
+makefile = "all: ; @:\n"
+records = []
+flags = ["-p", "--eval=-include missing.mk\ninvalid syntax"]
+status = 2
+stderr = "make: *** missing separator.  Stop.\n"
+explicit_goal = false
+
+[[case]]
+id = "reader-include-open-fails-before-abort"
+makefile = "include missing.mk\ninvalid syntax\n"
+records = []
+flags = ["-p"]
+status = 2
+stderr = "Makefile:2: *** missing separator.  Stop.\n"
+explicit_goal = false
+
+[[case]]
+id = "reader-named-open-fails-before-abort"
+makefile = "all: ; @:\n"
+records = ["all:"]
+flags = ["-p", "-f", "missing.mk", "-f", "old"]
+status = 2
+stderr = "make: missing.mk: No such file or directory\nold:1: *** missing separator.  Stop.\n"
+explicit_goal = false
+
+[[case]]
+id = "reader-successful-reopen-clears-missing-clock"
+makefile = '''
+$(file >reopened.mk,# now readable)
+include reopened.mk
+DROP := $(shell rm reopened.mk)
+invalid syntax
+'''
+records = []
+flags = ["-p", "MAKEFILES=reopened.mk"]
+status = 2
+stderr = "Makefile:4: *** missing separator.  Stop.\n"
+explicit_goal = false
+
+[[case]]
+id = "reader-preload-open-fails-before-remake"
+makefile = "all: ; @:\n"
+records = ["all:"]
+flags = ["-p", "MAKEFILES=missing.mk"]
+explicit_goal = false
+
+[[case]]
 id = "active-and-unused"
 makefile = '''
 all: n z n | n gate n gate ; @printf '%s\n' 'values[$<][$+][$^][$?][$|]' > seen
