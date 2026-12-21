@@ -17752,8 +17752,10 @@ impl Engine {
             // when the last declaration finishes during this call.
             let earlier_goal = state.depth == 0 && depth != 0;
             // A repeat can reach a completed first recipe before the
-            // original goal resumes the chain. Its permanent search
-            // result then supplies the next declaration's name.
+            // original goal resumes the chain. Like a prerequisite,
+            // the repeat searches before starting the next declaration.
+            // A permanent name carries through to that declaration, but
+            // an unvisited input takes over without the remaining recipes.
             let repeated_head = visit == BuildVisit::RepeatedDeclarations
                 && state.awaiting_recipe
                 && state.depth == 0
@@ -17778,10 +17780,18 @@ impl Engine {
             if repeated_head
                 && !self.parallel_jobs.contains_key(target)
                 && let Some(head) = self.file_traversals.outcome(target).copied()
-                && let Some(ParallelHeadSearch::Permanent(name)) =
-                    self.parallel_head_search(target, head, false)
+                && let Some(search) = self.parallel_head_search(target, head, true)
             {
-                self.resolved_names.insert(target.to_vec(), name);
+                match search {
+                    ParallelHeadSearch::Permanent(name) => {
+                        self.resolved_names.insert(target.to_vec(), name);
+                    }
+                    ParallelHeadSearch::MergeWithInput => {
+                        if let Some(chain) = self.pending_double_colon.get_mut(target) {
+                            chain.branches.clear();
+                        }
+                    }
+                }
             }
             let result = self.resume_double_colon(target);
             if earlier_goal && let Some(head) = self.successful_parallel_goal_head(target, result) {
@@ -20242,7 +20252,7 @@ impl Engine {
         &mut self,
         target: &[u8],
         result: Outcome,
-        as_prerequisite: bool,
+        allow_input_merge: bool,
     ) -> Option<ParallelHeadSearch> {
         if !result.ran_refresh()
             || result.failed
@@ -20256,7 +20266,7 @@ impl Engine {
             || rmake_core::filenames::archive_parts(target).is_some()
             || !self.implicit_vpath_directories(target).any(|dir| {
                 self.gpath_dirs.contains(dir)
-                    || (as_prerequisite
+                    || (allow_input_merge
                         && self
                             .database
                             .file_records
@@ -20278,7 +20288,7 @@ impl Engine {
                 .gpath_match(target, &name)
                 .then_some(ParallelHeadSearch::Permanent(name));
         }
-        (as_prerequisite
+        (allow_input_merge
             && !self.record_is_target(&name)
             && self.file_traversals.visit(&name).is_none()
             && !self.file_traversals.has_outcome(&name))
