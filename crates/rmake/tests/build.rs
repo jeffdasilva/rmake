@@ -75,6 +75,52 @@ fn executable_fixture(path: &Path, contents: &str, mode: u32) {
 }
 
 #[test]
+fn database_distinguishes_absent_archives_from_their_missing_members() {
+    for (present, expected) in [
+        (false, "#  Modification time never checked."),
+        (true, "#  File does not exist."),
+    ] {
+        for parallel in [false, true] {
+            for late in [false, true] {
+                let enable_database = if late { "$(eval MAKEFLAGS += -p)" } else { "" };
+                let makefile = format!(
+                    "all: lib.a(item.o) ; @:\nlib.a(item.o): ; @{enable_database}printf '%s\\n' '$@($%)' > seen\n"
+                );
+                let project = Project::new(makefile.as_bytes());
+                let archive = project.0.join("lib.a");
+                if present {
+                    fs::write(&archive, b"!<arch>\n").unwrap();
+                }
+                let mut command = project.command();
+                if parallel {
+                    command.args(["-j2", "--jobserver-style=pipe"]);
+                }
+                if !late {
+                    command.arg("-p");
+                }
+                let output = command.output().unwrap();
+                assert!(output.status.success(), "{:?}", output.stderr);
+                assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+                let stdout = String::from_utf8(output.stdout).unwrap();
+                let (_, record) = stdout.split_once("\nlib.a(item.o):\n").unwrap();
+                let (record, _) = record.split_once("\n\n").unwrap();
+                assert!(record.lines().any(|line| line == expected), "{record}");
+                assert!(record.contains("#  Successfully updated."), "{record}");
+                assert_eq!(
+                    fs::read(project.0.join("seen")).unwrap(),
+                    b"lib.a(item.o)\n"
+                );
+                if present {
+                    assert_eq!(fs::read(archive).unwrap(), b"!<arch>\n");
+                } else {
+                    assert!(!archive.exists());
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn database_clocks_follow_timezone_changed_by_a_loaded_module() {
     let project = Project::new(b"load ./clock_shift.so\ntarget:\nsource:\n");
     fs::write(
@@ -1296,6 +1342,125 @@ fn assumed_new_phony_goal_compares_inputs_before_skipping_its_recipe() {
         "{stdout}"
     );
     assert!(!project.0.join("app").exists());
+}
+
+#[test]
+fn a_later_consumer_can_bind_an_unbuilt_inferred_intermediate() {
+    let cases = [
+        (
+            "left",
+            20,
+            8,
+            &["first", "second"][..],
+            "rmake: 'first' is up to date.\n",
+            "leaf RIGHT\nright\nsecond\n",
+        ),
+        (
+            "left",
+            20,
+            20,
+            &["first", "second", "leaf"][..],
+            "rmake: 'first' is up to date.\nrmake: 'second' is up to date.\n",
+            "leaf RIGHT\n",
+        ),
+        (
+            "left right",
+            8,
+            20,
+            &["first", "second"][..],
+            "rmake: 'second' is up to date.\n",
+            "leaf LEFT\nleft\nright\nfirst\n",
+        ),
+    ];
+    for (first_list, first_time, second_time, goals, stdout, seen) in cases {
+        let source = format!(
+            ".SECONDARY: left right leaf\nleft: SCOPE = LEFT\nright: SCOPE = RIGHT\n\
+             first: {first_list} ; @$(file >>events,$@):\nsecond: right ; @$(file >>events,$@):\n\
+             left right: leaf ; @$(file >>events,$@):\nl%: seed ; @$(file >>events,$@ $(SCOPE)):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for (name, clock) in [
+            ("first", first_time),
+            ("second", second_time),
+            ("leaf", 5),
+            ("seed", 10),
+        ] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project.command().args(goals).output().unwrap();
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(fs::read(project.0.join("events")).unwrap(), seen.as_bytes());
+    }
+}
+
+#[test]
+fn a_searched_secondary_supplies_its_clock_to_later_consumers() {
+    let rules = ".SECONDARY: x y leaf\n\
+        out: x y ; @$(file >>events,out):\nother: y ; @$(file >>events,other):\n\
+        x y: leaf ; @$(file >>events,mid=$@ $^ $?):\nleaf: seed ; @$(file >>events,leaf=$@):\n\
+        writer: ; @$(file >leaf,local):\n";
+    let cases = [
+        (
+            &["-q", "out", "other"][..],
+            12,
+            1,
+            "",
+            Some("mid=y src/leaf src/leaf\n"),
+            false,
+        ),
+        (&["-q", "out", "other"][..], 21, 0, "", None, false),
+        (
+            &["-j2", "-q", "--jobserver-style=pipe", "out", "other"][..],
+            12,
+            1,
+            "",
+            Some("mid=y src/leaf src/leaf\n"),
+            false,
+        ),
+        (&["-j2", "-q", "out", "other"][..], 21, 0, "", None, false),
+        (
+            &["out", "writer", "other"][..],
+            12,
+            0,
+            "rmake: 'out' is up to date.\n",
+            Some("mid=y src/leaf src/leaf\nother\n"),
+            true,
+        ),
+    ];
+    for paths in ["VPATH = src\n", "VPATH = src\nGPATH = src\n"] {
+        let source = format!("{paths}{rules}");
+        for (args, other_time, status, stdout, events, writer) in cases {
+            let project = Project::new(source.as_bytes());
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [
+                ("out", 20),
+                ("other", other_time),
+                ("src/leaf", 15),
+                ("seed", 10),
+            ] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+            let result = project.command().args(args).output().unwrap();
+            assert_eq!(result.status.code(), Some(status), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            let seen = project.0.join("events");
+            if let Some(events) = events {
+                assert_eq!(fs::read(&seen).unwrap(), events.as_bytes());
+            } else {
+                assert!(!seen.exists());
+            }
+            assert_eq!(fs::read(project.0.join("src/leaf")).unwrap(), b"src/leaf");
+            let local = project.0.join("leaf");
+            if writer {
+                assert_eq!(fs::read(&local).unwrap(), b"local\n");
+            } else {
+                assert!(!local.exists());
+            }
+        }
+    }
 }
 
 #[test]
@@ -4734,6 +4899,203 @@ fn explicit_secondary_search_observes_the_new_key_when_its_turn_arrives() {
         assert_eq!(
             fs::read(project.0.join("x.b")).unwrap(),
             format!("{unique}|{repeated}").as_bytes()
+        );
+    }
+}
+
+#[test]
+fn queried_secondary_inputs_rejoin_the_previously_visited_search_record() {
+    let cases = [
+        (
+            "VPATH := inputs",
+            "spare: inputs/scan",
+            "scan",
+            "$$(KEY)",
+            "inputs/scan",
+            8,
+            36,
+        ),
+        (
+            "VPATH := inputs\nGPATH := inputs",
+            "inputs/scan:",
+            "scan",
+            "| $$(KEY)",
+            "| inputs/scan",
+            7,
+            34,
+        ),
+        (
+            "vpath scan inputs",
+            "inputs/scan: VALUE := configured",
+            "first",
+            "inputs/scan $$(KEY)",
+            "inputs/scan inputs/scan",
+            7,
+            35,
+        ),
+        (
+            "vpath scan inputs\nGPATH := inputs",
+            "inputs/scan:",
+            "first",
+            "$$(KEY) inputs/scan",
+            "inputs/scan inputs/scan",
+            7,
+            34,
+        ),
+        (
+            "VPATH := inputs",
+            "inputs/scan:",
+            "first",
+            "scan\nleft: $$(KEY)",
+            "inputs/scan inputs/scan",
+            7,
+            39,
+        ),
+        (
+            "VPATH := inputs\nGPATH := inputs",
+            "spare: inputs/scan",
+            "scan",
+            "scan $$(KEY)",
+            "inputs/scan inputs/scan",
+            8,
+            37,
+        ),
+    ];
+    for (route, destination, goal, words, prerequisites, files, lookups) in cases {
+        let source = format!(
+            "{route}\n{destination}\n.SECONDEXPANSION:\nKEY := scan\nfirst: scan\n\
+             left: {words} ; @printf ran >made\n"
+        );
+        let project = Project::new(source.as_bytes());
+        fs::create_dir(project.0.join("inputs")).unwrap();
+        project.file("inputs/scan", b"searched", 1_234_567_890, 0);
+        let result = project
+            .command()
+            .args(["-j1", "-p", "-q", goal, "left"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert!(!project.0.join("made").exists());
+        assert!(!project.0.join("scan").exists());
+
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("\nleft: {prerequisites}\n")),
+            "{stdout}"
+        );
+        assert_eq!(stdout.matches("\ninputs/scan:\n").count(), 1, "{stdout}");
+        assert!(
+            stdout.contains(&format!(
+                "\n# files hash-table stats:\n# Load={files}/1024=1%, Rehash=0, Collisions=0/{lookups}=0%\n"
+            )),
+            "{stdout}"
+        );
+    }
+}
+
+#[test]
+fn queried_secondary_inputs_reuse_searched_double_colon_branches() {
+    let cases = [
+        (
+            "VPATH := inputs",
+            "inputs/scan::",
+            "-q scan next",
+            "$$(KEY)",
+            "inputs/scan",
+            1,
+            (8, 36),
+            None,
+        ),
+        (
+            "VPATH := inputs\nGPATH := inputs",
+            "inputs/scan::\ninputs/scan::",
+            "-q scan next",
+            "| $$(KEY)",
+            "| inputs/scan",
+            2,
+            (8, 38),
+            None,
+        ),
+        (
+            "vpath scan inputs",
+            "inputs/scan:: seed ; @printf rebuilt >made\ninputs/scan::",
+            "-q --debug=v first next",
+            "inputs/scan $$(KEY)",
+            "inputs/scan inputs/scan",
+            2,
+            (9, 40),
+            None,
+        ),
+        (
+            "vpath scan inputs\nGPATH := inputs",
+            "inputs/scan: STATE := mapped\ninputs/scan:: seed\ninputs/scan::",
+            "-q inputs/scan first next",
+            "$$(KEY) inputs/scan",
+            "inputs/scan inputs/scan",
+            2,
+            (9, 42),
+            None,
+        ),
+        (
+            "VPATH := inputs\nGPATH := inputs",
+            "inputs/scan:: force ; @printf rebuilt >made\ninputs/scan::\n.PHONY: force",
+            "-q first next",
+            "$$(KEY)",
+            "inputs/scan",
+            2,
+            (10, 46),
+            None,
+        ),
+        (
+            "vpath scan inputs\nGPATH := inputs",
+            "inputs/scan: STATE := mapped\ninputs/scan:: seed\ninputs/scan::",
+            "-q first next",
+            "$$(file >scan,local)$$(shell touch -d @1234567891 scan)$$(KEY) inputs/scan",
+            "scan inputs/scan",
+            2,
+            (10, 38),
+            Some(b"local\n".as_slice()),
+        ),
+    ];
+    for (route, declaration, args, words, inputs, branches, (files, lookups), local) in cases {
+        let source = format!(
+            "{route}\n{declaration}\n.SECONDEXPANSION:\nKEY := scan\nfirst: scan\n\
+             next: {words} ; @printf made >made\nlater: $$(KEY)\n"
+        );
+        let project = Project::new(source.as_bytes());
+        fs::create_dir(project.0.join("inputs")).unwrap();
+        project.file("inputs/scan", b"searched", 1_234_567_890, 0);
+        project.file("seed", b"prerequisite", 1_234_567_890, 0);
+        let result = project
+            .command()
+            .args(["-j1", "-p"])
+            .args(args.split_ascii_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert!(!project.0.join("made").exists());
+        let local_path = project.0.join("scan");
+        if let Some(contents) = local {
+            assert_eq!(fs::read(local_path).unwrap(), contents);
+        } else {
+            assert!(!local_path.exists());
+        }
+
+        let stdout = String::from_utf8(result.stdout).unwrap();
+        assert!(stdout.contains(&format!("\nnext: {inputs}\n")), "{stdout}");
+        assert_eq!(
+            stdout.matches("\ninputs/scan::").count(),
+            branches,
+            "{stdout}"
+        );
+        assert!(!stdout.contains("\ninputs/scan:\n"), "{stdout}");
+        assert!(
+            stdout.contains(&format!(
+                "\n# files hash-table stats:\n# Load={files}/1024=1%, Rehash=0, Collisions=0/{lookups}=0%\n"
+            )),
+            "{stdout}"
         );
     }
 }

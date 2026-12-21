@@ -167,7 +167,17 @@ check both traces and all file times.
 When two missing intermediates share a source with no rule, a second
 current consumer also uses the inspected timestamp without a visible source
 visit. If that timestamp is newer than the second consumer, the trace visits
-the source inside the middle's update and both recipes run.
+the source inside the middle's update and both recipes run. Unrelated
+pattern rules leave this behavior intact. A matching pattern can change it
+when an earlier recipe creates a prerequisite for that rule. A shared
+intermediate with prerequisites and no recipe passes newer normal inputs
+to each consumer's freshness check. Order-only inputs affect ordering.
+When a later consumer needs an update, the trace shows the completed
+intermediate as already considered inside the later middle's update.
+With `-W seed`, both inspections use the assumed timestamp of the source
+and leave its physical timestamp unchanged. When an implicit rule keeps
+an existing input intermediate, a later consumer compares the rule's
+prerequisites against its own clock before visiting the input's recipe.
 
 ## Enable verbose output during a build
 

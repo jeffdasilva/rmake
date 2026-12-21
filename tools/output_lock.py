@@ -60,9 +60,10 @@ def inventory():
     return tuple(cells)
 
 
-def anchors(cell, observed):
+def anchors(cell, observed, expected=None):
     errors = []
-    if (observed.stdout, observed.stderr, observed.returncode) != cell.expected(): errors.append('independent lock/owner/exit anchor')
+    expected = cell.expected() if expected is None else expected
+    if (observed.stdout, observed.stderr, observed.returncode) != expected: errors.append('independent lock/owner/exit anchor')
     if observed.limit or observed.leftover_processes: errors.append('process containment')
     present = cell.changed and (not cell.number or cell.number not in (1, 2, 3, 15))
     if ('work/all' in observed.filesystem) != present: errors.append('changed target lifecycle')
@@ -71,14 +72,14 @@ def anchors(cell, observed):
     return errors
 
 
-def execute(cell, root, fixture, binary):
+def execute(cell, root, fixture, binary, *, environment=None, expected=None):
     case = harness.Case(fixture, cell.id, 'runtime.cancellation', 'required', (), 5, {}, {})
     harness.reset_workspace(case, root, binary)
     args = ['-rR', '--no-print-directory', '-j'+str(cell.jobs), '--jobserver-style=pipe', '-O'+cell.mode, '--sync-mutex=fnm:mutex']
     errors = []; limit = None
     with (root/'work/mutex').open('r+b') as lock:
         fcntl.lockf(lock, fcntl.LOCK_EX, 1)
-        process = subprocess.Popen([str(root/'bin/make'), *args], cwd=root/'work', env=harness.clean_environment(root),
+        process = subprocess.Popen([str(root/'bin/make'), *args], cwd=root/'work', env=harness.clean_environment(root, environment),
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
             preexec_fn=lambda: harness.child_limits(5))
         try:
@@ -101,7 +102,7 @@ def execute(cell, root, fixture, binary):
         finally: harness.kill_group(process.pid)
     observation = harness.Observation(out, err, process.returncode, limit,
         harness.snapshot({name:root/name for name in ('work','home','tmp')}), False)
-    return observation, errors + anchors(cell, observation)
+    return observation, errors + anchors(cell, observation, expected)
 
 
 def main():

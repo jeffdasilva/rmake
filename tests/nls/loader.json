@@ -1,8 +1,9 @@
 {
-  "classification": "Original15 exact loader cases. The declared raw loader argument comes from an independent public dlopen/dlsym witness in the case locale.",
+  "classification": "Original exact loader cases, including a controlled global-handle failure. The declared raw loader argument comes from an independent public dlopen/dlsym witness in the case locale.",
   "original_models_sha256": "e59ba8c92f9c6a9c0acd66f9925dac3a5909063f23cb32be17bbffe8cb563b91",
   "reference_catalog_sha256": "dd9f6c8d75cf94c0f4a01e4ad3ee2b833b4b552f13d0adf461b83a1356ed17a4",
   "fixture_sha256": {
+    "lookup_fault.c": "fe790ed9bc38ba1cd08583640445cc6e444110331e315c0f970dbe695735ff3b",
     "loader_probe.c": "75aa62577c8eb8a3bd7b64da6d3b812adde01567135f6f765a5ea9dcade8d004",
     "nls_control.c": "11bfb337c609581d2a01736461a9814c100f6fb980903eaeeaba4b6de28a238e"
   },
@@ -552,6 +553,189 @@
         "stderr_hex": "4d616b6566696c653a333a202a2a2a205241573d404c4f414445525f44455441494c40204e414d453d6e6c735f6d697373696e675f7365747570204f424a4543543d6c6f616465725f70726f62652e736f2e202053746f702e0a",
         "seen_hex": "616e63686f720a"
       }
+    },
+  {
+    "id": "nls-loader-global-handle-required-c",
+    "args": [
+      "-rR",
+      "--no-print-directory"
+    ],
+    "environment": {
+      "LANG": "C",
+      "LC_ALL": "C",
+      "LANGUAGE": "C",
+      "LD_PRELOAD": "./lookup_fault.so",
+      "RMAKE_NLS_FAIL_GLOBAL_LOOKUP": "1"
+    },
+    "files": {
+      "seen": "616e63686f720a",
+      "Makefile": "242866696c65203e3e7365656e2c6265666f7265290a6c6f6164202e2f6c6f616465725f70726f62652e736f0a242866696c65203e3e7365656e2c6166746572290a616c6c3a3b40242866696c65203e3e7365656e2c676f616c293a0a"
+    },
+    "modules": [
+      {
+        "source": "lookup_fault.c",
+        "filename": "lookup_fault.so",
+        "defines": []
+      },
+      {
+        "source": "loader_probe.c",
+        "filename": "loader_probe.so",
+        "defines": []
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "Makefile:2: *** Failed to open global symbol table: @LOADER_DETAIL@.  Stop.\n",
+      "seen": "anchor\nbefore\n"
+    },
+    "loader_fact": "open"
+  },
+  {
+    "id": "nls-loader-global-handle-required-fr",
+    "args": [
+      "-rR",
+      "--no-print-directory"
+    ],
+    "environment": {
+      "LANG": "fr_FR.UTF-8",
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANGUAGE": "fr",
+      "LD_PRELOAD": "./lookup_fault.so",
+      "RMAKE_NLS_FAIL_GLOBAL_LOOKUP": "1"
+    },
+    "files": {
+      "seen": "616e63686f720a",
+      "Makefile": "242866696c65203e3e7365656e2c6265666f7265290a6c6f6164202e2f6c6f616465725f70726f62652e736f0a242866696c65203e3e7365656e2c6166746572290a616c6c3a3b40242866696c65203e3e7365656e2c676f616c293a0a"
+    },
+    "modules": [
+      {
+        "source": "lookup_fault.c",
+        "filename": "lookup_fault.so",
+        "defines": []
+      },
+      {
+        "source": "loader_probe.c",
+        "filename": "loader_probe.so",
+        "defines": []
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "Makefile:2: *** Echec de l'ouverture de la table des symboles générale : @LOADER_DETAIL@. Arrêt.\n",
+      "seen": "anchor\nbefore\n"
+    },
+    "loader_fact": "open"
+  },
+  {
+    "id": "nls-loader-global-handle-optional-de",
+    "args": [
+      "-rR",
+      "--no-print-directory"
+    ],
+    "environment": {
+      "LANG": "fr_FR.UTF-8",
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANGUAGE": "de",
+      "LD_PRELOAD": "./lookup_fault.so",
+      "RMAKE_NLS_FAIL_GLOBAL_LOOKUP": "1"
+    },
+    "files": {
+      "seen": "616e63686f720a",
+      "Makefile": "242866696c65203e3e7365656e2c6265666f7265290a2d6c6f6164202e2f6c6f616465725f70726f62652e736f0a242866696c65203e3e7365656e2c6166746572290a616c6c3a3b40242866696c65203e3e7365656e2c676f616c293a0a"
+    },
+    "modules": [
+      {
+        "source": "lookup_fault.c",
+        "filename": "lookup_fault.so",
+        "defines": []
+      },
+      {
+        "source": "loader_probe.c",
+        "filename": "loader_probe.so",
+        "defines": []
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "Makefile:2: *** Die globale Symboltabelle konnte nicht geöffnet werden: @LOADER_DETAIL@.  Schluss.\n",
+      "seen": "anchor\nbefore\n"
+    },
+    "loader_fact": "open"
+  },
+  {
+    "id": "nls-loader-global-handle-recipe-ja",
+    "args": [
+      "-rR",
+      "--no-print-directory"
+    ],
+    "environment": {
+      "LANG": "fr_FR.UTF-8",
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANGUAGE": "ja",
+      "LD_PRELOAD": "./lookup_fault.so",
+      "RMAKE_NLS_FAIL_GLOBAL_LOOKUP": "1"
+    },
+    "files": {
+      "seen": "616e63686f720a",
+      "Makefile": "242866696c65203e3e7365656e2c6265666f7265290a616c6c3a0a094024286576616c206c6f6164202e2f6c6f616465725f70726f62652e736f29242866696c65203e3e7365656e2c756e6578706563746564293a0a"
+    },
+    "modules": [
+      {
+        "source": "lookup_fault.c",
+        "filename": "lookup_fault.so",
+        "defines": []
+      },
+      {
+        "source": "loader_probe.c",
+        "filename": "loader_probe.so",
+        "defines": []
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "Makefile:3: *** グローバルシンボルテーブルを開くことができません: @LOADER_DETAIL@.  中止.\n",
+      "seen": "anchor\nbefore\n"
+    },
+    "loader_fact": "open"
+  },
+  {
+    "id": "nls-loader-global-handle-normal-fr",
+    "args": [
+      "-rR",
+      "--no-print-directory"
+    ],
+    "environment": {
+      "LANG": "fr_FR.UTF-8",
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANGUAGE": "fr",
+      "LD_PRELOAD": "./lookup_fault.so"
+    },
+    "files": {
+      "seen": "616e63686f720a",
+      "Makefile": "242866696c65203e3e7365656e2c6265666f7265290a6c6f6164202e2f6e6c735f636f6e74726f6c2e736f0a242866696c65203e3e7365656e2c6166746572290a616c6c3a3b40242866696c65203e3e7365656e2c676f616c293a0a"
+    },
+    "modules": [
+      {
+        "source": "lookup_fault.c",
+        "filename": "lookup_fault.so",
+        "defines": []
+      },
+      {
+        "source": "nls_control.c",
+        "filename": "nls_control.so",
+        "defines": []
+      }
+    ],
+    "expected": {
+      "exit_code": 0,
+      "stdout": "",
+      "stderr": "",
+      "seen": "anchor\nbefore\nafter\ngoal\n"
     }
+  }
   ]
 }

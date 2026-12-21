@@ -1,0 +1,21 @@
+id = "command-replay-retained-named-reader-local-shadow-restart-child"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "An ordinary target-local MAKEFLAGS binding suppresses replay of the global canonical command suffix."
+provenance = "Original fixture with independently modeled phase and origin witnesses and two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "MARK=command"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+read|0|command|command line||undefined
+authored|0|command|command line||undefined
+remake|0|command|command line||undefined
+child|remake|1|target|command line||undefined|
+read|1|command|command line||undefined
+authored|1|command|command line||undefined
+goal|1|command|command line||undefined|ready
+child|goal|1|target|command line||undefined|
+'''
+stderr = ""
