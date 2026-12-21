@@ -1328,6 +1328,16 @@ class IntegrationTests(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(h.HarnessError):
                 i.with_compiler({'id': 'bzip2-1.0.8', 'args': args}, {'args': ['CC=/usr/bin/cc']}, Path('/bin/cc'))
 
+    def test_default_lua_fifo_smoke_exchanges_stock_and_rebuilt_bytecode(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        profiles = {name: project for name, (project, _) in cases.items() if project.get('bytecode_smoke')}
+        self.assertEqual(set(profiles), {'lua-5.4.9-parallel-fifo'})
+        fifo = profiles['lua-5.4.9-parallel-fifo']
+        script = i.MANIFEST.parent / i.safe_name(fifo['bytecode_smoke'])
+        self.assertTrue(script.is_file())
+        self.assertEqual(bytes.fromhex(fifo['smoke_stdout_hex']), b'Lua 5.4-rmake|1,2,3\nLua 5.4|1,2,3\n')
+
     def test_lua_compiler_preserves_the_language_flag_outside_the_quoted_path(self):
         plan = json.loads(i.MANIFEST.read_text())
         for name in ('lua-5.4.9', 'lua-5.4.9-parallel-fifo'):

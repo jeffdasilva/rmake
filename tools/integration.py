@@ -138,7 +138,7 @@ def project_profiles(plan):
             raise h.HarnessError('integration profile does not name a pinned source')
         fields = ('args', 'expected_build_stdout_hex', 'expected_build_stderr_hex',
                   'configure', 'target', 'watched', 'header', 'header_rebuild',
-                  'smoke', 'smoke_stdout_hex', 'staged_install',
+                  'smoke', 'smoke_stdout_hex', 'bytecode_smoke', 'staged_install',
                   'configuration', 'snapshot', *opt_in_workflows)
         defaults = {field: value for field, value in source.items() if field not in opt_in_workflows}
         case = {**defaults, **{field: profile[field] for field in fields if field in profile}, 'id': name}
@@ -756,6 +756,14 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     staged = project.get('staged_install')
     uninstall = None
     smoke_command = project['smoke']
+    fresh_smoke_command = None
+    if bytecode_smoke := project.get('bytecode_smoke'):
+        if change is None:
+            raise h.HarnessError('Lua bytecode smoke requires a semantic rebuild')
+        witness = MANIFEST.parent / safe_name(bytecode_smoke)
+        fresh_smoke_command = [sys.executable, str(witness), 'fresh']
+        smoke_command = [sys.executable, str(witness), 'rebuilt']
+        row['bytecode_smoke_sha256'] = h.sha256_file(witness)
     if staged is not None:
         if change is None:
             raise h.HarnessError('staged installation requires a semantic rebuild')
@@ -896,7 +904,7 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 step('fresh-install', install_command)
             fresh_smoke = None
             if change is not None:
-                fresh_smoke = step('fresh-smoke', smoke_command, 10)
+                fresh_smoke = step('fresh-smoke', fresh_smoke_command or smoke_command, 10)
                 if not validate_smoke(fresh_smoke, bytes.fromhex(change['fresh_smoke_stdout_hex'])):
                     check(['independent fresh executable smoke bytes'])
             noop_observation = step('noop', command)
@@ -907,6 +915,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 check(['no-op changed the GNU Patch build'])
             if configuration is not None and fresh_observation.filesystem != noop_observation.filesystem:
                 check(['no-op changed the configured build'])
+            if fresh_smoke_command is not None and fresh_smoke.filesystem != noop_observation.filesystem:
+                check(['no-op changed the Lua build or bytecode inputs'])
             noop = {name: (runtime / 'work' / name).stat().st_mtime_ns for name in project['watched']}
             if guard_gnu and fresh != noop:
                 run['mtime_witness'] = {'fresh': fresh, 'noop': noop}
