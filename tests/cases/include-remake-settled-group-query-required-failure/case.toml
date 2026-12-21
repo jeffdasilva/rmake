@@ -1,0 +1,12 @@
+id = "include-remake-settled-group-query-required-failure"
+requirement = "includes.remake"
+candidate = "required"
+description = "An ordinary grouped read completes the named query while the earlier required failure remains reportable."
+provenance = "Original fixture with fixed clocks and independent GNU Make 4.4.1 controls."
+args = ["-rR", "--no-print-directory", "-j1", "-k", "-q", "good.cfg", "ordinary"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 2
+stdout = "reading []\n"
+stderr = "make: *** No rule to make target 'absent', needed by 'bad.cfg'.\nMakefile:5: Failed to remake makefile 'bad.cfg'.\n"
