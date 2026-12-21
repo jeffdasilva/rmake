@@ -11490,11 +11490,12 @@ impl Engine {
             } else {
                 Vec::new()
             };
+            let reported = self.parallel_declaration_path(&target).unwrap_or(&target);
             let message = if let Some((code, source)) = error_code.zip(source.strip_suffix(b": ")) {
                 crate::messages::system(rmake_core::messages::Message::RecipeError {
                     prefix: if job.ignore { b"" } else { b"*** " },
                     source,
-                    target: &target,
+                    target: reported,
                     code,
                     ignored: &ignored,
                     suffix: self.shuffle.suffix(),
@@ -11504,7 +11505,7 @@ impl Engine {
                     if job.ignore { b"".as_slice() } else { b"*** " },
                     b"[",
                     &source,
-                    &target,
+                    reported,
                     b"] ",
                     &error,
                     &ignored,
@@ -13890,6 +13891,13 @@ impl Engine {
         let observation = reopened_include
             .then(|| self.running_phony_include_observations.remove(target))
             .flatten();
+        // A later declaration may have removed or moved the first output.
+        // A permanent name still owns this observation, even if a subsequent
+        // directory now contains a file with the same basename.
+        let observation = observation.or_else(|| {
+            self.parallel_declaration_path(target)
+                .map(|path| Ok(Some((Some(path.to_vec()), self.modified(path)))))
+        });
         match observation.unwrap_or_else(|| self.find_vpath(target, false)) {
             Ok(observation) => {
                 self.database_unchecked_times.borrow_mut().remove(target);
@@ -17280,6 +17288,7 @@ impl Engine {
     }
 
     fn report_missing_rule(&self, target: &[u8], parent: Option<&[u8]>) {
+        let parent = parent.map(|name| self.parallel_declaration_path(name).unwrap_or(name));
         let keep = self.options.keep_going;
         let body = crate::messages::system(rmake_core::messages::Message::NoRule {
             prefix: if keep { b"*** " } else { b"" },
@@ -20170,7 +20179,51 @@ impl Engine {
 
     fn searched_declaration_path(&self, target: &[u8]) -> Option<&[u8]> {
         let path = self.resolved_names.get(target)?;
-        self.serial_search_declarations(target).then_some(path)
+        if self.serial_search_declarations(target) {
+            Some(path)
+        } else {
+            self.parallel_declaration_path(target)
+        }
+    }
+
+    fn parallel_declaration_path(&self, target: &[u8]) -> Option<&[u8]> {
+        let selected = self.resolved_names.get(target)?;
+        (self.parallel_graph()
+            && self.ordinary_implicit_update()
+            && self.assumptions.is_none()
+            && self.gpath_match(target, selected)
+            && self.database.has_plain_double_colon_rules(target))
+        .then_some(selected)
+    }
+
+    fn fresh_parallel_head_path(&mut self, target: &[u8], result: Outcome) -> Option<Vec<u8>> {
+        if !result.ran_refresh()
+            || result.failed
+            || !result.search_after_update
+            || self.gpath_dirs.is_empty()
+            || !self.parallel_graph()
+            || !self.ordinary_implicit_update()
+            || self.assumptions.is_some()
+            || self.aliases.contains_source_or_destination(target)
+            || self.resolved_names.contains_key(target)
+            || !self.vpath_searchable(target)
+            || rmake_core::filenames::archive_parts(target).is_some()
+            || !self
+                .implicit_vpath_directories(target)
+                .any(|d| self.gpath_dirs.contains(d))
+        {
+            return None;
+        }
+        Self::explicit_double_colon_head(self.database.rules.get(target)?)?;
+        // Only an unambiguous physical hit is an early rename. Leave
+        // tentative searches, existing records and errors to observe_updated.
+        let Ok(Some((Some(name), Some(_)))) = self.find_vpath(target, false) else {
+            return None;
+        };
+        (self.gpath_match(target, &name)
+            && !self.database.file_records.contains(&name)
+            && !self.aliases.contains_source_or_destination(&name))
+        .then_some(name)
     }
 
     fn serial_search_declarations(&self, target: &[u8]) -> bool {
@@ -20217,6 +20270,7 @@ impl Engine {
                 .is_some_and(|context| context.trace_initial_synthetic);
         state.last_epoch = Some(self.graph_epoch);
         let mut replay_cached_after_recipe = false;
+        let mut goal_search = None;
         let serial_remake_root = self.remaking
             && !self.parallel_makefile_remakes
             && state.depth == 0
@@ -20327,6 +20381,22 @@ impl Engine {
                     *time = GroupPeerTime::Outcome;
                 }
                 self.retain_interrupted_double_colon_times(target, ordinal, result);
+                if ordinal == 0
+                    && state.before.is_none()
+                    && !state.phony
+                    && !state.branches.is_empty()
+                    && let Some(name) = self.fresh_parallel_head_path(target, result)
+                {
+                    // A parent checks its prerequisite before the next
+                    // declaration expands. A direct goal starts that next
+                    // declaration first, then adopts the permanent name
+                    // before a running command can report its result.
+                    if state.depth == 0 {
+                        goal_search = Some(name);
+                    } else {
+                        self.resolved_names.insert(target.to_vec(), name);
+                    }
+                }
                 self.record_graph_failure(result);
                 state.active = None;
                 if result.fatal || (result.failed && !self.options.keep_going) {
@@ -20732,6 +20802,9 @@ impl Engine {
                 self.with_makefile_remake(Some(context), visit);
             } else {
                 visit(self);
+            }
+            if let Some(name) = goal_search.take() {
+                self.resolved_names.insert(target.to_vec(), name);
             }
             state.active = Some(ordinal);
         }
