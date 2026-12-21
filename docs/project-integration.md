@@ -470,6 +470,14 @@ target, and exported flags, and share the original private FIFO. The
 campaign compares the full build streams and filesystem and verifies the
 watched timestamps and both executable checks.
 
+The serial profile also installs the executable as `gmake` using upstream
+`program_transform_name`. A file in place of the manual directory makes
+`install-man1` fail while preserving the executable. The retry installs
+`gmake.1`, and `uninstall-man` must remove only that page. The installed
+`gmake` runs the version and rule checks with the page absent. Reinstalling
+the manual and running a build no-op preserve the staged executable and
+the original build.
+
 ### GNU sed
 
 [GNU sed 4.10](https://lists.gnu.org/archive/html/info-gnu/2026-04/msg00009.html)
