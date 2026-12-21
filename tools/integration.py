@@ -390,6 +390,59 @@ def clean_retained_paths(files, patterns):
     return retained
 
 
+def bzip2_release_sample_retry(step, work, files, command):
+    # The upstream test writes three compressed samples followed by three
+    # decompressed samples. Obstruct its fifth output without changing inputs.
+    samples = {}
+    for number in (1, 2, 3):
+        samples[f'work/sample{number}.rb2'] = dict(files[f'work/sample{number}.bz2'], mode=0o644)
+        samples[f'work/sample{number}.tst'] = dict(files[f'work/sample{number}.ref'], mode=0o644)
+    partial = {name: entry for name, entry in samples.items()
+               if name.endswith('.rb2') or name == 'work/sample1.tst'}
+    sibling = ('bzip2recover', 'bzip2recover.o')
+    if (files.keys() & samples.keys() or any('work/' + name in files for name in sibling)):
+        raise h.HarnessError('bzip2 release test requires unused sample and recovery-tool outputs')
+    static = retained_file_metadata(work, ('bzip2', 'libbz2.a', *(path.name for path in work.glob('*.o'))))
+    words1 = (work / 'words1').read_bytes()
+    words3 = (work / 'words3').read_bytes()
+
+    blocker = work / 'sample2.tst'
+    blocker.mkdir()
+    marker = blocker / 'keep'
+    marker.write_bytes(b'owned bzip2 sample obstruction\n')
+    blocked = h.snapshot({'work/sample2.tst': blocker})
+    preserved = static | retained_file_metadata(work, ('sample2.tst/keep',))
+    failed = step('bzip2-samples-failed', [*command[:-1], '-k', 'test', 'bzip2recover'], expected_status=2)
+    products = {f'work/{name}': failed.filesystem.get(f'work/{name}', {}) for name in sibling}
+    if any(entry.get('type') != 'file' or not base64.b64decode(entry['content']).startswith(b'\x7fELF')
+           for entry in products.values()) or not products['work/bzip2recover']['mode'] & 0o111:
+        raise h.HarnessError('bzip2 keep-going build did not produce the independent recovery tool')
+    diagnostics = failed.stderr.splitlines()
+    if (failed.stdout != words1 or len(diagnostics) != 2
+            or not diagnostics[0].endswith(b'sample2.tst: Is a directory')
+            or diagnostics[1] != b'make: *** [Makefile:62: test] Error 2'
+            or failed.filesystem != files | blocked | partial | products
+            or retained_file_metadata(work, preserved) != preserved):
+        raise h.HarnessError('failed bzip2 release test changed inputs or missed the four partial samples')
+
+    build = static | retained_file_metadata(work, sibling)
+    marker.unlink()
+    blocker.rmdir()
+    retry = step('bzip2-samples-retry', [*command[:-1], 'test', 'bzip2recover'])
+    if (not validate_smoke(retry, words1 + words3)
+            or retry.filesystem != files | samples | products
+            or retained_file_metadata(work, build) != build):
+        raise h.HarnessError('bzip2 release test retry must match all six samples without rebuilding the tools')
+
+    outputs = build | retained_file_metadata(work, [name.removeprefix('work/') for name in samples])
+    query = step('bzip2-samples-query', [*command[:-1], '-q', 'test'], expected_status=1)
+    unchanged = retained_file_metadata(work, outputs)
+    if query.stdout or query.stderr or query.filesystem != retry.filesystem or unchanged != outputs:
+        raise h.HarnessError('bzip2 release test query must remain out of date without changing any outputs')
+    return {'partial_samples': sorted(partial), 'complete_samples': sorted(samples),
+            'preserved_build': build, 'query_outputs': unchanged}
+
+
 def recover_missing_output(step, work, files, recovery, command, witness):
     name = str(safe_name(recovery['output']))
     output = work / name
@@ -965,6 +1018,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         expected_steps += 3
         expected_stdout['config-recovery-noop'] = expected_stdout['noop']
         expected_stdout['recover-config-header'] = b'config.status: creating config.h\n' + expected_stdout['fresh']
+    bzip2_samples = project['id'] == 'bzip2-1.0.8-parallel-fifo'
+    if bzip2_samples:
+        expected_steps += 3
     staged = project.get('staged_install')
     uninstall = None
     smoke_command = project['smoke']
@@ -1195,6 +1251,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                     run['consumer_rebuilt'] = staged_consumer(
                         step, runtime / 'work', reinstall_smoke.filesystem, consumer_command,
                         previous=run['consumer_fresh'], shared=shared_consumer)
+            if bzip2_samples:
+                run['release_sample_recovery'] = bzip2_release_sample_retry(
+                    step, runtime / 'work', smoke.filesystem, command)
             if recovery is not None:
                 witness = {}
                 run['missing_output_witness'] = witness

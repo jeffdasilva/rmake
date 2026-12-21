@@ -238,6 +238,15 @@ build. The host C compiler builds the staged library and client.
 
 ### bzip2
 
+The parallel FIFO profile also runs the release Makefile's six sample
+comparisons. A directory at `sample2.tst` blocks the fifth sample. The
+keep-going build must retain the first four sample outputs and finish the
+independent `bzip2recover` executable. Removing the blocker must let the
+same build tree reproduce all six release samples byte-for-byte while
+preserving the compressor, static library, and recovery tool. A subsequent
+query must report the repeatable test recipe out of date and preserve the
+outputs.
+
 The [bzip2 1.0.8 release](https://www.sourceware.org/bzip2/downloads.html)
 builds with its original Makefile. Both profiles watch `bzlib.o`, `libbz2.a`,
 and `bzip2`. An edit to `bzlib.c` must rebuild all three, and a separate
