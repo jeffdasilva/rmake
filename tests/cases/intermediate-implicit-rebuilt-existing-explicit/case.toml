@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-implicit-rebuilt-existing-explicit"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A nested intermediate with an existing explicit recipe is retained after rebuilding."
+provenance = "Original fixed-time fixture compared against GNU Make 4.4.1, including the complete final filesystem."
+args = ["-rR", "--no-print-directory"]
+
+[expected]
+exit_code = 0
+stdout = ""
+stderr = ""

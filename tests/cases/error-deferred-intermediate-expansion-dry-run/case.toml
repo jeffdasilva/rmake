@@ -1,0 +1,12 @@
+id = "error-deferred-intermediate-expansion-dry-run"
+requirement = "errors.recipes"
+candidate = "required"
+description = "Dry-run stops expanding deferred secondary recipes after the first fatal error."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-n"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = ":\n"
+stderr = "Makefile:5: *** fatal deferred expansion.  Stop.\n"
