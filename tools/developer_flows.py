@@ -25,23 +25,31 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'tests/developer-flows'
 BOOTSTRAP_LINE = b'python3 tools/oracle.py bootstrap\n'
 BOOTSTRAP_RETRY = 'warm-bootstrap-oracle-lock-retry'
+BOOTSTRAP_ARCHIVE_RETRY = 'cold-bootstrap-oracle-archive-retry'
 ORACLE_INTEGRITY_RETRY = 'warm-bootstrap-oracle-integrity-retry'
 CATALOG_RETRY = 'catalog-install-validation-retry'
 CATALOG_DESTINATION_RETRY = 'catalog-install-destination-retry'
+CATALOG_CLEAN_KEEP_GOING = 'catalog-install-clean-keep-going'
 CATALOG_PACKAGE_DIR = 'usr/share/rmake/locale'
 CLEAN_RETRY = 'clean-invalid-manifest-retry'
 INCLUDE_BUILD = 'build-includedir-change'
 PROFILE_BUILD = 'build-profile-isolation'
 LOCK_RETRY = 'build-stale-lock-retry'
 COMPILE_RETRY = 'build-compile-error-retry'
-BUILD_RETRIES = (LOCK_RETRY, COMPILE_RETRY)
+RELEASE_COMPILE_RETRY = 'release-compile-error-retry'
+BUILD_RETRIES = (LOCK_RETRY, COMPILE_RETRY, RELEASE_COMPILE_RETRY)
+COMPILER_ERRORS = {
+    'debug': ('src/main.rs', b'developer flow build failure'),
+    'release': ('src/release_only.rs', b'developer flow release failure'),
+}
 BUILD_CASES = (INCLUDE_BUILD, PROFILE_BUILD, *BUILD_RETRIES)
 BUILD_PHASES = ('initial', 'changed', 'unchanged')
 BUILD_PREFIXES = {'initial': '/opt/SDK one/include', 'changed': '/opt/SDK two/include',
                   'unchanged': '/opt/SDK two/include'}
-FILE_WITNESS_CASES = {CATALOG_DESTINATION_RETRY, CLEAN_RETRY, *BUILD_CASES}
+FILE_WITNESS_CASES = {BOOTSTRAP_ARCHIVE_RETRY, CATALOG_DESTINATION_RETRY, CLEAN_RETRY, *BUILD_CASES}
 FAILED_PHASE_REPORTS = {
     BOOTSTRAP_RETRY: 'contended_runs', ORACLE_INTEGRITY_RETRY: 'rejected_runs',
+    BOOTSTRAP_ARCHIVE_RETRY: 'rejected_runs',
     CATALOG_RETRY: 'rejected_runs', CATALOG_DESTINATION_RETRY: 'rejected_runs',
     CLEAN_RETRY: 'invalid_manifest_runs',
 }
@@ -62,9 +70,11 @@ CLEAN_CASES = {
     CLEAN_RETRY: ((), False, False),
 }
 VALIDATION_CASES = {'bench-validation': 'oracle', 'bench-compare-validation': 'comparison'}
-CATALOG_CASES = ('catalog-check', 'catalog-install-staged', CATALOG_RETRY, CATALOG_DESTINATION_RETRY)
+CATALOG_CASES = ('catalog-check', 'catalog-install-staged', CATALOG_RETRY, CATALOG_DESTINATION_RETRY,
+                 CATALOG_CLEAN_KEEP_GOING)
 READ_ONLY_CASES = ('help', 'doctor')
-CASE_IDS = ('warm-bootstrap-oracle', BOOTSTRAP_RETRY, ORACLE_INTEGRITY_RETRY, *READ_ONLY_CASES,
+CASE_IDS = ('warm-bootstrap-oracle', BOOTSTRAP_RETRY, ORACLE_INTEGRITY_RETRY, BOOTSTRAP_ARCHIVE_RETRY,
+            *READ_ONLY_CASES,
             *CATALOG_CASES, *BUILD_CASES, *CLEAN_CASES,
             'bench-invalid-repeat', 'bench-invalid-suite', 'bench-compare-missing-executable',
             *VALIDATION_CASES)
@@ -139,6 +149,8 @@ class Subject:
         self.root = root
         self.candidate = candidate
         self.benchmark_reports = {}
+        self.bootstrap_source = None
+        self.bootstrap_payload = None
         # Main starts a fresh list for each GNU sample and leaves this unset for candidates.
         self.gnu_observations = None
         self.work = root / 'work'
@@ -232,10 +244,16 @@ class Subject:
         }
 
     def build_inputs(self, oracle_binary, selected):
+        if BOOTSTRAP_ARCHIVE_RETRY in selected:
+            config = oracle.load_config()
+            cache = ROOT / '.tools/downloads'
+            name = f"make-{config['version']}.tar.gz"
+            source = cache if (cache / name).is_file() else self.root / 'bootstrap-input'
+            self.bootstrap_source = oracle.download_archive(config, source)
         if set(selected).intersection(CATALOG_CASES):
             shutil.copy2(ROOT / 'tools/catalogs.py', self.work / 'tools/catalogs.py')
             shutil.copytree(ROOT / 'catalogs', self.work / 'catalogs', symlinks=True)
-        if set(selected) & CLEAN_CASES.keys():
+        if set(selected) & CLEAN_CASES.keys() or CATALOG_CLEAN_KEEP_GOING in selected:
             out, err, status, limit, children = self.run(
                 oracle_binary, '-j2', '--jobserver-style=pipe', 'build', target=self.seed)
             require((status, limit, children) == (0, None, False), f'Cargo clean seed: {err!r}')
@@ -312,11 +330,13 @@ class Subject:
         require(digest_tree(self.work) == original, f'{case} changed its worktree')
         return result
 
-    def run_catalog_install(self, binary, stage, *, expected_status=0):
+    def run_catalog_install(self, binary, stage, *, target=None, keep_going=False, expected_status=0):
         destination = stage / CATALOG_PACKAGE_DIR
         stdout = b'python3 tools/catalogs.py --install "' + os.fsencode(destination) + b'"\n'
-        result = self.run(binary, f'DESTDIR={stage}', 'PREFIX=/usr', 'catalog-install',
-                          expected_status=expected_status)
+        flags = ('-k',) if keep_going else ()
+        goals = ('catalog-install',) if target is None else ('catalog-install', 'clean')
+        result = self.run(binary, *flags, f'DESTDIR={stage}', 'PREFIX=/usr', *goals,
+                          target=target, expected_status=expected_status)
         return result, stdout
 
     def catalog_install_failure(self, diagnostic):
@@ -452,6 +472,96 @@ class Subject:
             h.remove_tree(stage)
         return rejected, retried
 
+    def observe_catalog_clean_keep_going(self, binary, file_witness):
+        sources = self.work / 'catalogs'
+        script = self.work / 'tools/catalogs.py'
+        original = digest_tree(sources)
+        script_hash = h.sha256_file(script)
+        stage = self.root / 'package stage'
+        destination = stage / CATALOG_PACKAGE_DIR
+        obstruction = destination / 'fr'
+        anchor = destination / '.integration-keep'
+        selected, unselected = self.explicit_target, self.target
+        require(not any(os.path.lexists(path) for path in (stage, selected, unselected)),
+                'catalog and clean transaction paths must start absent')
+
+        def target_witness(target):
+            tree = digest_tree(target)
+            if tree is None:
+                return None
+            executable = tree.get('tree/debug/rmake', {})
+            identity = file_identity((target / 'debug/rmake').stat()) if executable.get('type') == 'file' else None
+            return {'path': target.relative_to(self.root).as_posix(),
+                    'tree': tree_witness(tree), 'executable': identity}
+
+        def phase(stage_snapshot):
+            files = stage_snapshot or {}
+            anchors = {}
+            for name, path in (('anchor', anchor), ('obstruction', obstruction)):
+                entry = files.get('tree/' + path.relative_to(stage).as_posix(), {})
+                anchors[name] = file_identity(path.stat()) if entry.get('type') == 'file' else None
+            return {'stage': tree_witness(stage_snapshot), **anchors,
+                    'selected_target': target_witness(selected), 'unselected_target': target_witness(unselected)}
+
+        languages = (sources / 'languages.txt').read_text(encoding='ascii').splitlines()
+        pending = languages[languages.index(obstruction.name):]
+        partial = catalog_package_layout(original, pending)
+        complete = catalog_package_layout(original)
+        require(sum(item['type'] == 'file' for item in complete.values()) == 63,
+                'catalog package input inventory changed')
+        blocked = os.fspath(obstruction / 'LC_MESSAGES')
+        diagnostic = self.catalog_install_failure(
+            f'catalogs: [Errno {errno.ENOTDIR}] Not a directory: {blocked!r}\n'.encode())
+        try:
+            shutil.copytree(self.seed, selected, symlinks=True)
+            shutil.copytree(self.seed, unselected, symlinks=True)
+            destination.mkdir(parents=True)
+            obstruction.write_bytes(b'owned regular directory obstruction\n')
+            anchor.write_bytes(b'preserve staged package notes\n')
+            stage_before = digest_tree(stage)
+            before = phase(stage_before)
+
+            rejected, stdout = self.run_catalog_install(binary, stage, target=selected, expected_status=2)
+            require(rejected == (stdout, diagnostic, 2, None, False),
+                    f'catalog and clean must stop at the failed install: {rejected!r}')
+            partial_stage = stage_before | partial
+            rejected_stage = digest_tree(stage)
+            rejected_files = phase(rejected_stage)
+            require(rejected_stage == partial_stage and rejected_files == before | {'stage': tree_witness(partial_stage)},
+                    'failed catalog install changed the active Cargo trees or the stage anchors')
+
+            continued, stdout = self.run_catalog_install(
+                binary, stage, target=selected, keep_going=True, expected_status=2)
+            out, err, status, limit, children = continued
+            require((out, status, limit, children) == (stdout + CLEAN_LINE, 2, None, False)
+                    and err.startswith(diagnostic) and CLEANED.fullmatch(err[len(diagnostic):]),
+                    f'keep-going must clean after the failed catalog install: {continued!r}')
+            continued_stage = digest_tree(stage)
+            continued_files = phase(continued_stage)
+            require(not os.path.lexists(selected) and continued_stage == partial_stage
+                    and continued_files == rejected_files | {'selected_target': None},
+                    'keep-going failed to remove only the selected Cargo tree')
+
+            obstruction.unlink()
+            retried, stdout = self.run_catalog_install(binary, stage, target=selected)
+            require(retried == (stdout + CLEAN_LINE, b'     Removed 0 files\n', 0, None, False),
+                    f'catalog and clean retry did not install and clean successfully: {retried!r}')
+            retried_stage = digest_tree(stage)
+            retried_files = phase(retried_stage)
+            require(not os.path.lexists(selected) and retried_stage == stage_before | complete
+                    and retried_files == continued_files | {'stage': tree_witness(retried_stage), 'obstruction': None},
+                    'catalog and clean retry changed the unselected target or failed to complete the stage')
+            require(digest_tree(sources) == original and h.sha256_file(script) == script_hash,
+                    'catalog and clean changed source assets')
+            if file_witness is not None:
+                file_witness.update(before=before, rejected=rejected_files | {'make_flags': []},
+                                    continued=continued_files | {'make_flags': ['-k']},
+                                    retried=retried_files | {'make_flags': []})
+        finally:
+            for path in (stage, selected, unselected):
+                h.remove_tree(path)
+        return rejected, continued, retried
+
     def observe_warm_bootstrap(self, binary):
         result = self.run(binary, 'bootstrap-oracle')
         want = BOOTSTRAP_LINE + self.verified
@@ -532,6 +642,103 @@ class Subject:
                 'bootstrap retry changed the restored install or lock')
         return rejected, retried
 
+    def cold_bootstrap_binary(self, binary, log):
+        prefix = os.fsencode(log.parent / '.oracle-build-')
+        with log.open('rb') as stream:
+            source = re.match(rb'\$ (' + re.escape(prefix) + rb'([a-z0-9_]+))/source/', stream.readline())
+        require(source is not None, 'cold bootstrap log lacks the configure source directory')
+        with tempfile.TemporaryDirectory(prefix='oracle-compare-', dir=self.root) as directory:
+            product = Path(directory) / 'make'
+            result = h.capture(
+                ['/usr/bin/objcopy', '--remove-section', '.note.gnu.build-id', str(binary), str(product)],
+                self.work, self.environment, 5,
+            )
+            require(result == (b'', b'', 0, None, False), f'cold bootstrap binary comparison: {result!r}')
+            # The compiler can embed the absolute source directory in diagnostics.
+            placeholder = prefix + b'X' * len(source[2])
+            return hashlib.sha256(product.read_bytes().replace(source[1], placeholder)).hexdigest()
+
+    def observe_bootstrap_archive_retry(self, binary, file_witness):
+        tools = self.work / '.tools'
+        downloads, log = tools / 'downloads', tools / 'oracle-build.log'
+        backup = self.root / 'warm-oracle'
+        require(self.bootstrap_source is not None, 'cold bootstrap source was not prepared')
+        require(all(not os.path.lexists(path) for path in (downloads, log, backup)),
+                'cold bootstrap paths must start absent')
+
+        archive = downloads / self.bootstrap_source.name
+        expected_hash = h.sha256_file(self.bootstrap_source)
+        lock = tools / 'oracle.lock'
+        with lock.open('ab'):
+            pass
+        lock_identity = file_identity(lock.stat())
+        self.profile.rename(backup)
+        try:
+            downloads.mkdir()
+            archive.write_bytes(b'corrupted private GNU Make source archive\n')
+            corrupted_hash = h.sha256_file(archive)
+            corrupt_archive = file_identity(archive.stat()) | {'sha256': corrupted_hash}
+            initial_tools = digest_tree(tools)
+            rejection = self.rejected_bootstrap(
+                f'oracle: archive SHA256 mismatch for {archive}: expected {expected_hash}, '
+                f'got {corrupted_hash}; archive was not executed\n'.encode())
+            rejected = self.run(binary, 'bootstrap-oracle', expected_status=2)
+            require(rejected == rejection, f'cold bootstrap rejected archive: {rejected!r}')
+            rejected_archive = file_identity(archive.stat()) | {'sha256': h.sha256_file(archive)}
+            require(rejected_archive == corrupt_archive and digest_tree(tools) == initial_tools
+                    and file_identity(lock.stat()) == lock_identity,
+                    'rejected archive changed the cache, lock or install state')
+
+            shutil.copyfile(self.bootstrap_source, archive)
+            restored = file_identity(archive.stat()) | {'sha256': h.sha256_file(archive)}
+            require(restored['sha256'] == expected_hash, 'cold bootstrap archive was not restored')
+            retried = self.run(binary, 'bootstrap-oracle')
+            installed = self.profile / 'bin/make'
+            profile = oracle.verify(installed, self.profile / 'profile.json')
+            identity = profile['profile_id']
+            binary_hash = profile['binary']['sha256']
+            require(profile['build']['build_log_sha256'] == h.sha256_file(log),
+                    'cold bootstrap build log does not match the installed profile')
+            canonical_hash = self.cold_bootstrap_binary(installed, log)
+            payload = tree_witness(digest_tree(self.profile))
+            require(payload['tree/bin/make']['sha256'] == binary_hash,
+                    'cold bootstrap executable changed during verification')
+            comparable = {name: entry for name, entry in payload.items() if name != 'tree/profile.json'}
+            comparable['tree/bin/make'] = {**payload['tree/bin/make'], 'sha256': canonical_hash}
+            if self.bootstrap_payload is None:
+                self.bootstrap_payload = comparable
+            different = sorted(name for name in comparable.keys() | self.bootstrap_payload.keys()
+                               if comparable.get(name) != self.bootstrap_payload.get(name))
+            require(not different, f'cold bootstrap installed different files across drivers: {different}')
+            require((file_identity(archive.stat()) | {'sha256': h.sha256_file(archive)}) == restored
+                    and file_identity(lock.stat()) == lock_identity and not list(tools.glob('.oracle-build-*')),
+                    'cold bootstrap changed the restored archive or lock, or left temporary build files')
+            out, err, status, limit, children = retried
+            stdout = BOOTSTRAP_LINE + (
+                f'Verified GNU Make 4.4.1: {installed}\n'
+                f'Profile {identity}; binary SHA256 {binary_hash}\n'
+            ).encode()
+            jobs = min(4, os.cpu_count() or 1)
+            stderr = f'Building GNU Make 4.4.1 with {jobs} jobs; log: {log}\n'.encode()
+            require(retried == (stdout, stderr, 0, None, False), f'cold bootstrap retry: {retried!r}')
+            if file_witness is not None:
+                file_witness.update(
+                    before={'archive': corrupt_archive, 'lock': lock_identity},
+                    rejected={'archive': rejected_archive, 'observation': process_record(rejected)},
+                    retried={'archive': restored, 'observation': process_record(retried),
+                             'profile': profile, 'installed': payload, 'canonical_binary_sha256': canonical_hash},
+                )
+            # Bind the original IDs above and compare their stable counterparts.
+            reported_ids = f'Profile {identity}; binary SHA256 {binary_hash}'.encode()
+            compared_ids = f'Profile <verified-cold-profile>; binary SHA256 {canonical_hash}'.encode()
+            out = out.replace(reported_ids, compared_ids, 1)
+            return rejected, (out, err, status, limit, children)
+        finally:
+            h.remove_tree(self.profile)
+            backup.rename(self.profile)
+            h.remove_tree(downloads)
+            log.unlink(missing_ok=True)
+
     def build_command(self, binary, phase, args, goals):
         out, err, status, limit, children = self.run(binary, *args, *goals, target=self.explicit_target)
         commands = b''.join(DEV_BUILD_LINE if goal == 'build' else BUILD_LINE for goal in goals)
@@ -601,23 +808,37 @@ class Subject:
         require(file_identity(lock.stat()) == file_identity(info), 'lockfile identity changed during retry')
         return result, diagnostic
 
-    def reject_compile_error(self, binary, args):
-        source = self.work / 'src/main.rs'
+    def reject_compile_error(self, binary, args, *, profile='debug'):
+        source_name, message = COMPILER_ERRORS[profile]
+        source = self.work / source_name
         original, info = source.read_bytes(), source.stat()
-        invalid = b'compile_error!("developer flow build failure")'
-        recipe = b'\t+$(CARGO) build --workspace --locked'
-        line = (self.work / 'Makefile').read_bytes().splitlines().index(recipe) + 1
+        invalid = b'compile_error!("' + message + b'")'
+        recipe = b'\t+$(CARGO) build --workspace '
+        if profile == 'release':
+            goals = ('build', 'release')
+            recipe += b'--release '
+            commands = DEV_BUILD_LINE + BUILD_LINE
+        else:
+            goals = ('build',)
+            commands = DEV_BUILD_LINE
+        line = (self.work / 'Makefile').read_bytes().splitlines().index(recipe + b'--locked') + 1
         diagnostic = (b'   Compiling rmake v0.0.0 (' + os.fsencode(self.work) + b')\n'
-                      b'error: developer flow build failure\n --> src/main.rs:1:1\n  |\n1 | '
+                      b'error: ' + message + b'\n --> ' + source_name.encode() + b':1:1\n  |\n1 | '
                       + invalid + b';\n  | ' + b'^' * len(invalid) + b'\n\n'
                       b'error: could not compile `rmake` (bin "rmake") due to 1 previous error\n'
-                      + f'make: *** [Makefile:{line}: build] Error 101\n'.encode())
+                      + f'make: *** [Makefile:{line}: {goals[-1]}] Error 101\n'.encode())
         try:
             source.write_bytes(invalid + b';\n' + original)
             identity = file_identity(source.stat())
             protected = self.protected()
-            result = self.run(binary, *args, 'build', target=self.explicit_target, expected_status=2)
-            require(result == (DEV_BUILD_LINE, diagnostic, 2, None, False),
+            result = self.run(binary, *args, *goals, target=self.explicit_target, expected_status=2)
+            out, err, status, limit, children = result
+            warm = b''
+            if profile == 'release':
+                completion = DEV_FINISHED.match(err)
+                require(completion is not None, f'release rejection did not follow a warm development build: {err!r}')
+                warm = completion.group()
+            require(result == (commands, warm + diagnostic, 2, None, False),
                     f'compiler rejection: {result!r}')
             require(self.protected() == protected and file_identity(source.stat()) == identity,
                     'rejected build changed the invalid source or other protected inputs')
@@ -625,21 +846,38 @@ class Subject:
             source.write_bytes(original)
             os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns))
         require(file_identity(source.stat()) == file_identity(info), 'source identity changed during retry')
-        return result, diagnostic
+        compared = cargo_stderr(err, DEV_FINISHED) if profile == 'release' else err
+        return (out, compared, status, limit, children), err
 
-    def compiler_diagnostic_digest(self, phase):
+    def compiler_diagnostic_digest(self, phase, *, profile='debug'):
         # Cargo may update incremental work files on failure. Check the pinned
         # compiler's saved error and require its removal on a successful retry.
-        diagnostics = list((self.explicit_target / 'debug/.fingerprint').glob('rmake-*/output-bin-rmake'))
+        diagnostics = list((self.explicit_target / profile / '.fingerprint').glob('rmake-*/output-bin-rmake'))
         if phase != 'rejected':
-            require(not diagnostics, f'{phase} build left a cached compiler diagnostic')
+            require(not diagnostics, f'{phase} {profile} build left a cached compiler diagnostic')
             return None
         require(len(diagnostics) == 1 and diagnostics[0].is_file() and not diagnostics[0].is_symlink(),
                 'missing compiler diagnostic after rejection')
         data = diagnostics[0].read_bytes()
-        require(b'"message":"developer flow build failure"' in data and b'"file_name":"src/main.rs"' in data,
+        source_name, message = COMPILER_ERRORS[profile]
+        require(b'"message":"' + message + b'"' in data
+                and b'"file_name":"' + source_name.encode() + b'"' in data,
                 'cached diagnostic did not describe the rejected source')
         return hashlib.sha256(data).hexdigest()
+
+    def observe_release_compile_retry(self, binary, file_witness):
+        source = self.work / 'src/main.rs'
+        module = self.work / COMPILER_ERRORS['release'][0]
+        require(not os.path.lexists(module), 'release-only build input must start absent')
+        original, info = source.read_bytes(), source.stat()
+        try:
+            source.write_bytes(original + b'\n#[cfg(not(debug_assertions))]\nmod release_only;\n')
+            module.write_bytes(b'// Release-only input for the developer flow.\n')
+            return self.observe_build(RELEASE_COMPILE_RETRY, binary, self.protected(), file_witness)
+        finally:
+            module.unlink(missing_ok=True)
+            source.write_bytes(original)
+            os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns))
 
     def observe_build(self, case, binary, protected, file_witness):
         target = self.explicit_target
@@ -647,9 +885,11 @@ class Subject:
                 'incremental build must start without a target directory')
         samples = []
         previous = {}
+        release_only = case == RELEASE_COMPILE_RETRY
+        paired = case == PROFILE_BUILD or release_only
         try:
             for phase in build_phases(case):
-                if case != PROFILE_BUILD:
+                if not paired:
                     prefix = BUILD_PREFIXES['changed' if phase == 'rejected' else phase]
                     style = 'fifo' if case == LOCK_RETRY else 'pipe'
                     args = ['-j2', f'--jobserver-style={style}']
@@ -662,23 +902,27 @@ class Subject:
                     expected = {'debug': BUILD_PREFIXES['initial'] if phase == 'rejected' else prefix}
                 else:
                     original, updated = '/opt/SDK one/lib', '/opt/SDK two/lib'
-                    prefix = updated if phase == 'changed' else original
+                    prefix = updated if phase == 'changed' or (release_only and phase == 'unchanged') else original
                     args = ['-j1', f'RMAKE_LIBDIR={prefix}']
-                    goals = {'initial': ['build', 'release'], 'changed': ['release'],
-                             'unchanged': ['build']}[phase]
+                    goals = {'initial': ['build', 'release'], 'rejected': ['build', 'release'],
+                             'changed': ['release'], 'unchanged': ['release' if release_only else 'build']}[phase]
                     option = '--print-profile'
-                    release = original if phase == 'initial' else updated
+                    release = original if phase in ('initial', 'rejected') else updated
                     expected = {'debug': f'debug_assertions=true libdir={original}',
                                 'release': f'debug_assertions=false libdir={release}'}
 
                 if phase == 'rejected':
-                    reject = self.reject_compile_error if case == COMPILE_RETRY else self.reject_stale_lock
-                    process, err = reject(binary, args)
+                    if release_only:
+                        process, err = self.reject_compile_error(binary, args, profile='release')
+                    elif case == COMPILE_RETRY:
+                        process, err = self.reject_compile_error(binary, args)
+                    else:
+                        process, err = self.reject_stale_lock(binary, args)
                 else:
                     process, err = self.build_command(binary, phase, args, goals)
                 products = {}
                 for profile, message in expected.items():
-                    changed = phase == 'changed' and profile == ('release' if case == PROFILE_BUILD else 'debug')
+                    changed = phase == 'changed' and profile == ('release' if paired else 'debug')
                     products[profile] = self.check_product(phase, profile, previous.get(profile),
                                                            changed, option, message)
                     previous[profile] = products[profile]['executable']
@@ -687,12 +931,22 @@ class Subject:
                 # Compare content hashes across drivers, but compare inode and
                 # timestamp only between stages of the same build.
                 hashes = {key: info['sha256'] for key, info in previous.items()}
-                if case == COMPILE_RETRY:
+                if release_only:
+                    products['release']['diagnostic_sha256'] = self.compiler_diagnostic_digest(phase, profile='release')
+                    hashes['compiler_diagnostic'] = products['release']['diagnostic_sha256']
+                    self.compiler_diagnostic_digest('unchanged')
+                    module = os.fsencode(self.work / COMPILER_ERRORS['release'][0])
+                    for profile, product in products.items():
+                        dependencies = (target / profile / 'rmake.d').read_bytes()
+                        require((module in dependencies) == (profile == 'release'),
+                                f'{phase} {profile} build has incorrect release-only dependencies')
+                        product['depfile_sha256'] = hashlib.sha256(dependencies).hexdigest()
+                elif case == COMPILE_RETRY:
                     digest = self.compiler_diagnostic_digest(phase)
                     products['debug']['diagnostic_sha256'] = digest
                     hashes['compiler_diagnostic'] = digest
                 if file_witness is not None:
-                    witness = {'products': products} if case == PROFILE_BUILD else products['debug']
+                    witness = {'products': products} if paired else products['debug']
                     file_witness[phase] = {'args': args + goals, 'stderr_hex': err.hex(), **witness}
                 samples.append((process, hashes))
         finally:
@@ -770,14 +1024,20 @@ class Subject:
             result = self.observe_bootstrap_lock_retry(binary, before)
         elif case == ORACLE_INTEGRITY_RETRY:
             result = self.observe_oracle_integrity_retry(binary, before)
+        elif case == BOOTSTRAP_ARCHIVE_RETRY:
+            result = self.observe_bootstrap_archive_retry(binary, file_witness)
         elif case in READ_ONLY_CASES:
             result = self.observe_read_only(case, binary)
         elif case == CATALOG_RETRY:
             result = self.observe_catalog_install_retry(binary, before)
         elif case == CATALOG_DESTINATION_RETRY:
             result = self.observe_catalog_destination_retry(binary, before, file_witness)
+        elif case == CATALOG_CLEAN_KEEP_GOING:
+            result = self.observe_catalog_clean_keep_going(binary, file_witness)
         elif case in CATALOG_CASES:
             result = self.observe_catalogs(case, binary)
+        elif case == RELEASE_COMPILE_RETRY:
+            result = self.observe_release_compile_retry(binary, file_witness)
         elif case in BUILD_CASES:
             result = self.observe_build(case, binary, before, file_witness)
         elif case in CLEAN_CASES:
@@ -854,7 +1114,8 @@ def main(argv=None, *, profile_path=None, verify_reference=None):
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--case', choices=CASE_IDS, action='append')
     args = parser.parse_args(argv)
-    selected = tuple(dict.fromkeys(args.case)) if args.case else CASE_IDS
+    default_cases = tuple(case for case in CASE_IDS if case != CATALOG_CLEAN_KEEP_GOING)
+    selected = tuple(dict.fromkeys(args.case)) if args.case else default_cases
     try:
         return run_campaign(args, selected, profile_path, verify_reference)
     except (h.HarnessError, oracle.OracleError, OSError) as error:
@@ -897,12 +1158,15 @@ def run_campaign(args, selected, profile_path, verify_reference):
                 for name, executable in (('gnu-first', binary), ('gnu-second', binary), ('candidate', candidate)):
                     subject.gnu_observations = None if name == 'candidate' else []
                     try:
-                        if case in FILE_WITNESS_CASES:
+                        if case in FILE_WITNESS_CASES or case == CATALOG_CLEAN_KEEP_GOING:
                             file_witness = {}
                             output = subject.observe(case, executable, file_witness=file_witness)
                             if case in BUILD_CASES:
                                 require(file_witness.keys() == set(build_phases(case)),
                                         'developer build file witness is incomplete')
+                            elif case == CATALOG_CLEAN_KEEP_GOING:
+                                require(file_witness.keys() == {'before', 'rejected', 'continued', 'retried'},
+                                        'catalog and clean transaction file witness is incomplete')
                             else:
                                 require(file_witness.keys() == {'before', 'rejected', 'retried'},
                                         'developer retry file witness is incomplete')
@@ -927,6 +1191,9 @@ def run_campaign(args, selected, profile_path, verify_reference):
                     for index, phase in enumerate(build_phases(case)):
                         key = 'runs' if phase == 'unchanged' else phase + '_runs'
                         row[key] = run_records((name, phases[index][0]) for name, phases in runs)
+                elif case == CATALOG_CLEAN_KEEP_GOING:
+                    for index, key in enumerate(('rejected_runs', 'continued_runs', 'runs')):
+                        row[key] = run_records((name, phases[index]) for name, phases in runs)
                 elif (failure := FAILED_PHASE_REPORTS.get(case)) is not None:
                     row[failure] = run_records((name, blocked) for name, (blocked, _) in runs)
                     row['runs'] = run_records((name, retried) for name, (_, retried) in runs)

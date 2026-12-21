@@ -1091,6 +1091,7 @@ struct FileVisit {
     quiet_consideration: Option<NonZeroU64>,
     existing_intermediate: Option<bool>,
     rebind_variables: bool,
+    searched_as_intermediate: bool,
 }
 
 // Scope is established before expansion. An update result can be
@@ -4001,6 +4002,13 @@ impl Engine {
         if let Some(owner) = self.output.take_interrupted_owner() {
             self.output.select(None);
             let number = rmake_linux::signals::pending().expect("interrupted output lock");
+            let message = crate::messages::wait_without_children();
+            let stop = crate::messages::stop();
+            let report_wait = |engine: &Self| {
+                engine
+                    .output
+                    .write_parts(true, &[&engine.program, b": *** ", &message, &stop]);
+            };
             if rmake_linux::signals::deletes_targets(number) {
                 self.cleanup_target(
                     &owner.target,
@@ -4008,13 +4016,13 @@ impl Engine {
                     owner.phony,
                     Cleanup::ChangedOnSignal,
                 );
-                self.stderr(b"*** wait: No child processes.  Stop.");
+                report_wait(self);
                 self.notice_waiting_for_jobs();
             } else {
                 self.notice_waiting_for_jobs();
-                self.stderr(b"*** wait: No child processes.  Stop.");
+                report_wait(self);
             }
-            self.stderr(b"*** wait: No child processes.  Stop.");
+            report_wait(self);
             self.shutdown.set(Shutdown::Reentered);
             rmake_linux::signals::terminal_status(2);
             status = 2;
@@ -5532,6 +5540,10 @@ impl Engine {
                 let visit = match visited.entry(name) {
                     std::collections::hash_map::Entry::Vacant(visit) => visit,
                     std::collections::hash_map::Entry::Occupied(first) => {
+                        // A named source's failed open is reported when it is
+                        // read. Only a required include replays the saved error.
+                        let report_include_error =
+                            !makefile.optional && makefile.location.is_some();
                         let context = self.parallel_makefile_remakes.then(|| MakefileRemake {
                             optional: makefile.optional,
                             retain_failure: false,
@@ -5545,8 +5557,12 @@ impl Engine {
                             // selected by the current occurrence's policy.
                             open_error: if makefile.optional {
                                 None
-                            } else {
+                            } else if report_include_error {
                                 first.get().1.clone()
+                            } else {
+                                // Keep the visit's failed-open state. Its
+                                // diagnostic was handled by the named reader.
+                                first.get().1.as_ref().map(|_| Rc::new(Cell::new(None)))
                             },
                         });
                         if let Some(context) = &context {
@@ -5583,8 +5599,11 @@ impl Engine {
                             use crate::debug::{Event, emit};
                             self.debug_consider(name, name, 1);
                             emit(&self.output, Event::RecentlyFailed(name, 1));
-                            let mut open_error =
-                                first.get().1.as_ref().and_then(|error| error.take());
+                            let mut open_error = if report_include_error {
+                                first.get().1.as_ref().and_then(|error| error.take())
+                            } else {
+                                None
+                            };
                             if self.replay_makefile_failure(name, &mut open_error)
                                 && !self.options.keep_going
                             {
@@ -5614,15 +5633,20 @@ impl Engine {
                                     false
                                 }
                             } else {
-                                let replayed =
-                                    self.replay_makefile_failure(name, &mut failure.open_error);
+                                let mut suppressed_error = None;
+                                let open_error = if report_include_error {
+                                    &mut failure.open_error
+                                } else {
+                                    &mut suppressed_error
+                                };
+                                let replayed = self.replay_makefile_failure(name, open_error);
                                 if replayed
                                     && self.options.keep_going
                                     && let Some(declarations) =
                                         self.serial_double_colon_declarations(name)
                                 {
                                     for _ in 1..declarations {
-                                        self.replay_makefile_failure(name, &mut failure.open_error);
+                                        self.replay_makefile_failure(name, open_error);
                                     }
                                 }
                                 replayed
@@ -9469,7 +9493,7 @@ impl Engine {
                         buffer.dump();
                     }
                 } else {
-                    self.fatal(None, b"wait: No child processes");
+                    self.fatal(None, &crate::messages::wait_without_children());
                 }
                 return;
             }
@@ -9580,11 +9604,16 @@ impl Engine {
         // A permanent GPATH result is already an alias. A tentative
         // VPATH result still needs a new lookup, even when another
         // directory on the search path is permanent.
+        // Question mode also expands explicit prerequisites even though
+        // it skips the recipe, so a fresh word must still run its lookup.
         self.assumptions.is_none()
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
             && !self.parallel_graph()
-            && self.search_update()
+            && (self.search_update()
+                || (!self.remaking
+                    && self.active_makefile_remake.is_none()
+                    && MakefileModes::from_options(&self.options).only_question()))
             && self.simple_search_routes()
     }
 
@@ -9913,6 +9942,7 @@ impl Engine {
             quiet_consideration: None,
             existing_intermediate: existing.then_some(true),
             rebind_variables: false,
+            searched_as_intermediate: false,
         });
         // A nested recipe can start during a later inspection, before
         // the missing parent is built. An ordinary consumer supplies its
@@ -13046,12 +13076,12 @@ impl Engine {
         } else {
             None
         };
+        if let Some(history) = self.database.database_history()
+            && !self.database.file_records.contains(archive)
+        {
+            history.intern(archive);
+        }
         if rebuilt_from.is_some() {
-            if !self.database.file_records.contains(archive)
-                && let Some(history) = self.database.database_history()
-            {
-                history.intern(archive);
-            }
             self.database.file_records.enter_prerequisite(archive);
         } else {
             self.database.file_records.insert(archive);
@@ -13850,7 +13880,22 @@ impl Engine {
         let branch = if let ImplicitSearchEntry::DoubleColon(branch) = entry {
             branch
         } else {
-            self.database_implicit.insert(target.to_vec());
+            let first_search = self.database_implicit.insert(target.to_vec());
+            if first_search
+                && matches!(entry, ImplicitSearchEntry::Intermediate)
+                && (self.secondary_input(target)
+                    || (self.special(b".INTERMEDIATE", target, false)
+                        && self.plain_intermediate_input(target)))
+                && let Some(visit) = self
+                    .file_traversals
+                    .record_mut(target)
+                    .and_then(|record| record.visit.as_mut())
+                && visit.existing_intermediate == Some(true)
+            {
+                // An intermediate inspection tries the implicit rule before
+                // GNU reads the clock, preserving the intermediate marker.
+                visit.searched_as_intermediate = true;
+            }
             None
         };
         // Retain the attempted lookup for the database. With no rules, only
@@ -13936,15 +13981,18 @@ impl Engine {
 
     fn reentered_search_alias(&self, input: &[u8]) -> Option<&[u8]> {
         let searched = self.aliases.leaf_destination(input)?;
+        // A serial query can revisit a settled plain double-colon head.
+        // Its branches stay with the searched record when the spelling is used again.
         (!input.starts_with(b"-l")
             && !self.database.file_records.contains(input)
             && self.database.file_records.contains(searched)
             && !self.special(b".PHONY", searched, false)
-            && self
-                .database
-                .rules
-                .get(searched)
-                .is_none_or(|rule| rule.group.is_none() && rule.double_colon.is_none())
+            && self.database.rules.get(searched).is_none_or(|rule| {
+                rule.group.is_none()
+                    && (rule.double_colon.is_none()
+                        || (MakefileModes::from_options(&self.options).only_question()
+                            && self.database.has_plain_double_colon_rules(searched)))
+            })
             && self
                 .file_traversals
                 .outcome(searched)
@@ -17816,22 +17864,47 @@ impl Engine {
             quiet_consideration,
             existing_intermediate: None,
             rebind_variables: false,
+            searched_as_intermediate: false,
         });
         visit.quiet_consideration = quiet_consideration;
         // An inspection can read an existing file's clock without using
         // its variables. Keep an activated scope, otherwise inherit from
-        // the edge that actually requests the update. A later command
-        // goal supplies no replacement parent.
-        if rebind_variables
-            || (parent.is_some()
-                && visit.existing_intermediate == Some(true)
-                && !self.target_contexts.contains_key(target)
-                && !self.database_contexts.contains_key(target)
-                && !self.database_implicit.contains(target))
-        {
+        // the edge that actually requests the update.
+        if rebind_variables {
             visit.parent =
                 parent.map(|parent| OwnedScopeParent::new(parent, records.id(parent.target)));
-            visit.rebind_variables |= rebind_variables;
+            visit.rebind_variables = true;
+        } else if let Some(parent) = parent.filter(|_| {
+            visit.existing_intermediate == Some(true)
+                && !self.target_contexts.contains_key(target)
+                && !self.database_contexts.contains_key(target)
+        }) {
+            if !self.database_implicit.contains(target) {
+                visit.parent = Some(OwnedScopeParent::new(parent, records.id(parent.target)));
+            } else if parent.branch.is_none()
+                && (depth == 1
+                    || self.has_requested_goal_name(parent.target)
+                    || !self.marked_intermediate(parent.target))
+                && !self.parallel_graph()
+                && !self.always_make()
+                && self.options.no_rules
+                && self.local_implicit_update()
+                && self.secondary_input(target)
+                && !self.database.rules.contains_key(b".DEFAULT".as_slice())
+                && self.database.rules.get(target).is_some_and(|rule| {
+                    !rule.record_only && rule.recipes.is_none() && rule.secondary.is_none()
+                })
+                && self.database.implicit_candidates(target).is_empty()
+            {
+                // An empty implicit search records a visit without fixing
+                // the scope of a recipe-less source's inputs.
+                let visit = self
+                    .file_traversals
+                    .record_mut(target)
+                    .and_then(|record| record.visit.as_mut())
+                    .expect("previously inspected file");
+                visit.parent = Some(OwnedScopeParent::new(parent, records.id(parent.target)));
+            }
         }
         let phony = self.special(b".PHONY", target, false);
         let reopened_phony =
@@ -17975,19 +18048,17 @@ impl Engine {
             }
             let optional = self.optional_remake();
             let keep_going = self.options.keep_going;
-            let required_source_missing_rule =
-                self.required_source_remake().is_some_and(|remake| {
-                    if let Some(parent) = parent {
-                        parent.branch.is_none()
-                            && rmake_core::filenames::archive_parts(parent.target).is_none()
-                            && self
-                                .database
-                                .rules
-                                .get(parent.target)
-                                .is_some_and(|rule| rule.grouped_targets().is_none())
-                    } else {
-                        remake.open_error.is_some()
-                    }
+            // An unbuildable required source stops before its update is
+            // finished, even when the reader already reported the open error.
+            let required_source_missing_rule = self.required_source_remake().is_some()
+                && parent.is_none_or(|parent| {
+                    parent.branch.is_none()
+                        && rmake_core::filenames::archive_parts(parent.target).is_none()
+                        && self
+                            .database
+                            .rules
+                            .get(parent.target)
+                            .is_some_and(|rule| rule.grouped_targets().is_none())
                 });
             let source_or_archive_stop = !optional
                 && !keep_going
@@ -21402,16 +21473,21 @@ impl Engine {
             // intermediates. This publishes their verdicts and expands any
             // grouped peers even when an input already answered the query.
             let query = self.options.question && !self.remaking && !self.forced_query_stop;
-            // With -k a failed input can coexist with other deferred work.
-            // A parallel update pass may have yielded at .WAIT with
-            // independent named intermediates still left to run.
+            // Keep-going can retain deferred work after serial inspection
+            // or after a parallel update reaches a .WAIT under .SECONDARY.
             let continuing = self.options.keep_going
                 && !state.outcome.fatal
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
-            let can_build = (!state.outcome.failed
-                || (continuing
-                    && (query || (!self.options.question && self.named_parallel_updates(&state)))))
+            let resume_ordinary = !self.remaking
+                && self.active_makefile_remake.is_none()
+                && (!self.parallel_graph() || self.intermediate_policy.all_secondary);
+            let continue_updates = state.outcome.failed
+                && continuing
+                && (query
+                    || (!self.options.question
+                        && (resume_ordinary || self.named_parallel_updates(&state))));
+            let can_build = (!state.outcome.failed || continue_updates)
                 && (!state.outcome.question_outdated || query);
             // A kept failure can still expose a pre-completed -o visit.
             // Reporting that visit never authorizes a new recipe.
@@ -21639,10 +21715,9 @@ impl Engine {
                     // recursive command can still be running under -q.
                     let answered =
                         !pending && state.outcome.question_outdated && !self.options.keep_going;
-                    // A missing input must also stop the pass before another
-                    // recursive line can replace the error with a query result.
-                    let stop_on_failure =
-                        query && (child.fatal || (child.failed && !self.options.keep_going));
+                    // A stopping failure interrupts this pass before
+                    // another intermediate can begin its recipe.
+                    let stop_on_failure = child.fatal || (child.failed && !self.options.keep_going);
                     if answered || stop_on_failure {
                         break;
                     }
@@ -21712,10 +21787,12 @@ impl Engine {
         }
     }
 
+    fn ordinary_parallel_intermediate_updates(&self) -> bool {
+        self.parallel_graph() && !self.remaking && self.active_makefile_remake.is_none()
+    }
+
     fn named_parallel_updates(&self, state: &RuleState) -> bool {
-        self.parallel_graph()
-            && !self.remaking
-            && self.active_makefile_remake.is_none()
+        self.ordinary_parallel_intermediate_updates()
             && state
                 .deferred_intermediates
                 .iter()
@@ -23448,7 +23525,6 @@ impl Engine {
                 } else if execution.touch != TouchCompletion::None
                     && !self.remaking
                     && !self.parallel_graph()
-                    && branch.is_none()
                     && rule.grouped_targets().is_none()
                     && execution.status == Status::Success
                     && outcome.completion == CompletionTime::AssumeNew
@@ -26208,6 +26284,7 @@ mod tests {
             quiet_consideration: NonZeroU64::new(2),
             existing_intermediate: None,
             rebind_variables: false,
+            searched_as_intermediate: false,
         });
         assert!(files.remove_outcome(name).expect("initial outcome").ran);
         assert!(files.visit(name).is_some());
@@ -26519,6 +26596,7 @@ mod tests {
             quiet_consideration: None,
             existing_intermediate: None,
             rebind_variables: false,
+            searched_as_intermediate: false,
         });
         engine.file_traversals.set_outcome(
             leaf,

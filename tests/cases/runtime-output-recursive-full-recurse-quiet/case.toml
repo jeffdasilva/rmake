@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "runtime-output-recursive-full-recurse-quiet"
+requirement = "runtime.output-sync"
+candidate = "required"
+description = "A recursive child that publishes no stdout succeeds with a full stdout destination."
+provenance = "Original GNU Make 4.4.1 comparison with real descriptor errors and complete filesystem observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=fifo", "-Orecurse"]
+
+[expected]
+exit_code = 0
+stdout = "before\nafter\n"
+stderr = ""

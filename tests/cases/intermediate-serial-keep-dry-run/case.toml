@@ -1,0 +1,11 @@
+id = "intermediate-serial-keep-dry-run"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Serial dry run still expands a deferred recipe after a forced command fails under keep-going."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-k", "-n"]
+
+[expected]
+exit_code = 2
+stdout = "false\n:\n"
+stderr = "make: *** [Makefile:3: broken] Error 1\n"

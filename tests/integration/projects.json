@@ -14,7 +14,7 @@
         "-H0",
         "empty.input"
       ],
-      "smoke_stdout_hex": "30326363356430352020656d7074792e696e7075740a",
+      "smoke_stdout_hex": "30326363356430352020656d7074792e696e7075740a636865636b73756d2d7769746e6573732f74776f20776f7264733a204f4b0a5c636865636b73756d2d7769746e6573732f6261636b5c5c736c6173683a204f4b0a636865636b73756d2d7769746e6573732f74776f20776f7264733a204f4b0a5c636865636b73756d2d7769746e6573732f6261636b5c5c736c6173683a204641494c45440a3120636f6d707574656420636865636b73756d20646964204e4f54206d617463680a636865636b73756d2d7769746e6573732f74776f20776f7264733a204f4b0a5c636865636b73756d2d7769746e6573732f6261636b5c5c736c6173683a204f4b0a",
       "clean_rebuild": {
         "stdout_lines": [
           "@MAKE@ -C tests clean",
@@ -24,7 +24,13 @@
           "rm -f *.o allcodecs/*.o",
           "rm -f collisionsTest",
           "cleaning completed"
-        ]
+        ],
+        "manifest_smoke": {
+          "script": "xxhash-manifest-smoke.py",
+          "directory": "checksum-witness",
+          "files": ["two words", "back\\slash", "checksums"],
+          "verify_stdout_hex": "30326363356430352020656d7074792e696e7075740a636865636b73756d2d7769746e6573732f74776f20776f7264733a204f4b0a5c636865636b73756d2d7769746e6573732f6261636b5c5c736c6173683a204f4b0a"
+        }
       },
       "source_url": "https://codeload.github.com/Cyan4973/xxHash/tar.gz/e626a72bc2321cd320e953a0ccf1584cad60f363",
       "archive_sha256": "34e71c085636fbc1726482996d92719d0a16e6a6097970ecf2990a27b3821162",
@@ -525,7 +531,9 @@
         "MYLDFLAGS=-Wl,--build-id=none",
         "AR=ar rcsD"
       ],
-      "expected_build_stdout_hex": ""
+      "expected_build_stdout_hex": "",
+      "bytecode_smoke": "lua-bytecode-smoke.py",
+      "smoke_stdout_hex": "4c756120352e342d726d616b657c312c322c330a4c756120352e347c312c322c330a"
     },
     {
       "id": "patch-2.8-parallel-fifo",

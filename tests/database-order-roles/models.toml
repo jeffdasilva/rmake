@@ -274,6 +274,58 @@ flags = ["-p", "-q"]
 status = 1
 
 [[case]]
+id = "double-colon-touch-existing-owner"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-B"]
+existing = true
+
+[[case]]
+id = "double-colon-dry-touch-existing-owner"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-n", "-B"]
+existing = true
+
+[[case]]
+id = "double-colon-touch-current-head"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: force ; @$(file >seen,unexpected-tail):
+.PHONY: force
+'''
+records = ["all:: n", "all:: force"]
+flags = ["-p", "-t"]
+existing = true
+
+[[case]]
+id = "double-colon-current-touch-control"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t"]
+existing = true
+
+[[case]]
+id = "double-colon-dry-touch-recursive-tail-control"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; +@$(file >seen,tail)true
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-n", "-B"]
+seen_hex = "7461696c0a"
+existing = true
+
+[[case]]
 id = "secondary-recipe-role-promotion"
 makefile = '''
 .SECONDEXPANSION:
@@ -502,6 +554,39 @@ records = ["unused: n", "all:"]
 flags = ["-p"]
 
 [[case]]
+id = "named-secondary-assumed-old-missing"
+makefile = '''
+all: header ; @$(file >seen,parent):
+header: ; @$(file >seen,unexpected):
+.SECONDARY: header
+'''
+records = ["all: header"]
+flags = ["-p", "-B", "-o", "header"]
+seen_hex = "706172656e740a"
+
+[[case]]
+id = "global-secondary-assumed-old-existing"
+makefile = '''
+all: n ; @$(file >seen,parent):
+n: ; @$(file >seen,unexpected):
+.SECONDARY:
+'''
+records = ["all: n"]
+flags = ["-p", "-B", "-o", "n"]
+seen_hex = "706172656e740a"
+existing = true
+
+[[case]]
+id = "ordinary-assumed-old-missing"
+makefile = '''
+all: header ; @$(file >seen,parent):
+header: ; @$(file >seen,unexpected):
+'''
+records = ["all: header"]
+flags = ["-p", "-B", "-o", "header"]
+seen_hex = "706172656e740a"
+
+[[case]]
 id = "named-secondary-missing-query-parent"
 makefile = '''
 leaf: ; @:
@@ -579,6 +664,140 @@ all: ; @:
 records = ["all:"]
 flags = ["-p", "-q"]
 status = 1
+
+[[case]]
+id = "global-secondary-nested-leaf-skipped"
+makefile = '''
+all: child ; @:
+child: n ; @:
+.SECONDARY:
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "global-secondary-nested-leaf-updated"
+makefile = '''
+all: child ; @:
+child: n ; @:
+.SECONDARY:
+'''
+records = ["all: child"]
+flags = ["-p"]
+
+[[case]]
+id = "global-secondary-nested-declared-leaf-query"
+makefile = '''
+all: child ; @:
+child: n ; @:
+n:
+.SECONDARY:
+'''
+records = ["all: child"]
+flags = ["-p", "-q"]
+existing = true
+
+[[case]]
+id = "named-secondary-nested-leaf-skipped"
+makefile = '''
+all: child ; @:
+child: n ; @:
+.SECONDARY: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "global-secondary-direct-leaf"
+makefile = '''
+all: n ; @:
+.SECONDARY:
+'''
+records = ["all: n"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "global-secondary-nested-leaf-with-recipe"
+makefile = '''
+all: child ; @:
+child: n ; @:
+n: ; @:
+.SECONDARY:
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-secondary-nested-ordinary-leaf"
+makefile = '''
+all: child ; @:
+child: n ; @:
+.SECONDARY: child
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-intermediate-nested-leaf-skipped"
+makefile = '''
+all: child ; @:
+child: n ; @touch -r n child
+.INTERMEDIATE: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-intermediate-nested-leaf-updated"
+makefile = '''
+all: child ; @:
+child: n ; @touch -r n child; printf built > seen
+.INTERMEDIATE: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+seen_hex = "6275696c74"
+
+[[case]]
+id = "named-intermediate-nested-declared-leaf-query"
+makefile = '''
+all: child ; @:
+child: n ; @:
+n:
+.SECONDARY: child
+.INTERMEDIATE: n
+'''
+records = ["all: child"]
+flags = ["-p", "-q"]
+existing = true
+
+[[case]]
+id = "named-intermediate-direct-leaf"
+makefile = '''
+all: n ; @:
+.INTERMEDIATE: n
+'''
+records = ["all: n"]
+flags = ["-p"]
+existing = true
+
+[[case]]
+id = "named-intermediate-nested-leaf-with-recipe"
+makefile = '''
+all: child ; @:
+child: n ; @touch -r n child
+n: ; @:
+.INTERMEDIATE: child n
+'''
+records = ["all: child"]
+flags = ["-p"]
+existing = true
 
 [[case]]
 id = "implicit-known-stem-skips-suffix-fallback"
@@ -2450,3 +2669,108 @@ directory_identity = true
 implicit_intermediate = "missing"
 implicit_vpath = true
 implicit_target_directory = "café"
+
+[[case]]
+id = "grouped-two-suffix-conversion"
+makefile = '''
+.SUFFIXES: .src .out
+all: demo.out .src.out suffix-peer
+.src.out suffix-peer &: ; @$(file >>seen,$@|$<):
+demo.src: ;
+'''
+records = ["all: demo.out .src.out suffix-peer"]
+seen_hex = "64656d6f2e6f75747c64656d6f2e7372630a2e7372632e6f75747c0a"
+flags = ["-p"]
+directory_identity = true
+
+[[case]]
+id = "grouped-single-suffix-conversion"
+makefile = '''
+.SUFFIXES: .src
+all: demo .src
+.src &: ; @$(file >>seen,$@|$<):
+demo.src: ;
+MAKEFLAGS += -p
+'''
+records = ["all: demo .src"]
+seen_hex = "64656d6f7c64656d6f2e7372630a2e7372637c0a"
+directory_identity = true
+
+[[case]]
+id = "archive-member-enters-container-name"
+makefile = '''
+lib.a(item.o): ; @$(file >>seen,$@($%)):
+'''
+records = []
+seen_hex = "6c69622e61286974656d2e6f290a"
+flags = ["-p"]
+explicit_goal = false
+
+[[case]]
+id = "archive-member-enters-container-name-late"
+makefile = '''
+lib.a(item.o): ; @$(eval MAKEFLAGS += -p)$(file >>seen,$@($%)):
+'''
+records = []
+seen_hex = "6c69622e61286974656d2e6f290a"
+explicit_goal = false
+
+[[case]]
+id = "archive-member-query-unchecked-container"
+makefile = '''
+lib.a(item.o): ; @printf '%s\n' ran > seen
+'''
+records = []
+flags = ["-q", "-p"]
+status = 1
+explicit_goal = false
+
+[[case]]
+id = "archive-member-dry-run-unchecked-container-control"
+makefile = '''
+lib.a(item.o): ; @printf '%s\n' ran > seen
+'''
+records = []
+flags = ["-n", "-p"]
+explicit_goal = false
+
+[[case]]
+id = "required-command-makefile-no-rule"
+makefile = '''
+all: ; @:
+'''
+records = ["all:"]
+flags = ["-p", "-f", "missing.mk"]
+status = 2
+stderr = '''
+make: missing.mk: No such file or directory
+make: *** No rule to make target 'missing.mk'.  Stop.
+'''
+
+[[case]]
+id = "required-command-makefile-no-rule-keep-going"
+makefile = '''
+all: ; @:
+'''
+records = ["all:"]
+flags = ["-p", "-k", "-f", "missing.mk"]
+status = 2
+stderr = '''
+make: missing.mk: No such file or directory
+make: *** No rule to make target 'missing.mk'.
+make: Failed to remake makefile 'missing.mk'.
+'''
+
+[[case]]
+id = "required-command-makefile-failed-recipe"
+makefile = '''
+all: ; @:
+missing.mk: ; @false
+'''
+records = ["all:"]
+flags = ["-p", "-f", "missing.mk"]
+status = 2
+stderr = '''
+make: missing.mk: No such file or directory
+make: *** [Makefile:2: missing.mk] Error 1
+'''

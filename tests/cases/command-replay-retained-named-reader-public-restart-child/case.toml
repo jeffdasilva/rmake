@@ -1,0 +1,21 @@
+id = "command-replay-retained-named-reader-public-restart-child"
+requirement = "variables.command-line-replay"
+candidate = "required"
+description = "Non-override named conditionals decode the selected public suffix at file origin before exporting it recursively."
+provenance = "Original fixture with independently modeled phase and origin witnesses and two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "SENTINEL=seed"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+read|0||undefined||undefined
+authored|0|public|file|file|file
+remake|0|public|file|file|file
+child|remake|1|public|command line|file|command line|seed
+read|1||undefined||undefined
+authored|1|public|file|file|file
+goal|1|public|file|file|file|ready
+child|goal|1|public|command line|file|command line|seed
+'''
+stderr = ""
