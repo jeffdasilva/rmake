@@ -10,11 +10,14 @@ import gettext
 import json
 import os
 from pathlib import Path
+import signal
+import sys
 import tempfile
 
 import catalogs
 import conformance as h
 import nls_diagnostics as nls
+import output_lock
 from trace_nls import CATALOG_HASH, file_entry
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,6 +125,53 @@ def run(case, runtime, executable, held):
     return h.Observation(out, err, status, limit, filesystem, leftovers)
 
 
+def interrupted_cases(runtime, root, engines, languages):
+    for language, environment, lookup in languages:
+        if language not in FULL_LANGUAGES:
+            continue
+        detail, error, status, bound, leftover = h.capture(
+            [sys.executable, '-c', nls.OS_WITNESS, 'ECHILD'], root,
+            h.clean_environment(runtime, environment), 5,
+        )
+        if status or error or bound or leftover or not detail or b'\n' in detail:
+            raise h.HarnessError('could not witness the wait error detail')
+        notice = b'make: ' + lookup('*** Waiting for unfinished jobs....') + b'\n'
+        wait = b'make: *** ' + (lookup('%s: %s') % (b'wait', detail)) + lookup(STOP)
+        deleted = b'make: ' + (lookup("*** Deleting file '%s'") % b'all') + b'\n'
+        for number, stderr in (
+            (signal.SIGTERM, deleted + wait + notice + wait),
+            (signal.SIGXFSZ, notice + wait + wait),
+        ):
+            cell = output_lock.Cell('target', number=number, changed=True)
+            identifier = cell.id + '-' + language
+            fixture = root / identifier
+            fixture.mkdir()
+            (fixture / 'Makefile').write_bytes(cell.source)
+            (fixture / 'mutex').write_bytes(output_lock.PROTECTED)
+            case = h.Case(fixture, identifier, 'output.lock-completion', 'required', (), 5, {}, {})
+            h.reset_workspace(case, runtime, engines[0])
+            roots = {name: runtime / name for name in ('work', 'home', 'tmp')}
+            expected_fs = h.snapshot(roots)
+            expected_fs['work/ready'] = file_entry(b'')
+            if number == signal.SIGXFSZ:
+                expected_fs['work/all'] = file_entry(b'')
+            row = {'id': identifier, 'expected': {'exit_code': 2, 'stdout_hex': '',
+                                                  'stderr_hex': stderr.hex()},
+                   'expected_filesystem': expected_fs, 'held_lock': 'mutex', 'runs': []}
+            for engine in engines:
+                observation, errors = output_lock.execute(
+                    cell, runtime, fixture, engine, environment=environment, expected=(b'', stderr, 2),
+                )
+                if observation.filesystem != expected_fs:
+                    errors.append('complete filesystem')
+                row['runs'].append({**h.observation_json(observation), 'stdout_hex': observation.stdout.hex(),
+                                    'stderr_hex': observation.stderr.hex(), 'differences': errors})
+            row['passed'] = not any(run['differences'] for run in row['runs'])
+            print('PASS' if row['passed'] else 'FAIL', identifier,
+                  [run['differences'] for run in row['runs']], flush=True)
+            yield row
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--oracle', required=True, type=Path)
@@ -194,6 +244,9 @@ def main():
                     run['differences'] for run in row['runs'])
                 print('PASS' if row['passed'] else 'FAIL', case.id,
                       [run['differences'] for run in row['runs']], flush=True)
+        interrupted = list(interrupted_cases(runtime, root, engines, languages))
+        report['cases'].extend(interrupted)
+        declared += 2 * len(FULL_LANGUAGES)
     passed = sum(row['passed'] for row in report['cases'])
     report['totals'] = {'cases': declared, 'pass': passed}
     args.report.parent.mkdir(parents=True, exist_ok=True)
