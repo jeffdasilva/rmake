@@ -1216,7 +1216,11 @@ class MuslProjectReportsTests(unittest.TestCase):
                 reference_archive.write_bytes(b'pinned archive placeholder')
                 project, _ = profiles[profile_id]
                 semantic_change = project.get('header_rebuild')
+                patch_recovery = project.get('recover_config_header')
+                configuration = ('config.status', 'Makefile', 'lib/Makefile', 'src/Makefile', 'tests/Makefile')
                 phases = ('fresh', 'noop', 'rebuild', 'smoke')
+                if patch_recovery:
+                    phases = (*phases, 'recover-config-header', 'config-recovery-noop', 'config-recovery-smoke')
                 if semantic_change is not None:
                     phases = ('fresh', 'fresh-smoke', *phases[1:])
                 clean = project.get('clean_rebuild')
@@ -1235,8 +1239,16 @@ class MuslProjectReportsTests(unittest.TestCase):
 
                 def extract(source, archive, destination):
                     fixture = destination / source['topdir']
+                    if patch_recovery:
+                        for name in (*configuration, 'stamp-h1', 'config.log'):
+                            path = fixture / name
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            contents = b'configured input\n'
+                            if name == 'config.status':
+                                contents = b'#!/bin/sh\n\n' + integration.PATCH_CONFIG_LOG_SITE + b'\n'
+                            path.write_bytes(contents)
                     header = fixture / project['header']
-                    header.parent.mkdir(parents=True)
+                    header.parent.mkdir(parents=True, exist_ok=True)
                     header.write_bytes(bytes.fromhex(semantic_change['before_hex']) if semantic_change else b'/* source */\n')
                     for name in retained:
                         path = fixture / name
@@ -1286,6 +1298,23 @@ class MuslProjectReportsTests(unittest.TestCase):
                             path.parent.mkdir(parents=True, exist_ok=True)
                             path.write_bytes(b'!<arch>\n' if path.suffix == '.a' else b'\x7fELF')
                             os.utime(path, ns=(stamp, stamp))
+                    if phase == 'recover-config-header':
+                        header = cwd / project['header']
+                        self.assertFalse(header.exists())
+                        header.write_bytes(bytes.fromhex(semantic_change['before_hex']))
+                        with (cwd / 'config.log').open('ab') as stream:
+                            transcript = integration.PATCH_CONFIG_LOG_ADDITION.replace(
+                                b'@HOST@', os.fsencode(os.uname().nodename))
+                            stream.write(transcript.replace(b'@LINE@', b'3'))
+                        stamp = integration.SOURCE_TIME + 5
+                        for name in (project['header'], 'stamp-h1', *project['watched']):
+                            os.utime(cwd / name, ns=(stamp, stamp))
+                        stdout = b'config.status: creating config.h\n' + bytes.fromhex(project['expected_build_stdout_hex'])
+                        return stdout, b'', 0, None, False
+                    if phase == 'config-recovery-noop':
+                        return bytes.fromhex(project['expected_build_stdout_hex']), b'', 0, None, False
+                    if phase == 'config-recovery-smoke':
+                        return bytes.fromhex(semantic_change['fresh_smoke_stdout_hex']), b'', 0, None, False
                     build_phases = ('fresh', 'noop', 'rebuild')
                     expected = dict.fromkeys((*build_phases, 'rebuild-after-clean'),
                                              project.get('expected_build_stdout_hex', ''))
@@ -1338,6 +1367,12 @@ class MuslProjectReportsTests(unittest.TestCase):
                 self.assertFalse(Path(partial['runtime_root']).parent.exists())
                 [row] = partial['projects']
                 self.assertEqual(row['unexpected_gnu'], {'run': failing_run, 'phase': 'fresh'})
+                if patch_recovery and failing_run == 2:
+                    witness = row['runs'][0]['config_header_recovery']
+                    self.assertEqual(set(witness['preserved_configuration']), set(configuration))
+                    self.assertEqual(set(witness['recovered_outputs']), {project['header'], 'stamp-h1', *project['watched']})
+                    for name, identity in witness['recovered_outputs'].items():
+                        self.assertGreater(identity['mtime_ns'], witness['edited_outputs'][name]['mtime_ns'])
                 if prepare:
                     raw = integration.integration_records.restore(row['preparation'], base=destination.parent)
                     self.assertEqual(json.loads(raw), {'stdout_hex': '', 'stderr_hex': '', 'status': 0,
