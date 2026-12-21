@@ -212,6 +212,8 @@ class IntegrationTests(unittest.TestCase):
     def test_guarded_project_stops_before_next_phase_engine_or_project_and_retains_raw(self):
         plan = json.loads(i.MANIFEST.read_text())
         project, source = i.project_profiles(plan)['gzip-1.14-parallel-fifo']
+        # Exercise the shared build phases independently of the gzip configure lifecycle.
+        project = dict(project, configure_mode_recovery=False)
         phases = ('fresh', 'fresh-smoke', 'noop', 'rebuild', 'smoke')
         build_output = bytes.fromhex(project['expected_build_stdout_hex'])
         stdout = dict.fromkeys(phases, build_output)
@@ -986,6 +988,18 @@ class IntegrationTests(unittest.TestCase):
                     replace(good, leftover_processes=True)):
             self.assertFalse(i.validate_smoke(bad, expected))
 
+    def test_xxhash_manifest_runs_only_in_the_default_clean_rebuild_profile(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        profiles = {name: project for name, (project, _) in cases.items()
+                    if project.get('clean_rebuild', {}).get('manifest_smoke')}
+        self.assertEqual(set(profiles), {'xxhash-0.8.3'})
+        xxhash = profiles['xxhash-0.8.3']
+        witness = xxhash['clean_rebuild']['manifest_smoke']
+        self.assertTrue((i.MANIFEST.parent / i.safe_name(witness['script'])).is_file())
+        self.assertIn(b'1 computed checksum did NOT match\n', bytes.fromhex(xxhash['smoke_stdout_hex']))
+        self.assertNotIn(b'FAILED', bytes.fromhex(witness['verify_stdout_hex']))
+
     def test_noop_and_rebuild_freshness_are_independent_requirements(self):
         self.assertEqual(i.freshness_errors({'a': 10}, {'a': 10}, {'a': 11}), [])
         for noop, rebuilt in (({'a': 11}, {'a': 12}), ({'a': 10}, {'a': 10}), ({'a': 10}, {})):
@@ -1315,6 +1329,16 @@ class IntegrationTests(unittest.TestCase):
         for args in ([], ['CC=/usr/bin/cc'] * 2, ['CC=/usr/bin/cc -std=gnu99']):
             with self.subTest(args=args), self.assertRaises(h.HarnessError):
                 i.with_compiler({'id': 'bzip2-1.0.8', 'args': args}, {'args': ['CC=/usr/bin/cc']}, Path('/bin/cc'))
+
+    def test_default_lua_fifo_smoke_exchanges_stock_and_rebuilt_bytecode(self):
+        plan = json.loads(i.MANIFEST.read_text())
+        cases = i.project_profiles(plan)
+        profiles = {name: project for name, (project, _) in cases.items() if project.get('bytecode_smoke')}
+        self.assertEqual(set(profiles), {'lua-5.4.9-parallel-fifo'})
+        fifo = profiles['lua-5.4.9-parallel-fifo']
+        script = i.MANIFEST.parent / i.safe_name(fifo['bytecode_smoke'])
+        self.assertTrue(script.is_file())
+        self.assertEqual(bytes.fromhex(fifo['smoke_stdout_hex']), b'Lua 5.4-rmake|1,2,3\nLua 5.4|1,2,3\n')
 
     def test_lua_compiler_preserves_the_language_flag_outside_the_quoted_path(self):
         plan = json.loads(i.MANIFEST.read_text())

@@ -1,0 +1,11 @@
+id = "intermediate-serial-keep-missing"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Serial keep-going builds and cleans an intermediate after another input cannot be made."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-k"]
+
+[expected]
+exit_code = 2
+stdout = "rm later\n"
+stderr = "make: *** No rule to make target 'missing', needed by 'all'.\nmake: Target 'all' not remade because of errors.\n"
