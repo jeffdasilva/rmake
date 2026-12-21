@@ -242,6 +242,14 @@ the interpreter that ran it.
 The native AArch64 glibc job runs both Lua profiles with the optimized rmake
 build and uploads the reports for the pipe and FIFO comparisons.
 
+The default pipe profile also checks the upstream `make local` workflow.
+A recursive dry-run must use the inner `INSTALL_TOP` and leave the tree
+unchanged. A directory blocking `liblua.a` fails the install after the
+binaries and headers are staged. The retry completes the staged SDK and
+builds a separate C client against its installed headers and static archive.
+The client and the staged Lua must run, and the statically linked client
+must still run after `make uninstall` removes the staged files.
+
 ### Mixed recursive Lua archive failure and retry
 
 Run `make test-integration-mixed-lua-archive-retry` for a separate FIFO
