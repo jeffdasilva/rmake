@@ -1111,27 +1111,118 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(saved['compiler'], {'path': str(compiler)})
             self.assertEqual(saved['build_tools']['cc'], {'path': '/usr/bin/cc'})
 
-    def test_gzip_keeps_only_the_verified_configured_compiler_assignment(self):
+    def test_autoconf_keeps_only_the_verified_configured_compiler_assignment(self):
         plan = json.loads(i.MANIFEST.read_text())
         cases = i.project_profiles(plan)
-        for name in i.GZIP_PROFILES:
-            with self.subTest(profile=name):
+        for name in (*i.GZIP_PROFILES, *i.GNU_SDK_PROFILES):
+            with self.subTest(profile=name), tempfile.TemporaryDirectory() as directory:
+                program, subdir = i.AUTOCONF_COMPILERS[name]
                 project, _ = cases[name]
                 configured = i.with_compiler(project, plan, Path('/compiler path/cc'))
-                self.assertEqual(configured['args'], [arg for arg in project['args'] if not arg.startswith('CC=')])
+                expected = [arg for arg in project['args'] if not arg.startswith('CC=')]
+                if name == i.GNU_SDK_FIFO:
+                    expected[expected.index('CFLAGS=-O1 -g0')] += ' -Wno-string-compare'
+                self.assertEqual(configured['args'], expected)
                 self.assertIn('CC=/usr/bin/cc', project['args'])
+                root = Path(directory)
+                for path in ('Makefile', 'lib/Makefile', subdir):
+                    makefile = root / path
+                    makefile.parent.mkdir(parents=True, exist_ok=True)
+                    makefile.write_text(f'CC = {program} -std=gnu23\n'
+                                        "TESTS_ENVIRONMENT = \\\n  CC='$(CC)'\n")
+                self.assertEqual(i.autoconf_compiler_binding(root, program, subdir), program + ' -std=gnu23')
+                for assignment in ('CC = cc\n', f'CC = {program}\n',
+                                   f'CC = {program} -std=gnu23\noverride CC := cc\n',
+                                   f'CC = {program} -std=gnu23\nCC = cc\n'):
+                    with self.subTest(assignment=assignment):
+                        (root / 'lib/Makefile').write_text(assignment)
+                        self.assertIsNone(i.autoconf_compiler_binding(root, program, subdir))
+
+    def test_gnu_make_compiler_launcher_preserves_paths_and_argument_boundaries(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ('Makefile', 'lib/Makefile', 'tests/Makefile'):
-                path = root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(b'CC = rmake-gzip-cc -std=gnu23\n')
-            self.assertEqual(i.gzip_configured_compiler(root, 'rmake-gzip-cc'), 'rmake-gzip-cc -std=gnu23')
-            for assignment in (b'CC = cc\n', b'CC = rmake-gzip-cc\n',
-                               b'CC = rmake-gzip-cc -std=gnu23\nCC = cc\n'):
-                with self.subTest(assignment=assignment):
-                    (root / 'lib/Makefile').write_bytes(assignment)
-                    self.assertIsNone(i.gzip_configured_compiler(root, 'rmake-gzip-cc'))
+            prepare, runtime = root / 'prepare', root / 'runtime'
+            compiler = root / "compiler ' $1"
+            compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            compiler.chmod(0o700)
+            trace = runtime / 'trace'
+            work = runtime / 'work/lib'
+            for path in (prepare, trace, work):
+                path.mkdir(parents=True)
+            program, _ = i.AUTOCONF_COMPILERS[i.GNU_SDK_FIFO]
+            launcher = i.autoconf_compiler_launcher(prepare, runtime, compiler, program)
+            self.assertEqual((runtime / 'bin' / program).resolve(), launcher)
+            args = ['-c', 'two words.c', '-o', 'out $1.o']
+            for environment in ({}, {'RMAKE_CC_TRACE': str(trace)}):
+                result = h.capture([str(launcher), *args], work, h.clean_environment(runtime, environment), 5)
+                self.assertEqual(result, (('\n'.join(args) + '\n').encode(), b'', 0, None, False))
+                self.assertEqual(i.read_compiler_calls(trace), [['lib', *args]] if environment else [])
+                self.assertFalse(list(trace.iterdir()))
+
+    def test_gnu_make_compiler_must_cover_all_objects_and_the_link_only_when_building(self):
+        files = dict.fromkeys(('work/src/version.o', 'work/lib/other.o', 'work/make'))
+        version = ['.', '-o', 'src/version.o', '-c', 'src/version.c']
+        library = ['lib', '-c', '-o', 'other.o', 'other.c']
+        link = ['.', '-o', 'make', 'src/version.o', 'lib/libgnu.a']
+        calls = [version, library, link]
+        for phase in ('fresh', 'rebuild'):
+            i.check_make_compiler_calls(phase, calls, files)
+            for invalid in (calls[1:], calls[:-1], calls + [link], [version, link],
+                            [version, library, link[:-1]], [version[:-1], library, link]):
+                with self.subTest(phase=phase, invalid=invalid), self.assertRaises(h.HarnessError):
+                    i.check_make_compiler_calls(phase, invalid, files)
+        for phase in ('noop', 'smoke', 'docstamp-stale-query'):
+            i.check_make_compiler_calls(phase, [], files)
+            with self.assertRaises(h.HarnessError):
+                i.check_make_compiler_calls(phase, calls, files)
+
+    def test_gnu_make_build_and_sdk_module_select_their_compilers_separately(self):
+        for mode in ('build', 'fallback', 'sdk'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                compiler = root / 'clang with spaces'
+                compiler.touch(mode=0o700)
+                fixture = root / 'fixture'
+                fixture.mkdir()
+                report = root / 'report.json'
+                sdk = mode == 'sdk'
+
+                def configure(cmd, cwd, env, timeout):
+                    self.assertEqual(env['CC'], '/usr/bin/cc' if sdk else 'rmake-gnu-make-cc')
+                    for name in ('Makefile', 'lib/Makefile', 'doc/Makefile'):
+                        path = cwd / name
+                        path.parent.mkdir(exist_ok=True)
+                        cc = '/usr/bin/cc' if mode == 'fallback' and name == 'doc/Makefile' else env['CC']
+                        path.write_text(f'CC = {cc}\n')
+                    return b'configured\n', b'', 0, None, False
+
+                with (
+                    patch.object(i, 'archive_for', return_value=root / 'source.tar.gz'),
+                    patch.object(i, 'extract', return_value=fixture),
+                    patch.object(h, 'capture', side_effect=configure),
+                    patch.object(h, 'executable_identity', side_effect=lambda path: {'path': str(path)}),
+                    patch.object(i, 'campaign', return_value={'id': i.GNU_SDK_FIFO, 'passed': True}) as campaign,
+                ):
+                    options = ['--gnu-sdk-module'] if sdk else []
+                    status = i.main([*options, '--case', i.GNU_SDK_FIFO, '--cc', str(compiler), '--report', str(report)],
+                                    verify_reference=lambda _path: {'profile_id': 'test'})
+                saved = json.loads(report.read_bytes())
+                self.assertEqual(saved['compiler']['path'], '/usr/bin/cc' if sdk else str(compiler))
+                if mode == 'fallback':
+                    self.assertEqual(status, 1)
+                    self.assertIn('GNU Make configure', saved['error'])
+                    campaign.assert_not_called()
+                else:
+                    self.assertEqual(status, 0)
+                    build = campaign.call_args.args[0]
+                    if sdk:
+                        self.assertEqual(saved['sdk_module_compiler']['path'], str(compiler))
+                        self.assertEqual(build['sdk_compiler'], compiler)
+                        self.assertIn('CC=/usr/bin/cc', build['args'])
+                        self.assertNotIn('trace_compiler', build)
+                    else:
+                        self.assertTrue(build['trace_compiler'])
+                        self.assertFalse(any(arg.startswith('CC=') for arg in build['args']))
 
     def test_compiler_override_keeps_each_build_mode_and_reuses_the_pinned_archive(self):
         plan = json.loads(i.MANIFEST.read_text())
