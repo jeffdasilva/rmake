@@ -765,13 +765,9 @@ impl NativeRuntime for Runtime {
         } else {
             let result = self.run(0, 0, None, 2 | 0x100, Some(location), &[], None, host)?;
             if result.pointer.is_null() {
-                return Err(error(
-                    [
-                        b"Failed to open global symbol table: ".as_slice(),
-                        &result.message,
-                    ]
-                    .concat(),
-                ));
+                return Err(ExpandError::system(Message::NativeGlobalSymbolFailure(
+                    &result.message,
+                )));
             }
             let value = result.pointer as usize;
             self.0.global.set(value);
