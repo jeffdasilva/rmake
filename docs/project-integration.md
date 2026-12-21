@@ -126,6 +126,12 @@ removed, retrying only the pkg-config install target must preserve the generated
 metadata, the built CLI, and the other staged files. A native client then
 reports the versions from both the installed header and the staged archive.
 
+The upstream `test-cli-ignore-missing` target verifies ordinary checksums, a
+manifest with both present and missing files, and a manifest with no files
+available to verify. The recursive recipes use a byte-identical copy of the
+rebuilt CLI and remove their temporary files. A subsequent `xxhsum` no-op
+preserves the original build and the test copy.
+
 The serial [zlib 1.3.2](https://zlib.net/) profile watches `adler32.o`, `libz.a`
 and `minigzip`, then checks a compression/decompression round trip. Both serial
 profiles append an original comment to their watched header to trigger a rebuild.
