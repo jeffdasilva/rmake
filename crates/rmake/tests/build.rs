@@ -2549,6 +2549,104 @@ fn a_named_gpath_destination_uses_its_own_scope_until_a_consumer_builds_it() {
 }
 
 #[test]
+fn a_named_secondary_uses_the_observed_file_even_with_an_unrelated_gpath() {
+    let cases = [
+        (
+            &["-j2", "out", "leaf"][..],
+            &["src/leaf"][..],
+            0,
+            "expand leaf-X\nrmake: 'leaf' is up to date.\n",
+            "leaf=leaf Y seed seed\nmid=x X leaf leaf\nmid=y Y leaf leaf\nout x y \n",
+        ),
+        (
+            &["-j2", "out", "leaf"][..],
+            &["src/leaf", "leaf"][..],
+            0,
+            "expand leaf-X\nrmake: 'leaf' is up to date.\n",
+            "leaf=leaf Y seed seed\n",
+        ),
+        (
+            &["-rR", "-j1", "leaf", "out"][..],
+            &["src/leaf"][..],
+            0,
+            "expand leaf-GLOBAL\n",
+            "leaf=leaf GLOBAL seed seed\nmid=x X leaf leaf\nmid=y Y leaf leaf\nout x y \n",
+        ),
+        (
+            &["-j2", "out", "src/leaf"][..],
+            &["src/leaf"][..],
+            0,
+            "expand src/leaf-GLOBAL\nrmake: 'out' is up to date.\n",
+            "leaf=src/leaf GLOBAL seed seed\n",
+        ),
+        (
+            &["-j2", "-q", "out", "src/leaf"][..],
+            &["src/leaf"][..],
+            1,
+            "expand src/leaf-GLOBAL\n",
+            "leaf=src/leaf GLOBAL seed seed\n",
+        ),
+        (
+            &["-j2", "out", "leaf"][..],
+            &[][..],
+            0,
+            "expand leaf-X\nrmake: 'out' is up to date.\n",
+            "leaf=leaf Y seed seed\n",
+        ),
+        (
+            &["-rR", "-j1", "leaf", "out"][..],
+            &[][..],
+            0,
+            "expand leaf-GLOBAL\nrmake: 'out' is up to date.\n",
+            "leaf=leaf GLOBAL seed seed\n",
+        ),
+    ];
+    for search in ["VPATH = alt src", "vpath % src\nGPATH = alt"] {
+        let makefile = format!(
+            "{search}\n.SECONDARY: x y leaf\n.SECONDEXPANSION:\nscope := GLOBAL\n\
+             x: scope = X\ny: scope = Y\n\
+             out: x y ; @$(file >>events,out $^ $?):\n\
+             x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+             leaf: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
+        );
+        for (goals, files, code, stdout, events) in cases {
+            let project = Project::new(makefile.as_bytes());
+            for dir in ["src", "alt"] {
+                fs::create_dir(project.0.join(dir)).unwrap();
+            }
+            project.file("out", b"previous", 1_600_000_020, 0);
+            project.file("seed", b"input", 1_600_000_010, 0);
+            for name in files {
+                project.file(name, b"original", 1_600_000_005, 0);
+            }
+            let result = project
+                .command_with_builtins()
+                .arg("--jobserver-style=pipe")
+                .args(goals)
+                .output()
+                .unwrap();
+            let context = format!("{search} {goals:?} {files:?} {result:?}");
+            assert_eq!(result.status.code(), Some(code), "{context}");
+            assert!(result.stderr.is_empty(), "{context}");
+            assert_eq!(result.stdout, stdout.as_bytes(), "{context}");
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes(),
+                "{context}"
+            );
+            for name in ["leaf", "src/leaf"] {
+                let path = project.0.join(name);
+                if files.contains(&name) {
+                    assert_eq!(fs::read(path).unwrap(), b"original", "{context}");
+                } else {
+                    assert!(!path.exists(), "{context}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn an_explicit_secondary_uses_the_first_matching_selective_vpath_directory() {
     for search in ["vpath %.o alt src", "vpath %.o alt\nvpath %.o src"] {
         for (first_exists, stdout, events) in [

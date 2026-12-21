@@ -9833,15 +9833,22 @@ impl Engine {
         .then_some(time)
     }
 
-    fn direct_local_secondary_goal(&self, name: &[u8]) -> bool {
-        self.has_requested_goal_name(name)
-            && self.serial_secondary_input(name)
-            && self.local_implicit_history_allowed()
+    // A goal initially missing from every search directory keeps its
+    // intermediate mark even if its recipe leaves no file behind. Reuse
+    // the expanded prerequisites when a later parent checks their ages.
+    fn direct_secondary_goal(&self, name: &[u8]) -> bool {
+        let Some(visit) = self.file_traversals.visit(name) else {
+            return false;
+        };
+        visit.parent.is_none()
+            && self.has_requested_goal_name(name)
             && !self.special(b".PHONY", name, false)
-            && self
-                .file_traversals
-                .visit(name)
-                .is_some_and(|visit| visit.parent.is_none())
+            && ((self.serial_secondary_input(name) && self.local_implicit_history_allowed())
+                || (visit.existing_intermediate == Some(false)
+                    && self.ordinary_implicit_update()
+                    && self.secondary_input(name)
+                    && self.has_explicit_recipe(name)
+                    && self.secondary_search_route_supported(name)))
     }
 
     fn recheck_intermediate(&self, name: &[u8], comparison: Option<SystemTime>) -> bool {
@@ -9850,7 +9857,7 @@ impl Engine {
                 .file_traversals
                 .outcome(name)
                 .is_some_and(|child| child.time.is_none() && !child.failed && child.ran_refresh())
-                && self.direct_local_secondary_goal(name))
+                && self.direct_secondary_goal(name))
             || (comparison.is_some()
                 && self
                     .assumptions
@@ -9953,10 +9960,17 @@ impl Engine {
     fn missing_requested_secondary(&self, target: &[u8]) -> bool {
         self.has_requested_goal_name(target)
             && !self.options.touch
-            && self.local_implicit_context()
             && !self.remaking
             && self.active_makefile_remake.is_none()
-            && (self.serial_goal_execution() || self.idle_query())
+            && ((self.local_implicit_context()
+                && (self.serial_goal_execution() || self.idle_query()))
+                || (self.can_inspect_searched_goal()
+                    && self.assumptions.is_none()
+                    && !self.options.check_symlink_times
+                    && self.shuffle.preserves_order()
+                    && !self.always_make()
+                    && self.secondary_search_route_supported(target)
+                    && matches!(self.path_observations.get(target), Some(None))))
             && self.secondary_input(target)
             && self.database.rules.get(target).is_some_and(|rule| {
                 !rule.record_only
@@ -9967,20 +9981,20 @@ impl Engine {
             && self.modified(target).is_none()
     }
 
-    fn can_inspect_gpath_goal(&self) -> bool {
+    fn can_inspect_searched_goal(&self) -> bool {
         self.serial_goal_execution()
             || self.idle_query()
             || (self.ordinary_implicit_update() && self.update_queue_is_idle())
     }
 
-    fn named_gpath_destination(&self, target: &[u8]) -> bool {
-        !self.gpath_dirs.is_empty()
-            && self.aliases.contains_source_or_destination(target)
+    fn named_search_destination(&self, target: &[u8]) -> bool {
+        self.aliases.contains_source_or_destination(target)
             && self.has_requested_goal_name(target)
+            && (!self.gpath_dirs.is_empty() || self.secondary_search_route_supported(target))
     }
 
     fn inspected_gpath_goal_can_rebind(&self, target: &[u8]) -> bool {
-        self.can_inspect_gpath_goal()
+        self.can_inspect_searched_goal()
             && !self.remaking
             && self.active_makefile_remake.is_none()
             && !self.options.touch
@@ -10024,9 +10038,9 @@ impl Engine {
             && (rebind_inferred
                 || !self.marked_intermediate(parent.target)
                 || self.has_requested_goal_name(parent.target));
-        let inspected_permanent = existing
-            && !self.gpath_dirs.is_empty()
-            && self.can_inspect_gpath_goal()
+        let inspected_alias = existing
+            && (!self.gpath_dirs.is_empty() || self.has_requested_goal_name(target))
+            && self.can_inspect_searched_goal()
             && self.searched_secondary_rule_allowed(target)
             && self.secondary_search_route_supported(target)
             && self.aliases.contains_source_or_destination(target)
@@ -10038,9 +10052,9 @@ impl Engine {
             && self.marked_intermediate(parent.target)
             && self.missing_requested_secondary(target);
         if inspected_named_local
-            || ((inspected_inferred || inspected_permanent)
+            || ((inspected_inferred || inspected_alias)
                 && self.has_requested_goal_file(target)
-                && ((inspected_permanent && self.inspected_gpath_goal_can_rebind(target))
+                && ((inspected_alias && self.inspected_gpath_goal_can_rebind(target))
                     || (!self.target_contexts.contains_key(target)
                         && !self.database_contexts.contains_key(target))))
         {
@@ -10052,7 +10066,7 @@ impl Engine {
         }
         // When search merges into an explicit command-line destination,
         // that record has its own scope until a consumer actually builds it.
-        let named_destination = inspected_permanent && self.has_requested_goal_name(target);
+        let named_destination = inspected_alias && self.has_requested_goal_name(target);
         let visit = self.file_traversals.remember_visit(target, || FileVisit {
             parent: (!named_destination)
                 .then(|| OwnedScopeParent::new(parent, records.id(parent.target))),
@@ -10130,10 +10144,9 @@ impl Engine {
                     CompletionTime::AssumeNew | CompletionTime::AssumeNewPhony
                 )
             });
-        // A permanent GPATH name can already carry a clock from a goal
-        // update or an earlier prerequisite inspection.
-        let observed_gpath = !modes.active()
-            && !self.gpath_dirs.is_empty()
+        // GPATH and merges into an existing destination can both carry
+        // a clock from an earlier goal or prerequisite inspection.
+        let observed_alias = !modes.active()
             && searched != target
             && (self.file_traversals.has_outcome(searched)
                 || (self
@@ -10148,13 +10161,12 @@ impl Engine {
         // updates. A pending scan keeps its existing scheduler state.
         let searched_query = modes.question && !modes.touch;
         let idle_parallel =
-            (searched_query || self.parallel_searched_secondary_input(target) || observed_gpath)
+            (searched_query || self.parallel_searched_secondary_input(target) || observed_alias)
                 && !self.remaking
                 && self.update_queue_is_idle();
         let serial = self.serial_goal_execution();
         let searched_touch = serial && modes.touch;
-        let inspect_gpath = !self.gpath_dirs.is_empty()
-            && self.can_inspect_gpath_goal()
+        let inspect_named = self.can_inspect_searched_goal()
             && !modes.touch
             && searched == target
             && parent.branch.is_none()
@@ -10186,7 +10198,7 @@ impl Engine {
                         || (!self.gpath_dirs.is_empty()
                             && if searched == target {
                                 !self.file_traversals.has_outcome(searched)
-                                    && (!self.has_requested_goal_name(target) || inspect_gpath)
+                                    && (!self.has_requested_goal_name(target) || inspect_named)
                             } else {
                                 // A settled alias can answer this edge by
                                 // its clock before expanding anything again.
@@ -10217,19 +10229,18 @@ impl Engine {
             } else {
                 None
             };
-        // A permanent name stays available during the freshness check.
-        // A tentative name needs an ordinary visit to choose its final clock.
-        let permanent_secondary =
-            searched_secondary && !self.gpath_dirs.is_empty() && prepared.is_some();
-        let tentative_secondary =
-            if searched_secondary && self.gpath_dirs.is_empty() && prepared.is_none() {
-                match self.path_observations.get(target) {
-                    Some(Some((Some(_), time))) => *time,
-                    _ => None,
-                }
-            } else {
-                None
-            };
+        // Only the winning directory or a merge with a known record
+        // can establish an alias. An unrelated GPATH entry leaves a
+        // tentative match for an ordinary visit to resolve.
+        let aliased_secondary = searched_secondary && prepared.is_some();
+        let tentative_secondary = if searched_secondary && prepared.is_none() {
+            match self.path_observations.get(target) {
+                Some(Some((Some(_), time))) => *time,
+                _ => None,
+            }
+        } else {
+            None
+        };
         // A nested inspection has already selected the intermediate path
         // when it discovers the searched file. Use that clock now and visit
         // the ordinary file when another occurrence reaches it.
@@ -10237,10 +10248,10 @@ impl Engine {
         let target = prepared.as_deref().unwrap_or(target);
         // A newer named input is visited under the first consumer. In a
         // parallel traversal this visit also establishes its expansion scope.
-        let build_named_gpath = inspect_gpath
+        let build_named_alias = inspect_named
             && self.has_requested_goal_file(target)
             && (modes.active() || self.parallel_graph())
-            && permanent_secondary
+            && aliased_secondary
             && self
                 .path_observations
                 .get(target)
@@ -10250,7 +10261,8 @@ impl Engine {
         // The input of an assumed-old intermediate may itself be
         // intermediate. Only its age and its own inputs matter here.
         let recheck = recheck
-            || (permanent_secondary && !build_named_gpath)
+            || tentative_inspection.is_some()
+            || (aliased_secondary && !build_named_alias)
             || (self.ignores_file_rules(parent.target)
                 && self.inspect_as_intermediate(target)
                 && !self.special(b".PHONY", target, false));
@@ -10281,7 +10293,7 @@ impl Engine {
                 needs_rebuild: Some(stamp) > time,
             };
         }
-        let direct = build_named_gpath
+        let direct = build_named_alias
             || (tentative_secondary.is_some() && tentative_inspection.is_none())
             || depth >= 512
             || (!recheck
@@ -10289,7 +10301,7 @@ impl Engine {
                     || self.file_traversals.has_outcome(target)))
             || self.pending(target)
             || !(self.inspect_as_intermediate(target)
-                || permanent_secondary
+                || aliased_secondary
                 || (recheck && self.marked_intermediate(self.aliases.resolve(target))))
             || self.special(b".PHONY", target, false);
         // A shared source already inspected under another intermediate can
@@ -14784,22 +14796,11 @@ impl Engine {
             .file_records
             .logical_name(target)
             .unwrap_or(target);
-        let mut supports_retention = self.gpath_dirs.is_empty()
-            || self
-                .vpath_dirs
-                .iter()
-                .any(|directory| self.gpath_dirs.contains(directory.as_slice()));
-        let mut directories = self.database.vpath_directories(logical);
-        let Some(first) = directories.next() else {
-            // Unrelated selective rules leave the global search order in force.
-            return !self.vpath_dirs.is_empty() && supports_retention;
-        };
-        // The search keeps its declared order across temporary and retained
-        // destinations. The selected file determines its name.
-        std::iter::once(first).chain(directories).all(|directory| {
-            supports_retention |= self.gpath_dirs.contains(directory);
-            self.simple_vpath_directory(directory)
-        }) && supports_retention
+        // GPATH only affects the winning directory. Other entries leave a
+        // local file or tentative match under its original spelling.
+        let mut directories = self.database.vpath_directories(logical).peekable();
+        (!self.vpath_dirs.is_empty() || directories.peek().is_some())
+            && directories.all(|directory| self.simple_vpath_directory(directory))
     }
 
     fn new_double_colon_intermediate(&self, name: &[u8]) -> bool {
@@ -17415,7 +17416,7 @@ impl Engine {
         let goal_clock = parent.is_none();
         if goal_clock && !self.inspected_goal_parents.is_empty() {
             let requested = self.aliases.resolve(target);
-            let named_permanent_file = self.named_gpath_destination(requested);
+            let named_destination = self.named_search_destination(requested);
             let rebind_cached = self.missing_requested_secondary(requested)
                 || self.inspected_gpath_goal_can_rebind(requested);
             if let Some(owner) = self.inspected_goal_parents.remove(requested)
@@ -17428,7 +17429,7 @@ impl Engine {
             {
                 // An explicit operand for the permanent file already
                 // owns its scope even when another operand uses an alias.
-                visit.parent = (!named_permanent_file).then_some(owner);
+                visit.parent = (!named_destination).then_some(owner);
                 visit.rebind_variables |= rebind_cached;
             }
         }
@@ -18053,12 +18054,12 @@ impl Engine {
             let Some(previous) = visit.parent.as_ref() else {
                 // A directly named destination expanded in its own scope.
                 // Its first actual update can inherit the consumer's scope.
-                return self.named_gpath_destination(target) && self.can_inspect_gpath_goal();
+                return self.named_search_destination(target) && self.can_inspect_searched_goal();
             };
             let modes = MakefileModes::from_options(&self.options);
             let idle_search =
                 self.parallel_searched_secondary_input(target) && self.update_queue_is_idle();
-            let tentative_scope = !modes.touch
+            let observed_scope = !modes.touch
                 && (!self.parallel_graph() || self.idle_query() || idle_search)
                 && !self.remaking
                 && self.active_makefile_remake.is_none()
@@ -18066,16 +18067,13 @@ impl Engine {
                 && self.assumptions.is_none()
                 && !self.options.check_symlink_times
                 && self.shuffle.preserves_order()
-                && self.gpath_dirs.is_empty()
                 && self.secondary_search_route_supported(target)
-                && matches!(
-                    self.path_observations.get(target),
-                    Some(Some((Some(_), Some(_))))
-                );
+                && !self.aliases.contains_source_or_destination(target)
+                && matches!(self.path_observations.get(target), Some(Some((_, Some(_)))));
             let ordinary_scope = self.ordinary_implicit_update()
                 && self.local_implicit_history_allowed()
                 && !self.parallel_graph();
-            (ordinary_scope || tentative_scope)
+            (ordinary_scope || observed_scope)
                 && previous.target != parent.target
                 && (self
                     .database
@@ -18173,9 +18171,15 @@ impl Engine {
         {
             // A preexisting file can lose its intermediate marker at the
             // first observation, before its implicit search starts.
+            let named_search_input = before.is_some()
+                && self.has_requested_goal_name(target)
+                && self.secondary_input(target)
+                && self.has_explicit_recipe(target)
+                && self.secondary_search_route_supported(target);
             let existing = !phony
                 && (matches!(resolved, Some((None, Some(_))))
-                    || (inferred_search_leaf && before.is_some()))
+                    || (inferred_search_leaf && before.is_some())
+                    || named_search_input)
                 && self.assumed_time(target).is_none()
                 && !self.database_implicit.contains(target);
             if let Some(visit) = self
@@ -21076,9 +21080,7 @@ impl Engine {
         }
         // Grouped peers share each file's expansion. A later prerequisite
         // check of a completed missing secondary also reuses its expansion.
-        if grouped
-            || (had_secondary && before.is_none() && self.direct_local_secondary_goal(target))
-        {
+        if grouped || (had_secondary && before.is_none() && self.direct_secondary_goal(target)) {
             self.store_expanded_rule(target, rule.clone());
         }
         let group = rule.grouped_targets().map(|_| {

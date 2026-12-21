@@ -75,6 +75,14 @@ goal can inherit the scope of the final inspection. A permanent `GPATH`
 rename carries that parent into a later goal using the original spelling.
 An explicit operand for the permanent file supplies its own scope.
 
+A directory search can also merge the logical name into an existing
+command-line file record without a matching `GPATH` entry. That destination
+uses its own scope until a consumer builds it. In a search that keeps the
+logical name, only the winning directory matters. An unrelated `GPATH`
+entry leaves a tentative match tentative, and a local file still shadows
+the search. If the file is missing everywhere, a later consumer can check
+the original inputs without repeating the named goal’s secondary expansion.
+
 A secondary expansion can prepare prerequisites under one parent before
 another consumer triggers the recipe. The recipe can inherit the later
 parent's scope while using the saved prerequisites, file-local bindings,
