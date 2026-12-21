@@ -2069,9 +2069,16 @@ can relink against that successful archive under keep-going. The
 checks that a client which starts the declarations sees their combined
 failure. A failing recipe can also [remove the archive](../tests/cases/archive-order-client-removed/Makefile)
 or [change its timestamp](../tests/cases/archive-order-client-replaced/Makefile)
-before the client checks it. Grouped archive declarations, verbose
-visits and the name in a failing recipe diagnostic after a permanent
-search still need separate qualification.
+before the client checks it.
+
+When the first recipe creates a fresh GPATH hit in a parallel build,
+the [direct goal](../tests/cases/archive-order-rename-goal/Makefile)
+expands the next recipe with the original `$@` and reports its failure
+with the searched name. A [client that starts the update](../tests/cases/archive-order-rename-parent/Makefile)
+uses the permanent name for both. That name survives a [move to a second
+directory](../tests/cases/archive-order-rename-moved/Makefile) during the
+next recipe. Previously entered destinations, grouped archive declarations
+and verbose visits still need separate qualification.
 
 The [recursive Lua retry check](project-integration.md#recursive-link-failure-and-retry)
 compares a failed link over the pipe and FIFO jobservers. It requires the
