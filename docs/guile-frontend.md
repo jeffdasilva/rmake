@@ -128,6 +128,14 @@ Makefile reads, cleanup of the owned source and the final goal effect. Scheme
 port output from the first process image remains buffered at exec and is
 discarded. Only the second image emits its line.
 
+The [physical include restart models](../tests/guile-frontend/bridge-effects.json)
+invoke Guile while remaking an include. Before exec, the callback records the
+recipe target in a file. The next image reads the generated include and starts
+with fresh Scheme bindings. An explicit flush makes the first image's Scheme
+output visible before the goal. Pending Scheme output is discarded at exec.
+Joined-worker controls cover a target-synchronized remake and an ordinary query
+after the restart.
+
 ## Runtime and ABI ownership
 
 The [thin executable](../crates/rmake/src/main.rs) owns privileged startup and

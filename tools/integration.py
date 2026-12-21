@@ -136,9 +136,9 @@ def project_profiles(plan):
         source = sources.get(profile['project'])
         if source is None:
             raise h.HarnessError('integration profile does not name a pinned source')
-        fields = ('args', 'expected_build_stdout_hex', 'expected_build_stderr_hex',
+        fields = ('configure_mode_recovery', 'args', 'expected_build_stdout_hex', 'expected_build_stderr_hex',
                   'configure', 'target', 'watched', 'header', 'header_rebuild',
-                  'smoke', 'smoke_stdout_hex', 'staged_install',
+                  'smoke', 'smoke_stdout_hex', 'bytecode_smoke', 'staged_install',
                   'configuration', 'snapshot', *opt_in_workflows)
         defaults = {field: value for field, value in source.items() if field not in opt_in_workflows}
         case = {**defaults, **{field: profile[field] for field in fields if field in profile}, 'id': name}
@@ -296,6 +296,65 @@ def configuration_stdout_matches(profile, stdout):
     return hashlib.sha256(stdout).hexdigest() == profile['stdout_sha256']
 
 
+XXHASH_ALIASES = ('xxh32sum', 'xxh64sum', 'xxh128sum', 'xxh3sum')
+XXHASH_ALIAS_STDOUT = (b'02cc5d05  empty.input\n'
+                       b'ef46db3751d8e999  empty.input\n'
+                       b'99aa06d3014798d86001c324468d497f  empty.input\n'
+                       b'XXH3_2d06800538d394c2  empty.input\n')
+XXHASH_ALIAS_ERROR = (b'ln: xxh64sum/xxhsum: cannot overwrite directory\n'
+                      b'make: *** [Makefile:137: xxh64sum] Error 1\n'
+                      b"make: Target 'xxhsum_and_links' not remade because of errors.\n")
+
+
+def xxhash_alias_recovery(step, work, files, command, watched):
+    failed_name = 'xxh64sum'
+    obstruction = work / failed_name
+    nested = obstruction / 'xxhsum'
+    nested.mkdir(parents=True)
+    marker = nested / 'keep'
+    marker.write_bytes(b'owned xxHash alias obstruction\n')
+    os.utime(obstruction, ns=(SOURCE_TIME, SOURCE_TIME))
+    blocker = h.snapshot({'work/' + failed_name: obstruction})
+    blocker_stat = obstruction.stat()
+    protected = retained_file_metadata(work, watched)
+    marker_before = retained_file_metadata(work, ('xxh64sum/xxhsum/keep',))
+    links = {'work/' + name: {'mode': 0o777, 'type': 'symlink', 'target': 'xxhsum'} for name in XXHASH_ALIASES}
+    siblings = tuple(name for name in XXHASH_ALIASES if name != failed_name)
+    created_on_failure = {'work/' + name: links['work/' + name] for name in siblings}
+    alias_command = [*command[:-1], 'xxhsum_and_links']
+    failed = step('alias-failed', [*alias_command[:-1], '-k', alias_command[-1]], expected_status=2)
+    recipes = b''.join(os.fsencode(f'ln -sf xxhsum {name}\n') for name in XXHASH_ALIASES)
+    retained_obstruction = obstruction.stat()
+    if (failed.stdout != recipes or failed.stderr != XXHASH_ALIAS_ERROR
+            or failed.filesystem != files | blocker | created_on_failure
+            or not os.path.samestat(blocker_stat, retained_obstruction)
+            or retained_obstruction.st_mtime_ns != blocker_stat.st_mtime_ns
+            or retained_file_metadata(work, marker_before) != marker_before
+            or retained_file_metadata(work, watched) != protected):
+        raise h.HarnessError('alias failure must preserve the blocker and executable while linking each sibling')
+    retained = retained_file_metadata(work, siblings, allow_symlinks=True)
+    marker.unlink()
+    nested.rmdir()
+    obstruction.rmdir()
+
+    retried = step('alias-retry', alias_command)
+    if (retried.stdout != b'ln -sf xxhsum xxh64sum\n' or retried.stderr
+            or retried.filesystem != files | links
+            or retained_file_metadata(work, siblings, allow_symlinks=True) != retained
+            or retained_file_metadata(work, watched) != protected):
+        raise h.HarnessError('alias retry must create only the missing link')
+    after = retained_file_metadata(work, (*XXHASH_ALIASES, *watched), allow_symlinks=True)
+    noop = step('alias-noop', alias_command)
+    smoke = step('alias-smoke', ['/bin/sh', '-ec', '\n'.join(f'./{name} empty.input' for name in XXHASH_ALIASES)], 10)
+    if (noop.stdout != b"make: Nothing to be done for 'xxhsum_and_links'.\n" or noop.stderr
+            or not validate_smoke(smoke, XXHASH_ALIAS_STDOUT)
+            or noop.filesystem != retried.filesystem or smoke.filesystem != retried.filesystem
+            or retained_file_metadata(work, after, allow_symlinks=True) != after):
+        raise h.HarnessError('recovered aliases must preserve their files and select the expected checksums')
+    return {'obstruction_inode': blocker_stat.st_ino, 'retained_after_failure': protected | retained,
+            'retained_after_recovery': after}
+
+
 def validate_smoke(value, expected):
     return successful(value) and value.stdout == expected and not value.stderr
 
@@ -318,6 +377,17 @@ def retained_file_metadata(work, names, *, allow_symlinks=False):
         observed[name] = {'device': metadata.st_dev, 'inode': metadata.st_ino,
                           'mtime_ns': metadata.st_mtime_ns, 'ctime_ns': metadata.st_ctime_ns}
     return observed
+
+
+def clean_retained_paths(files, patterns):
+    retained = set()
+    for pattern in patterns:
+        match = '/work/' + str(safe_name(pattern))
+        selected = {name for name in files if PurePosixPath('/' + name).match(match)}
+        if not selected or any(files[name]['type'] != 'file' for name in selected):
+            raise h.HarnessError('clean must retain regular build files matching ' + pattern)
+        retained.update(selected)
+    return retained
 
 
 def recover_missing_output(step, work, files, recovery, command, witness):
@@ -653,6 +723,77 @@ def configuration_errors(profile, value):
     return errors
 
 
+GZIP_TEMPLATE_MARKER = b'\n# owned gzip Makefile template remake witness\n'
+GZIP_CONFIG_QUERY = (b' cd . && /bin/bash ./config.status Makefile depfiles\n'
+                     b'config.status: creating Makefile\n'
+                     b'config.status: executing depfiles commands\n')
+GZIP_TOUCH_ERROR = b'make: touch: open: version.c: Is a directory\n'
+
+
+def gzip_configure_modes(step, project, work, files, command):
+    makefile = work / 'Makefile'
+    template = work / 'Makefile.in'
+    version = work / 'version.c'
+    log = work / 'config.log'
+    protected = ('config.status', 'version.h', *project['watched'])
+    build_files = ('version.c', *protected)
+    before = retained_file_metadata(work, build_files)
+    generated_makefile = makefile.read_bytes()
+    log_before = log.read_bytes()
+    template.write_bytes(template.read_bytes() + GZIP_TEMPLATE_MARKER)
+
+    queried = step('configure-query', [*command[:-1], '-q', command[-1]], expected_status=1)
+    changed = {name for name in (files.keys() | queried.filesystem.keys())
+               if files.get(name) != queried.filesystem.get(name)}
+    log_after = log.read_bytes()
+    if (queried.stdout != GZIP_CONFIG_QUERY or queried.stderr
+            or changed != {'work/Makefile', 'work/Makefile.in', 'work/config.log'}
+            or makefile.read_bytes() != generated_makefile + GZIP_TEMPLATE_MARKER
+            or not log_after.startswith(log_before)
+            or log_after[len(log_before):].count(b': creating Makefile\n') != 1
+            or retained_file_metadata(work, build_files) != before):
+        raise h.HarnessError('query must remake only the gzip configuration')
+
+    planned = step('configure-dry-run', [*command[:-1], '-n', command[-1]])
+    if (planned.filesystem != queried.filesystem or planned.stderr
+            or not planned.stdout.startswith(b'rm -f version.c\n')
+            or b' -o gzip ' not in planned.stdout or retained_file_metadata(work, build_files) != before):
+        raise h.HarnessError('dry-run must plan the version and executable rebuild without writing it')
+
+    version.unlink()
+    version.mkdir()
+    marker = version / 'keep'
+    marker.write_bytes(b'owned gzip version obstruction\n')
+    timestamp = before['version.c']['mtime_ns']
+    os.utime(version, ns=(timestamp, timestamp))
+    identity = version.stat()
+    kept = retained_file_metadata(work, ('version.c/keep', *protected))
+    obstructed = queried.filesystem | h.snapshot({'work/version.c': version})
+    failed = step('configure-touch-failed', [*command[:-1], '-t', command[-1]], expected_status=2)
+    after = version.stat()
+    if (failed.stdout or failed.stderr != GZIP_TOUCH_ERROR or failed.filesystem != obstructed
+            or not os.path.samestat(identity, after) or after.st_mtime_ns != identity.st_mtime_ns
+            or retained_file_metadata(work, kept) != kept):
+        raise h.HarnessError('touch must report the version obstruction without changing retained files')
+    marker.unlink()
+    version.rmdir()
+
+    retry = step('configure-retry', command)
+    restored = retained_file_metadata(work, build_files)
+    expected_out = bytes.fromhex(project['expected_build_stdout_hex'])
+    if (retry.stdout != expected_out or retry.stderr or retry.filesystem != queried.filesystem
+            or any(restored[name]['mtime_ns'] <= before[name]['mtime_ns'] for name in ('version.c', 'gzip'))):
+        raise h.HarnessError('normal retry must recreate the version source and gzip executable')
+    warm = step('configure-warm-query', [*command[:-1], '-q', command[-1]])
+    smoke = step('configure-retry-smoke', project['smoke'], 10)
+    if (warm.stdout != expected_out or warm.stderr or warm.filesystem != retry.filesystem
+            or not validate_smoke(smoke, bytes.fromhex(project['smoke_stdout_hex']))
+            or smoke.filesystem != retry.filesystem or retained_file_metadata(work, build_files) != restored):
+        raise h.HarnessError('recovered gzip build must remain unchanged through query and smoke')
+    return {'build_outputs_before': before, 'retained_during_failed_touch': kept, 'build_outputs_after': restored,
+            'obstruction_inode': identity.st_ino, 'remade_makefile_sha256': queried.filesystem['work/Makefile']['sha256']}
+
+
 def edit_configuration(work, build):
     path = work / safe_name(build['path'])
     if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(work):
@@ -714,6 +855,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     stop_on_unexpected_gnu = stop_on_unexpected_gnu or sdk_module
     change = project.get('header_rebuild')
     expected_steps = 5 if change is not None else 4
+    gzip_modes = project.get('configure_mode_recovery')
+    if gzip_modes:
+        expected_steps += 6
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -749,6 +893,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         expected_stderr['uninstall'] = GZIP_REMOVAL_TRACE
         row['staged_gzip_smoke_sha256'] = h.sha256_file(GZIP_STAGE_SMOKE)
     clean_rebuild = project.get('clean_rebuild')
+    alias_recovery = (clean_rebuild or {}).get('cli_alias_recovery')
+    if alias_recovery:
+        expected_steps += 4
     if clean_rebuild is not None:
         expected_steps += 3
         stdout = ('\n'.join(clean_rebuild['stdout_lines']) + '\n').encode()
@@ -756,6 +903,14 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     staged = project.get('staged_install')
     uninstall = None
     smoke_command = project['smoke']
+    fresh_smoke_command = None
+    if bytecode_smoke := project.get('bytecode_smoke'):
+        if change is None:
+            raise h.HarnessError('Lua bytecode smoke requires a semantic rebuild')
+        witness = MANIFEST.parent / safe_name(bytecode_smoke)
+        fresh_smoke_command = [sys.executable, str(witness), 'fresh']
+        smoke_command = [sys.executable, str(witness), 'rebuilt']
+        row['bytecode_smoke_sha256'] = h.sha256_file(witness)
     if staged is not None:
         if change is None:
             raise h.HarnessError('staged installation requires a semantic rebuild')
@@ -772,6 +927,13 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             expected_steps += 3
             expected_stdout['uninstall'] = bytes.fromhex(uninstall['stdout_hex'])
             expected_stdout['reinstall'] = expected_stdout['install']
+    manifest_smoke = (clean_rebuild or {}).get('manifest_smoke')
+    clean_smoke_command = None
+    if manifest_smoke:
+        witness = MANIFEST.parent / safe_name(manifest_smoke['script'])
+        smoke_command = [sys.executable, str(witness), 'generate']
+        clean_smoke_command = [sys.executable, str(witness), 'verify']
+        row['manifest_smoke_sha256'] = h.sha256_file(witness)
     if install_retry:
         if project['id'] != ZLIB_SHARED or uninstall is None:
             raise h.HarnessError('installation retry requires the staged shared zlib profile')
@@ -889,7 +1051,7 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 step('fresh-install', install_command)
             fresh_smoke = None
             if change is not None:
-                fresh_smoke = step('fresh-smoke', smoke_command, 10)
+                fresh_smoke = step('fresh-smoke', fresh_smoke_command or smoke_command, 10)
                 if not validate_smoke(fresh_smoke, bytes.fromhex(change['fresh_smoke_stdout_hex'])):
                     check(['independent fresh executable smoke bytes'])
             noop_observation = step('noop', command)
@@ -900,6 +1062,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 check(['no-op changed the GNU Patch build'])
             if configuration is not None and fresh_observation.filesystem != noop_observation.filesystem:
                 check(['no-op changed the configured build'])
+            if fresh_smoke_command is not None and fresh_smoke.filesystem != noop_observation.filesystem:
+                check(['no-op changed the Lua build or bytecode inputs'])
             noop = {name: (runtime / 'work' / name).stat().st_mtime_ns for name in project['watched']}
             if guard_gnu and fresh != noop:
                 run['mtime_witness'] = {'fresh': fresh, 'noop': noop}
@@ -929,7 +1093,21 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             if install_command is not None:
                 step('install', install_command)
             smoke = step('smoke', smoke_command, 10)
+            if alias_recovery and validate_smoke(smoke, bytes.fromhex(project['smoke_stdout_hex'])):
+                run['cli_alias_recovery'] = xxhash_alias_recovery(
+                    step, runtime / 'work', smoke.filesystem, command, project['watched'])
             expected_smoke = bytes.fromhex(project['smoke_stdout_hex'])
+            if manifest_smoke:
+                directory = safe_name(manifest_smoke['directory'])
+                artifact_files = [str(directory / safe_name(name)) for name in manifest_smoke['files']]
+                artifact_root = 'work/' + str(directory)
+                artifact_keys = {artifact_root, *('work/' + name for name in artifact_files)}
+                artifact_entries = {key: smoke.filesystem[key] for key in artifact_keys if key in smoke.filesystem}
+                if artifact_entries.keys() != artifact_keys or artifact_entries[artifact_root]['type'] != 'directory':
+                    raise h.HarnessError('checksum generation did not produce its complete witness')
+                clean_input.update(artifact_entries)
+                manifest_before = retained_file_metadata(runtime / 'work', artifact_files)
+                run['manifest_witness'] = {'before_clean': manifest_before}
             if not validate_smoke(smoke, expected_smoke):
                 check(['independent executable smoke bytes'])
             elif uninstall is not None:
@@ -953,21 +1131,41 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 recovered_smoke = step('recovered-smoke', smoke_command, 10)
                 if not validate_smoke(recovered_smoke, expected_smoke):
                     check(['independent recovered executable smoke bytes'])
+            if gzip_modes:
+                run['configure_mode_recovery'] = gzip_configure_modes(
+                    step, project, runtime / 'work', smoke.filesystem, command)
             if clean_input is not None:
+                retained = clean_retained_paths(smoke.filesystem, clean_rebuild.get('retain_build_files', ()))
+                expected_clean = clean_input | {name: smoke.filesystem[name] for name in retained}
+                work = runtime / 'work'
+                before_clean = retained_file_metadata(work, [name.removeprefix('work/') for name in retained])
                 cleaned = step('clean', [*command[:-1], 'clean'])
-                absent = {name: not os.path.lexists(runtime / 'work' / safe_name(name))
-                          for name in project['watched']}
-                witness = {'matches_edited_input': cleaned.filesystem == clean_input,
+                absent = {name: not os.path.lexists(work / safe_name(name)) for name in project['watched']}
+                witness = {'matches_edited_input': cleaned.filesystem == expected_clean,
                            'watched_outputs_absent': absent}
                 run['clean_rebuild_witness'] = witness
+                if retained:
+                    surviving = [name.removeprefix('work/') for name in retained
+                                 if cleaned.filesystem.get(name, {}).get('type') == 'file']
+                    witness['retained_before'] = before_clean
+                    witness['retained_after'] = retained_file_metadata(work, surviving)
+                    if witness['retained_after'] != before_clean:
+                        check(['clean modified retained configuration or dependency files'])
                 if not witness['matches_edited_input'] or not all(absent.values()):
-                    check(['clean did not restore the edited source tree'])
+                    check(['clean did not restore the expected edited source tree'])
                 rebuilt_clean = step('rebuild-after-clean', command)
                 witness['matches_pre_clean_build'] = rebuilt_clean.filesystem == smoke.filesystem
                 if not witness['matches_pre_clean_build']:
                     check(['clean rebuild changed the complete build filesystem'])
-                clean_smoke = step('clean-rebuild-smoke', smoke_command, 10)
-                if not validate_smoke(clean_smoke, expected_smoke):
+                clean_smoke = step('clean-rebuild-smoke', clean_smoke_command or smoke_command, 10)
+                expected_clean_smoke = expected_smoke
+                if manifest_smoke:
+                    expected_clean_smoke = bytes.fromhex(manifest_smoke['verify_stdout_hex'])
+                    after = retained_file_metadata(runtime / 'work', artifact_files)
+                    run['manifest_witness']['after_rebuild'] = after
+                    if after != manifest_before or clean_smoke.filesystem != rebuilt_clean.filesystem:
+                        check(['clean and rebuild modified the checksum manifest or its inputs'])
+                if not validate_smoke(clean_smoke, expected_clean_smoke):
                     check(['independent clean rebuild executable smoke bytes'])
             if gzip_stage:
                 run['staged_reinstall_witness'] = staged_gzip_commands(
