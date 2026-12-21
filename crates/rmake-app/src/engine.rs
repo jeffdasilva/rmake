@@ -19773,17 +19773,10 @@ impl Engine {
                     rmake_core::filenames::without_dot_prefix(name),
                     named_sources,
                 )
-                && self.file_traversals.outcome(target).is_some_and(|outcome| {
-                    outcome.terminal_verdict().is_none()
-                        && !outcome.fatal
-                        && outcome.time == Some(before)
-                        && outcome.completion == CompletionTime::AssumeNew
-                        && outcome.database_result == completion
-                })
-                && self.database.rules.get(target).is_some_and(|rule| {
-                    let rule = match rule.double_colon.as_deref() {
-                        None => rule,
-                        Some([branch]) => branch,
+                && self.database.rules.get(target).is_some_and(|entry| {
+                    let (rule, single_declaration) = match entry.double_colon.as_deref() {
+                        None => (entry, false),
+                        Some([branch]) => (branch, true),
                         Some(_) => return false,
                     };
                     rule.group.is_none()
@@ -19791,6 +19784,27 @@ impl Engine {
                         && !rule.default_recipe
                         && rule.recipes.as_ref().is_some_and(|recipes| {
                             recipes.iter().all(|recipe| !recipe_is_recursive(recipe))
+                        })
+                        && self.file_traversals.outcome(target).is_some_and(|outcome| {
+                            outcome.terminal_verdict().is_none()
+                                && !outcome.fatal
+                                && outcome.time == Some(before)
+                                && outcome.completion == CompletionTime::AssumeNew
+                                && (outcome.database_result == completion
+                                    // The named head can retain its clock after touch.
+                                    || (single_declaration
+                                        && matches!(
+                                            completion,
+                                            DatabaseResult::PhysicalTouch
+                                                | DatabaseResult::SimulatedTouch
+                                        )
+                                        && self
+                                            .database_branch_outcomes
+                                            .get(&(target.to_vec(), 0))
+                                            .is_some_and(|branch| {
+                                                branch.completion == CompletionTime::AssumeNew
+                                                    && branch.database_result == completion
+                                            })))
                         })
                 })
         })
