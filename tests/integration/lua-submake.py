@@ -46,7 +46,7 @@ def main():
     if record_workdir:
         args = args[1:]
     level = os.environ['MAKELEVEL']
-    if level not in (('1', '2', '3', '4') if record_workdir else ('1', '2')):
+    if level not in (('1', '2', '3', '4', '5') if record_workdir else ('1', '2')):
         raise SystemExit('unexpected submake level')
     binary = runtime / 'bin' / level / 'make'
     flags = os.environ['MAKEFLAGS']
