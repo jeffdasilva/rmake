@@ -6492,6 +6492,54 @@ fn missing_rule_stops_leave_the_interrupted_query_chain_unfinished() {
 }
 
 #[test]
+fn archive_missing_rule_stops_leave_interrupted_records_unfinished() {
+    for archive_present in [false, true] {
+        let project = Project::new(
+            b"all: middle ; @$(file >>seen,all):\n\
+              middle: lib.a(./miss.o .//second.o ) ; @$(file >>seen,middle):\n\
+              lib.a(second.o): ; @:\n",
+        );
+        if archive_present {
+            project.file("lib.a", b"!<arch>\n", 1_600_000_000, 0);
+        }
+        for mode in ["-p", "-pn", "-pq", "-pk"] {
+            if mode == "-pk" && !archive_present {
+                continue;
+            }
+            let output = project.command().args(["-j1", mode]).output().unwrap();
+            assert_eq!(output.status.code(), Some(2), "{:?}", output.stderr);
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                stderr.contains("No rule to make target 'lib.a(./miss.o)', needed by 'middle'"),
+                "{stderr}"
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let status = if mode == "-pk" {
+                "#  File has been updated.\n#  Failed to be updated."
+            } else {
+                "#  File has not been updated."
+            };
+            for header in [
+                "lib.a(./miss.o):",
+                "middle: lib.a(./miss.o) lib.a(second.o)",
+                "all: middle",
+            ] {
+                let (_, record) = stdout.split_once(&format!("\n{header}\n")).unwrap();
+                let (record, _) = record.split_once("\n\n").unwrap();
+                assert!(record.contains(status), "{mode} {header}\n{record}");
+                let timestamp = if header == "lib.a(./miss.o):" && !archive_present {
+                    "#  Modification time never checked."
+                } else {
+                    "#  File does not exist."
+                };
+                assert!(record.contains(timestamp), "{mode} {header}\n{record}");
+            }
+            assert!(!project.0.join("seen").exists());
+        }
+    }
+}
+
+#[test]
 fn missing_rule_stop_preserves_completed_hidden_input_records() {
     let project = Project::new(
         b"absent: .EXTRA_PREREQS = existing\n\
