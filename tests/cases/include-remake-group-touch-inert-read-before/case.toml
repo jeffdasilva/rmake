@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-group-touch-inert-read-before"
+requirement = "includes.remake"
+candidate = "required"
+description = "A loaded optional include before the named group member leaves the peer and driver completions in touch mode."
+provenance = "Original grouped include case checked with two pinned GNU Make 4.4.1 runs in reset workspaces."
+args = ["-rR", "--no-print-directory", "-j2", "-q", "-t", "--jobserver-style=pipe", "child.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "read [] [old] [Makefile driver.mk extra.mk child.mk] [fixed fixed] [anchor]\ntouch peer.mk\ntouch driver.mk\nread [1] [new] [Makefile driver.mk extra.mk child.mk] [touched touched] [anchor group:peer.mk driver]\n"
+stderr = ""
