@@ -268,8 +268,10 @@ class DebugOutputTests(unittest.TestCase):
 
     def test_static_inventory_and_retained_history_hashes(self):
         models = d.models()
-        self.assertEqual(len(models), 1052)
-        self.assertEqual(len({model.id for model in models}), 1052)
+        model_ids = {model.id for model in models}
+        self.assertEqual(len(models), 1053)
+        self.assertEqual(len(model_ids), 1053)
+        self.assertIn('debug-remake-nested-optional-group-touch-completion', model_ids)
         self.assertEqual({m.id for m in models if m.id.startswith('debug-remake-required-write-before-')},
                          {'debug-remake-required-write-before-optional-dispatch-stopping',
                           'debug-remake-required-write-before-optional-dispatch-blocked'})

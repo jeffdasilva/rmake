@@ -768,6 +768,20 @@ the recipe began. The [restored grouped owner](../tests/cases/include-remake-run
 and [repeated ordinary source](../tests/cases/include-remake-running-source-plain-repeat/Makefile)
 check both restart outcomes during an active write.
 
+A parallel remake can start a grouped recipe through a prerequisite of an
+earlier required include. When a later read names the other member on the
+command line, its touch mode applies as the running recipe finishes. The
+[nested optional query and touch case](../tests/cases/include-remake-nested-optional-group-touch-query-wait/Makefile)
+checks a real child beyond a `.WAIT` barrier, the completed recipe's owner,
+and the timestamps seen after rereading. The
+[required grouped double-colon case](../tests/cases/include-remake-nested-required-group-double-dry-touch/Makefile)
+checks the same completion order with dry-run and touch. Without a recipe on
+the earlier include, the [optional query case](../tests/cases/include-remake-nested-optional-group-touch-query-no-reread/Makefile)
+stays in the original pass. The [verbose model](../tests/debug-output/remake-cache-phase.toml)
+also checks both visits around the grouped worker's completion. Exact verbose
+visit and pruning output still needs coverage with a running prerequisite
+across `.WAIT` or a grouped double-colon declaration.
+
 Extend coverage of expanded source identities and combinations of load limits,
 grouped remakes, build modes and debug output. Tests now cover
 serial and parallel explicit grouped rules that restart after leaving a read peer
