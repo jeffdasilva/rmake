@@ -10052,6 +10052,23 @@ impl Engine {
         self.options.question && self.update_queue_is_idle()
     }
 
+    // A recipe-less secondary can be inspected through its prerequisites
+    // before its own command-line visit. A missing file alone does not
+    // make a consuming intermediate newer.
+    fn local_recipe_less_secondary(&self, name: &[u8]) -> bool {
+        self.no_remake_recipe_fallback()
+            && self.update_queue_is_idle()
+            && (self.local_implicit_context() || self.unassumed_local_intermediate(name))
+            && self.secondary_input(name)
+            && !self.special(b".PHONY", name, false)
+            && self.database.rules.get(name).is_some_and(|rule| {
+                !rule.record_only
+                    && rule.recipes.is_none()
+                    && rule.secondary.is_none()
+                    && rule.implicit_pattern.is_none()
+            })
+    }
+
     fn missing_requested_secondary(&self, target: &[u8]) -> bool {
         if !self.has_requested_goal_name(target)
             || self.remaking
@@ -10060,7 +10077,10 @@ impl Engine {
         {
             return false;
         }
-        if self.inferred_secondary_rule(target) || self.first_secondary_search(target) {
+        if self.inferred_secondary_rule(target)
+            || self.first_secondary_search(target)
+            || self.local_recipe_less_secondary(target)
+        {
             return self.modified(target).is_none();
         }
         ((self.local_implicit_context()

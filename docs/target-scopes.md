@@ -94,6 +94,12 @@ In particular, the absent file alone does not make it a newer input
 in `$?`. A failed pattern search leaves the missing-rule diagnostic
 with the parent that actually needs the file.
 
+A requested local secondary without a recipe can also supply a
+freshness check through its prerequisites. With no implicit or default
+recipe available, a missing secondary alone does not force a consumer
+to run. A normal prerequisite newer than one consumer can still make
+that consumer stale while an order-only prerequisite cannot.
+
 When a local pattern builds an explicitly requested `.INTERMEDIATE`
 file, an earlier consumer can still inspect its inputs. The parent
 that needs the recipe supplies its variables. With `-W seed`, later
