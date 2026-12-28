@@ -5446,6 +5446,25 @@ impl Engine {
                     outcome.failed = false;
                     outcome.first_branch_verdict = None;
                 }
+                // The worker's failure decides this required source even
+                // if another input already answered its query.
+                if outcome.question_outdated
+                    && outcome.failed
+                    && !outcome.fatal
+                    && outcome.blocked
+                    && outcome.ran
+                    && engine.options.keep_going
+                    && !source.optional
+                    && source.location.is_some()
+                    && prior_visits.is_some_and(|(_, request)| request.modes.question)
+                    && engine
+                        .database
+                        .rules
+                        .get(engine.aliases.resolve(&source.name))
+                        .is_some_and(|rule| rule.implicit_pattern.is_some() && rule.group.is_none())
+                {
+                    outcome.question_outdated = false;
+                }
                 (outcome, retained_worker_restart)
             };
             let mut loaded_prerequisite_times = HashMap::new();
@@ -8410,6 +8429,7 @@ impl Engine {
                                     self.load_remakes_without_fallback(&read_files[start..])
                                 }))
                             && (self.simple_named_remake(file, name, &read_files[..index], modes)
+                                || self.named_implicit_remake_can_overlap(file, name, read_files)
                                 || (named_double_colon_dry_run
                                     && self.simple_named_double_colon_dry_run(file, name))
                                 || (named_assumed_dry_run
@@ -8819,7 +8839,11 @@ impl Engine {
                                         && rule.group.is_none()
                                         && !dep.hidden
                                         && dep.is_wait_barrier())
-                                    || self.simple_remake_prerequisite(dep, earlier_sources)
+                                    || self.remake_prerequisite_with_mode(
+                                        dep,
+                                        earlier_sources,
+                                        !primary && modes.active(),
+                                    )
                             })))
                     && rule.recipes.is_some()
             })
@@ -9029,10 +9053,21 @@ impl Engine {
                 })
     }
 
+    // Ordinary and grouped workers need a real input. Only the named
+    // makefile mode below can opt into a simulated missing prerequisite.
     fn simple_remake_prerequisite(
         &self,
         dependency: &Dependency,
         earlier_sources: &[(Makefile, bool)],
+    ) -> bool {
+        self.remake_prerequisite_with_mode(dependency, earlier_sources, false)
+    }
+
+    fn remake_prerequisite_with_mode(
+        &self,
+        dependency: &Dependency,
+        earlier_sources: &[(Makefile, bool)],
+        allow_missing_leaf: bool,
     ) -> bool {
         use rmake_core::filenames::{archive_parts, without_dot_prefix};
 
@@ -9050,22 +9085,48 @@ impl Engine {
         let Some(rule) = self.database.rules.get(name) else {
             return fs::metadata(os(name)).is_ok_and(|metadata| metadata.is_file());
         };
-        // A direct earlier include can already be running when the named
-        // primary reaches it as a prerequisite.
-        earlier_sources.iter().any(|(source, skip)| {
-            !*skip
-                && !source.optional
-                && source.location.is_some()
-                && without_dot_prefix(&source.name) == name
-        }) && !self.database.loaded_modules.contains_key(name)
-            && rule.dependencies.is_empty()
-            && rule.secondary.is_none()
-            && rule.group.is_none()
-            && rule.double_colon.is_none()
-            && rule
-                .recipes
-                .as_ref()
-                .is_some_and(|recipes| recipes.iter().all(|recipe| !recipe_is_recursive(recipe)))
+        let Some(recipes) = &rule.recipes else {
+            return false;
+        };
+        if self.database.loaded_modules.contains_key(name)
+            || !rule.dependencies.is_empty()
+            || rule.secondary.is_some()
+            || rule.group.is_some()
+            || rule.double_colon.is_some()
+        {
+            return false;
+        }
+        let ordinary = recipes.iter().all(|recipe| !recipe_is_recursive(recipe));
+        // An earlier include can already have a running recipe. The clock
+        // of a current local leaf suffices for overlap admission.
+        let earlier_source = ordinary
+            && earlier_sources.iter().any(|(source, skip)| {
+                !*skip
+                    && !source.optional
+                    && source.location.is_some()
+                    && without_dot_prefix(&source.name) == name
+            });
+        if earlier_source {
+            return true;
+        }
+        if self.always_make()
+            || self.options.check_symlink_times
+            || self.assumed_time(name).is_some()
+        {
+            return false;
+        }
+        let local_leaf = !self.makefile_names.contains(name) && !self.pending(name);
+        match fs::metadata(os(name)) {
+            Ok(metadata) => metadata.is_file() && (ordinary || local_leaf),
+            Err(error) => {
+                // The active mode handles this missing ordinary input.
+                // Recipe expansion stays in the graph visit.
+                allow_missing_leaf
+                    && ordinary
+                    && local_leaf
+                    && error.kind() == io::ErrorKind::NotFound
+            }
+        }
     }
 
     fn no_remake_recipe_fallback(&self) -> bool {
@@ -9202,11 +9263,21 @@ impl Engine {
                             })
                     }
                     && (!file.optional
-                        || self
-                            .database
-                            .rules
-                            .get(name)
-                            .map_or(no_recipe_fallback, |rule| {
+                        || self.database.rules.get(name).map_or_else(
+                            || {
+                                no_recipe_fallback
+                                    || if self.is_makefile_goal(name, named_sources) {
+                                        self.named_implicit_remake_can_overlap(
+                                            file, name, read_files,
+                                        )
+                                    } else {
+                                        file.missing
+                                            && self
+                                                .implicit_mode_remake_rule(file, name)
+                                                .is_some_and(|rule| rule.secondary.is_none())
+                                    }
+                            },
+                            |rule| {
                                 (rule.secondary.is_none()
                                     || (rule.group.is_none()
                                         && self.options.load_limit.is_none()
@@ -9219,7 +9290,77 @@ impl Engine {
                                         no_recipe_fallback
                                     })
                                     && (rule.group.is_none() || self.options.load_limit.is_none())
-                            })))
+                            },
+                        )))
+        })
+    }
+
+    fn implicit_mode_remake_rule(&self, file: &Makefile, name: &[u8]) -> Option<Rule> {
+        if file.location.is_none()
+            || self.options.load_limit.is_some()
+            || self.database.rules.contains_key(name)
+            || self.database.rules.contains_key(b".DEFAULT".as_slice())
+        {
+            return None;
+        }
+        let mut candidates = self.database.implicit_candidates(name);
+        if candidates.len() != 1 {
+            return None;
+        }
+        let rule = candidates.pop()?.rule;
+        (!rule.terminal && rule.recipes.is_some()).then_some(rule)
+    }
+
+    fn named_implicit_remake_can_overlap(
+        &self,
+        file: &Makefile,
+        name: &[u8],
+        read_files: &[(Makefile, bool)],
+    ) -> bool {
+        let Some(rule) = self.implicit_mode_remake_rule(file, name) else {
+            return false;
+        };
+        if let Some(secondary) = &rule.secondary {
+            let [(primary, false), (include, false)] = read_files else {
+                return false;
+            };
+            let ([clause], [dependency]) = (secondary.as_slice(), rule.dependencies.as_slice())
+            else {
+                return false;
+            };
+            let primary_name = rmake_core::filenames::without_dot_prefix(&primary.name);
+            // A lone implicit include can expand its worker during the real
+            // visit. Admission must not evaluate that deferred prerequisite.
+            return std::ptr::eq(file, include)
+                && !primary.missing
+                && !primary.optional
+                && primary.location.is_none()
+                && !self.has_requested_goal_name(primary_name)
+                && !self.database.rules.contains_key(primary_name)
+                && !self.database.loaded_modules.contains_key(primary_name)
+                && self.database.implicit_candidates(primary_name).is_empty()
+                && !self.options.check_symlink_times
+                && self.assumptions.is_none()
+                && rule.group.is_none()
+                && clause.index == 0
+                && !dependency.order_only
+                && dependency
+                    .name
+                    .trim_ascii()
+                    .split(|byte| byte.is_ascii_whitespace())
+                    .next()
+                    .is_some_and(|word| word.contains(&b'%'));
+        }
+
+        // A real recursive prerequisite can overlap its named owner's input
+        // even when the requested mode simulates ordinary recipes.
+        rule.dependencies.iter().any(|dep| {
+            self.database.rules.get(&dep.name).is_some_and(|worker| {
+                worker
+                    .recipes
+                    .as_ref()
+                    .is_some_and(|recipes| recipes.iter().any(recipe_is_recursive))
+            })
         })
     }
 
@@ -18547,9 +18688,11 @@ impl Engine {
                 RuleDiagnosticParent::Query(parent.target.to_vec()),
             );
         }
+        // A waiting optional owner can expose a provisional query answer.
+        // Let its finishing pass retain the prerequisite that answered it.
         if self.optional_remake()
             && !reused_outcome
-            && (outcome.failed || outcome.question_outdated)
+            && (outcome.failed || (outcome.question_outdated && !self.pending(target)))
             && !outcome.fatal
         {
             self.optional_remake_failures
@@ -22990,8 +23133,58 @@ impl Engine {
             // intermediates. This publishes their verdicts and expands any
             // grouped peers even when an input already answered the query.
             let query = self.options.question && !self.remaking && !self.forced_query_stop;
-            // A stale ordinary goal under -k still needs its deferred
-            // prerequisites after a nonfatal failure, including inferred ones.
+            // A serial named implicit makefile can record its inferred input's
+            // query verdict after another prerequisite already needs updating.
+            let serial_remake_query = state.outcome.question_outdated
+                && !state.outcome.failed
+                && self.options.question
+                && self.remaking
+                && !self.parallel_makefile_remakes
+                && !self.forced_query_stop
+                && state.depth == 0
+                && state.before.is_none()
+                && state.branch.is_none()
+                && state.group.is_none()
+                && state.rule.implicit_pattern.is_some()
+                && self.makefile_names.contains(target)
+                // A required real command answering -q can stop immediately.
+                && (self.optional_remake()
+                    || self.options.keep_going
+                    || !state.rule.dependencies.iter().any(|dep| {
+                        !dep.is_wait_barrier()
+                            && !state.dropped.contains(&dep.name)
+                            && self.file_traversals.outcome(&dep.name).is_some_and(|child| {
+                                child.question_outdated && child.ran
+                            })
+                    }));
+            // An ordinary prerequisite can answer a named remake query
+            // while its inferred input still needs a visit.
+            let named_implicit_query = self.parallel_makefile_remakes
+                && self.remaking
+                && self.options.question
+                && !self.forced_query_stop
+                && state.outcome.question_outdated
+                && !state.outcome.failed
+                && state.depth == 0
+                && state.branch.is_none()
+                && state.group.is_none()
+                && state.rule.implicit_pattern.is_some()
+                && self.makefile_names.contains(target);
+            let idle_remake_query = named_implicit_query
+                && !waiting
+                && self.parallel_jobs.is_empty()
+                && !state.outcome.ran;
+            // The early range already identifies inputs that can overlap a
+            // live forced prerequisite during a simulated update.
+            let parallel_inferred_remake_query =
+                idle_remake_query || (named_implicit_query && early_deferred_end.is_some());
+            if idle_remake_query && state.stopped {
+                let end = state.rule.dependencies.len();
+                self.defer_unvisited_intermediates(&mut state, end);
+            }
+            // With -k a failed input can coexist with other deferred work.
+            // A parallel update pass may have yielded at .WAIT before
+            // visiting other intermediates under a global .SECONDARY.
             let continuing = self.options.keep_going
                 && !state.outcome.fatal
                 && self.graph_abort.is_none()
@@ -23007,9 +23200,10 @@ impl Engine {
                 && !self.remaking
                 && self.assumptions.is_some()
                 && self.output.debug_mask().has(crate::debug::Mask::VERBOSE);
+            let inferred_remake_query = serial_remake_query || parallel_inferred_remake_query;
             if (state.stale || early_deferred_end.is_some())
                 && !state.deferred_intermediates.is_empty()
-                && (can_build || trace_old)
+                && (can_build || trace_old || inferred_remake_query)
             {
                 let observe_intermediate = !self.remaking
                     && self.active_makefile_remake.is_none()
@@ -23044,7 +23238,17 @@ impl Engine {
                         continue;
                     }
                     let (dependency, index, visit) = match deferred {
-                        DeferredIntermediate::Build { .. } if !can_build => continue,
+                        DeferredIntermediate::Build { name, .. }
+                            if !(can_build
+                                || (inferred_remake_query
+                                    && self
+                                        .database
+                                        .rules
+                                        .get(name)
+                                        .is_some_and(|rule| rule.implicit_pattern.is_some()))) =>
+                        {
+                            continue;
+                        }
                         DeferredIntermediate::Build { name, index, visit } => {
                             (name, *index, *visit)
                         }
@@ -23275,13 +23479,15 @@ impl Engine {
         state.stopped = true;
     }
 
-    // The first query verdict ends prerequisite inspection. A stale parent
-    // still makes a second pass over its intermediates, including those
-    // beyond the verdict. Do not inspect the intervening ordinary inputs.
     fn defer_unvisited_query_intermediates(&self, state: &mut RuleState, end: usize) {
-        if !self.options.question || self.remaking {
-            return;
+        if self.options.question && !self.remaking {
+            self.defer_unvisited_intermediates(state, end);
         }
+    }
+
+    // A stopped inspection can still make a second pass over intermediate
+    // prerequisites beyond the verdict. Skip unvisited ordinary inputs.
+    fn defer_unvisited_intermediates(&self, state: &mut RuleState, end: usize) {
         for position in state.next..end {
             let index = state.order.get(position).copied().unwrap_or(position);
             let dep = &state.rule.dependencies[index];
@@ -23354,8 +23560,7 @@ impl Engine {
 
     fn early_inferred_end(&self, state: &RuleState) -> Option<usize> {
         if !self.parallel_graph()
-            || self.remaking
-            || self.active_makefile_remake.is_some()
+            || (!self.remaking && self.active_makefile_remake.is_some())
             || state.rule.implicit_pattern.is_none()
         {
             return None;
@@ -24820,6 +25025,47 @@ impl Engine {
                     newer.push(dependency.clone());
                 }
             }
+        }
+        // A queried implicit intermediate can have no output even after its
+        // inferred input settled. Keep the loaded include current when its
+        // own clock still covers those inputs and the real worker's result.
+        if self.parallel_makefile_remakes
+            && self.remaking
+            && self.options.question
+            && !self.always_make()
+            && !outcome.failed
+            && !outcome.fatal
+            && outcome.ran
+            && outcome.question_outdated
+            && depth == 0
+            && branch.is_none()
+            && group.is_none()
+            && rule.implicit_pattern.is_some()
+            && before.is_some()
+            && dropped.is_empty()
+            && rule
+                .dependencies
+                .iter()
+                .filter(|dep| !dep.is_wait_barrier())
+                .all(|dep| {
+                    !dep.order_only
+                        && self
+                            .file_traversals
+                            .outcome(&dep.name)
+                            .is_some_and(|child| {
+                                if child.question_outdated {
+                                    child.time.is_none()
+                                        && self
+                                            .plain_inferred_leaf_time(&dep.name)
+                                            .is_some_and(|time| Some(time) <= comparison)
+                                } else {
+                                    child.time.is_some_and(|time| Some(time) <= comparison)
+                                }
+                            })
+                })
+        {
+            outcome.question_outdated = false;
+            stale = false;
         }
         if self.retain_remake_failure()
             && (outcome.blocked || outcome.question_outdated)

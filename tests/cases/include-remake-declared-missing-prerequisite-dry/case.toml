@@ -1,0 +1,12 @@
+id = "include-remake-declared-missing-prerequisite-dry"
+requirement = "includes.remake"
+candidate = "required"
+description = "A named dry remake simulates a missing ordinary input while another named include reaches its inferred prerequisite."
+provenance = "Original fixture with fixed clocks and bounded worker coordination, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-k", "-n", "one.cfg", "x.config"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 0
+stdout = "read []\n:\n:\nfor attempt in $(seq 1 100); do test -e started && break; sleep 0.01; done; exit 3\n:\ncp x.source x.mid\nrm x.mid\nread [1]\nmake: Nothing to be done for 'one.cfg'.\nmake: Nothing to be done for 'x.config'.\n"
+stderr = "make: *** [Makefile:13: partner] Error 3\nMakefile:5: Failed to remake makefile 'x.config'.\n"

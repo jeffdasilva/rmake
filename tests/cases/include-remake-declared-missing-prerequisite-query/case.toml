@@ -1,0 +1,12 @@
+id = "include-remake-declared-missing-prerequisite-query"
+requirement = "includes.remake"
+candidate = "required"
+description = "A named include can query a missing ordinary leaf while another named include visits an inferred input."
+provenance = "Original fixture with fixed clocks, a recipe expansion observation, and a bounded worker handshake, checked against independent GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-q", "-k", "one.cfg", "x.config"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 1
+stdout = "read []\n"
+stderr = "make: *** [Makefile:12: partner] Error 3\n"

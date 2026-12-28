@@ -1,0 +1,12 @@
+id = "include-remake-optional-inferred-vpath-touch-restart"
+requirement = "includes.remake"
+candidate = "required"
+description = "Touch mode still performs an actual parallel remake for an unnamed optional include using directory search."
+provenance = "Original fixture with bounded worker coordination and deterministic remake clocks, checked independently with the pinned GNU Make 4.4.1 reference."
+args = ["-rR", "--no-print-directory", "-j2", "-t"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 0
+stdout = "read []\nread [1]\nmake: Nothing to be done for 'all'.\n"
+stderr = ""
