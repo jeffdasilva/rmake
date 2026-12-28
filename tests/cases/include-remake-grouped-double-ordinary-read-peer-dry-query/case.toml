@@ -1,0 +1,12 @@
+id = "include-remake-grouped-double-ordinary-read-peer-dry-query"
+requirement = "includes.remake"
+candidate = "required"
+description = "An ordinary grouped double-colon read completes its named peer's query in combined dry-run mode."
+provenance = "Original fixture with fixed clocks and independent GNU Make 4.4.1 controls."
+args = ["-rR", "--no-print-directory", "-j2", "-k", "-q", "-n", "good.cfg"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 0
+stdout = "read []\n"
+stderr = ""
