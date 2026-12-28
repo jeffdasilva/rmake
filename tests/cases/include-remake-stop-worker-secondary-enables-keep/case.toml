@@ -1,0 +1,11 @@
+id = "include-remake-stop-worker-secondary-enables-keep"
+requirement = "includes.remake"
+candidate = "required"
+description = "A deferred recipe that enables keep-going can admit the later deferred recipe after an optional worker failure."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs. The differential snapshot compares file effects."
+args = ["-rR", "--no-print-directory", "-j2"]
+
+[expected]
+exit_code = 0
+stdout = "middle\nafter\ngoal\n"
+stderr = ""

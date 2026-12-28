@@ -1682,6 +1682,7 @@ struct RuleState {
     replay_cached_after_recipe: bool,
     last_debug_pass: u64,
     stopped: bool,
+    optional_tail_deferred: bool,
     stale: bool,
     unchanged_recipe_less_prerequisites: bool,
     outcome: Outcome,
@@ -5648,6 +5649,24 @@ impl Engine {
                                     trailing_prerequisite_changed: false,
                                 });
                                 continue;
+                            }
+                            if !makefile.optional
+                                && (!makefile.missing || makefile.location.is_some())
+                                && self.has_optional_remake_failure(name)
+                                && let Some(outcome) = self.file_traversals.outcome(name)
+                                && outcome.failed
+                                && !outcome.fatal
+                            {
+                                // An optional worker can settle during an
+                                // intervening source visit. Its required read
+                                // still has to replay the settled failure.
+                                optional_failures
+                                    .entry(name)
+                                    .or_insert(OptionalMakefileFailure {
+                                        open_error: None,
+                                        before: first.get().0,
+                                        refresh_timestamp: outcome.ran && !outcome.blocked,
+                                    });
                             }
                         }
                         if !makefile.optional
@@ -22561,6 +22580,7 @@ impl Engine {
             replay_cached_after_recipe,
             last_debug_pass: self.debug_pass,
             stopped: false,
+            optional_tail_deferred: false,
             stale,
             unchanged_recipe_less_prerequisites,
             outcome: Outcome {
@@ -23010,7 +23030,9 @@ impl Engine {
                     (state.next..end)
                         .map(|position| state.order.get(position).copied().unwrap_or(position)),
                 );
-                self.defer_unvisited_query_intermediates(&mut state, end);
+                if self.options.question && !self.remaking {
+                    self.defer_unvisited_intermediates(&mut state, end);
+                }
                 state.next = end;
             } else if child.fatal
                 || (((child.failed && !deferred) || child.question_outdated)
@@ -23194,9 +23216,50 @@ impl Engine {
                 && !state.outcome.fatal
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
-            let resume_ordinary =
-                !self.options.question && !self.remaking && self.active_makefile_remake.is_none();
-            let can_build = (!state.outcome.failed || (continuing && (query || resume_ordinary)))
+            // A failed optional worker can stop several frames sharing the
+            // remake. Resume only the frame that observed its own failure.
+            let stopped_remake = self.remake_stopped();
+            let own_optional_failure = stopped_remake
+                && (0..state.next).any(|position| {
+                    let index = state.order.get(position).copied().unwrap_or(position);
+                    let dep = &state.rule.dependencies[index];
+                    !dep.is_wait_barrier()
+                        && self
+                            .file_traversals
+                            .outcome(&dep.name)
+                            .is_some_and(|child| {
+                                child.ran && child.failed && !child.fatal && !child.blocked
+                            })
+                });
+            // A named query can also reach the first deferred input of a
+            // missing implicit makefile after a real optional worker fails.
+            let finish_named_query = !self.parallel_makefile_remakes
+                && !self.forced_query_stop
+                && state.depth == 0
+                && state.before.is_none()
+                && state.branch.is_none()
+                && state.group.is_none()
+                && state.rule.implicit_pattern.is_some()
+                && self.makefile_names.contains(target)
+                && state.outcome.ran;
+            let finish_optional_pass = self.remaking
+                && self.optional_remake()
+                && (!stopped_remake || own_optional_failure)
+                && state.stopped
+                && state.outcome.failed
+                && !state.outcome.fatal
+                && (!self.options.keep_going || own_optional_failure)
+                && (!self.options.question || finish_named_query)
+                && self.graph_abort.is_none()
+                && self.shutdown.get() == Shutdown::Running;
+            if finish_optional_pass && !state.optional_tail_deferred {
+                let end = state.rule.dependencies.len();
+                self.defer_unvisited_intermediates(&mut state, end);
+                state.optional_tail_deferred = true;
+            }
+            let can_build = (!state.outcome.failed
+                || finish_optional_pass
+                || (continuing && (query || !self.options.question)))
                 && (!state.outcome.question_outdated || query);
             // A kept failure can still expose a pre-completed -o visit.
             // Reporting that visit never authorizes a new recipe.
@@ -23270,10 +23333,11 @@ impl Engine {
                             // A cached visit can settle a stopping query just
                             // like a newly built intermediate. A later recursive
                             // line must not run after that verdict.
-                            if query
-                                && state.outcome.question_outdated
-                                && !self.options.keep_going
-                                && !self.pending(name)
+                            if finish_optional_pass
+                                || (query
+                                    && state.outcome.question_outdated
+                                    && !self.options.keep_going
+                                    && !self.pending(name))
                             {
                                 break;
                             }
@@ -23306,14 +23370,27 @@ impl Engine {
                         considered.remove(self.aliases.resolve(dependency));
                     }
                     let mut initial_time = None;
-                    let mut child = self.build_recording_initial_time(
-                        dependency,
-                        Some(state.scope_parent(target)),
-                        state.depth + 1,
-                        observe.then_some(&mut initial_time),
-                        visit,
-                        None,
-                    );
+                    let mut build = |engine: &mut Self| {
+                        engine.build_recording_initial_time(
+                            dependency,
+                            Some(state.scope_parent(target)),
+                            state.depth + 1,
+                            observe.then_some(&mut initial_time),
+                            visit,
+                            None,
+                        )
+                    };
+                    let mut child = if finish_optional_pass && own_optional_failure {
+                        // Admit this deferred update without releasing the
+                        // stop retained by other frames of the optional owner.
+                        let mut remake = state.remake.clone();
+                        if let Some(remake) = &mut remake {
+                            remake.stopped = None;
+                        }
+                        self.with_makefile_remake(remake, build)
+                    } else {
+                        build(self)
+                    };
                     let pending = self.pending(dependency);
                     if pending && deferred_barrier.is_none() && state.order.is_empty() {
                         deferred_barrier = Some(
@@ -23438,9 +23515,10 @@ impl Engine {
                     // recursive command can still be running under -q.
                     let answered =
                         !pending && state.outcome.question_outdated && !self.options.keep_going;
-                    // A stopping failure interrupts this pass before
-                    // another intermediate can begin its recipe.
-                    let stop_on_failure = child.fatal || (child.failed && !self.options.keep_going);
+                    // Stop before another deferred prerequisite starts unless
+                    // the optional remake's first recipe enabled keep-going.
+                    let stop_on_failure = child.fatal
+                        || (!self.options.keep_going && (child.failed || finish_optional_pass));
                     if answered || stop_on_failure {
                         break;
                     }
@@ -23478,16 +23556,15 @@ impl Engine {
     }
 
     fn stop_prerequisite_scan(&self, state: &mut RuleState) {
-        if state.outcome.question_outdated && !state.outcome.fatal && !self.forced_query_stop {
-            self.defer_unvisited_query_intermediates(state, state.rule.dependencies.len());
+        if self.options.question
+            && !self.remaking
+            && state.outcome.question_outdated
+            && !state.outcome.fatal
+            && !self.forced_query_stop
+        {
+            self.defer_unvisited_intermediates(state, state.rule.dependencies.len());
         }
         state.stopped = true;
-    }
-
-    fn defer_unvisited_query_intermediates(&self, state: &mut RuleState, end: usize) {
-        if self.options.question && !self.remaking {
-            self.defer_unvisited_intermediates(state, end);
-        }
     }
 
     // A stopped inspection can still make a second pass over intermediate

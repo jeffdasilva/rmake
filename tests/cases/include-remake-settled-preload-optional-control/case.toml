@@ -1,0 +1,15 @@
+id = "include-remake-settled-preload-optional-control"
+requirement = "includes.remake"
+candidate = "required"
+description = "A later optional read keeps a settled optional preload failure quiet and proceeds to the ordinary goal."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-k", "-j2"]
+timeout_seconds = 5
+
+[environment]
+MAKEFILES = "watched.mk gate.mk"
+
+[expected]
+exit_code = 0
+stdout = "goal\n"
+stderr = ""

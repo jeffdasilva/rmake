@@ -1,0 +1,15 @@
+id = "include-remake-settled-preload-required"
+requirement = "includes.remake"
+candidate = "required"
+description = "A failed optional preload whose worker settles during another source visit still fails its later required include with keep-going."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-k", "-j2"]
+timeout_seconds = 5
+
+[environment]
+MAKEFILES = "watched.mk gate.mk"
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "make: watched.mk: No such file or directory\nmake: *** No rule to make target 'watched.mk'.\nMakefile:2: Failed to remake makefile 'watched.mk'.\n"
