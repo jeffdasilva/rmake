@@ -1973,6 +1973,16 @@ fn a_later_named_secondary_uses_the_last_inspected_recipe_scope() {
             ),
             (&["-q"][..], 1, "expansion leaf-X\n"),
             (&["-nq"][..], 1, "expansion leaf-X\n"),
+            (
+                &["-j2", "--jobserver-style=pipe", "-q"][..],
+                1,
+                "expansion leaf-X\n",
+            ),
+            (
+                &["-j3", "--jobserver-style=fifo", "-nq"][..],
+                1,
+                "expansion leaf-X\n",
+            ),
         ] {
             let project = Project::new(source.as_bytes());
             project.file("out", b"out", 1_600_000_020, 0);

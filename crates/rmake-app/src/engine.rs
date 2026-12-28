@@ -9904,6 +9904,13 @@ impl Engine {
             })
     }
 
+    fn idle_query(&self) -> bool {
+        self.options.question
+            && self.parallel_jobs.is_empty()
+            && self.pending_rules.is_empty()
+            && self.pending_double_colon.is_empty()
+    }
+
     fn missing_requested_secondary(&self, target: &[u8]) -> bool {
         self.has_requested_goal_name(target)
             && !self.options.touch
@@ -9911,7 +9918,7 @@ impl Engine {
             && self.local_implicit_context()
             && !self.remaking
             && self.active_makefile_remake.is_none()
-            && self.serial_goal_execution()
+            && (self.serial_goal_execution() || self.idle_query())
             && self.secondary_input(target)
             && self.database.rules.get(target).is_some_and(|rule| {
                 !rule.record_only && rule.implicit_pattern.is_none() && rule.recipes.is_some()
@@ -17882,12 +17889,8 @@ impl Engine {
         // earlier inspection already expanded this file's prerequisites.
         let rebind_variables = parent.is_some_and(|parent| {
             let modes = MakefileModes::from_options(&self.options);
-            let idle_query = modes.question
-                && self.parallel_jobs.is_empty()
-                && self.pending_rules.is_empty()
-                && self.pending_double_colon.is_empty();
             let tentative_scope = !modes.touch
-                && (!self.parallel_graph() || idle_query)
+                && (!self.parallel_graph() || self.idle_query())
                 && !self.remaking
                 && self.active_makefile_remake.is_none()
                 && self.options.no_rules
