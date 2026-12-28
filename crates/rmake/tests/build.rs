@@ -1906,6 +1906,50 @@ fn serial_touch_uses_searched_secondary_clocks_before_choosing_targets() {
 }
 
 #[test]
+fn serial_touch_defers_a_named_intermediate_until_its_goal() {
+    for mark in [
+        ".SECONDARY: x y leaf",
+        ".SECONDARY:",
+        ".INTERMEDIATE: x y leaf",
+    ] {
+        for (flags, stdout, physical) in [
+            ("-t", "rmake: 'out' is up to date.\ntouch leaf\n", true),
+            ("-qt", "touch leaf\n", true),
+            ("-nt", "rmake: 'out' is up to date.\ntouch leaf\n", false),
+        ] {
+            let source = format!(
+                "{mark}\n\
+                 out: x y ; @$(file >>events,out):\n\
+                 x y: leaf ; @$(file >>events,$@):\n\
+                 leaf: seed ; @$(file >>events,leaf):\n"
+            );
+            let project = Project::new(source.as_bytes());
+            project.file("out", b"out", 1_600_000_020, 0);
+            project.file("seed", b"seed", 1_600_000_010, 0);
+            let out = project.0.join("out");
+            let original_clock = fs::metadata(&out).unwrap().modified().unwrap();
+
+            let result = project
+                .command()
+                .args([flags, "out", "leaf"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(0), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::metadata(out).unwrap().modified().unwrap(),
+                original_clock
+            );
+            assert_eq!(project.0.join("leaf").exists(), physical);
+            for path in ["x", "y", "events"] {
+                assert!(!project.0.join(path).exists());
+            }
+        }
+    }
+}
+
+#[test]
 fn parallel_searched_secondaries_settle_before_their_consumers() {
     for (route, first_clock, leaf, first_goal) in [
         ("VPATH = src\n", 20, "leaf", None),
