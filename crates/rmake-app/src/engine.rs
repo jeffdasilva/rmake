@@ -8003,6 +8003,7 @@ impl Engine {
                                     self.load_remakes_without_fallback(&read_files[start..])
                                 }))
                             && (self.simple_named_remake(file, name, &read_files[..index], modes)
+                                || self.named_implicit_remake_with_worker(file, name)
                                 || (named_double_colon_dry_run
                                     && self.simple_named_double_colon_dry_run(file, name))
                                 || (named_assumed_dry_run
@@ -8787,11 +8788,11 @@ impl Engine {
                         || self.database.rules.get(name).map_or_else(
                             || {
                                 no_recipe_fallback
-                                    || self.unnamed_optional_implicit_remake(
-                                        file,
-                                        name,
-                                        named_sources,
-                                    )
+                                    || if self.is_makefile_goal(name, named_sources) {
+                                        self.named_implicit_remake_with_worker(file, name)
+                                    } else {
+                                        self.implicit_mode_remake_rule(file, name).is_some()
+                                    }
                             },
                             |rule| {
                                 (rule.secondary.is_none()
@@ -8811,23 +8812,37 @@ impl Engine {
         })
     }
 
-    fn unnamed_optional_implicit_remake(
-        &self,
-        file: &Makefile,
-        name: &[u8],
-        named_sources: Option<&HashSet<&[u8]>>,
-    ) -> bool {
-        // An optional include outside the goal list still remakes in ordinary
-        // execution mode. Its local implicit worker can run beside the owner.
-        file.missing
-            && file.location.is_some()
-            && self.options.load_limit.is_none()
-            && !self.is_makefile_goal(name, named_sources)
-            && !self.database.rules.contains_key(b".DEFAULT".as_slice())
-            && matches!(self.database.implicit_candidates(name).as_slice(), [candidate]
-                if candidate.rule.secondary.is_none()
-                    && !candidate.rule.terminal
-                    && candidate.rule.recipes.is_some())
+    fn implicit_mode_remake_rule(&self, file: &Makefile, name: &[u8]) -> Option<Rule> {
+        if !file.missing
+            || file.location.is_none()
+            || self.options.load_limit.is_some()
+            || self.database.rules.contains_key(name)
+            || self.database.rules.contains_key(b".DEFAULT".as_slice())
+        {
+            return None;
+        }
+        let mut candidates = self.database.implicit_candidates(name);
+        if candidates.len() != 1 {
+            return None;
+        }
+        let rule = candidates.pop()?.rule;
+        (rule.secondary.is_none() && !rule.terminal && rule.recipes.is_some()).then_some(rule)
+    }
+
+    fn named_implicit_remake_with_worker(&self, file: &Makefile, name: &[u8]) -> bool {
+        // For a named include the goal mode also applies during remake. A real
+        // recursive prerequisite can still overlap work from its inferred owner.
+        self.implicit_mode_remake_rule(file, name)
+            .is_some_and(|rule| {
+                rule.dependencies.iter().any(|dep| {
+                    self.database.rules.get(&dep.name).is_some_and(|worker| {
+                        worker
+                            .recipes
+                            .as_ref()
+                            .is_some_and(|recipes| recipes.iter().any(recipe_is_recursive))
+                    })
+                })
+            })
     }
 
     fn grouped_remake_comparison_times<'a>(
