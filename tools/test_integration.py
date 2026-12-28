@@ -476,40 +476,52 @@ class IntegrationTests(unittest.TestCase):
 
     def test_lua_member_plan_checks_the_query_and_preserves_the_recovered_files(self):
         command = ['make', '-j2', '--jobserver-style=pipe', 'AR=ar rcsD', 'linux']
-        prefix = ['make', '-j2', '--jobserver-style=pipe', '-C', 'src', 'AR=ar', 'ARFLAGS=rcsD', '-W', 'liblua.a']
-        for fault in (None, 'relink', 'touch', 'extra'):
+        local = [*command[:-2], '-C', 'src', 'AR=ar', 'ARFLAGS=rcsD', '-W', 'liblua.a']
+        search = [*command[:-1], '-f', 'src/Makefile', 'VPATH=src', 'BASE_O=src/lapi.o src/lcode.o',
+                  'ARFLAGS=', '-n', '-W', 'liblua.a']
+        goals = ['liblua.a(lapi.o)', 'liblua.a']
+        expected = {
+            'lua-archive-assumed-query': ([*local, '-q', 'lua'], 1, b''),
+            'lua-archive-member-plan': ([*local, '-n', 'liblua.a(lapi.o)', 'lua'], 0, b'ar rcsD liblua.a lapi.o\n'),
+            'lua-archive-vpath-plan': ([*search, *goals], 0,
+                                       b'ar rcsD  liblua.a src/lapi.o\n'
+                                       b'ar rcsD liblua.a src/lapi.o src/lcode.o\nranlib liblua.a\n'),
+            'lua-archive-gpath-plan': ([*search, 'GPATH=src', *goals], 0, b'ar rcsD  src/liblua.a src/lapi.o\n'),
+        }
+        for fault in (None, 'relink', 'touch', 'extra', 'missing-rebuild', 'wrong-path'):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp)
                 (work / 'src').mkdir()
-                for name in ('lua', 'luac', 'lua.o', 'lapi.o', 'liblua.a'):
+                for name in ('lua', 'luac', 'lua.o', 'lapi.o', 'lcode.o', 'liblua.a'):
                     (work / 'src' / name).touch()
                 original = h.snapshot({'work': work})
                 calls = []
 
                 def step(label, args, *, expected_status):
-                    calls.append((label, args, expected_status))
-                    output = b''
-                    if expected_status == 0:
-                        output = b'ar rcsD liblua.a lapi.o\n'
+                    calls.append(label)
+                    arguments, status, output = expected[label]
+                    self.assertEqual((args, expected_status), (arguments, status))
+                    if label == 'lua-archive-member-plan':
                         if fault == 'relink':
                             output += b'cc -o lua lua.o liblua.a\n'
                         if fault == 'touch':
                             os.utime(work / 'src/liblua.a', ns=(0, 0))
                         if fault == 'extra':
                             (work / 'extra').touch()
+                    if fault == 'missing-rebuild' and label == 'lua-archive-vpath-plan':
+                        output = b'ar rcsD  liblua.a src/lapi.o\n'
+                    if fault == 'wrong-path' and label == 'lua-archive-gpath-plan':
+                        output = output.replace(b'src/liblua.a', b'liblua.a')
                     return h.Observation(output, b'', expected_status, None, h.snapshot({'work': work}))
 
                 if fault:
-                    with self.assertRaisesRegex(h.HarnessError, 'lua-archive-member-plan'):
+                    with self.assertRaisesRegex(h.HarnessError, 'lua-archive-'):
                         i.check_lua_archive_age(step, work, original, command)
                 else:
                     witness = i.check_lua_archive_age(step, work, original, command)
-                    self.assertEqual(witness['args'], prefix)
-                    self.assertEqual(len(witness['retained']), 5)
-                self.assertEqual(calls, [
-                    ('lua-archive-assumed-query', prefix + ['-q', 'lua'], 1),
-                    ('lua-archive-member-plan', prefix + ['-n', 'liblua.a(lapi.o)', 'lua'], 0),
-                ])
+                    self.assertEqual(witness['commands'], {name: run[0] for name, run in expected.items()})
+                    self.assertEqual(len(witness['retained']), 6)
+                    self.assertEqual(calls, list(expected))
 
     def test_missing_output_recovery_selects_only_the_reviewed_profiles(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))

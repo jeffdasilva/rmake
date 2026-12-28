@@ -13044,8 +13044,16 @@ impl Engine {
         } else {
             local_time
         };
-        if archive == container && path.is_none() {
-            self.observe_archive_age(archive, container_time);
+        // A tentative search can find the member in a different directory.
+        // The original archive spelling still describes the local file.
+        // Permanent names and record merges are resolved by the search path.
+        if self.assumptions.is_some()
+            && archive == container
+            && path.as_deref().is_none_or(|name| {
+                !self.gpath_match(archive, name) && !self.other_file_record(name, archive)
+            })
+        {
+            self.observe_archive_age(archive, local_time);
         }
         // An unsuccessful container lookup updates the completed container's
         // physical time, but returns before setting the member's own mtime.

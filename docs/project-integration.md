@@ -280,15 +280,20 @@ Silent mode provides stable output while preserving every observed byte.
 The pipe profile also removes the rebuilt `src/lua` in the disposable build
 tree and reruns the upstream `linux` target. It checks that the executable is
 recreated with the same bytes and mode and passes the same smoke test.
-It then runs two commands in the recovered `src` tree. With
-`-W liblua.a`, a query for `lua` must report that the interpreter needs a
-relink. A dry run with `liblua.a(lapi.o)` before `lua` reads the archive's
-physical timestamp. The deterministic member date is zero, so the plan
-must contain exactly `ar rcsD liblua.a lapi.o`. The recovered interpreter
-already follows the archive and must stay current. The gate retains the
-command arguments and requires both checks to preserve the build, including
-the identities and timestamps of the archive, objects and executables.
 
+In the recovered `src` tree, `-q -W liblua.a lua` must report that the
+interpreter needs a relink. A dry run with `liblua.a(lapi.o)` before `lua`
+reads the archive's physical timestamp. The deterministic member date is
+zero, so the plan must contain exactly `ar rcsD liblua.a lapi.o`. The
+recovered interpreter already follows the archive and must stay current.
+
+Two more dry runs use `-f src/Makefile` from the project root with
+`-W liblua.a` and a two-object `BASE_O`. With `VPATH=src`, reading the
+member finds the library in `src` but leaves the local library missing.
+The plan must include the member command, the project's archive recipe
+and `ranlib`. Adding `GPATH=src` keeps the searched name and plans only
+the member update to `src/liblua.a`. The gate records all four commands
+and checks that the recovered interpreter is untouched.
 The library, companion `luac` executable and existing object files must retain
 their identity and timestamps.
 
