@@ -128,9 +128,24 @@ other aliases succeed. Removing the obstruction and retrying must create only
 the missing link. All four aliases must select their own checksum algorithm
 and preserve the executable and existing links.
 
+After its clean rebuild, the xxHash profile also stages the upstream static
+SDK in a disposable `DESTDIR`. A directory blocks installation of `libxxhash.pc`.
+Keep-going must still stage the archive and public headers. Once the blocker is
+removed, retrying only the pkg-config install target must preserve the generated
+metadata, the built CLI, and the other staged files. A native client then
+reports the versions from both the installed header and the staged archive.
+
 The serial [zlib 1.3.2](https://zlib.net/) profile watches `adler32.o`, `libz.a`
 and `minigzip`, then checks a compression/decompression round trip. Both serial
 profiles append an original comment to their watched header to trigger a rebuild.
+
+The serial zlib profile also stages the static archive, headers, manual, and
+pkg-config file in a disposable `DESTDIR`. A directory blocks the final
+`zlib.pc` removal. The upstream uninstall must remove the other four files
+before reporting the obstruction. Removing the blocker and restoring the
+original pkg-config file lets a second uninstall finish in the same stage.
+Reinstall must reproduce the full package while preserving the build and
+an unrelated staged file.
 
 The parallel static zlib profile builds position-independent objects with
 `-O0 -g0 -fPIC`. After the header rebuild and compression check, the runner
@@ -390,6 +405,12 @@ the failure while preserving the build. A normal retry must recreate the
 version source and relink gzip. The following query and executable check must
 leave the recovered build unchanged.
 
+The serial gzip profile also rebuilds `zgrep` and `zdiff` through the upstream
+`.in` suffix rule. A blocked `zgrep-t` makes the recipe remove the stale
+script and fail while keep-going regenerates `zdiff`. Retry must create only
+`zgrep`. Both generated scripts must report the updated version and run
+against compressed input with the existing gzip executable.
+
 Run `make test-integration-staged-gzip` to install the rebuilt serial profile
 in a disposable `DESTDIR=stage`. The gate checks all 25 installed files
 against their built inputs, including the `gunzip` and `uncompress` hardlink
@@ -445,8 +466,26 @@ generate a dependency on that staged header, and a repeated build must
 preserve the module and its inputs. The staged GNU Make and the selected
 driver both load the same module and check its callback result and
 `.LOADED` entry. The SDK stays in the disposable stage.
-The native AArch64 glibc job runs that FIFO profile with the optimized
-rmake build and retains the full comparison report.
+
+The SDK campaign runs the serial and FIFO GNU Make profiles. The FIFO profile
+also updates the public header in its source tree and stages it through
+upstream `install-includeHEADERS`. A query must recognize the changed header
+and the retained module must still report its original result. The next build
+must recompile and relink using the generated dependency on the staged header.
+The staged GNU Make and the selected driver must both report the new header
+value, and a final no-op must preserve the refreshed files. To build its
+module with another compiler, pass `--gnu-sdk-module --case
+gnu-make-4.4.1-parallel-fifo --cc /path/to/cc` to `tools/integration.py`.
+
+The native AArch64 glibc job runs the ordinary GNU Make FIFO integration
+profile with the optimized rmake build and retains the comparison report.
+
+In the GNU Make FIFO profile, the upstream documentation recipe also updates
+`version.texi` from a controlled source date. A directory blocks the final
+`stamp-vti` copy. The failed recipe must leave the generated version file and
+remove its temporary files. Retry must create the stamp without rewriting the
+version file. Subsequent query and build invocations must preserve both files
+and the shipped Info manual.
 
 Run `make test-integration-mixed-patch` to alternate GNU Make and rmake at
 each recursion depth of the pinned GNU Patch FIFO build. Two repeat GNU runs

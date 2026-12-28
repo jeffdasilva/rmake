@@ -33,6 +33,8 @@ SOURCE_TIME = 1600000000000000000
 PATCH_FIFO = 'patch-2.8-parallel-fifo'
 IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9._-]*')
 LUA_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
+GNU_SDK_FIFO = 'gnu-make-4.4.1-parallel-fifo'
+GNU_SDK_PROFILES = ('gnu-make-4.4.1', GNU_SDK_FIFO)
 ZLIB_SHARED = 'zlib-1.3.2-staged-shared'
 ZLIB_PROFILES = ('zlib-1.3.2', 'zlib-1.3.2-parallel-relink', ZLIB_SHARED)
 PATCH_PROFILES = ('patch-2.8', 'patch-2.8-parallel-fifo')
@@ -360,6 +362,81 @@ def validate_smoke(value, expected):
     return successful(value) and value.stdout == expected and not value.stderr
 
 
+GZIP_SCRIPT_ERROR = (b"rm: cannot remove 'zgrep-t': Is a directory\n"
+                     b'make: *** [Makefile:2606: zgrep] Error 1\n')
+GZIP_SCRIPT_STDOUT = (b'zgrep (gzip) 1.14-rmake-script\n'
+                      b'zdiff (gzip) 1.14-rmake-script\n'
+                      b'tagged line\n')
+GZIP_SCRIPT_SMOKE = (
+    'PATH="$PWD:$PATH"; export PATH\n'
+    './zgrep --version | sed -n \'1p\'\n'
+    './zdiff --version | sed -n \'1p\'\n'
+    'test ! -e .rmake-script-a.gz && test ! -e .rmake-script-b.gz\n'
+    'printf \'%s\\n\' \'tagged line\' \'other line\' | ./gzip -c > .rmake-script-a.gz\n'
+    'cp .rmake-script-a.gz .rmake-script-b.gz\n'
+    './zgrep \'^tagged \' .rmake-script-a.gz\n'
+    './zdiff .rmake-script-a.gz .rmake-script-b.gz\n'
+    'rm .rmake-script-a.gz .rmake-script-b.gz\n'
+)
+
+
+def gzip_script_generation_retry(step, work, files, command, watched):
+    scripts = ('zgrep', 'zdiff')
+    outputs_before = retained_file_metadata(work, scripts)
+    generated = {}
+    edited = {}
+    for name in scripts:
+        template = work / (name + '.in')
+        content = template.read_bytes()
+        key = 'work/' + name
+        original = base64.b64decode(files[key]['content'])
+        if content.count(b'@VERSION@') != 1 or original.count(b'(gzip) 1.14') != 1:
+            raise h.HarnessError('gzip script and template must each identify the pinned version')
+        template.write_bytes(content.replace(b'@VERSION@', b'@VERSION@-rmake-script'))
+        edited.update(h.snapshot({key + '.in': template}))
+        replacement = original.replace(b'(gzip) 1.14', b'(gzip) 1.14-rmake-script')
+        generated[key] = dict(files[key], mode=0o555, size=len(replacement),
+                              sha256=hashlib.sha256(replacement).hexdigest(),
+                              content=base64.b64encode(replacement).decode('ascii'))
+
+    obstruction = work / 'zgrep-t'
+    obstruction.mkdir()
+    marker = obstruction / 'keep'
+    marker.write_bytes(b'owned gzip script generation obstruction\n')
+    protected = retained_file_metadata(work, (*watched, 'zcat', 'zcmp', 'zgrep.in', 'zdiff.in'))
+    kept = retained_file_metadata(work, ('zgrep-t/keep',))
+    expected_failure = files | edited | h.snapshot({'work/zgrep-t': obstruction})
+    expected_failure['work/zdiff'] = generated['work/zdiff']
+    del expected_failure['work/zgrep']
+
+    driver = [*command[:-1], '-s']
+    failed = step('script-generation-failed', [*driver, '-k', *scripts], expected_status=2)
+    sibling = retained_file_metadata(work, ('zdiff',))
+    if (failed.stdout != b'  GEN      zgrep\n  GEN      zdiff\n' or failed.stderr != GZIP_SCRIPT_ERROR
+            or failed.filesystem != expected_failure
+            or retained_file_metadata(work, kept) != kept or retained_file_metadata(work, protected) != protected
+            or sibling['zdiff']['mtime_ns'] <= outputs_before['zdiff']['mtime_ns']):
+        raise h.HarnessError('failed gzip suffix recipe must remove the stale script and generate its sibling')
+    marker.unlink()
+    obstruction.rmdir()
+
+    retried = step('script-generation-retry', [*driver, *scripts])
+    expected_retry = files | edited | generated
+    outputs_after = retained_file_metadata(work, scripts)
+    if (retried.stdout != b'  GEN      zgrep\n' or retried.stderr or retried.filesystem != expected_retry
+            or outputs_after['zgrep']['mtime_ns'] <= outputs_before['zgrep']['mtime_ns']
+            or outputs_after['zdiff'] != sibling['zdiff'] or retained_file_metadata(work, protected) != protected):
+        raise h.HarnessError('gzip suffix recipe retry must generate only the missing script')
+    noop = step('script-generation-noop', [*driver, *scripts])
+    smoke = step('generated-script-smoke', ['/bin/sh', '-ec', GZIP_SCRIPT_SMOKE], 10)
+    if (noop.stdout or noop.stderr or noop.filesystem != expected_retry or smoke.filesystem != expected_retry
+            or not validate_smoke(smoke, GZIP_SCRIPT_STDOUT)
+            or retained_file_metadata(work, outputs_after | protected) != outputs_after | protected):
+        raise h.HarnessError('regenerated gzip scripts must run without changing the build tree')
+    return {'initial_scripts': outputs_before, 'sibling_after_failure': sibling,
+            'scripts_after_retry': outputs_after, 'retained': protected}
+
+
 def freshness_errors(fresh, noop, rebuilt):
     errors = []
     if fresh != noop:
@@ -367,6 +444,82 @@ def freshness_errors(fresh, noop, rebuilt):
     if set(fresh) != set(rebuilt) or any(rebuilt.get(name, 0) <= stamp for name, stamp in fresh.items()):
         errors.append('header mutation did not rebuild watched outputs')
     return errors
+
+
+GNU_DOC_INFO = ('doc/make.info', 'doc/make.info-1', 'doc/make.info-2', 'doc/make.info-3')
+GNU_DOC_VERSION = (b'@set UPDATED 14 September 2020\n'
+                   b'@set UPDATED-MONTH September 2020\n'
+                   b'@set EDITION 4.4.1\n'
+                   b'@set VERSION 4.4.1\n')
+GNU_DOC_STAMP_ERROR = (b"cp: cannot overwrite directory 'stamp-vti/version.texi' with non-directory\n"
+                       b'make: *** [Makefile:468: stamp-vti] Error 1\n')
+
+
+def gnu_document_stamp_retry(step, work, files, command, watched):
+    doc = work / 'doc'
+    version = doc / 'version.texi'
+    stamp = doc / 'stamp-vti'
+    protected = ('doc/Makefile', *GNU_DOC_INFO, *watched)
+    before = retained_file_metadata(work, (*protected, 'doc/version.texi', 'doc/make.texi'))
+    doc_command = [*command[:-1], '-C', 'doc', 'TZ=UTC']
+    target = 'version.texi'
+    initial = step('docstamp-warm-query', [*doc_command, '-q', target])
+    if (initial.stdout or initial.stderr or initial.filesystem != files
+            or retained_file_metadata(work, before) != before):
+        raise h.HarnessError('shipped documentation must start up to date')
+
+    stamp.unlink()
+    blocker = stamp / 'version.texi'
+    blocker.mkdir(parents=True)
+    marker = blocker / 'keep'
+    marker.write_bytes(b'owned documentation stamp obstruction\n')
+    os.utime(stamp, ns=(SOURCE_TIME, SOURCE_TIME))
+    source_time = SOURCE_TIME + 86_400_000_000_000
+    os.utime(doc / 'make.texi', ns=(source_time, source_time))
+    expected_blocker = files | h.snapshot({'work/doc/stamp-vti': stamp})
+    stamp_identity = stamp.stat()
+    retained = retained_file_metadata(work, (*protected, 'doc/version.texi', 'doc/make.texi',
+                                             'doc/stamp-vti/version.texi/keep'))
+    queried = step('docstamp-stale-query', [*doc_command, '-q', target], expected_status=1)
+    if (queried.stdout or queried.stderr or queried.filesystem != expected_blocker
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('query must detect the stale documentation stamp without writing it')
+
+    failed = step('docstamp-failed', [*doc_command, target], expected_status=2)
+    version_key = 'work/doc/version.texi'
+    version_entry = dict(files[version_key], size=len(GNU_DOC_VERSION),
+                         sha256=hashlib.sha256(GNU_DOC_VERSION).hexdigest(),
+                         content=base64.b64encode(GNU_DOC_VERSION).decode('ascii'))
+    generated = retained_file_metadata(work, ('doc/version.texi',))
+    after_failure = retained_file_metadata(work, retained)
+    retained['doc/version.texi'] = generated['doc/version.texi']
+    after_stamp = stamp.stat()
+    if (failed.stdout != b'Updating ./version.texi\n' or failed.stderr != GNU_DOC_STAMP_ERROR
+            or failed.filesystem != expected_blocker | {version_key: version_entry}
+            or generated['doc/version.texi']['mtime_ns'] <= before['doc/version.texi']['mtime_ns']
+            or after_failure != retained or not os.path.samestat(stamp_identity, after_stamp)
+            or after_stamp.st_mtime_ns != stamp_identity.st_mtime_ns):
+        raise h.HarnessError('stamp failure must preserve the blocker and complete the version file only')
+    marker.unlink()
+    blocker.rmdir()
+    stamp.rmdir()
+
+    retry = step('docstamp-retry', [*doc_command, target])
+    expected_retry = files | {version_key: version_entry, 'work/doc/stamp-vti': version_entry}
+    output = retained_file_metadata(work, (*protected, 'doc/version.texi', 'doc/make.texi', 'doc/stamp-vti'))
+    if (retry.stdout or retry.stderr or retry.filesystem != expected_retry
+            or any(output[name] != metadata for name, metadata in retained.items()
+                   if not name.startswith('doc/stamp-vti/'))
+            or output['doc/stamp-vti']['mtime_ns'] < generated['doc/version.texi']['mtime_ns']):
+        raise h.HarnessError('stamp retry must reuse the generated version file and copy it to the stamp')
+    warm = step('docstamp-recovered-query', [*doc_command, '-q', target])
+    noop = step('docstamp-noop', [*doc_command, target])
+    if (any(value.stdout or value.stderr or value.filesystem != expected_retry for value in (warm, noop))
+            or retained_file_metadata(work, output) != output):
+        raise h.HarnessError('recovered documentation must stay unchanged through query and no-op')
+    return {'initial_version': before['doc/version.texi'], 'generated_version': generated['doc/version.texi'],
+            'version_after_retry': output['doc/version.texi'], 'stamp_after_retry': output['doc/stamp-vti'],
+            'source_mtime_ns': source_time}
 
 
 def retained_file_metadata(work, names, *, allow_symlinks=False):
@@ -782,14 +935,76 @@ SDK_BUILD_STDOUT = b'compile sdk_probe.o\nlink sdk_probe.so\n'
 SDK_SMOKE_STDOUT = b'SDK=[installed-sdk:module]\nLOADED=[sdk_probe.so]\n'
 
 
-def staged_sdk_module(step, work, files, command):
+def refresh_sdk_header(step, work, expected, command, build, load_args, staged, retained):
+    source_name = 'src/gnumake.h'
+    source = work / source_name
+    guard = b'#endif  /* _GNUMAKE_H_ */\n'
+    original = source.read_bytes()
+    if original.count(guard) != 1:
+        raise h.HarnessError('GNU Make SDK refresh requires the pinned public header guard')
+    source.write_bytes(original.replace(guard, b'#define RMAKE_SDK_REFRESH_SUFFIX ":refreshed-header"\n\n' + guard))
+    source_snapshot = h.snapshot({'work/' + source_name: source})
+    header_key = 'work/' + SDK_HEADER
+    target = dict(source_snapshot['work/' + source_name], mode=0o644)
+    refreshed_tree = expected | source_snapshot | {header_key: target}
+    preserve = {name: metadata for name, metadata in retained.items() if name != SDK_HEADER}
+    preserve |= retained_file_metadata(work, ('make', 'src/version.o', source_name))
+
+    installed = step('sdk-refresh-header', [*command[:-1], 'DESTDIR=stage', 'install-includeHEADERS'])
+    header = retained_file_metadata(work, (SDK_HEADER,))[SDK_HEADER]
+    if (installed.filesystem != refreshed_tree or retained_file_metadata(work, preserve) != preserve
+            or header['mtime_ns'] <= max(retained[name]['mtime_ns'] for name in SDK_OUTPUTS)):
+        raise h.HarnessError('GNU Make SDK refresh must stage the newer header without rebuilding the module')
+    preserve[SDK_HEADER] = header
+
+    query = step('sdk-refresh-query', [*build, '-q', 'sdk_probe.so'], expected_status=1)
+    old_module = step('sdk-retained-load', [staged, *load_args], 30)
+    if (query.filesystem != refreshed_tree or old_module.filesystem != refreshed_tree
+            or retained_file_metadata(work, preserve) != preserve):
+        raise h.HarnessError('GNU Make SDK refresh query or retained load changed the workspace')
+
+    rebuilt = step('sdk-refresh-build', [*build, 'sdk_probe.so'])
+    products = {name: rebuilt.filesystem.get('work/' + name, {}) for name in SDK_OUTPUTS}
+    module_outputs = retained_file_metadata(work, SDK_OUTPUTS)
+    if (any(entry.get('type') != 'file' for entry in products.values())
+            or any(module_outputs[name]['mtime_ns'] <= retained[name]['mtime_ns'] for name in SDK_OUTPUTS)
+            or products[SDK_OUTPUTS[1]] != expected['work/' + SDK_OUTPUTS[1]]
+            or any(products[name]['sha256'] == expected['work/' + name]['sha256']
+                   for name in (SDK_OUTPUTS[0], SDK_OUTPUTS[2]))
+            or rebuilt.filesystem != refreshed_tree | {'work/' + name: entry for name, entry in products.items()}):
+        raise h.HarnessError('GNU Make SDK refresh must recompile and relink against the staged dependency')
+    preserve |= module_outputs
+    for label, args in (
+        ('sdk-refreshed-staged-load', [staged, *load_args]),
+        ('sdk-refreshed-driver-load', [command[0], *load_args]),
+        ('sdk-refresh-noop', build),
+    ):
+        checked = step(label, args, 30)
+        if checked.filesystem != rebuilt.filesystem or retained_file_metadata(work, preserve) != preserve:
+            raise h.HarnessError(label + ': changed the refreshed GNU Make SDK build')
+    return {'header': header, 'header_sha256': target['sha256'],
+            'module_sha256': products[SDK_OUTPUTS[-1]]['sha256'], 'module_outputs': module_outputs}
+
+
+def staged_sdk_module(step, work, files, command, compiler, *, refresh=False):
     sdk_outputs = {f'work/{SDK_BINARY}': ('work/make', 0o755),
                    f'work/{SDK_HEADER}': ('work/src/gnumake.h', 0o644)}
     directories = {str(parent) for name in sdk_outputs for parent in PurePosixPath(name).parents
                    if parent.is_relative_to('work/stage')}
     if any(name in files for name in directories | sdk_outputs.keys()):
         raise h.HarnessError('GNU Make SDK requires a clean stage')
-    installed = step('sdk-install', [*command[:-1], *SDK_INSTALL])
+    if refresh:
+        # Separate the independent install goals while keeping the FIFO profile.
+        executable = step('sdk-install-executable', [*command[:-1], *SDK_INSTALL[:2]])
+        binary = f'work/{SDK_BINARY}'
+        bin_directories = {name: {'type': 'directory', 'mode': 0o755}
+                           for name in directories if PurePosixPath(binary).is_relative_to(name)}
+        if executable.filesystem != files | bin_directories | {binary: dict(files['work/make'], mode=0o755)}:
+            raise h.HarnessError('GNU Make program install must stage only the executable')
+        install = [SDK_INSTALL[0], SDK_INSTALL[2]]
+    else:
+        install = SDK_INSTALL
+    installed = step('sdk-install', [*command[:-1], *install])
     expected = files.copy()
     for name in directories:
         item = installed.filesystem.get(name, {})
@@ -801,7 +1016,9 @@ def staged_sdk_module(step, work, files, command):
     if installed.filesystem != expected:
         raise h.HarnessError('GNU Make SDK install changed paths outside the executable and header')
 
-    build = [command[0], '-rR', '-s', '--no-print-directory', '-C', 'sdk-module']
+    build_args = [arg for arg in command[1:-1] if arg.startswith(('-j', '--jobserver-style=', '--output-sync='))]
+    cc = 'CC=' + shlex.quote(str(compiler)).replace('$', '$$')
+    build = [command[0], *build_args, '-rR', '-s', '--no-print-directory', '-C', 'sdk-module', cc]
     built = step('sdk-build', build)
     for name in SDK_OUTPUTS:
         item = built.filesystem.get('work/' + name, {})
@@ -823,10 +1040,95 @@ def staged_sdk_module(step, work, files, command):
         value = step(label, args, 30)
         if value.filesystem != expected or retained_file_metadata(work, retained) != retained:
             raise h.HarnessError(label + ': modified the GNU Make SDK, module or build tree')
-    return {'installed_executable_sha256': expected['work/' + SDK_BINARY]['sha256'],
-            'header_sha256': expected['work/' + SDK_HEADER]['sha256'],
-            'module_sha256': expected['work/' + SDK_OUTPUTS[-1]]['sha256'],
-            'retained_files': retained, 'load_drivers': [staged, command[0]]}
+    witness = {'installed_executable_sha256': expected['work/' + SDK_BINARY]['sha256'],
+               'header_sha256': expected['work/' + SDK_HEADER]['sha256'],
+               'module_sha256': expected['work/' + SDK_OUTPUTS[-1]]['sha256'],
+               'retained_files': retained, 'load_drivers': [staged, command[0]]}
+    if refresh:
+        witness['refresh'] = refresh_sdk_header(step, work, expected, command, build, load_args, staged, retained)
+    return witness
+
+
+def xxhash_staged_sdk_retry(step, work, files, command):
+    if any('work/' + name in files for name in ('libxxhash.pc', 'libxxhash.a', 'stage', 'sdk-client')):
+        raise h.HarnessError('xxHash SDK install requires fresh build and stage paths')
+    cli = retained_file_metadata(work, ('xxhsum', *(path.name for path in work.glob('*.o'))))
+    blocker_name = 'stage/usr/lib/pkgconfig/libxxhash.pc'
+    blocker = work / blocker_name
+    stage = work / 'stage'
+    blocker.mkdir(parents=True)
+    for directory in (stage, stage / 'usr', stage / 'usr/lib', blocker.parent):
+        directory.chmod(0o755)
+    marker = blocker / 'keep'
+    marker.write_bytes(b'owned xxHash pkg-config obstruction\n')
+    marker_metadata = retained_file_metadata(work, (blocker_name + '/keep',))
+    prepared = files | h.snapshot({'work/stage': stage})
+
+    template = files['work/libxxhash.pc.in']
+    metadata = base64.b64decode(template['content'])
+    substitutions = {b'@PREFIX@': b'/usr', b'@EXECPREFIX@': b'${prefix}',
+                     b'@INCLUDEDIR@': b'${prefix}/include',
+                     b'@LIBDIR@': b'${exec_prefix}/lib', b'@VERSION@': b'0.8.3'}
+    for token, value in substitutions.items():
+        metadata = metadata.replace(token, value)
+    pc = dict(template, mode=0o644, size=len(metadata), sha256=hashlib.sha256(metadata).hexdigest(),
+              content=base64.b64encode(metadata).decode('ascii'))
+
+    install = [*command[:-1], '-s', 'DESTDIR=stage', 'PREFIX=/usr']
+    failed = step('xxhash-sdk-install-failed',
+                  [*install, '-k', 'install_libxxhash.pc', 'install_libxxhash.a', 'install_libxxhash.includes'],
+                  expected_status=2)
+    archive = failed.filesystem.get('work/libxxhash.a', {})
+    if archive.get('type') != 'file' or not base64.b64decode(archive['content']).startswith(b'!<arch>\n'):
+        raise h.HarnessError('xxHash keep-going install did not build the static archive')
+    payload = {'work/libxxhash.pc': pc, 'work/libxxhash.a': archive,
+               'work/stage/usr/lib/libxxhash.a': dict(archive, mode=0o644),
+               'work/stage/usr/include': {'type': 'directory', 'mode': 0o755}}
+    for name in ('xxhash.h', 'xxh3.h'):
+        payload['work/stage/usr/include/' + name] = dict(files['work/' + name], mode=0o644)
+    error = (f"install: cannot overwrite directory '{blocker_name}' with non-directory\n"
+             'make: *** [Makefile:642: install_libxxhash.pc] Error 1\n').encode('ascii')
+    if (failed.stdout != b'creating pkgconfig\nInstalling pkgconfig\nInstalling libxxhash.a\n'
+            or failed.stderr != error or failed.filesystem != prepared | payload
+            or retained_file_metadata(work, cli | marker_metadata) != cli | marker_metadata):
+        raise h.HarnessError('failed xxHash SDK install must stage its archive and headers and preserve existing files')
+
+    installed = [name.removeprefix('work/') for name, entry in payload.items() if entry['type'] == 'file']
+    retained = cli | retained_file_metadata(work, installed)
+    marker.unlink()
+    blocker.rmdir()
+    expected = prepared | payload | {'work/' + blocker_name: pc}
+    del expected['work/' + blocker_name + '/keep']
+    retry = step('xxhash-sdk-install-retry', [*install, 'install_libxxhash.pc'])
+    if (not validate_smoke(retry, b'Installing pkgconfig\n') or retry.filesystem != expected
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('xxHash SDK retry must install only its generated pkg-config file')
+
+    client_dir = work / 'sdk-client'
+    client_dir.mkdir()
+    (client_dir / 'Makefile').write_text(
+        '.PHONY: check\n'
+        'check: client\n'
+        '\t./client\n'
+        'client: check.c ../stage/usr/include/xxhash.h ../stage/usr/lib/libxxhash.a\n'
+        '\t$(CC) $(CFLAGS) $(LDFLAGS) -I../stage/usr/include check.c ../stage/usr/lib/libxxhash.a -o $@\n')
+    (client_dir / 'check.c').write_text(
+        '#include <stdio.h>\n'
+        '#include <xxhash.h>\n'
+        'int main(void) {\n'
+        '    printf("%u %u\\n", XXH_VERSION_NUMBER, XXH_versionNumber());\n'
+        '    return 0;\n'
+        '}\n')
+    expected |= h.snapshot({'work/sdk-client': client_dir})
+    retained |= retained_file_metadata(work, (blocker_name, 'sdk-client/Makefile', 'sdk-client/check.c'))
+    checked = step('xxhash-sdk-client', [*command[:-1], '-s', '-rR', '-C', 'sdk-client', 'check'], 30)
+    executable = checked.filesystem.get('work/sdk-client/client', {})
+    if (not validate_smoke(checked, b'803 803\n') or executable.get('type') != 'file'
+            or not executable['mode'] & 0o111 or not base64.b64decode(executable['content']).startswith(b'\x7fELF')
+            or checked.filesystem != expected | {'work/sdk-client/client': executable}
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('client must build and run against the installed xxHash SDK')
+    return {'preserved': retained, 'installed_metadata_sha256': pc['sha256'], 'client_sha256': executable['sha256']}
 
 
 def rebuilt_header(project, original):
@@ -1037,6 +1339,68 @@ def check_patch_submakes(runtime, command, children, calls):
             raise h.HarnessError('unexpected GNU Patch submake flags')
 
 
+def zlib_static_uninstall_retry(step, work, files, command, watched):
+    if 'work/stage' in files:
+        raise h.HarnessError('static zlib install requires an unused stage')
+    prefix = 'stage/usr/local/'
+    payload = {prefix + name: source for name, source in {
+        'include/zlib.h': 'zlib.h',
+        'include/zconf.h': 'zconf.h',
+        'lib/libz.a': 'libz.a',
+        'lib/pkgconfig/zlib.pc': 'zlib.pc',
+        'share/man/man3/zlib.3': 'zlib.3',
+    }.items()}
+    staged = {'work/' + name: dict(files['work/' + source], mode=0o644) for name, source in payload.items()}
+    directories = {str(parent): {'type': 'directory', 'mode': 0o755}
+                   for name in staged for parent in PurePosixPath(name).parents
+                   if parent.is_relative_to('work/stage')}
+    build = set(watched) | set(payload.values()) | {path.name for path in work.glob('*.o')}
+    original = retained_file_metadata(work, build)
+    install = [*command[:-1], '-s', *STAGED_INSTALL_ARGS]
+    uninstall = [*install[:-1], 'uninstall']
+    installed = step('zlib-static-install', install)
+    stage_without_payload = files | directories
+    if (not validate_smoke(installed, b'') or installed.filesystem != stage_without_payload | staged
+            or retained_file_metadata(work, build) != original):
+        raise h.HarnessError('static zlib install must stage only the archive, headers, manual and pkg-config file')
+
+    metadata_name = prefix + 'lib/pkgconfig/zlib.pc'
+    metadata = work / metadata_name
+    unrelated = metadata.with_name('keep')
+    unrelated.write_bytes(b'unowned static zlib package file\n')
+    unrelated_name = str(unrelated.relative_to(work))
+    stage_without_payload |= h.snapshot({'work/' + unrelated_name: unrelated})
+    retained = original | retained_file_metadata(work, (unrelated_name,))
+    saved = metadata.with_name('.rmake-zlib.pc')
+    metadata.rename(saved)
+    metadata.mkdir()
+    marker = metadata / 'blocker'
+    marker.write_bytes(b'owned zlib uninstall obstruction\n')
+    saved_name = str(saved.relative_to(work))
+    before = retained | retained_file_metadata(work, (saved_name, str(marker.relative_to(work))))
+    blocked = h.snapshot({'work/' + metadata_name: metadata, 'work/' + saved_name: saved})
+    failed = step('zlib-static-uninstall-failed', uninstall, expected_status=2)
+    error = (b"rm: cannot remove 'zlib.pc': Is a directory\n"
+             b'make: *** [Makefile:353: uninstall] Error 1\n')
+    if (failed.stdout or failed.stderr != error or failed.filesystem != stage_without_payload | blocked
+            or retained_file_metadata(work, before) != before):
+        raise h.HarnessError('blocked zlib uninstall must remove only the archive, headers and manual')
+
+    marker.unlink()
+    metadata.rmdir()
+    saved.rename(metadata)
+    removed = step('zlib-static-uninstall-retry', uninstall)
+    if (not validate_smoke(removed, b'') or removed.filesystem != stage_without_payload
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('static zlib uninstall retry must remove only the remaining pkg-config file')
+    reinstalled = step('zlib-static-reinstall', install)
+    if (not validate_smoke(reinstalled, b'') or reinstalled.filesystem != stage_without_payload | staged
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('static zlib reinstall must restore the package while retaining its build and unowned file')
+    return {'removed_before_failure': sorted(set(payload) - {metadata_name}), 'reinstalled': sorted(payload),
+            'retained_files': retained}
+
+
 def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpected_gnu=False,
              install_retry=False, zlib_consumer=False, shared_consumer=False):
     configuration = project.get('configuration')
@@ -1048,12 +1412,16 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     stop_on_unexpected_gnu = stop_on_unexpected_gnu or gzip_stage
     comparisons = []
     sdk_module = project.get('sdk_module', False)
+    sdk_refresh = sdk_module and project['id'] == GNU_SDK_FIFO
     stop_on_unexpected_gnu = stop_on_unexpected_gnu or sdk_module
     change = project.get('header_rebuild')
     expected_steps = 5 if change is not None else 4
     gzip_modes = project.get('configure_mode_recovery')
     if gzip_modes:
         expected_steps += 6
+    zlib_static_stage = project['id'] == 'zlib-1.3.2'
+    if zlib_static_stage:
+        expected_steps += 4
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -1068,6 +1436,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     if configuration is not None:
         expected_steps += 1
         row['configuration_command'] = [str(runtime / 'bin/make'), *configuration['args']]
+    gzip_scripts = project['id'] == 'gzip-1.14'
+    if gzip_scripts:
+        expected_steps += 4
     bzip2_shared = project['id'] == 'bzip2-1.0.8'
     if bzip2_shared:
         expected_steps += 3
@@ -1081,6 +1452,15 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         expected_stdout.update({'sdk-build': SDK_BUILD_STDOUT, 'sdk-noop': b'',
                                 'sdk-staged-load': SDK_SMOKE_STDOUT, 'sdk-driver-load': SDK_SMOKE_STDOUT})
     expected_stderr = {'sdk-install': b''} if sdk_module else {}
+    if sdk_refresh:
+        expected_steps += 8
+        refreshed_stdout = SDK_SMOKE_STDOUT.replace(b':module]', b':module:refreshed-header]')
+        expected_stdout.update({
+            'sdk-refresh-query': b'', 'sdk-retained-load': SDK_SMOKE_STDOUT,
+            'sdk-refresh-build': SDK_BUILD_STDOUT, 'sdk-refreshed-staged-load': refreshed_stdout,
+            'sdk-refreshed-driver-load': refreshed_stdout, 'sdk-refresh-noop': b'',
+        })
+        expected_stderr.update({'sdk-install-executable': b'', 'sdk-refresh-header': b''})
     if 'expected_build_stderr_hex' in project:
         expected_stderr.update(dict.fromkeys(
             ('fresh', 'noop', 'rebuild'), bytes.fromhex(project['expected_build_stderr_hex'])))
@@ -1091,10 +1471,16 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
         expected_stderr.update(dict.fromkeys(('install', 'reinstall'), GZIP_INSTALL_TRACE))
         expected_stderr['uninstall'] = GZIP_REMOVAL_TRACE
         row['staged_gzip_smoke_sha256'] = h.sha256_file(GZIP_STAGE_SMOKE)
+    document_stamp = project['id'] == 'gnu-make-4.4.1-parallel-fifo'
+    if document_stamp:
+        expected_steps += 6
     clean_rebuild = project.get('clean_rebuild')
     alias_recovery = (clean_rebuild or {}).get('cli_alias_recovery')
     if alias_recovery:
         expected_steps += 4
+    xxhash_sdk = project['id'] == 'xxhash-0.8.3'
+    if xxhash_sdk:
+        expected_steps += 3
     if clean_rebuild is not None:
         expected_steps += 3
         stdout = ('\n'.join(clean_rebuild['stdout_lines']) + '\n').encode()
@@ -1297,11 +1683,14 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             rebuilt = {name: (runtime / 'work' / name).stat().st_mtime_ns for name in project['watched']}
             run['mtime_witness'] = {'fresh': fresh, 'noop': noop, 'header': stamp, 'rebuilt': rebuilt}
             check(freshness_errors(fresh, noop, rebuilt))
-            if sdk_module:
+            if sdk_module and not sdk_refresh:
                 run['sdk_module_witness'] = staged_sdk_module(
-                    step, runtime / 'work', rebuilt_observation.filesystem, command)
+                    step, runtime / 'work', rebuilt_observation.filesystem, command, project['sdk_compiler'])
             if install_command is not None:
                 step('install', install_command)
+            if gzip_scripts:
+                run['generated_script_recovery'] = gzip_script_generation_retry(
+                    step, runtime / 'work', steps[-1].filesystem, command, project['watched'])
             smoke = step('smoke', smoke_command, 10)
             if alias_recovery and validate_smoke(smoke, bytes.fromhex(project['smoke_stdout_hex'])):
                 run['cli_alias_recovery'] = xxhash_alias_recovery(
@@ -1353,6 +1742,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             if gzip_modes:
                 run['configure_mode_recovery'] = gzip_configure_modes(
                     step, project, runtime / 'work', smoke.filesystem, command)
+            if zlib_static_stage:
+                run['static_uninstall_recovery'] = zlib_static_uninstall_retry(
+                    step, runtime / 'work', smoke.filesystem, command, project['watched'])
             if clean_input is not None:
                 retained = clean_retained_paths(smoke.filesystem, clean_rebuild.get('retain_build_files', ()))
                 expected_clean = clean_input | {name: smoke.filesystem[name] for name in retained}
@@ -1386,10 +1778,19 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                         check(['clean and rebuild modified the checksum manifest or its inputs'])
                 if not validate_smoke(clean_smoke, expected_clean_smoke):
                     check(['independent clean rebuild executable smoke bytes'])
+                elif xxhash_sdk:
+                    run['staged_sdk_recovery'] = xxhash_staged_sdk_retry(
+                        step, runtime / 'work', clean_smoke.filesystem, command)
             if gzip_stage:
                 run['staged_reinstall_witness'] = staged_gzip_commands(
                     step, runtime / 'work', smoke.filesystem, command, [sys.executable, str(GZIP_STAGE_SMOKE)],
                     project['watched'])
+            if document_stamp:
+                run['documentation_stamp_retry'] = gnu_document_stamp_retry(
+                    step, runtime / 'work', steps[-1].filesystem, command, project['watched'])
+            if sdk_refresh:
+                run['sdk_module_witness'] = staged_sdk_module(
+                    step, runtime / 'work', steps[-1].filesystem, command, project['sdk_compiler'], refresh=True)
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:
@@ -1706,7 +2107,7 @@ def main(argv=None, *, verify_reference=None):
     campaign_mode.add_argument('--zlib-shared-consumer', action='store_true',
                                help='build and update a dynamically linked client against staged zlib')
     parser.add_argument('--cc', type=Path,
-                        help='C compiler for explicitly selected profiles: ' + ', '.join(ALTERNATE_CC_PROFILES))
+                        help='C compiler for explicitly selected profiles, or the downstream GNU Make SDK module')
     parser.add_argument('--stop-on-unexpected-gnu', action='store_true',
                         help='retain the first unexpected GNU phase and stop before any further project execution')
     args = parser.parse_args(argv)
@@ -1764,25 +2165,31 @@ def main(argv=None, *, verify_reference=None):
             parser.error('--mixed-lua-archive-retry requires the pinned Lua FIFO build tools and inputs')
         case, source = cases[name]
         cases = {name: (dict(case, archive_retry=True), source)}
+    compiler_profiles = GNU_SDK_PROFILES if args.gnu_sdk_module else ALTERNATE_CC_PROFILES
     if args.cc is not None and (
-            args.bootstrap_only or not args.case or not set(args.case).issubset(ALTERNATE_CC_PROFILES)):
-        parser.error('--cc requires explicit --case selections from ' + ', '.join(ALTERNATE_CC_PROFILES))
+            args.bootstrap_only or not args.case or not set(args.case).issubset(compiler_profiles)):
+        parser.error('--cc requires explicit --case selections from ' + ', '.join(compiler_profiles))
     if args.gnu_sdk_module:
-        project_id = 'gnu-make-4.4.1'
-        if args.bootstrap_only or args.cc is not None or (args.case and set(args.case) != {project_id}):
-            parser.error('--gnu-sdk-module requires the pinned serial GNU Make project and native module compiler')
-        project, source = cases[project_id]
-        cases = {project_id: (dict(project, sdk_module=True), source)}
+        if args.bootstrap_only or (args.case and not set(args.case).issubset(GNU_SDK_PROFILES)):
+            parser.error('--gnu-sdk-module requires a pinned GNU Make SDK profile')
+        cases = {name: (dict(cases[name][0], sdk_module=True), cases[name][1]) for name in GNU_SDK_PROFILES}
     selected = [(case, source) for name, (case, source) in cases.items()
                 if not args.case or name in args.case]
     sources = {source['id']: source for _, source in selected}
     compiler = Path('/usr/bin/cc')
+    sdk_compiler = compiler
     try:
         if args.cc is not None:
-            compiler = args.cc.resolve(strict=True)
-            if not compiler.is_file() or not os.access(compiler, os.X_OK):
+            alternate = args.cc.resolve(strict=True)
+            if not alternate.is_file() or not os.access(alternate, os.X_OK):
                 raise h.HarnessError('selected C compiler is not executable')
-            selected = [(with_compiler(project, plan, compiler), source) for project, source in selected]
+            if args.gnu_sdk_module:
+                sdk_compiler = alternate
+            else:
+                compiler = alternate
+                selected = [(with_compiler(project, plan, compiler), source) for project, source in selected]
+        if args.gnu_sdk_module:
+            selected = [(dict(project, sdk_compiler=sdk_compiler), source) for project, source in selected]
         archives = {name: archive_for(source, args.cache) for name, source in sources.items()}
         if args.bootstrap_only:
             with tempfile.TemporaryDirectory(prefix='rmake-integration-source-check-') as tmp:
@@ -1802,6 +2209,8 @@ def main(argv=None, *, verify_reference=None):
         if args.mixed_patch and args.candidate and identities[0]['sha256'] == identities[-1]['sha256']:
             raise h.HarnessError('--mixed-patch requires a candidate distinct from the GNU reference')
         compiler_identity = h.executable_identity(compiler)
+        if args.gnu_sdk_module:
+            sdk_compiler_identity = h.executable_identity(sdk_compiler)
         build_tools = {name: h.executable_identity(Path('/usr/bin') / name)
                        for name in ('cc', 'as', 'ar', 'ld')}
     except (h.HarnessError, oracle.OracleError, OSError, ValueError) as error:
@@ -1847,6 +2256,7 @@ def main(argv=None, *, verify_reference=None):
     report['build_tools'] = build_tools
     if args.gnu_sdk_module:
         report['classification'] = 'staged GNU Make SDK and native module interoperability'
+        report['sdk_module_compiler'] = sdk_compiler_identity
     shell = Path('/bin/sh').resolve()
     report['shell'] = {'path': str(shell), 'sha256': h.sha256_file(shell)}
     if args.staged_gzip:
@@ -1896,6 +2306,9 @@ def main(argv=None, *, verify_reference=None):
                     elif args.cc is not None and project['id'] in PATCH_PROFILES and not patch_compiler_matches(
                             fixture, compiler):
                         error = 'GNU Patch configure did not select the requested compiler in all recursive Makefiles'
+                    elif args.gnu_sdk_module and b'CC = ' + os.fsencode(compiler) not in (
+                            fixture / 'Makefile').read_bytes().splitlines():
+                        error = 'GNU Make configure did not select the SDK compiler'
                     if error:
                         report['projects'].append({'id': project['id'], 'preparation': preparation,
                                                    'runs': [], 'differences': [], 'passed': False})
