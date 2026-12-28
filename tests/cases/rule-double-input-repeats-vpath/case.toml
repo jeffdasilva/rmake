@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "rule-double-input-repeats-vpath"
+requirement = "rules.explicit"
+candidate = "required"
+description = "VPATH repeats keep the original goal name before a current client reports."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j3", "-k", "--jobserver-style=pipe", "lib.a", "lib.a(one.o)", "client", "gate", "lib.a", "lib.a", "lib.a", "release"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 0
+stdout = "make: 'lib.a(one.o)' is up to date.\nmake: Nothing to be done for 'release'.\nmake: 'lib.a' is up to date.\nmake: 'lib.a' is up to date.\nmake: 'lib.a' is up to date.\nmake: 'client' is up to date.\n"
+stderr = ""

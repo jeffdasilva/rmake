@@ -1234,6 +1234,13 @@ applies to the next declaration even when the consumer visits first.
 A [conflicting rule](../tests/cases/rule-double-held-consumer-explicit/Makefile)
 still stops the rename.
 
+If the repeat reports a merged input, each further request in the same
+pass also reports before the waiting [link command](../tests/cases/rule-double-input-repeats-link/Makefile)
+or [current client](../tests/cases/rule-double-input-repeats-vpath/Makefile).
+This includes a [client that started the recipe](../tests/cases/rule-double-input-repeats-owner/Makefile).
+If the consumer performed the merge, [its earlier summary](../tests/cases/rule-double-input-repeats-current/Makefile)
+keeps its position.
+
 When the shared intermediate is already visible while its recipe runs,
 the waiting goal rechecks the physical input as well. An input newer than
 the goal can force a rebuild even if the recipe left the intermediate at
