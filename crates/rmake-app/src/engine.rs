@@ -9904,11 +9904,14 @@ impl Engine {
             })
     }
 
-    fn idle_query(&self) -> bool {
-        self.options.question
-            && self.parallel_jobs.is_empty()
+    fn update_queue_is_idle(&self) -> bool {
+        self.parallel_jobs.is_empty()
             && self.pending_rules.is_empty()
             && self.pending_double_colon.is_empty()
+    }
+
+    fn idle_query(&self) -> bool {
+        self.options.question && self.update_queue_is_idle()
     }
 
     fn missing_requested_secondary(&self, target: &[u8]) -> bool {
@@ -10063,9 +10066,7 @@ impl Engine {
         let idle_parallel =
             (searched_query || self.parallel_searched_secondary_input(target) || completed_gpath)
                 && !self.remaking
-                && self.parallel_jobs.is_empty()
-                && self.pending_rules.is_empty()
-                && self.pending_double_colon.is_empty();
+                && self.update_queue_is_idle();
         let serial = self.serial_goal_execution();
         let searched_touch = serial && modes.touch;
         let searched_secondary = (serial || idle_parallel)
@@ -10085,7 +10086,7 @@ impl Engine {
                     && (rule.secondary.is_none()
                         // The searched clock can settle an inspection before
                         // the first expansion binds the prerequisite scope.
-                        || ((serial || searched_query) && self.gpath_dirs.is_empty())
+                        || self.gpath_dirs.is_empty()
                         || (!self.gpath_dirs.is_empty()
                             && if searched == target {
                                 !self.has_requested_goal_name(target)
@@ -17889,8 +17890,10 @@ impl Engine {
         // earlier inspection already expanded this file's prerequisites.
         let rebind_variables = parent.is_some_and(|parent| {
             let modes = MakefileModes::from_options(&self.options);
+            let idle_search =
+                self.parallel_searched_secondary_input(target) && self.update_queue_is_idle();
             let tentative_scope = !modes.touch
-                && (!self.parallel_graph() || self.idle_query())
+                && (!self.parallel_graph() || self.idle_query() || idle_search)
                 && !self.remaking
                 && self.active_makefile_remake.is_none()
                 && self.options.no_rules
