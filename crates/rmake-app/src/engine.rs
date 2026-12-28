@@ -14769,9 +14769,8 @@ impl Engine {
             .unwrap_or(target);
         let mut directories = self.database.vpath_directories(logical);
         let Some(first) = directories.next() else {
-            // Unrelated selective rules leave the single global fallback as
-            // the only route for this name.
-            return self.vpath_dirs.len() == 1;
+            // Unrelated selective rules leave the global search order in force.
+            return !self.vpath_dirs.is_empty();
         };
         // The search keeps its declared order even when only one possible
         // destination can be retained. The selected file determines its name.

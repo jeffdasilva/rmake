@@ -2591,25 +2591,29 @@ fn an_explicit_secondary_searches_selective_routes_before_global_fallback() {
         "expand leaf.o-X\nrmake: 'out' is up to date.\n",
         "mid=y Y fallback/leaf.o fallback/leaf.o\nother y \n",
     );
-    for (selective, (files, stdout, events)) in [
+    let first_match = (
+        &[
+            ("src/leaf.o", 5),
+            ("alt/leaf.o", 26),
+            ("fallback/leaf.o", 38),
+        ][..],
+        "expand leaf.o-Y\n",
+        "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
+    );
+    for (search, (files, stdout, events)) in [
+        ("vpath %.o alt src\nVPATH = fallback", first_match),
+        ("vpath %.o alt src\nVPATH = fallback", fallback),
+        ("vpath %.unused alt src\nVPATH = fallback", fallback),
+        ("vpath leaf.unused alt src\nVPATH = fallback", fallback),
+        ("VPATH = alt src fallback", first_match),
         (
-            "vpath %.o alt src",
-            (
-                &[
-                    ("src/leaf.o", 5),
-                    ("alt/leaf.o", 26),
-                    ("fallback/leaf.o", 38),
-                ][..],
-                "expand leaf.o-Y\n",
-                "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
-            ),
+            "vpath %.unused other\nVPATH = alt src fallback",
+            first_match,
         ),
-        ("vpath %.o alt src", fallback),
-        ("vpath %.unused alt src", fallback),
-        ("vpath leaf.unused alt src", fallback),
+        ("VPATH = spare alt fallback", fallback),
     ] {
         let source = format!(
-            "{selective}\nVPATH = fallback\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+            "{search}\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
               x: scope = X\n\
               y: scope = Y\n\
               out: x y ; @$(file >>events,out $^ $?):\n\
