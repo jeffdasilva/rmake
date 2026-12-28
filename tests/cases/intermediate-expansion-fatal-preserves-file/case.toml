@@ -1,0 +1,11 @@
+id = "intermediate-expansion-fatal-preserves-file"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A fatal recipe expansion leaves the file created during that expansion in place."
+provenance = "Original minimized fixture with status and streams checked against GNU Make 4.4.1. The differential snapshot checks the remaining files."
+args = ["-rR", "--no-print-directory"]
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "Makefile:3: *** stopped during expansion.  Stop.\n"

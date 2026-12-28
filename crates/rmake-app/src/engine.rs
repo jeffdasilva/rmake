@@ -2244,6 +2244,7 @@ pub struct Engine {
     phony_names: Option<Box<HashSet<Vec<u8>>>>,
     intermediates: HashSet<Vec<u8>>,
     cleanup_candidates: Vec<Vec<u8>>,
+    inspected_existing_intermediates: Vec<Vec<u8>>,
     jobserver: Option<Jobserver>,
     unbounded_auth_jobs: bool,
     shuffle: crate::shuffle::Planner,
@@ -2846,6 +2847,7 @@ impl Engine {
             phony_names: None,
             intermediates: HashSet::new(),
             cleanup_candidates: Vec::new(),
+            inspected_existing_intermediates: Vec::new(),
             jobserver: None,
             unbounded_auth_jobs: false,
             shuffle: crate::shuffle::Planner::new(shuffle),
@@ -9974,15 +9976,22 @@ impl Engine {
         if self.interrupt.is_some() && self.options.dry_run {
             return;
         }
-        if self.cleanup_candidates.is_empty() {
+        let inspected = std::mem::take(&mut self.inspected_existing_intermediates);
+        if self.cleanup_candidates.is_empty() && inspected.is_empty() {
             return;
         }
         if self.intermediate_policy.all_secondary || self.intermediate_policy.no_intermediates {
             self.cleanup_candidates.clear();
             return;
         }
+        let rebuilt = inspected.into_iter().filter(|target| {
+            self.file_traversals
+                .outcome(target)
+                .is_some_and(|outcome| outcome.ran_refresh() && !outcome.failed)
+        });
         let created: HashSet<_> = std::mem::take(&mut self.cleanup_candidates)
             .into_iter()
+            .chain(rebuilt)
             .filter(|target| self.intermediate(target))
             .collect();
         if created.is_empty() {
@@ -14893,6 +14902,11 @@ impl Engine {
         } else {
             ImplicitSearchEntry::Intermediate
         };
+        let inspect_existing = !graph_visit
+            && !self.database_implicit.contains(target)
+            && self.special(b".INTERMEDIATE", target, false)
+            && self.plain_intermediate_input(target)
+            && self.inspected_local_time(target).flatten().is_some();
         let Ok(plan) = self.plan_implicit_update(target, debug_depth, entry) else {
             return false;
         };
@@ -14908,6 +14922,11 @@ impl Engine {
             self.database_secondary.insert(target.to_vec());
         }
         if let Some(plan) = plan {
+            if inspect_existing && plan.selection.rule.group.is_none() {
+                // GNU tries the recipe before it checks the existing clock.
+                // The file remains intermediate if the recipe later rebuilds it.
+                self.inspected_existing_intermediates.push(target.to_vec());
+            }
             let _ = self.install_implicit_plan(plan, ImplicitPlacement::Root);
         } else if let Some(dependencies) = default_dependencies
             && let Some(mut rule) = self.default_update_rule(target, debug_depth, graph_visit)
@@ -22962,8 +22981,10 @@ impl Engine {
         // A stale parent can launch its intermediate while a sibling
         // is running. A later request for that same file then shares
         // the parent's update and retains its own goal summary.
-        let ready_named = waiting && self.ready_named_intermediates(&state);
-        if !waiting || self.ready_intermediate_goal(&state) || ready_named {
+        let early_deferred_end = waiting
+            .then(|| self.early_intermediate_end(&state))
+            .flatten();
+        if !waiting || self.ready_intermediate_goal(&state) || early_deferred_end.is_some() {
             self.apply_graph_abort(&mut state.outcome);
             // In question mode a stale parent still revisits its deferred
             // intermediates. This publishes their verdicts and expands any
@@ -22986,7 +23007,7 @@ impl Engine {
                 && !self.remaking
                 && self.assumptions.is_some()
                 && self.output.debug_mask().has(crate::debug::Mask::VERBOSE);
-            if (state.stale || ready_named)
+            if (state.stale || early_deferred_end.is_some())
                 && !state.deferred_intermediates.is_empty()
                 && (can_build || trace_old)
             {
@@ -23018,6 +23039,9 @@ impl Engine {
                 for deferred in &state.deferred_intermediates {
                     if deferred_barrier.is_some_and(|barrier| deferred.index() > barrier) {
                         break;
+                    }
+                    if early_deferred_end.is_some_and(|end| deferred.index() >= end) {
+                        continue;
                     }
                     let (dependency, index, visit) = match deferred {
                         DeferredIntermediate::Build { .. } if !can_build => continue,
@@ -23295,11 +23319,11 @@ impl Engine {
             })
     }
 
-    // Once all inspections finish, a sibling recipe need not delay an
-    // independently declared intermediate. Use the worker's starting
-    // timestamp for this pass without committing the parent's final age.
-    fn ready_named_intermediates(&self, state: &RuleState) -> bool {
-        !state.waited_for_prerequisites
+    // Once inspections finish, use the running worker's starting timestamp
+    // to decide readiness without committing the parent's final age.
+    fn early_intermediate_end(&self, state: &RuleState) -> Option<usize> {
+        let inspected = !state.deferred_intermediates.is_empty()
+            && !state.waited_for_prerequisites
             && (!state.stopped || (state.outcome.question_outdated && !self.forced_query_stop))
             && (state.next == state.rule.dependencies.len()
                 || (state.order.is_empty()
@@ -23308,15 +23332,78 @@ impl Engine {
             && state
                 .group
                 .as_ref()
-                .is_none_or(|group| group.wait_frontiers.is_empty())
-            && self.named_parallel_updates(state)
-            && (state.stale
+                .is_none_or(|group| group.wait_frontiers.is_empty());
+        if !inspected {
+            return None;
+        }
+        let end = if self.named_parallel_updates(state) {
+            state.rule.dependencies.len()
+        } else {
+            self.early_inferred_end(state)?
+        };
+        let stale =
+            state.stale
                 || state.rule.normal_prerequisites().any(|name| {
                     !state.dropped.contains(name)
                         && self.parallel_jobs.primary.get(name).is_some_and(|job| {
                             job.before.is_none() || job.before > state.comparison
                         })
-                }))
+                });
+        stale.then_some(end)
+    }
+
+    fn early_inferred_end(&self, state: &RuleState) -> Option<usize> {
+        if !self.parallel_graph()
+            || self.remaking
+            || self.active_makefile_remake.is_some()
+            || state.rule.implicit_pattern.is_none()
+        {
+            return None;
+        }
+        // A forced or recursive prerequisite can still have a real
+        // worker while ordinary recipe execution is simulated.
+        if MakefileModes::from_options(&self.options).active()
+            && !state.rule.dependencies.iter().any(|dep| {
+                !dep.is_wait_barrier()
+                    && !state.dropped.contains(&dep.name)
+                    && self
+                        .parallel_jobs
+                        .primary
+                        .get(&dep.name)
+                        .is_some_and(|job| job.recursive && job.child.is_some())
+            })
+        {
+            return None;
+        }
+        // Keep the early inferred updates inside the recipe owner's
+        // prerequisites, even when inspection has already reached a peer.
+        let deps = &state.rule.dependencies;
+        let owner_end = state.group.as_ref().map_or(deps.len(), |group| {
+            group.recipe_rule.dependencies.len().min(deps.len())
+        });
+        let end = match deps[..owner_end]
+            .iter()
+            .position(Dependency::is_wait_barrier)
+        {
+            Some(barrier) if state.order.is_empty() && barrier < state.next => barrier,
+            Some(_) => return None,
+            None => owner_end,
+        };
+        state
+            .deferred_intermediates
+            .iter()
+            .any(|entry| {
+                let DeferredIntermediate::Build { name, index, .. } = entry else {
+                    return false;
+                };
+                *index < end
+                    && self
+                        .database
+                        .rules
+                        .get(name)
+                        .is_some_and(|rule| rule.implicit_pattern.is_some())
+            })
+            .then_some(end)
     }
 
     fn ready_intermediate_goal(&self, state: &RuleState) -> bool {
@@ -25261,9 +25348,11 @@ impl Engine {
                 outcome.failed |= matches!(execution.status, Status::Failure | Status::Fatal);
                 outcome.fatal |= execution.status == Status::Fatal;
                 outcome.question_outdated |= execution.status == Status::Question;
+                // A fatal expansion can write the target before its
+                // recipe starts. Cleanup belongs to the recipe's update.
                 if self.intermediate(target)
                     && before.is_none()
-                    && (!implicit_group || !outcome.fatal || outcome.ran)
+                    && (execution.status != Status::Fatal || execution.ran)
                 {
                     self.cleanup_candidates.push(target.to_vec());
                 }

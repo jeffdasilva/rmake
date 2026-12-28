@@ -1,0 +1,11 @@
+id = "intermediate-expansion-shell-failure-cleanup"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A shell failure still removes the intermediate created by the failed recipe."
+provenance = "Original minimized fixture with status and streams checked against GNU Make 4.4.1. The differential snapshot checks the remaining files."
+args = ["-rR", "--no-print-directory"]
+
+[expected]
+exit_code = 2
+stdout = "rm broken\n"
+stderr = "make: *** [Makefile:3: broken] Error 1\n"
