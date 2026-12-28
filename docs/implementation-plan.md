@@ -55,14 +55,12 @@ technical evidence. The remaining acceptance work spans several areas.
 - Expand Linux resource, signal, jobserver and output ownership combinations.
 - Complete the project, compiler, profile and self-hosted developer-flow matrix.
 
-A few recorded resource differences remain explicit work. The
-[pipe-pressure gate](../tests/resource-fd-pipe/README.md) covers ordinary
+The [pipe-pressure gate](../tests/resource-fd-pipe/README.md) covers ordinary
 noncanonical token return through recursive builds and restarts. Borrowed
 token loss on a fatal parent signal remains open. The
-[process-limit gate](../tests/resource-nproc/README.md) records a combined
-process/descriptor-limit case in which GNU exhausts descriptors after failed
-shell captures while rmake releases them. These observations require resolution
-under the compatibility and safety policy.
+[process-limit gate](../tests/resource-nproc/README.md) covers descriptor
+exhaustion after failed shell captures during makefile reading and recipe
+expansion. The combined limits apply only to the disposable child.
 
 Retain the existing targeted gates as this work expands. For example,
 [inherited signal-mask tests](../tests/signal-mask/README.md) cover eager
