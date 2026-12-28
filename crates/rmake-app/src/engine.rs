@@ -9722,6 +9722,7 @@ impl Engine {
     fn inspect_as_intermediate(&self, target: &[u8]) -> bool {
         self.intermediate(target)
             || self.serial_secondary_input(target)
+            || self.missing_requested_secondary(target)
             || (self.serial_goal_execution()
                 && self.options.touch
                 && !self.remaking
@@ -9889,8 +9890,11 @@ impl Engine {
 
     fn missing_requested_secondary(&self, target: &[u8]) -> bool {
         self.has_requested_goal_name(target)
-            && self.ordinary_implicit_update()
-            && self.local_implicit_history_allowed()
+            && !self.options.touch
+            && self.options.no_rules
+            && self.local_implicit_context()
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
             && self.serial_goal_execution()
             && self.secondary_input(target)
             && self.database.rules.get(target).is_some_and(|rule| {
