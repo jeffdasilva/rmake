@@ -7222,11 +7222,13 @@ impl Engine {
                     !required_remake_failed,
                 );
             }
-            // A combined mode leaves the touch clock for the failed pass.
+            // A named simulation can contribute to a failed pass's clock check.
             let failed_named_completion = if modes.touch && modes.dry_run {
                 Some(DatabaseResult::SimulatedTouch)
             } else if modes.touch && modes.question {
                 Some(DatabaseResult::PhysicalTouch)
+            } else if modes.question {
+                Some(DatabaseResult::SimulatedQuery)
             } else if modes.only_dry_run() {
                 Some(DatabaseResult::Simulated)
             } else {
@@ -19755,7 +19757,7 @@ impl Engine {
         completion: DatabaseResult,
     ) -> bool {
         // A failed remake pass compares the clocks of successful read sources,
-        // including named sources that completed under dry-run or touch.
+        // including named sources that completed without running a recipe.
         read_files.iter().any(|(source, skip)| {
             let name = source.name.as_slice();
             let target = self.aliases.resolve(name);
