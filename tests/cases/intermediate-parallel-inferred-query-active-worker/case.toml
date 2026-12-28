@@ -1,0 +1,12 @@
+id = "intermediate-parallel-inferred-query-active-worker"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Query mode performs the inferred expansion while a forced worker is still running."
+provenance = "Original fixture using bounded worker coordination, checked against independent GNU Make 4.4.1 runs. The differential snapshot compares the mode-specific file effects."
+args = ["-rR", "--no-print-directory", "-j2", "-q"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 1
+stdout = ""
+stderr = ""

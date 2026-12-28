@@ -1,0 +1,12 @@
+id = "intermediate-parallel-inferred-touch-active-worker"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Touch mode updates the inferred prerequisite while a real prerequisite is waiting for it."
+provenance = "Original fixture using bounded worker coordination, checked against independent GNU Make 4.4.1 runs. The differential snapshot compares the mode-specific file effects."
+args = ["-rR", "--no-print-directory", "-j2", "-t"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 0
+stdout = "touch x.mid\ntouch x.end\ntouch all\n"
+stderr = ""
