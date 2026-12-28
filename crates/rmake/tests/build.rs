@@ -411,6 +411,38 @@ fn database_records_the_first_archive_lookup_during_implicit_search() {
 }
 
 #[test]
+fn implicit_archive_prerequisites_refresh_directory_without_reading_entries() {
+    for mode in ["-p", "-pn"] {
+        let project = Project::new(
+            b"$(file >>seen,start)\n\
+              .DEFAULT_GOAL := all.out\n\
+              %.out: lib.a(%-first.o) ; @$(file >>seen,goal):\n\
+              lib.a(all-first.o): ; @$(file >>seen,member):\n\
+              $(file >>seen,end)\n",
+        );
+        project.file("seen", b"prior\n", 1_600_000_000, 0);
+        let output = project.command().args(["-j1", mode]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let directory = stdout
+            .lines()
+            .find(|line| line.starts_with("# . (device "))
+            .unwrap();
+        assert!(
+            directory.ends_with(": No files, no impossibilities so far."),
+            "{mode}: {directory}"
+        );
+        assert!(stdout.contains("\n# No files, no impossibilities in 1 directories.\n"));
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"prior\nstart\nend\nmember\ngoal\n"
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
 fn database_caches_full_names_from_archive_wildcard_matches() {
     let cases = [
         ("lib.a( miss*.o )", (0, 0, 0), "lib.a(miss*.o)"),
