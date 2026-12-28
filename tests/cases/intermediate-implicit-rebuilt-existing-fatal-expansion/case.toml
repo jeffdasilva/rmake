@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-implicit-rebuilt-existing-fatal-expansion"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "An existing nested implicit intermediate is retained when expansion prevents the recipe from starting."
+provenance = "Original fixed-time fixture compared against GNU Make 4.4.1, including the complete final filesystem."
+args = ["-rR", "--no-print-directory"]
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "Makefile:5: *** recipe expansion failed.  Stop.\n"

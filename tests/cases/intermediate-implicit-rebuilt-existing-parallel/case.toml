@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "intermediate-implicit-rebuilt-existing-parallel"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A pending parallel recipe qualifies for cleanup after it successfully rebuilds the named intermediate."
+provenance = "Original fixed-time fixture compared against GNU Make 4.4.1, including the complete final filesystem."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe"]
+
+[expected]
+exit_code = 0
+stdout = "rm leaf.out\n"
+stderr = ""
