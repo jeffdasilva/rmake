@@ -101,6 +101,7 @@ pub enum MessageId {
     InvalidFileOperation,
     LoadFailed,
     EmptyLoadSymbol,
+    NativeGlobalSymbolFailure,
     MissingNativeLicense,
     NativeSymbolFailure,
     EmptyNativeFunction,
@@ -133,7 +134,7 @@ pub enum MessageId {
 }
 
 impl MessageId {
-    pub const ALL: [Self; 123] = [
+    pub const ALL: [Self; 124] = [
         Self::Stop,
         Self::MissingSeparator,
         Self::MissingSeparatorTabs,
@@ -228,6 +229,7 @@ impl MessageId {
         Self::InvalidFileOperation,
         Self::LoadFailed,
         Self::EmptyLoadSymbol,
+        Self::NativeGlobalSymbolFailure,
         Self::MissingNativeLicense,
         Self::NativeSymbolFailure,
         Self::EmptyNativeFunction,
@@ -462,6 +464,7 @@ impl MessageId {
             Self::InvalidFileOperation => Message::InvalidFileOperation(b"invalid"),
             Self::LoadFailed => Message::LoadFailed(b"library.so"),
             Self::EmptyLoadSymbol => Message::EmptyLoadSymbol(b"library.so()"),
+            Self::NativeGlobalSymbolFailure => Message::NativeGlobalSymbolFailure(b"loader error"),
             Self::MissingNativeLicense => Message::MissingNativeLicense(b"library.so"),
             Self::NativeSymbolFailure => Message::NativeSymbolFailure {
                 symbol: b"setup",
@@ -673,6 +676,7 @@ impl MessageId {
             Self::InvalidFileOperation => c"file: invalid file operation: %s",
             Self::LoadFailed => c"%s: failed to load",
             Self::EmptyLoadSymbol => c"Empty symbol name for load: %s",
+            Self::NativeGlobalSymbolFailure => c"Failed to open global symbol table: %s",
             Self::MissingNativeLicense => c"Loaded object %s is not declared to be GPL compatible",
             Self::NativeSymbolFailure => c"Failed to load symbol %s from %s: %s",
             Self::EmptyNativeFunction => c"Empty function name",
@@ -924,6 +928,7 @@ pub enum Message<'a> {
     InvalidFileOperation(&'a [u8]),
     LoadFailed(&'a [u8]),
     EmptyLoadSymbol(&'a [u8]),
+    NativeGlobalSymbolFailure(&'a [u8]),
     MissingNativeLicense(&'a [u8]),
     NativeSymbolFailure {
         symbol: &'a [u8],
@@ -1125,6 +1130,7 @@ impl<'a> Message<'a> {
             Self::InvalidFileOperation(_) => MessageId::InvalidFileOperation,
             Self::LoadFailed(_) => MessageId::LoadFailed,
             Self::EmptyLoadSymbol(_) => MessageId::EmptyLoadSymbol,
+            Self::NativeGlobalSymbolFailure(_) => MessageId::NativeGlobalSymbolFailure,
             Self::MissingNativeLicense(_) => MessageId::MissingNativeLicense,
             Self::NativeSymbolFailure { .. } => MessageId::NativeSymbolFailure,
             Self::EmptyNativeFunction => MessageId::EmptyNativeFunction,
@@ -1243,6 +1249,7 @@ impl<'a> Message<'a> {
             | Self::FailedMakefileRemake(name)
             | Self::LoadFailed(name)
             | Self::EmptyLoadSymbol(name)
+            | Self::NativeGlobalSymbolFailure(name)
             | Self::MissingNativeLicense(name)
             | Self::InvalidNativeFunction(name)
             | Self::LongNativeFunction(name)
