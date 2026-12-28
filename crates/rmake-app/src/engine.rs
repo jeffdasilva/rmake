@@ -5101,7 +5101,7 @@ impl Engine {
                 && self.qualified_unrelated_assumption_dry_handoff(&read_files);
             let (grouped_touch_peer, grouped_read_before_tail) =
                 if modes.touch && self.job_slots() > 1 {
-                    self.grouped_touch_remake_peer(&read_files)
+                    self.grouped_touch_remake_peer(&read_files, !modes.question)
                         .map_or((None, None), |(peer, read)| (Some(peer), read))
                 } else {
                     (None, None)
@@ -6912,7 +6912,11 @@ impl Engine {
                     || (mixed_named_overlap && final_named_dry)
                 {
                     RemakeWait::LoadPass
-                } else if optional_dependency_load_debug {
+                } else if optional_dependency_load_debug
+                    || (!modes.question && self.grouped_touch_remake_owner.is_some())
+                {
+                    // Starting another command does not end a blocking
+                    // reap of a grouped remake recipe in this pass.
                     RemakeWait::Recipe
                 } else {
                     RemakeWait::Command
@@ -8027,6 +8031,7 @@ impl Engine {
     fn grouped_touch_remake_peer<'files>(
         &self,
         read_files: &'files [(Makefile, bool)],
+        allow_continuations: bool,
     ) -> Option<(Vec<u8>, Option<&'files [u8]>)> {
         let [(primary, false), includes @ ..] = read_files else {
             return None;
@@ -8131,7 +8136,12 @@ impl Engine {
         if has_trailing
             && (owner_group.double_id.is_none()
                 || source_rule.recipes.is_some()
-                || !self.parallel_grouped_touch_suffix(trailing, peer, &read_names))
+                || !self.parallel_grouped_touch_suffix(
+                    trailing,
+                    peer,
+                    &read_names,
+                    allow_continuations,
+                ))
         {
             return None;
         }
@@ -8174,6 +8184,7 @@ impl Engine {
         mut pending: Vec<&'a [u8]>,
         owner: &[u8],
         read_names: &HashSet<&[u8]>,
+        allow_continuations: bool,
     ) -> bool {
         // These roots use ordinary remake mode. Their explicit local
         // prerequisites can share the same job queue as the grouped owner.
@@ -8206,10 +8217,14 @@ impl Engine {
                 || rule.double_colon.is_some()
                 || rule.secondary.is_some()
                 || rule.implicit_pattern.is_some()
-                || rule
-                    .recipes
-                    .as_deref()
-                    .is_some_and(|lines| !matches!(lines, [line] if !recipe_is_recursive(line)))
+                || rule.recipes.as_deref().is_some_and(|lines| {
+                    // A queried continuation can stop an ordinary
+                    // worker and clean up its loaded source. Preserve
+                    // the existing admission for passes with -q.
+                    lines.is_empty()
+                        || (!allow_continuations && lines.len() != 1)
+                        || lines.iter().any(recipe_is_recursive)
+                })
             {
                 return false;
             }
