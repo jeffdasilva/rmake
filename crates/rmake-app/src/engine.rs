@@ -22365,6 +22365,7 @@ impl Engine {
             // Only the edge that actually saw an update can report the
             // changed timestamp independently of the final freshness test.
             let cached = self.file_traversals.outcome(dependency);
+            let cached_query = cached.is_some_and(|child| child.question_outdated);
             let first_observation = first && cached.is_none();
             let observe_debug =
                 first_observation && self.output.debug_mask().has(crate::debug::Mask::BASIC);
@@ -22556,8 +22557,11 @@ impl Engine {
                 self.record_unchecked_archive_lookup(dependency);
             }
             if first && !pending && child.question_outdated && !child.failed {
-                // The question verdict still leaves check_dep's timestamp
-                // observation to the parent before it stops scanning.
+                // Reusing a query verdict skips the build's archive lookup.
+                // An absent container still needs the before and after reads.
+                if cached_query {
+                    self.record_unchecked_archive_lookup(dependency);
+                }
                 self.record_unchecked_archive_lookup(dependency);
             }
             if observe_recipe_less {
