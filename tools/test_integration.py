@@ -474,6 +474,43 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(saved['compiler'], {'path': str(compiler)})
             self.assertEqual([row['id'] for row in saved['projects']], list(i.LUA_PROFILES))
 
+    def test_lua_member_plan_checks_the_query_and_preserves_the_recovered_files(self):
+        command = ['make', '-j2', '--jobserver-style=pipe', 'AR=ar rcsD', 'linux']
+        prefix = ['make', '-j2', '--jobserver-style=pipe', '-C', 'src', 'AR=ar', 'ARFLAGS=rcsD', '-W', 'liblua.a']
+        for fault in (None, 'relink', 'touch', 'extra'):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                (work / 'src').mkdir()
+                for name in ('lua', 'luac', 'lua.o', 'lapi.o', 'liblua.a'):
+                    (work / 'src' / name).touch()
+                original = h.snapshot({'work': work})
+                calls = []
+
+                def step(label, args, *, expected_status):
+                    calls.append((label, args, expected_status))
+                    output = b''
+                    if expected_status == 0:
+                        output = b'ar rcsD liblua.a lapi.o\n'
+                        if fault == 'relink':
+                            output += b'cc -o lua lua.o liblua.a\n'
+                        if fault == 'touch':
+                            os.utime(work / 'src/liblua.a', ns=(0, 0))
+                        if fault == 'extra':
+                            (work / 'extra').touch()
+                    return h.Observation(output, b'', expected_status, None, h.snapshot({'work': work}))
+
+                if fault:
+                    with self.assertRaisesRegex(h.HarnessError, 'lua-archive-member-plan'):
+                        i.check_lua_archive_age(step, work, original, command)
+                else:
+                    witness = i.check_lua_archive_age(step, work, original, command)
+                    self.assertEqual(witness['args'], prefix)
+                    self.assertEqual(len(witness['retained']), 5)
+                self.assertEqual(calls, [
+                    ('lua-archive-assumed-query', prefix + ['-q', 'lua'], 1),
+                    ('lua-archive-member-plan', prefix + ['-n', 'liblua.a(lapi.o)', 'lua'], 0),
+                ])
+
     def test_missing_output_recovery_selects_only_the_reviewed_profiles(self):
         cases = i.project_profiles(json.loads(i.MANIFEST.read_text()))
         enabled = {name: profile['missing_output_recovery']

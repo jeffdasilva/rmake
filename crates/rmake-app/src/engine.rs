@@ -13044,6 +13044,9 @@ impl Engine {
         } else {
             local_time
         };
+        if archive == container && path.is_none() {
+            self.observe_archive_age(archive, container_time);
+        }
         // An unsuccessful container lookup updates the completed container's
         // physical time, but returns before setting the member's own mtime.
         let settled_missing_container = !refresh

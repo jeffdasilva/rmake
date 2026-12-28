@@ -1,0 +1,12 @@
+id = "archive-assumed-clock-cached"
+requirement = "archives.observation-order"
+candidate = "required"
+description = "The first client uses the assumed-new time. The second sees the physical time on the already visited archive."
+provenance = "Independently authored archive fixture checked against GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-W", "lib.a", "before", "lib.a(one.o)", "after"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout_hex = "6c696e6b206265666f72652066726f6d206c69622e610a6d616b653a20276c69622e61286f6e652e6f292720697320757020746f20646174652e0a6d616b653a202761667465722720697320757020746f20646174652e0a"
+stderr_hex = ""
