@@ -9955,7 +9955,9 @@ impl Engine {
 
     fn inspected_gpath_goal_can_rebind(&self, target: &[u8]) -> bool {
         self.serial_goal_execution()
-            && self.ordinary_implicit_update()
+            && !self.remaking
+            && self.active_makefile_remake.is_none()
+            && !self.options.touch
             && !self.always_make()
             && self.assumptions.is_none()
             && !self.options.check_symlink_times
@@ -10121,6 +10123,19 @@ impl Engine {
                 && self.update_queue_is_idle();
         let serial = self.serial_goal_execution();
         let searched_touch = serial && modes.touch;
+        let inspect_named_gpath = !self.gpath_dirs.is_empty()
+            && serial
+            && !modes.touch
+            && searched == target
+            && self.has_requested_goal_name(target)
+            && parent.branch.is_none()
+            && self.marked_intermediate(parent.target)
+            && self.has_explicit_recipe(target)
+            && self
+                .database
+                .rules
+                .get(target)
+                .is_some_and(|rule| rule.secondary.is_some());
         let searched_secondary = (serial || idle_parallel)
             && self.active_makefile_remake.is_none()
             && (!modes.active() || searched_query || dry_search || searched_touch)
@@ -10142,12 +10157,7 @@ impl Engine {
                         || (!self.gpath_dirs.is_empty()
                             && if searched == target {
                                 !self.file_traversals.has_outcome(searched)
-                                    && (!self.has_requested_goal_name(target)
-                                        || (serial
-                                            && !modes.active()
-                                            && parent.branch.is_none()
-                                            && self.marked_intermediate(parent.target)
-                                            && self.has_explicit_recipe(target)))
+                                    && (!self.has_requested_goal_name(target) || inspect_named_gpath)
                             } else {
                                 // A settled alias can answer this edge by
                                 // its clock before expanding anything again.
@@ -10196,10 +10206,19 @@ impl Engine {
         // the ordinary file when another occurrence reaches it.
         let tentative_inspection = tentative_secondary.filter(|_| first_nested_search);
         let target = prepared.as_deref().unwrap_or(target);
+        let build_named_gpath = inspect_named_gpath
+            && modes.active()
+            && permanent_secondary
+            && self
+                .path_observations
+                .get(target)
+                .and_then(Option::as_ref)
+                .and_then(|(_, observed)| *observed)
+                > time;
         // The input of an assumed-old intermediate may itself be
         // intermediate. Only its age and its own inputs matter here.
         let recheck = recheck
-            || permanent_secondary
+            || (permanent_secondary && !build_named_gpath)
             || (self.ignores_file_rules(parent.target)
                 && self.inspect_as_intermediate(target)
                 && !self.special(b".PHONY", target, false));
@@ -10230,7 +10249,8 @@ impl Engine {
                 needs_rebuild: Some(stamp) > time,
             };
         }
-        let direct = (tentative_secondary.is_some() && tentative_inspection.is_none())
+        let direct = build_named_gpath
+            || (tentative_secondary.is_some() && tentative_inspection.is_none())
             || depth >= 512
             || (!recheck
                 && (self.assumed_time(target).is_some()

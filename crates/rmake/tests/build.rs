@@ -2361,11 +2361,12 @@ fn idle_parallel_gpath_clock_reaches_a_later_goal_with_builtins() {
 #[test]
 fn a_named_gpath_secondary_rebinds_its_recipe_after_secondary_expansion() {
     for flags in [&[][..], &["-rR"][..]] {
-        for (mode, leaf_time, seed_time, stdout, events) in [
+        for (mode, leaf_time, seed_time, status, stdout, events) in [
             (
                 &[][..],
                 5,
                 10,
+                0,
                 "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
                 "leaf=src/leaf.o Y seed seed\n",
             ),
@@ -2373,13 +2374,39 @@ fn a_named_gpath_secondary_rebinds_its_recipe_after_secondary_expansion() {
                 &[][..],
                 25,
                 30,
+                0,
                 "expand src/leaf.o-X\nrmake: 'src/leaf.o' is up to date.\n",
                 "leaf=src/leaf.o X seed seed\nmid=x X src/leaf.o src/leaf.o\nmid=y Y src/leaf.o src/leaf.o\nout x y \n",
             ),
             (
                 &["-n"][..],
+                5,
+                10,
+                0,
+                "expand src/leaf.o-X\nrmake: 'out' is up to date.\n:\n",
+                "leaf=src/leaf.o Y seed seed\n",
+            ),
+            (
+                &["-q"][..],
+                5,
+                10,
+                1,
+                "expand src/leaf.o-X\n",
+                "leaf=src/leaf.o Y seed seed\n",
+            ),
+            (
+                &["-q"][..],
                 25,
                 30,
+                1,
+                "expand src/leaf.o-X\n",
+                "leaf=src/leaf.o X seed seed\n",
+            ),
+            (
+                &["-n"][..],
+                25,
+                30,
+                0,
                 "expand src/leaf.o-X\n:\n:\n:\n:\nrmake: 'src/leaf.o' is up to date.\n",
                 "leaf=src/leaf.o X seed seed\nmid=x X src/leaf.o src/leaf.o\nmid=y Y src/leaf.o src/leaf.o\nout x y x y\n",
             ),
@@ -2404,7 +2431,7 @@ fn a_named_gpath_secondary_rebinds_its_recipe_after_secondary_expansion() {
                 .args(["out", "leaf.o"])
                 .output()
                 .unwrap();
-            assert!(result.status.success(), "{result:?}");
+            assert_eq!(result.status.code(), Some(status), "{result:?}");
             assert!(result.stderr.is_empty(), "{result:?}");
             assert_eq!(result.stdout, stdout.as_bytes());
             assert_eq!(
