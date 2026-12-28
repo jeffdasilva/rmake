@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "trace-serial-absent-intermediate-newer-sibling"
+requirement = "cli.trace.serial-absent-intermediate"
+candidate = "required"
+description = "Use the newer physical prerequisite as the trace reason and retain it in the recipe’s changed inputs."
+provenance = "Original fixed-clock case checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "--trace"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout_hex = "4d616b6566696c653a383a20757064617465207461726765742027646570272064756520746f3a2074617267657420646f6573206e6f742065786973740a7072696e7466202772616e5c6e27203e206465702d7365656e0a4d616b6566696c653a363a207570646174652074617267657420276f7574272064756520746f3a206e657765720a7072696e7466202725737c25737c25735c6e2720276f75742720276e6577657227202727203e207265636970652d7365656e0a"
+stderr_hex = ""
