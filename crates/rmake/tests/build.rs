@@ -210,6 +210,92 @@ fn static_pattern_accepts_an_archive_group_with_one_member() {
 }
 
 #[test]
+fn archive_rule_members_use_their_own_filename_tokens() {
+    let rules = b".DEFAULT_GOAL := all\n\
+                  .SECONDEXPANSION:\n\
+                  MEMBERS = ./lib.a( ./first.o .WAIT ./.WAIT .//second.o)\n\
+                  all: $$(MEMBERS) | lib.a( .//end.o ) ; @$(file >>seen,all:$^:$|):\n\
+                  ./lib.a( ./first.o ./.WAIT .//second.o .//end.o ): LOCAL = parsed\n\
+                  ./lib.a( ./first.o ./.WAIT .//second.o .//end.o ): ; @$(file >>seen,$@($%):$(LOCAL)):\n";
+    for eval in [false, true] {
+        let project = if eval {
+            let project = Project::new(b"$(eval $(file <rules.mk))\n");
+            project.file("rules.mk", rules, 1_600_000_000, 0);
+            project
+        } else {
+            Project::new(rules)
+        };
+        let output = project.command().arg("-j1").output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"lib.a(first.o):parsed\nlib.a(.WAIT):parsed\nlib.a(second.o):parsed\n\
+              lib.a(end.o):parsed\nall:first.o .WAIT second.o:end.o\n"
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn archive_rule_members_keep_dot_spelling_attached_to_the_archive() {
+    let project = Project::new(
+        b"all: lib.a(./first.o .//second.o) ; @$(file >>seen,all:$^:$|):\n\
+          lib.a(./first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n",
+    );
+    let output = project.command().arg("-j1").output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    assert_eq!(
+        fs::read(project.0.join("seen")).unwrap(),
+        b"lib.a(./first.o)\nlib.a(second.o)\nall:./first.o second.o:\n"
+    );
+}
+
+#[test]
+fn archive_member_globs_expand_in_deferred_and_extra_prerequisites() {
+    let archive = concat!(
+        "!<arch>\n",
+        "first.o/        1600000000  0     0     100644  14        `\n",
+        "first payload\n",
+        "second.o/       1600000000  0     0     100644  15        `\n",
+        "second payload\n\n",
+    );
+    let prelude = "$(file >>seen,wild:$(wildcard lib.a( ./f*.o .//s*.o )))\n";
+    let cases = [
+        (
+            ".DEFAULT_GOAL := all.out\n\
+             .SECONDEXPANSION:\n\
+             MEMBERS = lib.a( ./f*.o .WAIT .//s*.o )\n\
+             %.out: $$(MEMBERS) ; @$(file >>seen,$^:$|):\n",
+            b"wild:lib.a(./f*.o) lib.a(.//s*.o)\nfirst.o second.o:\n".as_slice(),
+        ),
+        (
+            "all: .EXTRA_PREREQS = lib.a( ./f*.o .WAIT .//s*.o ) .WAIT plain\n\
+             all: ; @$(file >>seen,$^:$|):\n",
+            b"wild:lib.a(./f*.o) lib.a(.//s*.o)\n:\n".as_slice(),
+        ),
+    ];
+    for (rule, expected) in cases {
+        let source = format!("{prelude}{rule}");
+        let project = Project::new(source.as_bytes());
+        project.file("lib.a", archive.as_bytes(), 1_600_000_000, 0);
+        project.file("plain", b"present\n", 1_600_000_000, 0);
+        let output = project.command().arg("-j1").output().unwrap();
+        assert!(output.status.success(), "{rule}: {:?}", output.stderr);
+        assert!(output.stdout.is_empty(), "{rule}: {:?}", output.stdout);
+        assert!(output.stderr.is_empty(), "{rule}: {:?}", output.stderr);
+        assert_eq!(fs::read(project.0.join("seen")).unwrap(), expected);
+        assert_eq!(
+            fs::read(project.0.join("lib.a")).unwrap(),
+            archive.as_bytes()
+        );
+    }
+}
+
+#[test]
 fn database_clocks_follow_timezone_changed_by_a_loaded_module() {
     let project = Project::new(b"load ./clock_shift.so\ntarget:\nsource:\n");
     fs::write(

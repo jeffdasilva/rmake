@@ -5631,9 +5631,16 @@ impl Expansion<'_, '_> {
                 let session = self.store.begin_filename_session(first.contains(&b'~'));
                 let result = (|| {
                     let mut output = Vec::new();
-                    for (mut pattern, emit, offset) in
-                        crate::filenames::sequence_events(first, true)
-                    {
+                    use crate::filenames::{FilenameEvent, FilenameMode, sequence_events};
+                    for event in sequence_events(first, true, FilenameMode::Literal) {
+                        let FilenameEvent::Name {
+                            name: mut pattern,
+                            emit,
+                            offset,
+                        } = event
+                        else {
+                            continue;
+                        };
                         if session {
                             pattern = self.store.write_filename(&pattern, offset);
                         }

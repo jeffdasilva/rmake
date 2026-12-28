@@ -191,92 +191,135 @@ pub fn split_order(input: &[u8]) -> (std::borrow::Cow<'_, [u8]>, Option<&[u8]>) 
 /// blank consumes one quoting backslash after collapsing pairs at that blank.
 /// Archive groups produce individual references before tilde/glob processing.
 pub fn sequence(input: &[u8]) -> Vec<Vec<u8>> {
-    collect_sequence(input, false)
+    collect_sequence(input, FilenameMode::Literal)
 }
 
 /// Strip leading ./ from each token before attaching any archive prefix.
 pub(crate) fn sequence_without_dot_prefixes(input: &[u8]) -> Vec<Vec<u8>> {
-    collect_sequence(input, true)
+    collect_sequence(input, FilenameMode::Rule)
 }
 
-fn collect_sequence(input: &[u8], strip_dot_prefixes: bool) -> Vec<Vec<u8>> {
+/// Split an expanded prerequisite list before its caller performs lookups.
+/// The flag distinguishes a barrier from a filename that spells .WAIT.
+pub fn prerequisite_sequence(input: &[u8]) -> Vec<(Vec<u8>, bool)> {
     let mut result = Vec::new();
-    visit_sequence(input, strip_dot_prefixes, |name, emit, _offset| {
-        if emit {
+    visit_sequence(
+        input,
+        true,
+        FilenameMode::Prerequisites,
+        |event| match event {
+            FilenameEvent::Name {
+                name, emit: true, ..
+            } => result.push((name, false)),
+            FilenameEvent::Wait => result.push((b".WAIT".to_vec(), true)),
+            FilenameEvent::Name { emit: false, .. } => (),
+        },
+    );
+    result
+}
+
+fn collect_sequence(input: &[u8], mode: FilenameMode) -> Vec<Vec<u8>> {
+    let mut result = Vec::new();
+    visit_sequence(input, true, mode, |event| {
+        if let FilenameEvent::Name {
+            name, emit: true, ..
+        } = event
+        {
             result.push(name);
         }
     });
     result
 }
 
-/// Include the writes for empty archive-group members. They produce no
-/// filename but can overwrite a name held by a recursive HOME expansion.
-pub(crate) fn sequence_events(input: &[u8], archives: bool) -> Vec<(Vec<u8>, bool, usize)> {
-    if !archives {
-        return words(input)
-            .map(|name| (name.into_owned(), true, 0))
-            .collect();
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FilenameMode {
+    Literal,
+    Rule,
+    Prerequisites,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FilenameEvent {
+    // Empty archive-group members can write bytes into the filename session
+    // without yielding a filename.
+    Name {
+        name: Vec<u8>,
+        emit: bool,
+        offset: usize,
+    },
+    Wait,
+}
+
+pub(crate) fn sequence_events(
+    input: &[u8],
+    archives: bool,
+    mode: FilenameMode,
+) -> Vec<FilenameEvent> {
     let mut result = Vec::new();
-    visit_sequence(input, false, |name, emit, offset| {
-        result.push((name, emit, offset));
-    });
+    visit_sequence(input, archives, mode, |event| result.push(event));
     result
 }
 
 fn visit_sequence(
     input: &[u8],
-    strip_dot_prefixes: bool,
-    mut visit: impl FnMut(Vec<u8>, bool, usize),
+    archives: bool,
+    mode: FilenameMode,
+    mut visit: impl FnMut(FilenameEvent),
 ) {
-    let tokens: Vec<_> = words(input)
-        .map(|token| {
-            if strip_dot_prefixes && token.starts_with(b"./") {
-                without_dot_prefix(&token).to_vec()
-            } else {
-                token.into_owned()
-            }
-        })
-        .collect();
-    if tokens.len() < 2 || !tokens.iter().any(|token| token.contains(&b'(')) {
-        for token in tokens {
-            visit(token, true, 0);
-        }
-        return;
-    }
-    let mut group: Option<Vec<u8>> = None;
+    let tokens: Vec<_> = words(input).collect();
     // Every possible opener asks the same suffix question. One reverse scan
     // avoids quadratic work on lists containing many unclosed archive names.
-    let last_close = tokens.iter().rposition(|word| word.ends_with(b")"));
-    for (index, token) in tokens.iter().enumerate() {
+    let last_close = if archives {
+        tokens.iter().rposition(|word| word.ends_with(b")"))
+    } else {
+        None
+    };
+    let mut group: Option<Vec<u8>> = None;
+    for (index, token) in tokens.into_iter().enumerate() {
+        if mode == FilenameMode::Prerequisites && token == b".WAIT".as_slice() {
+            // This token changes the next prerequisite's ordering and does
+            // not consume an open archive group's member slot.
+            visit(FilenameEvent::Wait);
+            continue;
+        }
+        let token = if mode != FilenameMode::Literal && token.starts_with(b"./") {
+            without_dot_prefix(&token).to_vec()
+        } else {
+            token.into_owned()
+        };
         let mut member = token.as_slice();
         let offset = group.as_ref().map_or(0, Vec::len);
         if group.is_none()
+            && last_close.is_some_and(|close| close > index)
             && token.first() != Some(&b'(')
             && !token.ends_with(b")")
-            && let Some(open) = token.iter().position(|&b| b == b'(')
-            && last_close.is_some_and(|close| close > index)
+            && let Some(open) = token.iter().position(|&byte| byte == b'(')
         {
             group = Some(token[..=open].to_vec());
             member = &token[open + 1..];
         }
         if let Some(prefix) = &group {
             let closes = member.ends_with(b")");
-            let mut name = prefix.clone();
-            name.extend_from_slice(member);
-            if !closes {
-                name.push(b')');
-            }
-            if member.is_empty() {
-                visit(prefix.clone(), false, offset);
+            let (name, emit) = if member.is_empty() {
+                (prefix.clone(), false)
             } else {
-                visit(name, member != b")", offset);
-            }
+                let mut name = prefix.clone();
+                name.extend_from_slice(member);
+                if !closes {
+                    name.push(b')');
+                }
+                (name, member != b")")
+            };
+            visit(FilenameEvent::Name { name, emit, offset });
             if closes {
                 group = None;
             }
         } else {
-            visit(token.clone(), true, 0);
+            visit(FilenameEvent::Name {
+                name: token,
+                emit: true,
+                offset: 0,
+            });
         }
     }
 }
@@ -341,14 +384,20 @@ mod tests {
 
     #[test]
     fn module_filenames_keep_parentheses_and_blanks_separate() {
-        let events = super::sequence_events(b"module(first second) empty()", false);
+        use super::{FilenameEvent, FilenameMode, sequence_events};
+
+        let events = sequence_events(
+            b"module(first second) empty()",
+            false,
+            FilenameMode::Literal,
+        );
         assert_eq!(
             events,
-            [
-                (b"module(first".to_vec(), true, 0),
-                (b"second)".to_vec(), true, 0),
-                (b"empty()".to_vec(), true, 0),
-            ]
+            [b"module(first".as_slice(), b"second)", b"empty()"].map(|name| FilenameEvent::Name {
+                name: name.to_vec(),
+                emit: true,
+                offset: 0,
+            })
         );
     }
 
