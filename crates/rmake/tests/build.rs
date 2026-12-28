@@ -2703,6 +2703,85 @@ fn recipe_less_database_goal_observes_hidden_prerequisite_changes() {
 }
 
 #[test]
+fn database_records_the_named_grouped_include_touch_before_restart() {
+    const OLD: u64 = 1_600_000_000;
+    const NEW_CLOCK: &str = "#  Last modified 2514-05-30 01:53:03.107374182";
+    for jobs in ["-j1", "-j"] {
+        for named in [false, true] {
+            let project = Project::new(
+                b".DEFAULT_GOAL := all\n\
+                  include generated.mk\n\
+                  ifeq ($(MAKE_RESTARTS),)\n\
+                  generated.mk peer &: input ; @$(file >generated.mk,mark := rebuilt)$(file >effects,$@):\n\
+                  endif\n\
+                  .PHONY: all\n\
+                  all: ; @:\n",
+            );
+            project.file("generated.mk", b"mark := original\n", OLD, 0);
+            project.file("peer", b"peer bytes\0\n", OLD, 0);
+            project.file("input", b"input\n", OLD + 100, 0);
+            let include = project.0.join("generated.mk");
+            let peer = project.0.join("peer");
+            let initial_include = fs::metadata(&include).unwrap();
+            let initial_peer = fs::metadata(&peer).unwrap();
+            let goal = if named { "generated.mk" } else { "all" };
+            let output = project
+                .command()
+                .env("TZ", "UTC0")
+                .args([jobs, "-p", "-t", goal])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{jobs} {goal}: {:?}",
+                output.stderr
+            );
+            assert!(
+                output.stderr.is_empty(),
+                "{jobs} {goal}: {:?}",
+                output.stderr
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let clocks: Vec<_> = stdout
+                .split("\n# Files\n")
+                .skip(1)
+                .filter_map(|dump| {
+                    dump.lines()
+                        .skip_while(|line| !line.starts_with("generated.mk:"))
+                        .take_while(|line| !line.is_empty())
+                        .find(|line| line.starts_with("#  Last modified "))
+                })
+                .collect();
+            let [before_restart, after_restart] = clocks.as_slice() else {
+                panic!("{jobs} {goal}: expected an include clock in each dump: {clocks:?}");
+            };
+            assert_eq!(*before_restart == NEW_CLOCK, named, "{jobs} {goal}");
+            assert_ne!(*after_restart, NEW_CLOCK, "{jobs} {goal}");
+            assert_eq!(fs::read(&peer).unwrap(), b"peer bytes\0\n");
+            let settled_peer = fs::metadata(&peer).unwrap();
+            assert_eq!(settled_peer.ino(), initial_peer.ino());
+            assert_eq!(settled_peer.mtime(), initial_peer.mtime());
+            assert_eq!(settled_peer.mode(), initial_peer.mode());
+            let settled_include = fs::metadata(&include).unwrap();
+            assert!(settled_include.mtime() > initial_include.mtime());
+            if named {
+                assert!(stdout.lines().any(|line| line == "touch generated.mk"));
+                assert!(!project.0.join("effects").exists());
+                assert_eq!(fs::read(&include).unwrap(), b"mark := original\n");
+                assert_eq!(settled_include.ino(), initial_include.ino());
+                assert_eq!(settled_include.mode(), initial_include.mode());
+            } else {
+                assert_eq!(fs::read(&include).unwrap(), b"mark := rebuilt\n");
+                assert_eq!(
+                    fs::read(project.0.join("effects")).unwrap(),
+                    b"generated.mk\n"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn database_records_inferred_children_of_grouped_targets() {
     for (inputs, statistics) in [
         ("%.mid", "# Load=10/1024=1%, Rehash=0, Collisions=0/37=0%"),

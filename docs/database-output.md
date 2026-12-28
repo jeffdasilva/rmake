@@ -32,6 +32,13 @@ roles, order, streams, and file effects. The development reports are under
 
 ## What the dump contains
 
+When `-t` touches an explicitly named included makefile in a grouped
+rule, the dump before restart shows its logical newest timestamp. The
+restarted reader reports the physical timestamp. GNU Make 4.4.1 uses
+`src/remake.c` functions `update_goal_chain` and `notice_finished_file` to
+distinguish a named touch from automatically remade includes and preserve
+the selected file's logical time until the reader restarts.
+
 When the post-read flag decoder applies assignments from `GNUMAKEFLAGS` or
 `MAKEFLAGS`, each assignment records its normal variable-table operations.
 Tracking the resulting environment exports adds no extra lookup. The same
