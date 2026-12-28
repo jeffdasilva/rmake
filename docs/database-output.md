@@ -32,6 +32,15 @@ roles, order, streams, and file effects. The development reports are under
 
 ## What the dump contains
 
+When `-t` touches an explicitly named included makefile in a grouped
+rule, the dump before restart shows its logical newest timestamp. The
+restarted reader reports the physical timestamp. GNU Make 4.4.1 uses
+`src/remake.c` functions `update_goal_chain` and `notice_finished_file` to
+distinguish a named touch from automatically remade includes and preserve
+the selected file's logical time until the reader restarts.
+When every loaded member of a group is named, each file touched in the
+remake pass publishes its own logical clock in the first dump.
+
 When the post-read flag decoder applies assignments from `GNUMAKEFLAGS` or
 `MAKEFLAGS`, each assignment records its normal variable-table operations.
 Tracking the resulting environment exports adds no extra lookup. The same
@@ -323,3 +332,21 @@ of the rule owner. The selected failure and cancellation models cover recipe
 exit, actual signal, `.DELETE_ON_ERROR`, and aliases. The database keeps the
 declared peer spelling and reports its observed physical timestamp after
 cleanup; an interrupted ordinary run does not publish a misleading dump.
+
+The local archive timestamp models count the lookup of the container before
+entering a new file record, followed by the lookup made when reading each
+member date. An implicit rule's archive viability check also looks up the
+container before entering a newly found archive. A missing container leaves
+its member timestamp unchecked.
+The prerequisite models also check the lookup after a question verdict and
+the final prerequisite age read after an ordinary recipe leaves the archive
+absent.
+
+When the wildcard function finds archive members, the scan interns each
+complete member name, including any leading dot-directory spelling. The
+function then returns the archive spelling for each match. Unmatched member
+patterns add no names to this cache.
+
+An explicit default-goal value that resolves to one name enters the file
+table when its original spelling has no record. The database then shows
+an implicit rule's selected goal as well as its prerequisites.

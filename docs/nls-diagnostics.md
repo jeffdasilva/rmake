@@ -165,6 +165,14 @@ the recipe. The parser reports it before recipes run, including for anonymous
 Native controls change private French or C `LC_MESSAGES` during include failures
 and warning publication, then check restoration to the global selection.
 
+GNU Make 4.4.1 records the conditional level before parsing an eligible
+`else if` operand in `src/read.c` (`conditional_line`). A malformed operand
+warns at `else`. The extra level then consumes one `endif`, so the enclosing
+level can report a missing `endif` at EOF. The reader leaves the malformed
+nested body inactive. The fixtures check the diagnostic and the effects after
+the first closing directive, since GNU observations inside that malformed body
+can differ between runs.
+
 ## Directory output
 
 Each entering or leaving line uses the domain and message locale active at

@@ -127,6 +127,661 @@ fn database_distinguishes_absent_archives_from_their_missing_members() {
 }
 
 #[test]
+fn database_keeps_static_pattern_names_after_reader_failure() {
+    let missing = "missing target pattern";
+    let literal = "target pattern contains no '%'";
+    let multiple = "multiple target patterns";
+    let cases = [
+        ("", missing, (0, 0, 0)),
+        ("all", literal, (0, 0, 1)),
+        ("././nopercent", literal, (1, 10, 1)),
+        (r"escaped\%", literal, (2, 19, 2)),
+        ("./first first", multiple, (1, 6, 2)),
+        (r"escaped\% a%", multiple, (2, 13, 2)),
+        ("lib(%.o aux.o)", multiple, (2, 20, 2)),
+        ("lib( ././%.o .//other)", multiple, (2, 20, 2)),
+        ("lib( name.o )", literal, (1, 12, 1)),
+        ("lib( ./// )", literal, (1, 8, 1)),
+        ("lib(a .///)", literal, (1, 7, 1)),
+    ];
+    for nested in [false, true] {
+        let mut baseline = None;
+        for (pattern, message, expected_change) in cases {
+            let declaration = format!("all: {pattern}: $(file >>seen,prerequisites)\n");
+            let reader = if nested {
+                "$(eval $(eval $(file <patterns.mk)))\n"
+            } else {
+                &declaration
+            };
+            let source = format!("$(file >>seen,read)\n{reader}$(file >>seen,after)\n");
+            let project = Project::new(source.as_bytes());
+            if nested {
+                project.file("patterns.mk", declaration.as_bytes(), 1_600_000_000, 0);
+            }
+            let result = project.command().args(["-j1", "-p"]).output().unwrap();
+            assert_eq!(result.status.code(), Some(2));
+            assert_eq!(
+                result.stderr,
+                format!("Makefile:2: *** {message}.  Stop.\n").as_bytes()
+            );
+            assert_eq!(
+                fs::read(project.0.join("seen")).unwrap(),
+                b"read\nprerequisites\n"
+            );
+
+            let stdout = String::from_utf8(result.stdout).unwrap();
+            let [strings, storage, lookups] =
+                [" strings = ", " storage = ", " lookups = "].map(|field| {
+                    stdout
+                        .split_once(field)
+                        .unwrap()
+                        .1
+                        .split_ascii_whitespace()
+                        .next()
+                        .unwrap()
+                        .parse::<usize>()
+                        .unwrap()
+                });
+            // The configured include prefix contributes a platform-specific
+            // number of bytes. GNU's deltas from the empty pattern are fixed.
+            let (base_strings, base_storage, base_lookups) =
+                *baseline.get_or_insert((strings, storage, lookups));
+            assert_eq!(
+                (
+                    strings - base_strings,
+                    storage - base_storage,
+                    lookups - base_lookups
+                ),
+                expected_change,
+                "{nested}: {pattern}"
+            );
+        }
+    }
+}
+
+#[test]
+fn static_pattern_accepts_an_archive_group_with_one_member() {
+    for pattern in ["lib.a(%.o)", "lib.a( %.o )", "./lib.a( .//%.o )"] {
+        let source = format!("lib.a(alpha.o): {pattern}: ; @$(file >>seen,$@($%):$*):\n");
+        let project = Project::new(source.as_bytes());
+        let result = project.command().output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"lib.a(alpha.o):alpha\n"
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn archive_rule_members_use_their_own_filename_tokens() {
+    let rules = b".DEFAULT_GOAL := all\n\
+                  .SECONDEXPANSION:\n\
+                  MEMBERS = ./lib.a( ./first.o .WAIT ./.WAIT .//second.o)\n\
+                  all: $$(MEMBERS) | lib.a( .//end.o ) ; @$(file >>seen,all:$^:$|):\n\
+                  ./lib.a( ./first.o ./.WAIT .//second.o .//end.o ): LOCAL = parsed\n\
+                  ./lib.a( ./first.o ./.WAIT .//second.o .//end.o ): ; @$(file >>seen,$@($%):$(LOCAL)):\n";
+    for eval in [false, true] {
+        let project = if eval {
+            let project = Project::new(b"$(eval $(file <rules.mk))\n");
+            project.file("rules.mk", rules, 1_600_000_000, 0);
+            project
+        } else {
+            Project::new(rules)
+        };
+        let output = project.command().arg("-j1").output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"lib.a(first.o):parsed\nlib.a(.WAIT):parsed\nlib.a(second.o):parsed\n\
+              lib.a(end.o):parsed\nall:first.o .WAIT second.o:end.o\n"
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn archive_rule_members_keep_dot_spelling_attached_to_the_archive() {
+    let project = Project::new(
+        b"all: lib.a(./first.o .//second.o) ; @$(file >>seen,all:$^:$|):\n\
+          lib.a(./first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n",
+    );
+    let output = project.command().arg("-j1").output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    assert_eq!(
+        fs::read(project.0.join("seen")).unwrap(),
+        b"lib.a(./first.o)\nlib.a(second.o)\nall:./first.o second.o:\n"
+    );
+}
+
+const FIXED_TWO_MEMBER_ARCHIVE: &str = concat!(
+    "!<arch>\n",
+    "first.o/        1600000000  0     0     100644  14        `\n",
+    "first payload\n",
+    "second.o/       1600000000  0     0     100644  15        `\n",
+    "second payload\n\n",
+);
+
+#[test]
+fn archive_glob_wait_leaves_matching_members_runnable() {
+    let project = Project::new(
+        b".PHONY: all tail lib.a(first.o) lib.a(second.o)\n\
+          all: lib.a( f*.o .WAIT s*.o ) tail\n\
+          lib.a(first.o):\n\
+          \t@i=0; while [ ! -e second.started ] && [ \"$$i\" -lt 150 ]; do \
+          i=$$((i+1)); sleep 0.01; done; test -e second.started && printf first > first.done\n\
+          lib.a(second.o):\n\
+          \t@printf second > second.started\n\
+          tail:\n\
+          \t@test -e first.done && test -e second.started && printf tail > tail.done\n",
+    );
+    project.file(
+        "lib.a",
+        FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+        1_600_000_000,
+        0,
+    );
+    let output = project
+        .command()
+        .args(["-j2", "--jobserver-style=pipe", "-Otarget"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    for (name, contents) in [
+        ("first.done", b"first".as_slice()),
+        ("second.started", b"second".as_slice()),
+        ("tail.done", b"tail".as_slice()),
+    ] {
+        assert_eq!(fs::read(project.0.join(name)).unwrap(), contents);
+    }
+}
+
+#[test]
+fn archive_timestamp_reads_preserve_real_pruning_diagnostics() {
+    for (prerequisites, prunes, effects) in [
+        (
+            "lib.a(first.o) lib.a(second.o)",
+            0,
+            b"lib.a(first.o)\nlib.a(second.o)\nparent:first.o second.o\n".as_slice(),
+        ),
+        (
+            "lib.a(first.o) lib.a(first.o)",
+            1,
+            b"lib.a(first.o)\nparent:first.o\n".as_slice(),
+        ),
+    ] {
+        let source = format!(
+            "all: {prerequisites} ; @$(file >>seen,parent:$^):\n\
+             lib.a(first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for database in [false, true] {
+            let mut command = project.command();
+            command.args(["-j1", "--debug=a"]);
+            if database {
+                command.arg("-p");
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let emitted: Vec<_> = stdout
+                .lines()
+                .map(str::trim_start)
+                .filter(|line| line.starts_with("Pruning file 'lib.a("))
+                .collect();
+            assert_eq!(
+                emitted,
+                vec!["Pruning file 'lib.a(first.o)'."; prunes],
+                "{stdout}"
+            );
+            assert_eq!(fs::read(project.0.join("seen")).unwrap(), effects);
+            assert!(!project.0.join("lib.a").exists());
+            fs::remove_file(project.0.join("seen")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn archive_timestamp_reads_preserve_pruning_during_makefile_rebuild() {
+    for (prerequisites, prune_count) in [
+        ("lib.a(first.o)", 0),
+        ("lib.a(first.o) .WAIT lib.a(first.o)", 1),
+    ] {
+        let source = format!(
+            "include rebuilt.mk\n\
+             ifeq ($(MAKE_RESTARTS),)\n\
+             rebuilt.mk: {prerequisites} ; @$(file >rebuilt.mk,recorded = 1)$(file >>seen,include):\n\
+             lib.a(first.o): ; @$(file >>seen,$@($%)):\n\
+             endif\n\
+             all: ; @$(file >>seen,root):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        let output = project
+            .command()
+            .args(["-j1", "--debug=a"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            stdout
+                .lines()
+                .filter(|line| line.trim_start() == "Pruning file 'lib.a(first.o)'.")
+                .count(),
+            prune_count,
+            "{stdout}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("rebuilt.mk")).unwrap(),
+            b"recorded = 1\n"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"lib.a(first.o)\ninclude\nroot\n"
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn database_compares_grouped_archive_inputs_for_the_recipe_owner() {
+    for (goal, lookups, owner_inputs) in [("all", 43, "first.o"), ("peer", 47, "first.o second.o")]
+    {
+        let project = Project::new(
+            b"all peer &: lib.a(first.o) ; @$(file >>seen,owner:$@:$^):\n\
+              peer: lib.a(second.o)\n\
+              lib.a(first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n",
+        );
+        project.file("seen", b"anchor\n", 1_600_000_000, 0);
+        let output = project
+            .command()
+            .args(["-j1", "-p", goal])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            stats.lines().next().unwrap(),
+            format!("# Load=8/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"),
+            "{goal}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            format!("anchor\nlib.a(first.o)\nlib.a(second.o)\nowner:{goal}:{owner_inputs}\n")
+                .as_bytes()
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn database_observes_a_cached_archive_query_on_each_prerequisite_edge() {
+    for (goals, present, lookups) in [
+        (["all"].as_slice(), false, 32),
+        (["all"].as_slice(), true, 27),
+        (["all", "peer"].as_slice(), false, 39),
+        (["all", "peer"].as_slice(), true, 28),
+    ] {
+        let project = Project::new(
+            b"all peer &: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,owner:$@:$^):\n\
+              lib.a(first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n",
+        );
+        project.file("seen", b"anchor\n", 1_600_000_000, 0);
+        if present {
+            project.file("lib.a", b"!<arch>\n", 1_600_000_000, 0);
+        }
+        let output = project
+            .command()
+            .args(["-j1", "-p", "-q"])
+            .args(goals)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            stats.lines().next().unwrap(),
+            format!("# Load=8/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"),
+            "goals={goals:?}, archive present={present}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"anchor\nlib.a(first.o)\n"
+        );
+        assert_eq!(project.0.join("lib.a").exists(), present);
+    }
+}
+
+#[test]
+fn database_compares_grouped_archive_inputs_in_parallel_and_keep_going_query() {
+    for (args, present, status, lookups) in [
+        (["-j", "-p"].as_slice(), false, 0, 49),
+        (["-j", "-p"].as_slice(), true, 0, 35),
+        (["-j1", "-p", "-k", "-q"].as_slice(), false, 1, 46),
+        (["-j1", "-p", "-k", "-q"].as_slice(), true, 1, 30),
+    ] {
+        let project = Project::new(
+            b"all peer &: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,owner:$@:$^):\n\
+              lib.a(first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n",
+        );
+        project.file("seen", b"anchor\n", 1_600_000_000, 0);
+        if present {
+            project.file("lib.a", b"!<arch>\n", 1_600_000_000, 0);
+        }
+        let output = project.command().args(args).arg("all").output().unwrap();
+        assert_eq!(output.status.code(), Some(status), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            stats.lines().next().unwrap(),
+            format!("# Load=8/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"),
+            "{args:?}, archive present={present}"
+        );
+        let expected = if status == 0 {
+            b"anchor\nlib.a(first.o)\nlib.a(second.o)\nowner:all:first.o second.o\n".as_slice()
+        } else {
+            b"anchor\nlib.a(first.o)\nlib.a(second.o)\n".as_slice()
+        };
+        assert_eq!(fs::read(project.0.join("seen")).unwrap(), expected);
+        assert_eq!(project.0.join("lib.a").exists(), present);
+    }
+}
+
+#[test]
+fn database_observes_each_archive_prerequisite_without_revisiting_an_idle_wait() {
+    let two_members =
+        b"prior\nlib.a(first.o)\nlib.a(second.o)\ntail()\nparent:first.o second.o tail\n";
+    let repeated_member = b"prior\nlib.a(first.o)\ntail()\nparent:first.o tail\n";
+    for (prerequisites, lookups, expected) in [
+        (
+            "lib.a(first.o) lib.a(second.o) .WAIT tail",
+            40,
+            two_members.as_slice(),
+        ),
+        (
+            "lib.a(first.o) tail lib.a(first.o)",
+            37,
+            repeated_member.as_slice(),
+        ),
+        (
+            "lib.a(first.o) .WAIT tail lib.a(first.o)",
+            37,
+            repeated_member.as_slice(),
+        ),
+    ] {
+        let source = format!(
+            "all: {prerequisites} ; @$(file >>seen,parent:$^):\n\
+             lib.a(first.o) lib.a(second.o) tail: ; @$(file >>seen,$@($%)):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file("seen", b"prior\n", 1_600_000_000, 0);
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            stats.lines().next().unwrap(),
+            format!("# Load=8/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"),
+            "{prerequisites}"
+        );
+        assert_eq!(fs::read(project.0.join("seen")).unwrap(), expected);
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn database_places_archive_glob_wait_before_first_fallback() {
+    let prereqs = "lib.a(first.o) .WAIT banks*.a(s*.o) plain";
+    let first_only = FIXED_TWO_MEMBER_ARCHIVE.split_once("second.o/").unwrap().0;
+    for secondary in [false, true] {
+        let rule = if secondary {
+            format!(
+                ".DEFAULT_GOAL := all.out\n\
+                 .SECONDEXPANSION:\n\
+                 MEMBERS = {prereqs}\n\
+                 %.out: $$(MEMBERS) ; @:\n"
+            )
+        } else {
+            format!("all: {prereqs} ; @:\n")
+        };
+        let source = format!("{rule}banks1.a(s*.o): ; @$(file >>seen,fallback):\n");
+        let project = Project::new(source.as_bytes());
+        for (path, archive) in [
+            ("lib.a", FIXED_TWO_MEMBER_ARCHIVE),
+            ("banks0.a", FIXED_TWO_MEMBER_ARCHIVE),
+            ("banks1.a", first_only),
+        ] {
+            project.file(path, archive.as_bytes(), 1_600_000_000, 0);
+        }
+        project.file("plain", b"present\n", 1_600_000_000, 0);
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(
+            output.status.success(),
+            "secondary={secondary}: {:?}",
+            output.stderr
+        );
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let target = if secondary { "all.out" } else { "all" };
+        assert!(
+            stdout.contains(&format!(
+                "\n{target}: lib.a(first.o) banks0.a(second.o) .WAIT banks1.a(s*.o) plain\n"
+            )),
+            "{stdout}"
+        );
+        assert_eq!(fs::read(project.0.join("seen")).unwrap(), b"fallback\n");
+    }
+}
+
+#[test]
+fn database_observes_archive_container_before_reading_each_member() {
+    for declared in [false, true] {
+        let source = format!(
+            "all: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,$^):\n{}",
+            if declared { "lib.a:\n" } else { "" }
+        );
+        let project = Project::new(source.as_bytes());
+        project.file(
+            "lib.a",
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+            1_600_000_000,
+            0,
+        );
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let output = String::from_utf8(output.stdout).unwrap();
+        let (_, files) = output.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            files.lines().next().unwrap(),
+            "# Load=7/1024=1%, Rehash=0, Collisions=0/26=0%",
+            "container declared: {declared}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"first.o second.o\n"
+        );
+        assert_eq!(
+            fs::read(project.0.join("lib.a")).unwrap(),
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn database_records_the_first_archive_lookup_during_implicit_search() {
+    let project = Project::new(
+        b".DEFAULT_GOAL := result.out\n\
+          %.out: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,$@:$^):\n",
+    );
+    project.file(
+        "lib.a",
+        FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+        1_600_000_000,
+        0,
+    );
+    let output = project.command().args(["-j1", "-p"]).output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("\nresult.out: lib.a(first.o) lib.a(second.o)\n"));
+    assert!(
+        stdout.contains(
+            "\n# files hash-table stats:\n# Load=7/1024=1%, Rehash=0, Collisions=0/30=0%\n"
+        )
+    );
+    assert!(stdout.contains("\n# strcache performance: lookups = 22 / hit rate = 36%\n"));
+    assert_eq!(
+        fs::read(project.0.join("seen")).unwrap(),
+        b"result.out:first.o second.o\n"
+    );
+    assert_eq!(
+        fs::read(project.0.join("lib.a")).unwrap(),
+        FIXED_TWO_MEMBER_ARCHIVE.as_bytes()
+    );
+}
+
+#[test]
+fn implicit_archive_prerequisites_refresh_directory_without_reading_entries() {
+    for mode in ["-p", "-pn"] {
+        let project = Project::new(
+            b"$(file >>seen,start)\n\
+              .DEFAULT_GOAL := all.out\n\
+              %.out: lib.a(%-first.o) ; @$(file >>seen,goal):\n\
+              lib.a(all-first.o): ; @$(file >>seen,member):\n\
+              $(file >>seen,end)\n",
+        );
+        project.file("seen", b"prior\n", 1_600_000_000, 0);
+        let output = project.command().args(["-j1", mode]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let directory = stdout
+            .lines()
+            .find(|line| line.starts_with("# . (device "))
+            .unwrap();
+        assert!(
+            directory.ends_with(": No files, no impossibilities so far."),
+            "{mode}: {directory}"
+        );
+        assert!(stdout.contains("\n# No files, no impossibilities in 1 directories.\n"));
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"prior\nstart\nend\nmember\ngoal\n"
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn database_caches_full_names_from_archive_wildcard_matches() {
+    let cases = [
+        ("lib.a( miss*.o )", (0, 0, 0), "lib.a(miss*.o)"),
+        ("lib.a( f*.o s*.o )", (0, 0, 2), "lib.a lib.a"),
+        ("./lib.a( f*.o s*.o )", (2, 35, 2), "./lib.a ./lib.a"),
+    ];
+    let mut baseline = None;
+    for (pattern, change, expanded) in cases {
+        let source = format!(
+            "$(file >>seen,$(wildcard {pattern}))\n\
+             all: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,$^):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file(
+            "lib.a",
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+            1_600_000_000,
+            0,
+        );
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(output.status.success(), "{pattern}: {:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{pattern}: {:?}", output.stderr);
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            format!("{expanded}\nfirst.o second.o\n").as_bytes()
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let [strings, storage, lookups] =
+            [" strings = ", " storage = ", " lookups = "].map(|field| {
+                stdout
+                    .split_once(field)
+                    .unwrap()
+                    .1
+                    .split_ascii_whitespace()
+                    .next()
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap()
+            });
+        let (base_strings, base_storage, base_lookups) =
+            *baseline.get_or_insert((strings, storage, lookups));
+        assert_eq!(
+            (
+                strings - base_strings,
+                storage - base_storage,
+                lookups - base_lookups
+            ),
+            change,
+            "{pattern}"
+        );
+    }
+}
+
+#[test]
+fn archive_member_globs_expand_in_deferred_and_extra_prerequisites() {
+    let prelude = "$(file >>seen,wild:$(wildcard lib.a( ./f*.o .//s*.o )))\n";
+    let cases = [
+        (
+            ".DEFAULT_GOAL := all.out\n\
+             .SECONDEXPANSION:\n\
+             MEMBERS = lib.a( ./f*.o .WAIT .//s*.o )\n\
+             %.out: $$(MEMBERS) ; @$(file >>seen,$^:$|):\n",
+            b"wild:lib.a(./f*.o) lib.a(.//s*.o)\nfirst.o second.o:\n".as_slice(),
+        ),
+        (
+            "all: .EXTRA_PREREQS = lib.a( ./f*.o .WAIT .//s*.o ) .WAIT plain\n\
+             all: ; @$(file >>seen,$^:$|):\n",
+            b"wild:lib.a(./f*.o) lib.a(.//s*.o)\n:\n".as_slice(),
+        ),
+    ];
+    for (rule, expected) in cases {
+        let source = format!("{prelude}{rule}");
+        let project = Project::new(source.as_bytes());
+        project.file(
+            "lib.a",
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+            1_600_000_000,
+            0,
+        );
+        project.file("plain", b"present\n", 1_600_000_000, 0);
+        let output = project.command().arg("-j1").output().unwrap();
+        assert!(output.status.success(), "{rule}: {:?}", output.stderr);
+        assert!(output.stdout.is_empty(), "{rule}: {:?}", output.stdout);
+        assert!(output.stderr.is_empty(), "{rule}: {:?}", output.stderr);
+        assert_eq!(fs::read(project.0.join("seen")).unwrap(), expected);
+        assert_eq!(
+            fs::read(project.0.join("lib.a")).unwrap(),
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes()
+        );
+    }
+}
+
+#[test]
 fn database_clocks_follow_timezone_changed_by_a_loaded_module() {
     let project = Project::new(b"load ./clock_shift.so\ntarget:\nsource:\n");
     fs::write(
@@ -4612,6 +5267,143 @@ fn recipe_less_database_goal_observes_hidden_prerequisite_changes() {
 }
 
 #[test]
+fn database_records_the_named_grouped_include_touch_before_restart() {
+    const OLD: u64 = 1_600_000_000;
+    const NEW_CLOCK: &str = "#  Last modified 2514-05-30 01:53:03.107374182";
+    for jobs in ["-j1", "-j"] {
+        for named in [false, true] {
+            let project = Project::new(
+                b".DEFAULT_GOAL := all\n\
+                  include generated.mk\n\
+                  ifeq ($(MAKE_RESTARTS),)\n\
+                  generated.mk peer &: input ; @$(file >generated.mk,mark := rebuilt)$(file >effects,$@):\n\
+                  endif\n\
+                  .PHONY: all\n\
+                  all: ; @:\n",
+            );
+            project.file("generated.mk", b"mark := original\n", OLD, 0);
+            project.file("peer", b"peer bytes\0\n", OLD, 0);
+            project.file("input", b"input\n", OLD + 100, 0);
+            let include = project.0.join("generated.mk");
+            let peer = project.0.join("peer");
+            let initial_include = fs::metadata(&include).unwrap();
+            let initial_peer = fs::metadata(&peer).unwrap();
+            let goal = if named { "generated.mk" } else { "all" };
+            let output = project
+                .command()
+                .env("TZ", "UTC0")
+                .args([jobs, "-p", "-t", goal])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{jobs} {goal}: {:?}",
+                output.stderr
+            );
+            assert!(
+                output.stderr.is_empty(),
+                "{jobs} {goal}: {:?}",
+                output.stderr
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let clocks: Vec<_> = stdout
+                .split("\n# Files\n")
+                .skip(1)
+                .filter_map(|dump| {
+                    dump.lines()
+                        .skip_while(|line| !line.starts_with("generated.mk:"))
+                        .take_while(|line| !line.is_empty())
+                        .find(|line| line.starts_with("#  Last modified "))
+                })
+                .collect();
+            let [before_restart, after_restart] = clocks.as_slice() else {
+                panic!("{jobs} {goal}: expected an include clock in each dump: {clocks:?}");
+            };
+            assert_eq!(*before_restart == NEW_CLOCK, named, "{jobs} {goal}");
+            assert_ne!(*after_restart, NEW_CLOCK, "{jobs} {goal}");
+            assert_eq!(fs::read(&peer).unwrap(), b"peer bytes\0\n");
+            let settled_peer = fs::metadata(&peer).unwrap();
+            assert_eq!(settled_peer.ino(), initial_peer.ino());
+            assert_eq!(settled_peer.mtime(), initial_peer.mtime());
+            assert_eq!(settled_peer.mode(), initial_peer.mode());
+            let settled_include = fs::metadata(&include).unwrap();
+            assert!(settled_include.mtime() > initial_include.mtime());
+            if named {
+                assert!(stdout.lines().any(|line| line == "touch generated.mk"));
+                assert!(!project.0.join("effects").exists());
+                assert_eq!(fs::read(&include).unwrap(), b"mark := original\n");
+                assert_eq!(settled_include.ino(), initial_include.ino());
+                assert_eq!(settled_include.mode(), initial_include.mode());
+            } else {
+                assert_eq!(fs::read(&include).unwrap(), b"mark := rebuilt\n");
+                assert_eq!(
+                    fs::read(project.0.join("effects")).unwrap(),
+                    b"generated.mk\n"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn database_records_touches_of_two_named_grouped_includes() {
+    const OLD: u64 = 1_600_000_000;
+    const NEW_CLOCK: &str = "#  Last modified 2514-05-30 01:53:03.107374182";
+    let includes = [
+        ("generated.mk", b"a := original\n"),
+        ("peer.mk", b"b := original\n"),
+    ];
+    for jobs in ["-j1", "-j"] {
+        let project = Project::new(
+            b".DEFAULT_GOAL := all\n\
+              include generated.mk peer.mk\n\
+              ifeq ($(MAKE_RESTARTS),)\n\
+              generated.mk peer.mk &: input ; @$(file >effects,$@):\n\
+              endif\n\
+              all: ; @:\n",
+        );
+        project.file("input", b"input\n", OLD + 100, 0);
+        let initial = includes.map(|(name, bytes)| {
+            project.file(name, bytes, OLD, 0);
+            fs::metadata(project.0.join(name)).unwrap()
+        });
+        let output = project
+            .command()
+            .env("TZ", "UTC0")
+            .args([jobs, "-p", "-t", "generated.mk", "peer.mk"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{jobs}: {:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{jobs}: {:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let dumps: Vec<_> = stdout.split("\n# Files\n").skip(1).collect();
+        let [before_restart, after_restart] = dumps.as_slice() else {
+            panic!("{jobs}: expected two database dumps");
+        };
+        for ((name, bytes), metadata) in includes.into_iter().zip(initial) {
+            assert!(stdout.lines().any(|line| line == format!("touch {name}")));
+            let header = format!("{name}:");
+            for (dump, logical) in [(*before_restart, true), (*after_restart, false)] {
+                let clock = dump
+                    .lines()
+                    .skip_while(|line| !line.starts_with(&header))
+                    .take_while(|line| !line.is_empty())
+                    .find(|line| line.starts_with("#  Last modified "))
+                    .unwrap();
+                assert_eq!(clock == NEW_CLOCK, logical, "{jobs} {name}");
+            }
+            let path = project.0.join(name);
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            let settled = fs::metadata(path).unwrap();
+            assert_eq!(settled.ino(), metadata.ino());
+            assert_eq!(settled.mode(), metadata.mode());
+            assert!(settled.mtime() > metadata.mtime());
+        }
+        assert!(!project.0.join("effects").exists());
+    }
+}
+
+#[test]
 fn database_records_inferred_children_of_grouped_targets() {
     for (inputs, statistics) in [
         ("%.mid", "# Load=10/1024=1%, Rehash=0, Collisions=0/37=0%"),
@@ -8773,6 +9565,54 @@ fn missing_rule_stops_leave_the_interrupted_query_chain_unfinished() {
                 let record = record.split_once("\n\n").unwrap().0;
                 assert!(record.contains(status), "{jobs} {mode} {header}\n{record}");
             }
+        }
+    }
+}
+
+#[test]
+fn archive_missing_rule_stops_leave_interrupted_records_unfinished() {
+    for archive_present in [false, true] {
+        let project = Project::new(
+            b"all: middle ; @$(file >>seen,all):\n\
+              middle: lib.a(./miss.o .//second.o ) ; @$(file >>seen,middle):\n\
+              lib.a(second.o): ; @:\n",
+        );
+        if archive_present {
+            project.file("lib.a", b"!<arch>\n", 1_600_000_000, 0);
+        }
+        for mode in ["-p", "-pn", "-pq", "-pk"] {
+            if mode == "-pk" && !archive_present {
+                continue;
+            }
+            let output = project.command().args(["-j1", mode]).output().unwrap();
+            assert_eq!(output.status.code(), Some(2), "{:?}", output.stderr);
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                stderr.contains("No rule to make target 'lib.a(./miss.o)', needed by 'middle'"),
+                "{stderr}"
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let status = if mode == "-pk" {
+                "#  File has been updated.\n#  Failed to be updated."
+            } else {
+                "#  File has not been updated."
+            };
+            for header in [
+                "lib.a(./miss.o):",
+                "middle: lib.a(./miss.o) lib.a(second.o)",
+                "all: middle",
+            ] {
+                let (_, record) = stdout.split_once(&format!("\n{header}\n")).unwrap();
+                let (record, _) = record.split_once("\n\n").unwrap();
+                assert!(record.contains(status), "{mode} {header}\n{record}");
+                let timestamp = if header == "lib.a(./miss.o):" && !archive_present {
+                    "#  Modification time never checked."
+                } else {
+                    "#  File does not exist."
+                };
+                assert!(record.contains(timestamp), "{mode} {header}\n{record}");
+            }
+            assert!(!project.0.join("seen").exists());
         }
     }
 }

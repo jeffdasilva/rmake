@@ -1747,6 +1747,7 @@ enum BuildVisit {
     NamedRemakeWithoutPoll,
     GoalPassStart,
     RevisitPrerequisite,
+    ObserveArchiveTime,
     DeferredQuery,
     InspectIntermediate,
     IntermediateInput,
@@ -1858,6 +1859,13 @@ struct ArchiveReads {
 struct ArchiveCompletion {
     time: Option<SystemTime>,
     known: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArchiveReadPhase {
+    Search,
+    GoalPreflight,
+    Refresh,
 }
 
 struct ArchiveLocation {
@@ -7426,6 +7434,12 @@ impl Engine {
                             self.fatal_system(rmake_core::messages::Message::MultipleDefaultGoals);
                             return 2;
                         }
+                        // The default goal becomes a file record before an
+                        // implicit search or a missing-rule diagnosis.
+                        if let Some(history) = self.database.database_history() {
+                            history.intern(&goals[0]);
+                        }
+                        self.database.file_records.insert(&goals[0]);
                         goals
                     }
                 }
@@ -9725,7 +9739,7 @@ impl Engine {
         }
         if archive
             && !self.path_observations.contains_key(target)
-            && self.archive_metadata_error(target, true)
+            && self.archive_metadata_error(target, ArchiveReadPhase::Search)
         {
             return Err(());
         }
@@ -12202,7 +12216,7 @@ impl Engine {
         if !failed
             && (!mode || outcome.completion == CompletionTime::Refresh)
             && !pending
-            && self.archive_metadata_error(&target, false)
+            && self.archive_metadata_error(&target, ArchiveReadPhase::Refresh)
         {
             failed = true;
             outcome.fatal = true;
@@ -12545,7 +12559,7 @@ impl Engine {
         }
         if let Some((archive, member)) = rmake_core::filenames::archive_parts(target) {
             let location = self
-                .archive_location_for(target, false)
+                .archive_location_for(target, ArchiveReadPhase::Search)
                 .map_err(|error| self.expansion_error(None, &error))?;
             if let Some(path) = &location.path
                 && self.database.file_records.contains(archive)
@@ -13612,8 +13626,9 @@ impl Engine {
     fn archive_location_for(
         &mut self,
         target: &[u8],
-        refresh: bool,
+        phase: ArchiveReadPhase,
     ) -> Result<ArchiveLocation, ExpandError> {
+        let refresh = phase == ArchiveReadPhase::Refresh;
         let (archive, member) =
             rmake_core::filenames::archive_parts(target).expect("archive reference");
         if member.starts_with(b"(") && member.ends_with(b")") {
@@ -13645,12 +13660,22 @@ impl Engine {
         } else {
             None
         };
-        if let Some(history) = self.database.database_history()
+        let history = self.database.database_history();
+        if let Some(history) = history
             && !self.database.file_records.contains(archive)
         {
             history.intern(archive);
         }
-        if rebuilt_from.is_some() {
+        // The goal preflight can discover a missing archive before its
+        // ordinary timestamp visit. Search-directory ownership also has its
+        // own lookup history, independent of the local member observation.
+        let local_lookup = history.is_some()
+            && (local_time.is_some()
+                || (phase != ArchiveReadPhase::GoalPreflight
+                    && (!self.vpath_searchable(&container)
+                        || (self.database.vpath_directories(&container).next().is_none()
+                            && self.vpath_dirs.iter().all(|path| path == b".")))));
+        if rebuilt_from.is_some() || local_lookup {
             self.database.file_records.enter_prerequisite(archive);
         } else {
             self.database.file_records.insert(archive);
@@ -13786,9 +13811,10 @@ impl Engine {
                         .get(&id)
                         .is_some_and(|owner| owner.original == archive)
                 });
-            if tentative_rebuild || self.retained_permanent_archive(path) {
-                // ar_member_date looks up the searched container before reading
-                // the member date, including after a local member rebuild.
+            let local_scan = location.path.is_none() && previous.is_none();
+            if local_scan || tentative_rebuild || self.retained_permanent_archive(path) {
+                // The member scan resolves the selected archive in the file
+                // table after its timestamp observation.
                 history.record_file_lookup(path);
             }
         }
@@ -13826,7 +13852,7 @@ impl Engine {
         target: &[u8],
         check_clock: bool,
     ) -> Result<(PathObservation, bool), ExpandError> {
-        let location = self.archive_location_for(target, false)?;
+        let location = self.archive_location_for(target, ArchiveReadPhase::Search)?;
         self.archive_observation_at(target, &location, check_clock.then_some(target))
             .map(|observation| (observation, location.container_time.is_some()))
     }
@@ -14060,8 +14086,18 @@ impl Engine {
                 target,
             )));
         }
-        if self.database.file_records.contains(archive) || self.directory_member(archive)? {
-            self.database.file_records.insert(archive);
+        let known_container = self.database.file_records.contains(archive);
+        let history = self.database.database_history();
+        if let Some(history) = history {
+            history.record_file_lookup(archive);
+        }
+        if known_container || self.directory_member(archive)? {
+            if !known_container {
+                if let Some(history) = history {
+                    history.intern(archive);
+                }
+                self.database.file_records.insert(archive);
+            }
             self.name_time(archive);
         }
         if rmake_linux::archive::date(archive, member)
@@ -16411,8 +16447,13 @@ impl Engine {
                             // that already ruled out this prerequisite.
                             let probe_alias =
                                 relative_directory && self.filesystem.borrow().has_impossible();
+                            // Implicit archive inputs check their directory even
+                            // when an explicit record makes the member eligible.
+                            let archive_input =
+                                rmake_core::filenames::archive_parts(name).is_some();
                             if !dependency.is_wait_barrier()
                                 && (probe_alias
+                                    || archive_input
                                     || self.discarded_recipe_owner(target).is_some()
                                     || candidate.rule.group.is_some()
                                     || refresh_declared_directory
@@ -16897,7 +16938,7 @@ impl Engine {
         if start == part.len() {
             return Ok(ImplicitFilenames::Expanded(Vec::new()));
         }
-        self.implicit_filename(&part[start..], occurrence.order_only, None)
+        self.implicit_filename(&part[start..], occurrence.order_only, None, None)
     }
 
     fn implicit_filename(
@@ -16905,6 +16946,7 @@ impl Engine {
         name: &[u8],
         order_only: bool,
         directory: Option<&[u8]>,
+        first_fallback: Option<&std::cell::Cell<Option<usize>>>,
     ) -> Result<ImplicitFilenames, ExpandError> {
         let name = rmake_core::filenames::without_dot_prefix(name);
         let name = if name.starts_with(b"~") {
@@ -16955,10 +16997,23 @@ impl Engine {
         if !name.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
             return Ok(ImplicitFilenames::Single(prerequisite(name)));
         }
+        use rmake_core::diagnostic::FilesystemEffect;
+        let archive = rmake_core::filenames::archive_parts(name).is_some();
+        let effect = match (archive, first_fallback) {
+            (true, Some(first_fallback)) => {
+                first_fallback.set(None);
+                FilesystemEffect::ArchiveGlobWithFirstFallback {
+                    pattern: name,
+                    first_fallback,
+                }
+            }
+            (true, None) => FilesystemEffect::ArchiveGlob(name),
+            (false, _) => FilesystemEffect::RuleGlob(name),
+        };
         let bytes = self
             .filesystem
             .borrow_mut()
-            .execute(rmake_core::diagnostic::FilesystemEffect::RuleGlob(name))
+            .execute(effect)
             .map_err(|error| match error {
                 rmake_core::diagnostic::FilesystemError::Caller(message) => {
                     ExpandError::FileError(message)
@@ -16992,26 +17047,35 @@ impl Engine {
             (normal.as_ref(), *order_only),
             (order.unwrap_or_default(), true),
         ] {
-            for name in rmake_core::filenames::sequence(text) {
-                if name == b".WAIT" {
-                    // A barrier belongs to this partition. It has no filename
-                    // to intern or directory prefix to restore.
-                    result.push(Dependency {
-                        name,
-                        order_only: role,
-                        hidden: false,
-                        literal_wait: false,
-                    });
+            // A barrier belongs to this word and order partition. Matched
+            // archive members leave it pending for the next ordinary name.
+            let mut pending_wait = false;
+            for (name, wait_barrier) in rmake_core::filenames::prerequisite_sequence(text) {
+                if wait_barrier {
+                    pending_wait = true;
                     continue;
                 }
-                match self.implicit_filename(&name, role, directory)? {
+                let start = result.len();
+                let first_fallback = pending_wait.then(|| std::cell::Cell::new(Some(0)));
+                match self.implicit_filename(&name, role, directory, first_fallback.as_ref())? {
                     ImplicitFilenames::Single(name) => result.push(name),
                     ImplicitFilenames::Expanded(names) => result.extend(names),
                 }
+                if let Some(index) = first_fallback.and_then(std::cell::Cell::into_inner)
+                    && start + index < result.len()
+                {
+                    result.insert(
+                        start + index,
+                        Dependency {
+                            name: b".WAIT".to_vec(),
+                            order_only: role,
+                            hidden: false,
+                            literal_wait: false,
+                        },
+                    );
+                    pending_wait = false;
+                }
             }
-            // Each secondary-expanded word and its order-only partition
-            // are parsed separately. A marker cannot escape either.
-            Self::trim_implicit_waits(&mut result);
         }
         if order.is_some() {
             *order_only = true;
@@ -17720,11 +17784,8 @@ impl Engine {
         }
     }
 
-    fn ordinary_missing_rule_stop(&self, target: &[u8]) -> bool {
-        !self.remaking
-            && self.active_makefile_remake.is_none()
-            && !self.options.keep_going
-            && rmake_core::filenames::archive_parts(target).is_none()
+    fn ordinary_missing_rule_stop(&self) -> bool {
+        !self.remaking && self.active_makefile_remake.is_none() && !self.options.keep_going
     }
 
     fn report_missing_rule(&self, target: &[u8], parent: Option<&[u8]>) {
@@ -17744,7 +17805,8 @@ impl Engine {
         }
     }
 
-    fn archive_metadata_error(&mut self, target: &[u8], search: bool) -> bool {
+    fn archive_metadata_error(&mut self, target: &[u8], phase: ArchiveReadPhase) -> bool {
+        let search = phase != ArchiveReadPhase::Refresh;
         let Some((_, member)) = rmake_core::filenames::archive_parts(target) else {
             return false;
         };
@@ -17758,7 +17820,7 @@ impl Engine {
         if !search && self.archive_completion_times.contains_key(target) {
             return false;
         }
-        let location = match self.archive_location_for(target, !search) {
+        let location = match self.archive_location_for(target, phase) {
             Ok(location) => location,
             Err(error) => {
                 self.expansion_error(None, &error);
@@ -17937,7 +17999,12 @@ impl Engine {
             && !self.pending(target)
         {
             self.delay_clock_checks = goal_clock;
-            let error = self.archive_metadata_error(target, true);
+            let phase = if goal_clock {
+                ArchiveReadPhase::GoalPreflight
+            } else {
+                ArchiveReadPhase::Search
+            };
+            let error = self.archive_metadata_error(target, phase);
             self.delay_clock_checks = false;
             error
         } else {
@@ -17987,7 +18054,7 @@ impl Engine {
                 CompletionTime::Refresh | CompletionTime::ArchiveUnknown
             )
             && !self.pending(target)
-            && self.archive_metadata_error(target, false)
+            && self.archive_metadata_error(target, ArchiveReadPhase::Refresh)
         {
             outcome.failed = true;
             outcome.fatal = true;
@@ -18227,7 +18294,12 @@ impl Engine {
                     input,
                 );
             }
-            if !traced_optional_failure && visit != BuildVisit::InspectIntermediate {
+            if !traced_optional_failure
+                && !matches!(
+                    visit,
+                    BuildVisit::InspectIntermediate | BuildVisit::ObserveArchiveTime
+                )
+            {
                 if reentered {
                     self.debug_completed_double_colon_declarations(target, 0..1, debug_depth);
                 } else if visit == BuildVisit::DeferredQuery
@@ -18763,10 +18835,10 @@ impl Engine {
             }
             let result = Outcome {
                 failed: true,
-                database_result: if self.ordinary_missing_rule_stop(target) {
-                    DatabaseResult::MissingRuleStop
-                } else if source_or_archive_stop {
+                database_result: if source_or_archive_stop {
                     DatabaseResult::UnfinishedUpdate
+                } else if self.ordinary_missing_rule_stop() {
+                    DatabaseResult::MissingRuleStop
                 } else {
                     DatabaseResult::Outcome
                 },
@@ -21875,7 +21947,7 @@ impl Engine {
                     .group
                     .as_ref()
                     .is_some_and(|group| group.frontiers_enabled));
-        let mut group_waiting = false;
+        let mut scan_waiting = false;
         let mut segment_index = 0;
         let mut question_in_scan = !group_frontier && state.outcome.question_outdated;
         let previous_query_skips = if group_frontier {
@@ -22009,7 +22081,7 @@ impl Engine {
                 {
                     segment_index += 1;
                 }
-                if group_waiting {
+                if scan_waiting {
                     // Defer this segment's tail while other peers can still
                     // reach their own prerequisite barrier.
                     let end = group
@@ -22025,18 +22097,20 @@ impl Engine {
                 continue;
             }
             if occurrence.is_wait_barrier() {
-                // Only the first prefix scan is a visit in this goal pass.
-                let visit = std::mem::replace(&mut resume_visit, PrerequisiteVisit::Resume);
-                for position in 0..state.next {
-                    let index = state.order.get(position).copied().unwrap_or(position);
-                    let prior = &state.rule.dependencies[index];
-                    if prior.is_wait_barrier() || state.dropped.contains(&prior.name) {
-                        continue;
+                if scan_waiting || state.waited_for_prerequisites {
+                    // Only the first prefix scan is a visit in this goal pass.
+                    let visit = std::mem::replace(&mut resume_visit, PrerequisiteVisit::Resume);
+                    for position in 0..state.next {
+                        let index = state.order.get(position).copied().unwrap_or(position);
+                        let prior = &state.rule.dependencies[index];
+                        if prior.is_wait_barrier() || state.dropped.contains(&prior.name) {
+                            continue;
+                        }
+                        let (child, pending) =
+                            self.visit_prerequisite(target, &mut state, index, visit);
+                        waiting |= pending;
+                        merge_child(&mut state.outcome, child);
                     }
-                    let (child, pending) =
-                        self.visit_prerequisite(target, &mut state, index, visit);
-                    waiting |= pending;
-                    merge_child(&mut state.outcome, child);
                 }
                 if waiting {
                     break;
@@ -22139,7 +22213,7 @@ impl Engine {
             let (child, pending) = self.visit_prerequisite(target, &mut state, index, visit);
             normal_prerequisite_was_pending |=
                 pending && !state.rule.dependencies[index].order_only;
-            group_waiting |= pending;
+            scan_waiting |= pending;
             merge_child(&mut state.outcome, child);
             question_in_scan |= child.question_outdated;
             let deferred = child.deferred_spawn_failure && self.optional_remake();
@@ -22175,7 +22249,7 @@ impl Engine {
         // Revisit suspended children in traversal order without replaying the
         // parent's dependency expansion, circular diagnostics or scope setup.
         if group_frontier {
-            waiting |= group_waiting;
+            waiting |= scan_waiting;
         } else {
             for position in 0..state.next {
                 let index = state.order.get(position).copied().unwrap_or(position);
@@ -23243,6 +23317,7 @@ impl Engine {
             // Only the edge that actually saw an update can report the
             // changed timestamp independently of the final freshness test.
             let cached = self.file_traversals.outcome(dependency);
+            let cached_query = cached.is_some_and(|child| child.question_outdated);
             let first_observation = first && cached.is_none();
             let observe_debug =
                 first_observation && self.output.debug_mask().has(crate::debug::Mask::BASIC);
@@ -23322,8 +23397,17 @@ impl Engine {
                     // the completed intermediate from its earlier consumer.
                     self.debug_reconsider_intermediate(dependency, state.depth + 1);
                     BuildVisit::InspectIntermediate
-                } else if first && state.replay_cached_after_recipe {
+                } else if (first && state.replay_cached_after_recipe)
+                    || (visit == PrerequisiteVisit::DebugReplay && unknown_archive && self.remaking)
+                {
                     BuildVisit::PrerequisiteAfterRecipe
+                } else if visit == PrerequisiteVisit::Resume
+                    && unknown_archive
+                    && !self.pending(dependency)
+                {
+                    // The resume scan can sample the absent archive again.
+                    // Only a graph visit should report a pruning diagnostic.
+                    BuildVisit::ObserveArchiveTime
                 } else if !first
                     && !unknown_archive
                     && state.branch.is_none()
@@ -23413,6 +23497,24 @@ impl Engine {
             } else {
                 self.observe_updated(dependency, child)
             };
+            if first && unknown_archive && !pending && !child.failed && !child.question_outdated {
+                // A new edge to a completed member still compares its age
+                // after the visit. An absent container left no cached time.
+                self.record_unchecked_archive_lookup(dependency);
+            }
+            if first && !pending && child.question_outdated && !child.failed {
+                // Reusing a query verdict skips the build's archive lookup.
+                // An absent container still needs the before and after reads.
+                if cached_query {
+                    self.record_unchecked_archive_lookup(dependency);
+                }
+                self.record_unchecked_archive_lookup(dependency);
+                if self.options.keep_going && !self.parallel_graph() {
+                    // A serial keep-going query continues with the edge's
+                    // change comparison even after it knows the result.
+                    self.record_unchecked_archive_lookup(dependency);
+                }
+            }
             if observe_recipe_less {
                 // GNU checks for a change during this visit before comparing
                 // the prerequisite to its parent's timestamp. Hidden normal
@@ -23497,6 +23599,17 @@ impl Engine {
                 state.stale |= !occurrence.order_only;
             }
             (child, pending)
+        }
+    }
+
+    fn record_unchecked_archive_lookup(&self, target: &[u8]) {
+        if let Some(history) = self.database.database_history()
+            && let Some((archive, _)) = rmake_core::filenames::archive_parts(target)
+            && self.archive_reads.borrow().as_ref().is_some_and(|reads| {
+                reads.unchecked_member_times.contains(target) && !reads.paths.contains_key(target)
+            })
+        {
+            history.record_file_lookup(archive);
         }
     }
 
@@ -23763,6 +23876,30 @@ impl Engine {
                     });
                 } else {
                     captured.retain(|dependency| !dropped.contains(&dependency.name));
+                }
+            }
+        }
+        if !outcome.failed
+            && !outcome.question_outdated
+            && self.database.database_history().is_some()
+            && self
+                .archive_reads
+                .borrow()
+                .as_ref()
+                .is_some_and(|reads| !reads.unchecked_member_times.is_empty())
+        {
+            // The final comparison revisits the recipe owner's prerequisites,
+            // including for a grouped rule. A missing archive never supplied a
+            // cached member timestamp for this last read.
+            for dependency in &recipe_rule.dependencies {
+                let name = dependency.name.as_slice();
+                if !dropped.contains(name)
+                    && self
+                        .file_traversals
+                        .outcome(name)
+                        .is_some_and(|child| child.completion == CompletionTime::ArchiveUnknown)
+                {
+                    self.record_unchecked_archive_lookup(name);
                 }
             }
         }
@@ -24407,6 +24544,28 @@ impl Engine {
                         TouchCompletion::Physical => DatabaseResult::PhysicalTouch,
                     };
                 }
+                if execution.touch == TouchCompletion::Physical
+                    && self.remaking
+                    && !self.options.dry_run
+                    && !self.options.question
+                    && branch.is_none()
+                    && execution.status == Status::Success
+                    && outcome.completion == CompletionTime::AssumeNew
+                    && self.makefile_names.contains(target)
+                    && self.has_requested_goal_name(target)
+                    && let Some(group) = &rule.group
+                    && group.implicit_identity.is_none()
+                    && group.targets.iter().all(|peer| {
+                        let resolved = self.aliases.resolve(peer);
+                        peer == target
+                            || !self.makefile_names.contains(resolved)
+                            || self.has_requested_goal_name(resolved)
+                    })
+                {
+                    // The pre-restart dump retains the selected touch. The
+                    // next read observes the physical source time again.
+                    outcome.database_result = DatabaseResult::TouchedTarget;
+                }
                 if execution.simulated_completion_time {
                     outcome.database_result = DatabaseResult::SimulatedRecipeCompletion;
                 } else if execution.failed_serial_child && execution.status == Status::Failure {
@@ -24470,7 +24629,7 @@ impl Engine {
                     self.report_missing_rule(target, parent);
                 }
                 // A record with hidden inputs can still lack a rule.
-                if self.ordinary_missing_rule_stop(target) {
+                if self.ordinary_missing_rule_stop() {
                     outcome.database_result = DatabaseResult::MissingRuleStop;
                 }
                 outcome.failed = true;
@@ -24478,7 +24637,7 @@ impl Engine {
             if !outcome.failed
                 && outcome.completion == CompletionTime::Refresh
                 && !self.pending(target)
-                && self.archive_metadata_error(target, false)
+                && self.archive_metadata_error(target, ArchiveReadPhase::Refresh)
             {
                 outcome.failed = true;
                 outcome.fatal = true;
