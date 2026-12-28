@@ -1,6 +1,6 @@
 # Test real-project builds
 
-The integration suite compares GNU Make 4.4.1 and rmake on **20 pinned profiles
+The integration suite compares GNU Make 4.4.1 and rmake on **21 pinned profiles
 across ten projects**. Each profile uses the project's own Makefiles and
 checks a specific build configuration. The
 [manifest](../tests/integration/projects.json) is the authority for source
