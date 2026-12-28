@@ -806,12 +806,14 @@ def execute_model(model: Model, case: h.Case, runtime: Path, binary: Path) -> h.
                 children = {int(pid) for pid in (proc / 'task' / str(parent) / 'children').read_text().split()}
                 if released:
                     if (children != worker_starts.keys() - released_workers
-                            or any(Path('/proc', str(pid)).is_dir() for pid in released_workers)
-                            or not blocking_child_wait(proc)):
+                            or any(Path('/proc', str(pid)).is_dir() for pid in released_workers)):
                         return
-                elif len(children) != len(sequence) or (
-                        len(sequence) > 2 and not blocking_child_wait(proc)
-                ):
+                elif len(children) != len(sequence):
+                    return
+                # The workers can publish their start markers while the parent
+                # is still dispatching them. Hold the first release as well as
+                # later releases until make is waiting for a child.
+                if not blocking_child_wait(proc):
                     return
 
                 starts = {
