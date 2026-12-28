@@ -51,7 +51,11 @@ INSTALL_ERROR = (b"mkdir: cannot create directory 'stage/usr/include': File exis
                  b"make: *** [Makefile:346: install] Error 1\n")
 
 GZIP_PROFILES = ('gzip-1.14', 'gzip-1.14-parallel-fifo')
-ALTERNATE_CC_PROFILES += GZIP_PROFILES
+ALTERNATE_CC_PROFILES += GZIP_PROFILES + GNU_SDK_PROFILES
+AUTOCONF_COMPILERS = {
+    **dict.fromkeys(GZIP_PROFILES, ('rmake-gzip-cc', 'tests/Makefile')),
+    **dict.fromkeys(GNU_SDK_PROFILES, ('rmake-gnu-make-cc', 'doc/Makefile')),
+}
 
 
 def safe_name(value):
@@ -168,9 +172,16 @@ def with_compiler(project, plan, compiler):
         raise h.HarnessError(f'{name} configure requires a compiler path containing only A-Z, a-z, 0-9, _./+-')
     # The assignment becomes a shell command after Make expands its value.
     command_args[operands[0]] = 'CC=' + shlex.quote(str(compiler)).replace('$', '$$') + suffix
-    if project['id'] in GZIP_PROFILES:
+    if project['id'] in AUTOCONF_COMPILERS:
         # Autoconf can add a C dialect option to CC. Keep that binding.
         del command_args[operands[0]]
+    if project['id'] == GNU_SDK_FIFO:
+        # Clang diagnoses the upstream streq macro in parallel translation
+        # units. Keep the FIFO profile's exact empty stderr expectation.
+        flags = 'CFLAGS=-O1 -g0'
+        if command_args.count(flags) != 1:
+            raise h.HarnessError('GNU Make FIFO requires the reviewed compiler flags')
+        command_args[command_args.index(flags)] += ' -Wno-string-compare'
     return dict(project, args=command_args)
 
 
@@ -205,12 +216,19 @@ def raw_observation(value, *, filesystem_complete=True):
     return raw
 
 
-def gzip_compiler_launcher(prepare, runtime, compiler):
+def autoconf_compiler_launcher(prepare, runtime, compiler, program):
     source_bin, runtime_bin = prepare / 'bin', runtime / 'bin'
     source_bin.mkdir()
     runtime_bin.mkdir(exist_ok=True)
-    launcher = source_bin / 'rmake-gzip-cc'
-    launcher.write_bytes(b'#!/bin/sh\nexec ' + os.fsencode(shlex.quote(str(compiler))) + b' "$@"\n')
+    launcher = source_bin / program
+    trace = b''
+    if program == 'rmake-gnu-make-cc':
+        trace = br"""if test -n "${RMAKE_CC_TRACE-}"; then
+    set -C
+    printf '%s\000' "$PWD" "$@" > "$RMAKE_CC_TRACE/$$" || exit 125
+fi
+"""
+    launcher.write_bytes(b'#!/bin/sh\n' + trace + b'exec ' + os.fsencode(shlex.quote(str(compiler))) + b' "$@"\n')
     launcher.chmod(0o700)
     alias = runtime_bin / launcher.name
     alias.unlink(missing_ok=True)
@@ -218,14 +236,18 @@ def gzip_compiler_launcher(prepare, runtime, compiler):
     return launcher
 
 
-def gzip_configured_compiler(fixture, program):
+def autoconf_compiler_binding(fixture, program, subdir_makefile):
     expected = re.compile(rb'CC = ' + re.escape(os.fsencode(program)) + rb'(?: -std=[a-z][a-z0-9]*)?')
     binding = None
-    for name in ('Makefile', 'lib/Makefile', 'tests/Makefile'):
+    for name in ('Makefile', 'lib/Makefile', subdir_makefile):
         makefile = fixture / name
-        if makefile.is_symlink() or not makefile.is_file():
+        if makefile.is_symlink() or not makefile.is_file() or not makefile.resolve().is_relative_to(fixture.resolve()):
             return None
-        definitions = [line for line in makefile.read_bytes().splitlines() if line.startswith(b'CC = ')]
+        # gzip's test environment continues with CC='$(CC)' on the next
+        # physical line. Only the enclosing assignment defines a variable.
+        logical = makefile.read_bytes().replace(b'\\\n', b' ')
+        definitions = [line for line in logical.splitlines()
+                       if re.match(rb' *(?:(?:export|override|private) +)*CC\s*[:?+!]*=', line)]
         if len(definitions) != 1 or not expected.fullmatch(definitions[0]):
             return None
         current = definitions[0].removeprefix(b'CC = ')
@@ -233,6 +255,44 @@ def gzip_configured_compiler(fixture, program):
             return None
         binding = current
     return binding.decode('ascii')
+
+
+def read_compiler_calls(trace):
+    # Each compiler process owns one file. Parallel recipes can finish in
+    # either order, so compare the complete argument lists as a multiset.
+    calls = []
+    for path in trace.iterdir():
+        fields = path.read_bytes().split(b'\0')
+        path.unlink()
+        if len(fields) < 3 or fields[-1]:
+            raise h.HarnessError('incomplete GNU Make compiler trace')
+        directory = Path(os.fsdecode(fields[0])).relative_to(trace.parent / 'work')
+        calls.append([str(directory), *(os.fsdecode(arg) for arg in fields[1:-1])])
+    return sorted(calls)
+
+
+def check_make_compiler_calls(label, calls, files):
+    if label not in ('fresh', 'rebuild'):
+        if calls:
+            raise h.HarnessError(label + ': unexpected GNU Make compiler invocation')
+        return
+    expected = {name.removeprefix('work/') for name in files
+                if name.startswith(('work/src/', 'work/lib/')) and name.endswith('.o')}
+    if 'src/version.o' not in expected or not any(name.startswith('lib/') for name in expected):
+        raise h.HarnessError(label + ': missing GNU Make version or library objects')
+    outputs = []
+    for directory, *args in calls:
+        if args.count('-o') != 1 or args[-1] == '-o':
+            raise h.HarnessError(label + ': expected one compiler output')
+        output = str(Path(directory) / safe_name(args[args.index('-o') + 1]))
+        if output == 'make':
+            if '-c' in args or not {'src/version.o', 'lib/libgnu.a'}.issubset(args):
+                raise h.HarnessError(label + ': unexpected GNU Make link inputs')
+        elif '-c' not in args or (output == 'src/version.o' and 'src/version.c' not in args):
+            raise h.HarnessError(label + ': unexpected GNU Make object compilation')
+        outputs.append(output)
+    if sorted(outputs) != sorted(expected | {'make'}):
+        raise h.HarnessError(label + ': selected compiler must build every GNU Make object and executable once')
 
 
 def compare_ordinary_case(case, workspace, reference, candidate, *, retain_observations):
@@ -1864,7 +1924,13 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     case = h.Case(fixture, project['id'], 'integration.real-projects', 'required', (), 120, environment_plan, {})
     row = {'id': project['id'], 'runs': [], 'input': persist_part(parts, project['id'] + '-input', h.snapshot({'work': fixture}))}
     gzip_stage = project.get('gzip_stage', False)
-    stop_on_unexpected_gnu = stop_on_unexpected_gnu or gzip_stage
+    compiler_trace = None
+    if project.get('trace_compiler'):
+        compiler_trace = runtime / (project['id'] + '-compiler')
+        compiler_trace.mkdir()
+        environment_plan = dict(environment_plan, RMAKE_CC_TRACE=str(compiler_trace))
+        reference_calls = {}
+    stop_on_unexpected_gnu = stop_on_unexpected_gnu or gzip_stage or compiler_trace is not None
     comparisons = []
     sdk_module = project.get('sdk_module', False)
     sdk_refresh = sdk_module and project['id'] == GNU_SDK_FIFO
@@ -2059,12 +2125,21 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             steps.append(value)
             bounded = (value.returncode, value.limit, value.leftover_processes) == (expected_status, None, False)
             raw = raw_observation(value, filesystem_complete=not guard_gnu or bounded)
+            if compiler_trace is not None:
+                raw['compiler_calls'] = read_compiler_calls(compiler_trace)
             if children:
                 calls = [json.loads(line) for line in trace.read_bytes().splitlines()] if trace.exists() else []
                 raw['submakes'] = calls
             run['parts'].append(persist_part(parts, f"{project['id']}-{index}-{label}", raw))
             if not bounded:
                 raise h.HarnessError(label + ': status/process bounds')
+            if compiler_trace is not None:
+                calls = raw['compiler_calls']
+                check_make_compiler_calls(label, calls, value.filesystem)
+                if index == 0:
+                    reference_calls[label] = calls
+                elif reference_calls.get(label) != calls:
+                    raise h.HarnessError(label + ': GNU Make compiler arguments differ across drivers')
             if children:
                 if arguments[0] == command[0]:
                     check_patch_submakes(runtime, command, children, calls)
@@ -2633,9 +2708,12 @@ def main(argv=None, *, verify_reference=None):
                 if 'staged_install' in project:
                     configure_env['LDCONFIG'] = ':'
                 launcher = None
-                if args.cc is not None and project['id'] in GZIP_PROFILES:
-                    launcher = gzip_compiler_launcher(prepare, runtime, compiler)
+                if args.cc is not None and not args.gnu_sdk_module and project['id'] in AUTOCONF_COMPILERS:
+                    program, subdir_makefile = AUTOCONF_COMPILERS[project['id']]
+                    launcher = autoconf_compiler_launcher(prepare, runtime, compiler, program)
                     configure_env['CC'] = launcher.name
+                    if project['id'] in GNU_SDK_PROFILES:
+                        project = dict(project, trace_compiler=True)
                 environment = h.clean_environment(prepare, configure_env)
                 if args.gnu_sdk_module:
                     module = fixture / 'sdk-module'
@@ -2651,14 +2729,15 @@ def main(argv=None, *, verify_reference=None):
                     configured_cc = None
                     if launcher is not None:
                         if (status, limit, leftovers) == (0, None, False):
-                            configured_cc = gzip_configured_compiler(fixture, launcher.name)
+                            configured_cc = autoconf_compiler_binding(fixture, launcher.name, subdir_makefile)
                         prepared['compiler'] = {'launcher_sha256': h.sha256_file(launcher), 'command': configured_cc}
                     preparation = persist_part(parts, project['id'] + '-prepare', prepared)
                     error = None
                     if (status, limit, leftovers) != (0, None, False):
                         error = 'common configure preparation failed'
                     elif launcher is not None and configured_cc is None:
-                        error = 'GNU gzip configure did not select one consistent compiler in its recursive Makefiles'
+                        name = 'gzip' if project['id'] in GZIP_PROFILES else 'Make'
+                        error = f'GNU {name} configure did not select one consistent compiler in its recursive Makefiles'
                     elif args.cc is not None and project['id'] in ZLIB_PROFILES and not zlib_compiler_matches(
                             fixture / 'Makefile', compiler, shared='staged_install' in project):
                         error = 'zlib configure did not select the requested compiler and link command'

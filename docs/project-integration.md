@@ -43,8 +43,8 @@ with `--oracle PATH` and its verified profile with `--oracle-profile PATH`.
 Without the profile option, the runner uses the current checkout's profile.
 
 To compare an alternate C compiler, select any combination of xxHash, zlib,
-bzip2, Lua and GNU Patch profiles. Supply the compiler executable and name each profile
-explicitly.
+bzip2, Lua, GNU Patch, GNU gzip and GNU Make profiles. Supply the compiler
+executable and name each profile explicitly.
 
 ```sh
 python3 tools/integration.py --case xxhash-0.8.3 --cc /usr/bin/clang-19 \
@@ -55,8 +55,9 @@ python3 tools/integration.py --case xxhash-0.8.3 --cc /usr/bin/clang-19 \
   --report artifacts/integration/alternate-compiler.json
 ```
 
-The runner replaces the compiler in the single `CC` operand for each selected
-profile. Lua keeps its `-std=gnu99` flag through the recursive build under
+GNU gzip and GNU Make use the compiler selected by `configure`. For the other
+profiles the runner replaces the compiler in the single `CC` operand.
+Lua keeps its `-std=gnu99` flag through the recursive build under
 both pipe and FIFO jobservers. The `--link-retry` campaign also accepts
 an alternate compiler with explicit Lua profile selections. The `--mixed-lua`
 campaign uses the pinned compiler. The report records the identity of the
@@ -454,6 +455,31 @@ respective versions and execute a small original Makefile from stdin. Here the
 built GNU executable is an integration output checked by the suite. The parallel
 profile also compares the `lib`, `po` and `doc` announcements.
 
+To compile GNU Make itself with another compiler, select either or both
+ordinary profiles.
+
+```sh
+python3 tools/integration.py --cc /usr/bin/clang-19 \
+  --case gnu-make-4.4.1 --case gnu-make-4.4.1-parallel-fifo \
+  --candidate target/release/rmake --stop-on-unexpected-gnu \
+  --report artifacts/integration/make-clang.json
+```
+
+A private launcher preserves paths with spaces. The top-level, library and
+documentation Makefiles must agree on the launcher and any C dialect option
+selected by `configure`. The serial build retains all compiler warnings.
+With an explicit compiler, the FIFO build adds `-Wno-string-compare` to
+`CFLAGS` because Clang diagnoses the upstream `streq` macro in parallel
+compilations. The FIFO comparison requires empty stderr.
+
+For each phase, `compiler_calls` in the raw record contains the working
+directory relative to the build root and every argument to the launcher.
+The runner sorts the calls to allow parallel completion in either order.
+Both the fresh build and the version rebuild must compile every object under
+`src` and `lib` exactly once and link `make` with `src/version.o` and
+`lib/libgnu.a`. The other phases must issue no compiler calls. Each driver's
+calls must match the first GNU run, including repeated arguments.
+
 Run `make test-integration-gnu-sdk-module` to check a downstream native module
 against the pinned GNU Make SDK. After the version rebuild, the upstream
 install targets stage just `make` and `gnumake.h`. The module build must
@@ -468,9 +494,10 @@ upstream `install-includeHEADERS`. A query must recognize the changed header
 and the retained module must still report its original result. The next build
 must recompile and relink using the generated dependency on the staged header.
 The staged GNU Make and the selected driver must both report the new header
-value, and a final no-op must preserve the refreshed files. To build its
-module with another compiler, pass `--gnu-sdk-module --case
-gnu-make-4.4.1-parallel-fifo --cc /path/to/cc` to `tools/integration.py`.
+value, and a final no-op must preserve the refreshed files. With
+`--gnu-sdk-module`, the `--cc` option selects the module compiler alone.
+The SDK build keeps `/usr/bin/cc`. For example, pass `--gnu-sdk-module
+--case gnu-make-4.4.1-parallel-fifo --cc /path/to/cc` to `tools/integration.py`.
 
 The native AArch64 glibc job runs the ordinary GNU Make FIFO integration
 profile with the optimized rmake build and retains the comparison report.
