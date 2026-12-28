@@ -90,6 +90,7 @@ for the profiles that accept `--cc`.
 | `xxhash-0.8.3` | `xxhsum`, serial | Object/executable rebuild and known empty-input hash. |
 | `zlib-1.3.2` | `static`, serial | Static library and executable rebuild with compression round trip. |
 | `zlib-1.3.2-parallel-relink` | `static`, three FIFO slots, target synchronization | Recover a missing archive and relink both consumers without recompiling objects. |
+| `zlib-1.3.2-out-of-tree` | `static`, serial, separate build directory | Resolve relative prerequisites through `-C` and recover from missing source. |
 | `zlib-1.3.2-staged-shared` | `all`, two pipe slots, target synchronization | Static/PIC builds, staged installation, uninstall and reinstall with shared-library checks. |
 | `lua-5.4.9` | `linux`, two pipe slots, recursive synchronization | Recursive build, version-header rebuild and executable results. |
 | `lua-5.4.9-parallel-fifo` | `linux`, four FIFO slots, recursive synchronization | The Lua build and rebuild through a shared FIFO jobserver. |
@@ -132,6 +133,12 @@ The full tree must regain its original contents and modes. All object files
 must keep their device, inode and timestamps. Another build must leave these
 files, the archive and both programs untouched. The recovered program then
 repeats the compression round trip.
+
+The out-of-tree zlib profile configures in `build/` and leaves the sources
+in its parent directory. A what-if query selects `../adler32.c` from that
+build directory. The command fails when the source is removed, while retaining
+the build. Restoring it must run the planned object, archive and executable
+recipes and pass the compression check again.
 
 The shared zlib profile prepares a common `--shared --prefix=/usr` configuration.
 It watches `adler32.lo`, `libz.a`, `libz.so.1.3.2` and `minigzipsh`. All installs

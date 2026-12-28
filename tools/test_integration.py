@@ -1153,7 +1153,7 @@ class IntegrationTests(unittest.TestCase):
     def test_zlib_configure_and_make_arguments_use_the_same_compiler(self):
         plan = json.loads(i.MANIFEST.read_text())
         cases = i.project_profiles(plan)
-        names = ['zlib-1.3.2', 'zlib-1.3.2-parallel-relink', 'zlib-1.3.2-staged-shared']
+        names = list(i.ZLIB_PROFILES)
         options = [arg for name in names for arg in ('--case', name)]
         for alternate in (True, False):
             with self.subTest(alternate=alternate), tempfile.TemporaryDirectory(dir='/tmp') as tmp:
@@ -1194,6 +1194,10 @@ class IntegrationTests(unittest.TestCase):
                     self.assertFalse(call.kwargs['zlib_consumer'])
                     original = cases[name][0]
                     self.assertEqual(setup.args[0], original['configure'])
+                    if name == i.ZLIB_OUT_OF_TREE:
+                        self.assertEqual(setup.args[1].name, 'build')
+                        self.assertEqual(setup.args[1].parent, call.args[1])
+                        self.assertEqual(original['args'][:2], ['-C', 'build'])
                     args = [arg.replace('CC=/usr/bin/cc', f'CC={compiler}')
                             for arg in original.get('args', plan['args'])]
                     self.assertEqual(call.args[0], dict(original, args=args) if alternate else original)

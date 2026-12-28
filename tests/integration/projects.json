@@ -443,6 +443,36 @@
       "expected_build_stderr_hex": ""
     },
     {
+      "id": "zlib-1.3.2-out-of-tree",
+      "project": "zlib-1.3.2",
+      "configure": [
+        "/bin/sh",
+        "../configure",
+        "--static"
+      ],
+      "args": [
+        "-C",
+        "build",
+        "-j1",
+        "--no-print-directory",
+        "CC=/usr/bin/cc",
+        "CFLAGS=-O1 -g0",
+        "LDFLAGS=-Wl,--build-id=none",
+        "ARFLAGS=rcsD"
+      ],
+      "watched": [
+        "build/adler32.o",
+        "build/libz.a",
+        "build/example",
+        "build/minigzip"
+      ],
+      "smoke": [
+        "/bin/sh",
+        "-c",
+        "printf 'compatibility\\n' | ./build/minigzip | ./build/minigzip -d"
+      ]
+    },
+    {
       "id": "zlib-1.3.2-staged-shared",
       "project": "zlib-1.3.2",
       "configure": [
