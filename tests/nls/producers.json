@@ -9105,6 +9105,132 @@
       "stderr": "included.mk:1: header-warning\nMakefile:1: *** référence incomplète à une variable. Arrêt.\n",
       "seen": "anchor\nparent\nloaded\nprefix\n"
     }
-  }
+  },
+    {
+      "id": "nls-eval-eof-function-rule-header-de",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8",
+        "LANGUAGE": "de"
+      },
+      "files": {
+        "Makefile": "2e44454641554c545f474f414c203a3d20616c6c0a52554e203d2024286576616c20242866696c65203c7061796c6f61642e6d6b29290a0a4f55544552203d20242863616c6c2052554e290a242866696c65203e3e7365656e2c706172656e74290a242863616c6c204f55544552290a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a",
+        "payload.mk": "242866696c65203e3e7365656e2c6c6f61646564290a242866696c65203e3e7365656e2c707265666978292024287761726e696e67206e6f74696365642920616c6c20242873747269700a242866696c65203e3e7365656e2c737566666978290a",
+        "seen": "616e63686f720a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "stderr": "Makefile:6: noticed\nMakefile:2: *** Nicht beendeter Aufruf der Funktion „strip“: „)“ fehlt.  Schluss.\n",
+        "seen": "anchor\nparent\nloaded\nprefix\n"
+      }
+    },
+    {
+      "id": "nls-eval-eof-function-include-prerequisite-fr",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8",
+        "LANGUAGE": "fr"
+      },
+      "files": {
+        "Makefile": "2e44454641554c545f474f414c203a3d20616c6c0a52554e203d2024286576616c20242866696c65203c7061796c6f61642e6d6b29290a242866696c65203e3e7365656e2c706172656e74290a242863616c6c2052554e290a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a",
+        "payload.mk": "242866696c65203e3e7365656e2c6c6f61646564290a696e636c75646520696e636c756465642e6d6b0a",
+        "seen": "616e63686f720a",
+        "included.mk": "6175783a20242866696c65203e3e7365656e2c707265666978292024287761726e696e67206e6f74696365642920247b776f72640a242866696c65203e3e7365656e2c737566666978290a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "stderr": "included.mk:1: noticed\nMakefile:2: *** appel à la fonction « word » non terminé : « } » manquant. Arrêt.\n",
+        "seen": "anchor\nparent\nloaded\nprefix\n"
+      }
+    },
+    {
+      "id": "nls-eval-eof-function-recipe-include-ja",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8",
+        "LANGUAGE": "ja"
+      },
+      "files": {
+        "Makefile": "2e44454641554c545f474f414c203a3d20616c6c0a52554e203d2024286576616c20242866696c65203c7061796c6f61642e6d6b29290a616c6c3a203b2040242866696c65203e3e7365656e2c706172656e7429242863616c6c2052554e293a0a",
+        "payload.mk": "242866696c65203e3e7365656e2c6c6f61646564290a696e636c75646520242866696c65203e3e7365656e2c707265666978292024287761726e696e67206e6f7469636564292024286576616c0a242866696c65203e3e7365656e2c737566666978290a",
+        "seen": "616e63686f720a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "stderr": "Makefile:3: noticed\nMakefile:2: *** 終端がない関数呼び出し 'eval': ')' がありません.  中止.\n",
+        "seen": "anchor\nparent\nloaded\nprefix\n"
+      }
+    },
+    {
+      "id": "nls-eval-eof-function-unknown-prefix-pt",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LC_ALL": "fr_FR.UTF-8",
+        "LANG": "fr_FR.UTF-8",
+        "LANGUAGE": "pt_BR"
+      },
+      "files": {
+        "Makefile": "2e44454641554c545f474f414c203a3d20616c6c0a52554e203d2024286576616c20242866696c65203c7061796c6f61642e6d6b29290a242866696c65203e3e7365656e2c706172656e74290a242863616c6c2052554e290a616c6c3a203b2040242866696c65203e3e7365656e2c676f616c293a0a",
+        "payload.mk": "242866696c65203e3e7365656e2c6c6f61646564290a56414c5545203a3d20242866696c65203e3e7365656e2c707265666978292024287761726e696e67206e6f74696365642920247b776f72645f554e4b4e4f574e0a242866696c65203e3e7365656e2c737566666978290a",
+        "seen": "616e63686f720a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 2,
+        "stdout": "",
+        "stderr": "Makefile:4: noticed\nMakefile:2: *** referência a variável não finalizada.  Pare.\n",
+        "seen": "anchor\nparent\nloaded\nprefix\n"
+      }
+    },
+    {
+      "id": "nls-eval-eof-function-balanced-variable-c",
+      "args": [
+        "-rR",
+        "--no-print-directory",
+        "-j1"
+      ],
+      "environment": {
+        "LC_ALL": "C",
+        "LANG": "C",
+        "LANGUAGE": "C"
+      },
+      "files": {
+        "Makefile": "2e44454641554c545f474f414c203a3d20616c6c0a52554e203d2024286576616c20242866696c65203c7061796c6f61642e6d6b29290a2e5348454c4c464c414753203d20242863616c6c2052554e292d630a616c6c3a3b407072696e74662022676f616c5c6e220a",
+        "payload.mk": "242866696c65203e3e7365656e2c6c6f61646564290a776f7264203a3d2076616c75650a2428696e666f205b2428776f7264295d5b247b776f72647d5d29242866696c65203e3e7365656e2c707265666978292024287761726e696e67206e6f746963656429200a242866696c65203e3e7365656e2c737566666978290a",
+        "seen": "616e63686f720a"
+      },
+      "modules": [],
+      "expected": {
+        "exit_code": 0,
+        "stdout": "[value][value]\ngoal\n",
+        "stderr": "Makefile:4: noticed\n",
+        "seen": "anchor\nloaded\nprefix\nsuffix\n"
+      }
+    }
   ]
 }
