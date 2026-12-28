@@ -1,0 +1,11 @@
+id = "include-remake-stop-optional-secondary-fatal"
+requirement = "includes.remake"
+candidate = "required"
+description = "A fatal expansion in the first deferred optional-remake recipe stops the serial invocation."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs. The differential snapshot compares file effects."
+args = ["-rR", "--no-print-directory"]
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "Makefile:7: *** stopped in deferred input.  Stop.\n"
