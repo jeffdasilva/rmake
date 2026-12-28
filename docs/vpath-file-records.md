@@ -173,6 +173,8 @@ When an existing secondary is found through `GPATH` during an intermediate
 inspection, its searched name and observed age carry into later consumers.
 The permanent name is available to secondary expansion when the inspection
 first finds the file. A later edge can compare the saved clock directly.
+A dry run uses that physical timestamp until a simulated update supplies
+its logical timestamp.
 A query can report a stale consumer while the secondary itself stays
 current. A local file created after the inspection leaves that permanent
 name in place. The first nested freshness inspection of a tentative
