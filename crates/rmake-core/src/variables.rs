@@ -1916,15 +1916,7 @@ impl VariableStore {
                 });
             }
         }
-        self.push_inherited_bindings(&mut layers);
-        layers.extend(self.layers.iter().map(|layer| VariableLayer {
-            file_locals: layer.file_locals,
-            variables: Arc::clone(&layer.variables),
-            target: layer.target.clone(),
-            inherited: true,
-            global: layer.global,
-            pattern: layer.pattern,
-        }));
+        self.push_inherited_layers(&mut layers);
         let mut local_variables = if self.file_locals
             && self.variables.is_empty()
             && self.variables.database_history.is_none()
@@ -2209,6 +2201,27 @@ impl VariableStore {
             return None;
         }
         self.append_declarations(layer)?.get(name)
+    }
+
+    /// Refresh an initialized file's ancestors while preserving its locals
+    /// and already activated pattern bindings.
+    pub fn replace_parent_scope(&mut self, parent: &Self) {
+        let mut layers: Vec<_> = self
+            .layers
+            .iter()
+            .take_while(|layer| !layer.inherited)
+            .cloned()
+            .collect();
+        parent.push_inherited_layers(&mut layers);
+        self.layers = VariableLayers::new(layers);
+    }
+
+    fn push_inherited_layers(&self, layers: &mut Vec<VariableLayer>) {
+        self.push_inherited_bindings(layers);
+        layers.extend(self.layers.iter().cloned().map(|mut layer| {
+            layer.inherited = true;
+            layer
+        }));
     }
 
     fn push_inherited_bindings(&self, layers: &mut Vec<VariableLayer>) {
