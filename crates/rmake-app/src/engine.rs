@@ -22444,11 +22444,12 @@ impl Engine {
                     // the completed intermediate from its earlier consumer.
                     self.debug_reconsider_intermediate(dependency, state.depth + 1);
                     BuildVisit::InspectIntermediate
-                } else if first && state.replay_cached_after_recipe {
+                } else if (first && state.replay_cached_after_recipe)
+                    || (visit == PrerequisiteVisit::DebugReplay && unknown_archive && self.remaking)
+                {
                     BuildVisit::PrerequisiteAfterRecipe
                 } else if visit == PrerequisiteVisit::Resume
                     && unknown_archive
-                    && !self.remaking
                     && !self.pending(dependency)
                 {
                     // The resume scan can sample the absent archive again.
