@@ -269,8 +269,9 @@ class DebugOutputTests(unittest.TestCase):
     def test_static_inventory_and_retained_history_hashes(self):
         models = d.models()
         model_ids = {model.id for model in models}
-        self.assertEqual(len(models), 1056)
-        self.assertEqual(len(model_ids), 1056)
+        self.assertEqual(len(models), 1057)
+        self.assertEqual(len(model_ids), 1057)
+        self.assertIn('debug-remake-grouped-touch-dependent-tail-prunes-owner', model_ids)
         self.assertIn('debug-remake-recipe-less-grouped-double-touch-reread', model_ids)
         self.assertTrue({
             'debug-remake-nested-optional-group-touch-completion',
