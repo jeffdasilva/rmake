@@ -7172,8 +7172,9 @@ impl Engine {
             // simulated or touched source in the same settled pass.
             let required_remake_failed =
                 failed && !skipped_required_read && self.options.keep_going;
+            let failed_optional_only = optional_remake_failed && !failed;
             let use_failed_source_clocks =
-                !remake_question && ((optional_remake_failed && !failed) || required_remake_failed);
+                !remake_question && (failed_optional_only || required_remake_failed);
             if !changed && use_failed_source_clocks {
                 // The failed pass also compares successful source records.
                 // Preserve the group's sample through later physical writes.
@@ -7235,21 +7236,21 @@ impl Engine {
                 None
             };
             if !changed
-                && required_remake_failed
-                && !remake_question
+                && use_failed_source_clocks
                 && let Some(completion) = failed_named_completion
                 && self.assumptions.is_none()
                 && read_files.iter().any(|(source, skip)| {
                     !*skip
-                        && !source.optional
+                        && source.optional == failed_optional_only
                         && !source.missing
                         && source.location.is_some()
-                        && failed_remakes.contains_key(source.name.as_slice())
+                        && (source.optional || failed_remakes.contains_key(source.name.as_slice()))
                         && self
                             .file_traversals
                             .outcome(self.aliases.resolve(&source.name))
                             .is_some_and(|outcome| {
-                                outcome.failed && !outcome.remake_failure.is_optional()
+                                outcome.failed
+                                    && (source.optional || !outcome.remake_failure.is_optional())
                             })
                 })
             {
