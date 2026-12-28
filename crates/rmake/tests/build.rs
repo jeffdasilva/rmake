@@ -3047,6 +3047,44 @@ fn inferred_secondaries_use_the_updating_parent_without_repeating_expansion() {
             "expand leaf.o-Y\nrmake: 'other' is up to date.\n:\n:\n:\n:\n:\n",
             "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y x y\n",
         ),
+        // -B forces the update, but the first inspection still does
+        // not choose the recipe scope of a later updating parent.
+        (
+            "-j2 -B out other leaf.o",
+            true,
+            10,
+            Some(5),
+            0,
+            "expand leaf.o-X\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nout x y x y\nmid=z Z leaf.o leaf.o\nother y z y z\n",
+        ),
+        (
+            "-j1 -B out other leaf.o",
+            true,
+            10,
+            Some(15),
+            0,
+            "expand leaf.o-X\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nout x y x y\nmid=z Z leaf.o leaf.o\nother y z y z\n",
+        ),
+        (
+            "-B -j2 -n out other leaf.o",
+            true,
+            10,
+            None,
+            0,
+            "expand leaf.o-X\n:\n:\n:\n:\n:\n:\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nout x y x y\nmid=z Z leaf.o leaf.o\nother y z y z\n",
+        ),
+        (
+            "-B -j2 -kq out other leaf.o",
+            true,
+            10,
+            None,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Y seed seed\n",
+        ),
         // A missing leaf can stay absent after a successful recipe.
         // Its inputs still participate in later freshness checks.
         (

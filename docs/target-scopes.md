@@ -79,7 +79,8 @@ For a local secondary selected by a pattern rule, the first inspection
 can expand the inputs under one parent while a later update uses another
 parent's variables. For example, an up-to-date goal can inspect `leaf.o`
 through `x`. A later request for `z` can build that same `leaf.o` under
-`z` without repeating the expansion. If the existing file was first
+`z` without repeating the expansion. Forcing an update with `-B` still
+uses the variables of the updating parent. If the existing file was first
 visited for its own update, subsequent consumers compare its settled
 clock. A simulated update under `-n` supplies the assumed-new clock.
 
