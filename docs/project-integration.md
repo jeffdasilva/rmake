@@ -371,6 +371,14 @@ unrelated staged file. Reinstall must reproduce the package and pass the
 installed command checks again. The pinned upstream install hook requires a
 staging path without spaces.
 
+The serial gzip profile also runs the upstream `install-exec` and
+`install-exec-hook` targets in a disposable stage. A private link command
+rejects the hard-link attempt for `uncompress`, so the hook must fall back to
+a relative symbolic link to the installed `gunzip`. Running the original hook
+again with the host link command must restore the hard link to the same
+`gunzip` inode. Both forms must decompress a frame produced by the staged
+rebuilt `gzip`, and a build no-op must preserve the installed commands.
+
 [GNU Patch 2.8](https://lists.gnu.org/archive/html/info-gnu/2025-03/msg00014.html)
 configures once per profile and builds through `lib`, `src` and `tests`. It watches
 `src/version.o` and `src/patch`. A version definition in `config.h` changes before
