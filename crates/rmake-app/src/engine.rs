@@ -9691,13 +9691,15 @@ impl Engine {
         self.marked_secondary(target) && self.plain_intermediate_input(target)
     }
 
-    // An explicit local .INTERMEDIATE has the same inspection and
-    // recipe-scope rules as a secondary. Cleanup eligibility remains
-    // separate, including the exemption for requested goals.
+    // A local .INTERMEDIATE with an explicit recipe, or a requested
+    // one with a local pattern, follows the secondary inspection rules.
+    // Eligibility for cleanup remains separate.
     fn scoped_intermediate_input(&self, target: &[u8]) -> bool {
         self.secondary_input(target)
             || (self.special(b".INTERMEDIATE", target, false)
-                && self.local_secondary_rule(target)
+                && (self.local_secondary_rule(target)
+                    || self.inferred_secondary_rule(target)
+                    || self.first_secondary_search(target))
                 && self.plain_intermediate_input(target))
     }
 
@@ -10133,7 +10135,12 @@ impl Engine {
             && self.active_makefile_remake.is_none()
             && self.local_implicit_context()
             && self.update_queue_is_idle()
-            && self.marked_secondary(name)
+            // A command goal is already exempt from cleanup. Its earlier
+            // inspection can still select a pattern under another parent.
+            && (self.marked_secondary(name)
+                || (self.has_requested_goal_name(name)
+                    && self.special(b".INTERMEDIATE", name, false)
+                    && !self.has_explicit_recipe(name)))
     }
 
     // A later command goal can still be inspected through an earlier
