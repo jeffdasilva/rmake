@@ -121,6 +121,95 @@ fn database_distinguishes_absent_archives_from_their_missing_members() {
 }
 
 #[test]
+fn database_keeps_static_pattern_names_after_reader_failure() {
+    let missing = "missing target pattern";
+    let literal = "target pattern contains no '%'";
+    let multiple = "multiple target patterns";
+    let cases = [
+        ("", missing, (0, 0, 0)),
+        ("all", literal, (0, 0, 1)),
+        ("././nopercent", literal, (1, 10, 1)),
+        (r"escaped\%", literal, (2, 19, 2)),
+        ("./first first", multiple, (1, 6, 2)),
+        (r"escaped\% a%", multiple, (2, 13, 2)),
+        ("lib(%.o aux.o)", multiple, (2, 20, 2)),
+        ("lib( ././%.o .//other)", multiple, (2, 20, 2)),
+        ("lib( name.o )", literal, (1, 12, 1)),
+        ("lib( ./// )", literal, (1, 8, 1)),
+        ("lib(a .///)", literal, (1, 7, 1)),
+    ];
+    for nested in [false, true] {
+        let mut baseline = None;
+        for (pattern, message, expected_change) in cases {
+            let declaration = format!("all: {pattern}: $(file >>seen,prerequisites)\n");
+            let reader = if nested {
+                "$(eval $(eval $(file <patterns.mk)))\n"
+            } else {
+                &declaration
+            };
+            let source = format!("$(file >>seen,read)\n{reader}$(file >>seen,after)\n");
+            let project = Project::new(source.as_bytes());
+            if nested {
+                project.file("patterns.mk", declaration.as_bytes(), 1_600_000_000, 0);
+            }
+            let result = project.command().args(["-j1", "-p"]).output().unwrap();
+            assert_eq!(result.status.code(), Some(2));
+            assert_eq!(
+                result.stderr,
+                format!("Makefile:2: *** {message}.  Stop.\n").as_bytes()
+            );
+            assert_eq!(
+                fs::read(project.0.join("seen")).unwrap(),
+                b"read\nprerequisites\n"
+            );
+
+            let stdout = String::from_utf8(result.stdout).unwrap();
+            let [strings, storage, lookups] =
+                [" strings = ", " storage = ", " lookups = "].map(|field| {
+                    stdout
+                        .split_once(field)
+                        .unwrap()
+                        .1
+                        .split_ascii_whitespace()
+                        .next()
+                        .unwrap()
+                        .parse::<usize>()
+                        .unwrap()
+                });
+            // The configured include prefix contributes a platform-specific
+            // number of bytes. GNU's deltas from the empty pattern are fixed.
+            let (base_strings, base_storage, base_lookups) =
+                *baseline.get_or_insert((strings, storage, lookups));
+            assert_eq!(
+                (
+                    strings - base_strings,
+                    storage - base_storage,
+                    lookups - base_lookups
+                ),
+                expected_change,
+                "{nested}: {pattern}"
+            );
+        }
+    }
+}
+
+#[test]
+fn static_pattern_accepts_an_archive_group_with_one_member() {
+    for pattern in ["lib.a(%.o)", "lib.a( %.o )", "./lib.a( .//%.o )"] {
+        let source = format!("lib.a(alpha.o): {pattern}: ; @$(file >>seen,$@($%):$*):\n");
+        let project = Project::new(source.as_bytes());
+        let result = project.command().output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"lib.a(alpha.o):alpha\n"
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
 fn database_clocks_follow_timezone_changed_by_a_loaded_module() {
     let project = Project::new(b"load ./clock_shift.so\ntarget:\nsource:\n");
     fs::write(
