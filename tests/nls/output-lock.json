@@ -307,6 +307,192 @@
         "ENOLCK",
         "fr_FR.UTF-8"
       ]
+    },
+  {
+    "id": "nls-output-lock-reader-fatal-target-c-merged",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j2",
+      "--jobserver-style=pipe",
+      "-Otarget",
+      "--sync-mutex=fnm:mutex"
+    ],
+    "environment": {
+      "LC_ALL": "C",
+      "LANG": "C",
+      "LANGUAGE": "C",
+      "LD_PRELOAD": "./lock_errno.so"
+    },
+    "files": {
+      "Makefile": "242866696c65203e3e7365656e2c6265666f7265290a2428696e666f2062756666657265642d6265666f7265290a24286572726f72207265616465722d666174616c290a616c6c3a3b40242866696c65203e3e7365656e2c756e6578706563746564293a0a",
+      "mutex": "626f72726f7765640a",
+      "seen": "616e63686f720a"
+    },
+    "modules": [
+      {
+        "source": "lock_errno.c",
+        "filename": "lock_errno.so",
+        "defines": []
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "fcntl(): @OS_DETAIL@\nbuffered-before\nMakefile:3: *** reader-fatal.  Stop.\nmake: warning: Cannot acquire output lock, disabling output sync.\n",
+      "stderr": "",
+      "seen": "anchor\nbefore\n"
+    },
+    "output": "merged",
+    "errno_fact": [
+      "ENOLCK",
+      "C"
+    ]
+  },
+  {
+    "id": "nls-output-lock-reader-fatal-line-ja-separate",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j2",
+      "--jobserver-style=pipe",
+      "-Oline",
+      "--sync-mutex=fnm:mutex"
+    ],
+    "environment": {
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANG": "fr_FR.UTF-8",
+      "LANGUAGE": "ja",
+      "LD_PRELOAD": "./lock_errno.so"
+    },
+    "files": {
+      "Makefile": "242866696c65203e3e7365656e2c6265666f7265290a2428696e666f2062756666657265642d6265666f7265290a24286572726f72207265616465722d666174616c290a616c6c3a3b40242866696c65203e3e7365656e2c756e6578706563746564293a0a",
+      "mutex": "626f72726f7765640a",
+      "seen": "616e63686f720a"
+    },
+    "modules": [
+      {
+        "source": "lock_errno.c",
+        "filename": "lock_errno.so",
+        "defines": []
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "buffered-before\n",
+      "stderr": "fcntl(): @OS_DETAIL@\nMakefile:3: *** reader-fatal.  中止.\nmake: 警告: 出力ロックを取得できないので、出力同期を無効にします。\n",
+      "seen": "anchor\nbefore\n"
+    },
+    "errno_fact": [
+      "ENOLCK",
+      "fr_FR.UTF-8"
+    ]
+  },
+  {
+    "id": "nls-output-lock-recipe-fatal-recurse-c-separate",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j2",
+      "--jobserver-style=pipe",
+      "-Orecurse",
+      "--sync-mutex=fnm:mutex"
+    ],
+    "environment": {
+      "LC_ALL": "C",
+      "LANG": "C",
+      "LANGUAGE": "C",
+      "LD_PRELOAD": "./lock_errno.so"
+    },
+    "files": {
+      "Makefile": "616c6c3a3b40242866696c65203e3e7365656e2c6265666f7265292428696e666f2062756666657265642d6265666f72652924286572726f72207265636970652d666174616c293a0a",
+      "mutex": "626f72726f7765640a",
+      "seen": "616e63686f720a"
+    },
+    "modules": [
+      {
+        "source": "lock_errno.c",
+        "filename": "lock_errno.so",
+        "defines": []
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "buffered-before\n",
+      "stderr": "fcntl(): @OS_DETAIL@\nMakefile:1: *** recipe-fatal.  Stop.\nmake: warning: Cannot acquire output lock, disabling output sync.\n",
+      "seen": "anchor\nbefore\n"
+    },
+    "errno_fact": [
+      "ENOLCK",
+      "C"
+    ]
+  },
+  {
+    "id": "nls-output-lock-recipe-fatal-recurse-ja-merged",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j2",
+      "--jobserver-style=pipe",
+      "-Orecurse",
+      "--sync-mutex=fnm:mutex"
+    ],
+    "environment": {
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANG": "fr_FR.UTF-8",
+      "LANGUAGE": "ja",
+      "LD_PRELOAD": "./lock_errno.so"
+    },
+    "files": {
+      "Makefile": "616c6c3a3b40242866696c65203e3e7365656e2c6265666f7265292428696e666f2062756666657265642d6265666f72652924286572726f72207265636970652d666174616c293a0a",
+      "mutex": "626f72726f7765640a",
+      "seen": "616e63686f720a"
+    },
+    "modules": [
+      {
+        "source": "lock_errno.c",
+        "filename": "lock_errno.so",
+        "defines": []
+      }
+    ],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "fcntl(): @OS_DETAIL@\nbuffered-before\nMakefile:1: *** recipe-fatal.  中止.\nmake: 警告: 出力ロックを取得できないので、出力同期を無効にします。\n",
+      "stderr": "",
+      "seen": "anchor\nbefore\n"
+    },
+    "output": "merged",
+    "errno_fact": [
+      "ENOLCK",
+      "fr_FR.UTF-8"
+    ]
+  },
+  {
+    "id": "nls-output-lock-reader-fatal-target-c-normal-lock",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j2",
+      "--jobserver-style=pipe",
+      "-Otarget",
+      "--sync-mutex=fnm:mutex"
+    ],
+    "environment": {
+      "LC_ALL": "C",
+      "LANG": "C",
+      "LANGUAGE": "C"
+    },
+    "files": {
+      "Makefile": "242866696c65203e3e7365656e2c6265666f7265290a2428696e666f2062756666657265642d6265666f7265290a24286572726f72207265616465722d666174616c290a616c6c3a3b40242866696c65203e3e7365656e2c756e6578706563746564293a0a",
+      "mutex": "626f72726f7765640a",
+      "seen": "616e63686f720a"
+    },
+    "modules": [],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "buffered-before\n",
+      "stderr": "Makefile:3: *** reader-fatal.  Stop.\n",
+      "seen": "anchor\nbefore\n"
     }
+  }
   ]
 }
