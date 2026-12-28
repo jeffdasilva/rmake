@@ -83,6 +83,9 @@ through `x`. A later request for `z` can build that same `leaf.o` under
 uses the variables of the updating parent. If the existing file was first
 visited for its own update, subsequent consumers compare its settled
 clock. A simulated update under `-n` supplies the assumed-new clock.
+With `-W seed`, the assumed age belongs to `seed`. Once a recipe has
+updated an existing local secondary, later consumers compare the
+secondary's own clock even when its recipe leaves the file unchanged.
 
 A missing secondary can also be inspected before a command-line goal
 builds it. If the selected recipe succeeds without creating the file,

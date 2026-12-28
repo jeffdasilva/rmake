@@ -3047,6 +3047,53 @@ fn inferred_secondaries_use_the_updating_parent_without_repeating_expansion() {
             "expand leaf.o-Y\nrmake: 'other' is up to date.\n:\n:\n:\n:\n:\n",
             "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y x y\n",
         ),
+        // -W may apply to the selected input, another goal, or an
+        // unrelated name. A completed leaf keeps its own timestamp.
+        (
+            "-j2 -W seed y out other leaf.o",
+            false,
+            10,
+            Some(5),
+            0,
+            "expand leaf.o-Y\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\n",
+        ),
+        (
+            "-j1 -W unrelated out other leaf.o",
+            true,
+            10,
+            Some(5),
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+        (
+            "-j2 -kq -W unrelated out other leaf.o",
+            true,
+            10,
+            Some(5),
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 -W seed -W other out other leaf.o",
+            true,
+            10,
+            Some(5),
+            0,
+            "expand leaf.o-X\nrmake: 'other' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o \nmid=x X leaf.o leaf.o\nout x y \n",
+        ),
+        (
+            "-W seed -j2 out other leaf.o",
+            true,
+            10,
+            None,
+            0,
+            "expand leaf.o-X\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o \nmid=x X leaf.o leaf.o\nout x y \nmid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
         // -B forces the update, but the first inspection still does
         // not choose the recipe scope of a later updating parent.
         (
@@ -3277,6 +3324,35 @@ fn requested_inferred_intermediate_keeps_its_file_and_uses_the_updating_scope() 
         assert!(!project.0.join("x").exists());
         assert!(!project.0.join("z").exists());
     }
+}
+
+#[test]
+fn unrelated_assumed_clock_does_not_repeat_a_failed_secondary_search() {
+    let project = Project::new(INFERRED_SECONDARY_CLIENTS);
+    project.file("out", b"out", 1_600_000_020, 0);
+    project.file("other", b"other", 1_600_000_012, 0);
+    let result = project
+        .command()
+        .args([
+            "--jobserver-style=pipe",
+            "-j2",
+            "-W",
+            "unrelated",
+            "y",
+            "out",
+            "other",
+            "leaf.o",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(result.stdout, b"expand leaf.o-Y\nexpand leaf.o-Y\n");
+    assert_eq!(
+        result.stderr,
+        b"rmake: *** No rule to make target 'leaf.o', needed by 'y'.  Stop.\n"
+    );
+    assert!(!project.0.join("events").exists());
+    assert!(!project.0.join("leaf.o").exists());
 }
 
 #[test]
