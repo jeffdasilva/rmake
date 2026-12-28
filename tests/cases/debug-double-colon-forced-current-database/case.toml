@@ -1,0 +1,19 @@
+id = "debug-double-colon-forced-current-database"
+requirement = "diagnostics.double-colon-forced-current"
+candidate = "required"
+description = "Record secondary status only on the current double-colon declaration in a quiet database dump."
+provenance = "Original rmake fixed-clock fixture checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+all:: input
+secondary=yes
+all::
+secondary=no
+all:: newer
+secondary=no
+'''
+stderr = ""
