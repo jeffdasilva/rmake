@@ -19783,16 +19783,18 @@ impl Engine {
                         || (matches!(
                             completion,
                             DatabaseResult::PhysicalTouch | DatabaseResult::SimulatedTouch
-                        ) && self.explicit_touch_remake_group(target, rule)))
+                        ) && self.explicit_touch_remake_group(
+                            target,
+                            rule,
+                            completion == DatabaseResult::PhysicalTouch,
+                        )))
                         && rule.implicit_pattern.is_none()
                         && !rule.default_recipe
                         && rule.recipes.as_ref().is_some_and(|recipes| {
                             recipes.iter().all(|recipe| !recipe_is_recursive(recipe))
                         })
                         && self.file_traversals.outcome(target).is_some_and(|outcome| {
-                            outcome.terminal_verdict().is_none()
-                                && !outcome.fatal
-                                && outcome.time == Some(before)
+                            let recorded_clock = outcome.time == Some(before)
                                 && outcome.completion == CompletionTime::AssumeNew
                                 && (outcome.database_result == completion
                                     // The named head can retain its clock after touch.
@@ -19808,21 +19810,33 @@ impl Engine {
                                             .is_some_and(|branch| {
                                                 branch.completion == CompletionTime::AssumeNew
                                                     && branch.database_result == completion
-                                            })))
+                                            })));
+                            // Visiting another read member can settle the real touch.
+                            let observed_group_touch = completion == DatabaseResult::PhysicalTouch
+                                && rule.group.is_some()
+                                && !self.explicit_touch_remake_group(target, rule, false)
+                                && outcome.ran
+                                && outcome.completion == CompletionTime::Refresh
+                                && outcome.time.is_some_and(|after| after != before);
+                            outcome.terminal_verdict().is_none()
+                                && !outcome.fatal
+                                && (recorded_clock || observed_group_touch)
                         })
                 })
         })
     }
 
-    fn explicit_touch_remake_group(&self, target: &[u8], rule: &Rule) -> bool {
-        // The visited target supplies the clock when no sibling is a read source.
+    fn explicit_touch_remake_group(&self, target: &[u8], rule: &Rule, physical: bool) -> bool {
+        // A physical touch supplies a clock even with another read member.
         self.assumptions.is_none()
             && rule.group.as_ref().is_some_and(|group| {
                 group.double_id.is_none()
                     && group.implicit_identity.is_none()
-                    && group.targets.iter().all(|peer| {
-                        peer == target || !self.makefile_names.contains(self.aliases.resolve(peer))
-                    })
+                    && (physical
+                        || group.targets.iter().all(|peer| {
+                            peer == target
+                                || !self.makefile_names.contains(self.aliases.resolve(peer))
+                        }))
             })
     }
 
@@ -23430,7 +23444,7 @@ impl Engine {
                         && self.makefile_names.contains(target)
                         && self.has_requested_goal_name(target)
                         && (rule.group.is_none()
-                            || self.explicit_touch_remake_group(target, &rule)))
+                            || self.explicit_touch_remake_group(target, &rule, false)))
                         || (rule.group.is_none()
                             && !self.parallel_makefile_remakes
                             && branch.is_some_and(|ordinal| {
