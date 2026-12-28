@@ -83,6 +83,13 @@ through `x`. A later request for `z` can build that same `leaf.o` under
 visited for its own update, subsequent consumers compare its settled
 clock. A simulated update under `-n` supplies the assumed-new clock.
 
+A missing secondary can also be inspected before a command-line goal
+builds it. If the selected recipe succeeds without creating the file,
+later consumers still compare its inputs against their own clocks.
+In particular, the absent file alone does not make it a newer input
+in `$?`. A failed pattern search leaves the missing-rule diagnostic
+with the parent that actually needs the file.
+
 A directory search can also merge the logical name into an existing
 command-line file record without a matching `GPATH` entry. That destination
 uses its own scope until a consumer builds it. In a search that keeps the

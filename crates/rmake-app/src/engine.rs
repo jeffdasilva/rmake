@@ -9866,7 +9866,8 @@ impl Engine {
                 && (child.time.is_some() || !self.special(b".PHONY", name, false))
                 && (self.serial_secondary_input(name)
                     || self.serial_missing_intermediate(name, *child)
-                    || self.parallel_secondary_input(name))
+                    || self.parallel_secondary_input(name)
+                    || (child.time.is_none() && self.inferred_secondary_rule(name)))
         }) && self
             .file_traversals
             .visit(name)
@@ -9936,6 +9937,7 @@ impl Engine {
                 || (visit.existing_intermediate == Some(false)
                     && self.scoped_intermediate_input(name)
                     && (self.idle_local_secondary(name)
+                        || self.inferred_secondary_rule(name)
                         || (self.ordinary_implicit_update()
                             && self.has_explicit_recipe(name)
                             && self.secondary_search_route_supported(name)))))
@@ -10049,14 +10051,21 @@ impl Engine {
     }
 
     fn missing_requested_secondary(&self, target: &[u8]) -> bool {
-        self.has_requested_goal_name(target)
-            && !self.remaking
-            && self.active_makefile_remake.is_none()
-            && ((self.local_implicit_context()
-                && !self.options.touch
-                && (self.serial_goal_execution() || self.idle_query()))
-                || (self.update_queue_is_idle() && self.local_secondary_rule(target))
-                || (self.can_inspect_searched_goal()
+        if !self.has_requested_goal_name(target)
+            || self.remaking
+            || self.active_makefile_remake.is_some()
+            || !self.scoped_intermediate_input(target)
+        {
+            return false;
+        }
+        if self.inferred_secondary_rule(target) || self.first_secondary_search(target) {
+            return self.modified(target).is_none();
+        }
+        ((self.local_implicit_context()
+            && !self.options.touch
+            && (self.serial_goal_execution() || self.idle_query()))
+            || (self.update_queue_is_idle() && self.local_secondary_rule(target))
+            || (self.can_inspect_searched_goal()
                     && self.assumptions.is_none()
                     && !self.options.check_symlink_times
                     && self.shuffle.preserves_order()
@@ -10070,7 +10079,6 @@ impl Engine {
                         || (self.has_explicit_recipe(target)
                             && self.file_traversals.visit(target).is_none()
                             && !self.path_observations.contains_key(target)))))
-            && self.scoped_intermediate_input(target)
             && self.database.rules.get(target).is_some_and(|rule| {
                 !rule.record_only
                     && rule.implicit_pattern.is_none()
@@ -10128,12 +10136,46 @@ impl Engine {
             && self.marked_secondary(name)
     }
 
+    // A later command goal can still be inspected through an earlier
+    // edge. Once a search fails, leave the next visit to the ordinary
+    // missing-rule path so it names the right parent in the diagnostic.
+    fn first_secondary_search(&self, name: &[u8]) -> bool {
+        if self.file_traversals.visit(name).is_some()
+            || !self.local_inferred_secondary(name)
+            || self.special(b".PHONY", name, false)
+            || self
+                .database
+                .rules
+                .get(name)
+                .is_some_and(|rule| rule.recipes.is_some())
+        {
+            return false;
+        }
+        let candidates = self.database.implicit_candidates(name);
+        let [candidate] = candidates.as_slice() else {
+            return false;
+        };
+        candidate.rule.grouped_targets().is_none() && candidate.rule.recipes.is_some()
+    }
+
+    fn inferred_secondary_rule(&self, name: &[u8]) -> bool {
+        self.local_inferred_secondary(name)
+            && self.database.rules.get(name).is_some_and(|rule| {
+                !rule.record_only
+                    && rule.implicit_pattern.is_some()
+                    && rule.group.is_none()
+                    && rule.double_colon.is_none()
+                    && rule.recipes.is_some()
+            })
+    }
+
     fn inspected_local_secondary(&self, name: &[u8]) -> bool {
         self.inspected_implicit_input_time(name).is_some() && self.local_inferred_secondary(name)
     }
 
-    // Once a direct visit has settled an existing file, later clients
-    // compare its own clock. A dry run supplies the simulated clock.
+    // A direct visit can settle an existing file. A dry run can
+    // also supply a simulated clock for a missing file, while a query
+    // can stop on a prerequisite before the file itself is updated.
     fn settled_inferred_secondary(&self, name: &[u8]) -> bool {
         let Some(child) = self.file_traversals.outcome(name) else {
             return false;
@@ -10141,9 +10183,12 @@ impl Engine {
         !child.failed
             && self.local_inferred_secondary(name)
             && self.file_traversals.visit(name).is_some_and(|visit| {
-                visit.existing_intermediate == Some(true)
+                (visit.existing_intermediate == Some(true)
                     && ((child.ran_refresh() && !visit.inspected_existing)
-                        || child.completion == CompletionTime::AssumeNew)
+                        || child.completion == CompletionTime::AssumeNew))
+                    || (visit.existing_intermediate == Some(false)
+                        && child.completion == CompletionTime::AssumeNew
+                        && !child.question_outdated)
             })
             && self.database.rules.get(name).is_some_and(|rule| {
                 rule.implicit_pattern.is_some()
@@ -10187,7 +10232,7 @@ impl Engine {
             && self.marked_intermediate(parent.target);
         let inspected_named_local = !existing
             && parent.branch.is_none()
-            && self.marked_intermediate(parent.target)
+            && (self.marked_intermediate(parent.target) || self.inferred_secondary_rule(target))
             && self.missing_requested_secondary(target);
         if inspected_named_local
             || ((inspected_inferred || inspected_alias)
@@ -18217,9 +18262,11 @@ impl Engine {
             // An inspection of an absent file can activate its scope before
             // the first update records whether it existed. That update can
             // still inherit from a different intermediate.
-            let inspected_missing =
-                visit.existing_intermediate.is_none() && self.idle_local_secondary(target);
-            let inspected_local = self.inspected_local_secondary(target);
+            let inferred_missing =
+                visit.existing_intermediate.is_none() && self.inferred_secondary_rule(target);
+            let inspected_missing = inferred_missing
+                || (visit.existing_intermediate.is_none() && self.idle_local_secondary(target));
+            let inspected_local = inferred_missing || self.inspected_local_secondary(target);
             if (visit.existing_intermediate != Some(true) && !inspected_missing)
                 || (self.always_make() && !self.local_secondary_rule(target))
                 || !self.scoped_intermediate_input(target)
@@ -18260,6 +18307,8 @@ impl Engine {
             // on its own account, even among siblings of one consumer.
             // A direct edge from the same consumer does not replace
             // the scope of its earlier intermediate prerequisite.
+            // An existing sibling may have inspected a missing input
+            // against its own clock without needing the recipe.
             let updating_parent = inspected_local
                 && self
                     .file_traversals
@@ -18267,6 +18316,11 @@ impl Engine {
                     .and_then(|visit| visit.parent.as_ref())
                     .is_none_or(|owner| owner.target != parent.target)
                 && (parent_goal
+                    || (inferred_missing
+                        && self
+                            .file_traversals
+                            .visit(&previous.target)
+                            .is_some_and(|visit| visit.existing_intermediate == Some(true)))
                     || self
                         .file_traversals
                         .visit(parent.target)
