@@ -1,0 +1,12 @@
+id = "intermediate-parallel-inferred-vpath-before-wait"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "An inferred prerequisite with a VPATH-selected input starts before the first wait barrier."
+provenance = "Original fixture using bounded worker coordination, checked against independent GNU Make 4.4.1 runs. The differential snapshot compares the selected output paths."
+args = ["-rR", "--no-print-directory", "-j2"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 0
+stdout = "done\nrm x.mid\n"
+stderr = ""
