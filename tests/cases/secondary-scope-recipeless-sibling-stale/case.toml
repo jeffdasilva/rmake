@@ -1,0 +1,12 @@
+id = "secondary-scope-recipeless-sibling-stale"
+requirement = "scope.secondary-retained"
+candidate = "required"
+description = "A named recipe-less secondary reuses its last sibling's scope and still invalidates the later stale goal."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "first", "second"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "seed seed-RIGHT\n"
+stderr = ""
