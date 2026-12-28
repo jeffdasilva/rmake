@@ -1226,6 +1226,14 @@ This also applies if the [client started the archive recipe](../tests/cases/rule
 A [member reported earlier](../tests/cases/rule-double-merged-report-member/Makefile)
 keeps its original position.
 
+A consumer can also reach that completed recipe before the original goal
+resumes the chain. It can [use an unvisited input](../tests/cases/rule-double-held-consumer-record/Makefile)
+or [stay current](../tests/cases/rule-double-held-consumer-vpath/Makefile)
+without starting a later declaration. A new [permanent name](../tests/cases/rule-double-held-consumer-permanent/Makefile)
+applies to the next declaration even when the consumer visits first.
+A [conflicting rule](../tests/cases/rule-double-held-consumer-explicit/Makefile)
+still stops the rename.
+
 When the shared intermediate is already visible while its recipe runs,
 the waiting goal rechecks the physical input as well. An input newer than
 the goal can force a rebuild even if the recipe left the intermediate at

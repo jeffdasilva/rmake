@@ -17772,12 +17772,10 @@ impl Engine {
             // command line. The parent reads the first declaration even
             // when the last declaration finishes during this call.
             let earlier_goal = state.depth == 0 && depth != 0;
-            // A repeat can reach a completed first recipe before the
-            // original goal resumes the chain. Like a prerequisite,
-            // the repeat searches before starting the next declaration.
-            // A permanent name carries through to that declaration, but
-            // an unvisited input takes over without the remaining recipes.
-            let repeated_head = visit == BuildVisit::RepeatedDeclarations
+            // Either a repeated goal or a consumer can reach the completed
+            // first recipe before the original goal resumes the chain.
+            // Search before starting the next declaration in both cases.
+            let search_head = (earlier_goal || visit == BuildVisit::RepeatedDeclarations)
                 && state.awaiting_recipe
                 && state.depth == 0
                 && state.active == Some(0)
@@ -17798,7 +17796,7 @@ impl Engine {
                     return outcome;
                 }
             }
-            if repeated_head
+            if search_head
                 && !self.parallel_jobs.contains_key(target)
                 && let Some(head) = self.file_traversals.outcome(target).copied()
                 && let Some(search) = self.parallel_head_search(target, head, true)
