@@ -435,8 +435,19 @@ generate a dependency on that staged header, and a repeated build must
 preserve the module and its inputs. The staged GNU Make and the selected
 driver both load the same module and check its callback result and
 `.LOADED` entry. The SDK stays in the disposable stage.
-The native AArch64 glibc job runs that FIFO profile with the optimized
-rmake build and retains the full comparison report.
+
+The SDK campaign runs the serial and FIFO GNU Make profiles. The FIFO profile
+also updates the public header in its source tree and stages it through
+upstream `install-includeHEADERS`. A query must recognize the changed header
+and the retained module must still report its original result. The next build
+must recompile and relink using the generated dependency on the staged header.
+The staged GNU Make and the selected driver must both report the new header
+value, and a final no-op must preserve the refreshed files. To build its
+module with another compiler, pass `--gnu-sdk-module --case
+gnu-make-4.4.1-parallel-fifo --cc /path/to/cc` to `tools/integration.py`.
+
+The native AArch64 glibc job runs the ordinary GNU Make FIFO integration
+profile with the optimized rmake build and retains the comparison report.
 
 In the GNU Make FIFO profile, the upstream documentation recipe also updates
 `version.texi` from a controlled source date. A directory blocks the final
