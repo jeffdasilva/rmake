@@ -36,7 +36,8 @@ LUA_PROFILES = ('lua-5.4.9', 'lua-5.4.9-parallel-fifo')
 GNU_SDK_FIFO = 'gnu-make-4.4.1-parallel-fifo'
 GNU_SDK_PROFILES = ('gnu-make-4.4.1', GNU_SDK_FIFO)
 ZLIB_SHARED = 'zlib-1.3.2-staged-shared'
-ZLIB_PROFILES = ('zlib-1.3.2', 'zlib-1.3.2-parallel-relink', ZLIB_SHARED)
+ZLIB_OUT_OF_TREE = 'zlib-1.3.2-out-of-tree'
+ZLIB_PROFILES = ('zlib-1.3.2', 'zlib-1.3.2-parallel-relink', ZLIB_OUT_OF_TREE, ZLIB_SHARED)
 PATCH_PROFILES = ('patch-2.8', 'patch-2.8-parallel-fifo')
 ALTERNATE_CC_PROFILES = ('xxhash-0.8.3', 'bzip2-1.0.8', 'bzip2-1.0.8-parallel-fifo',
                          *LUA_PROFILES, *ZLIB_PROFILES, *PATCH_PROFILES)
@@ -1367,17 +1368,35 @@ def makeflag_word(value):
     return ''.join('\\' + char if char in ' \t\\' else char for char in value)
 
 
-def check_patch_submakes(runtime, command, children, calls):
-    # Automake's top-level all recurses once into all-recursive. Its lib
-    # directory repeats that pattern before invoking all-am locally.
-    expected = ((1, '.', 'all-recursive'), (2, 'lib', 'all'), (3, 'lib', 'all-recursive'),
-                (4, 'lib', 'all-am'), (2, 'src', 'all'), (2, 'tests', 'all'), (2, '.', 'all-am'))
+def check_patch_submakes(runtime, command, children, calls, *, recover_config=False):
+    goal = command[-1]
+    # Automake's recursive targets differ when installing one or both payloads.
+    if goal == 'install':
+        expected = (
+            (1, '.', 'install-recursive'), (2, 'lib', 'install'),
+            (3, 'lib', 'install-recursive'), (4, 'lib', 'install-am'),
+            (5, 'lib', 'install-exec-am install-data-am'),
+            (2, 'src', 'install'), (3, 'src', 'install-exec-am install-data-am'),
+            (2, 'tests', 'install'), (3, 'tests', 'install-exec-am install-data-am'),
+            (2, '.', 'install-am'), (3, '.', 'install-exec-am install-data-am'),
+        )
+    elif goal == 'uninstall':
+        expected = ((1, 'lib', 'uninstall'), (2, 'lib', 'uninstall-am'),
+                    (1, 'src', 'uninstall'), (1, 'tests', 'uninstall'), (1, '.', 'uninstall-am'))
+    elif goal in ('all', 'install-exec'):
+        recursive, local = f'{goal}-recursive', f'{goal}-am'
+        expected = ((1, '.', recursive), (2, 'lib', goal), (3, 'lib', recursive),
+                    (4, 'lib', local), (2, 'src', goal), (2, 'tests', goal), (2, '.', local))
+        if recover_config:
+            expected = ((1, '.', 'stamp-h1'), *expected)
+    else:
+        raise h.HarnessError('unexpected GNU Patch top-level target')
     if len(calls) != len(expected):
         raise h.HarnessError('unexpected number of GNU Patch submakes')
     assignments = [makeflag_word(arg) for arg in command[1:] if '=' in arg and not arg.startswith('-')]
     for call, (level, workdir, goal) in zip(calls, expected):
         if (call['level'], call['workdir'], call['argv'], call['binary']) != (
-                str(level), workdir, [goal], str(children[level - 1])):
+                str(level), workdir, goal.split(), str(children[level - 1])):
             raise h.HarnessError('unexpected GNU Patch submake driver, level, directory or arguments')
         if 'error' in call:
             raise h.HarnessError('GNU Patch jobserver: ' + call['error'])
@@ -1387,7 +1406,8 @@ def check_patch_submakes(runtime, command, children, calls):
             raise h.HarnessError('GNU Patch jobserver changed during recursion')
         # Each recursive level reverses the exported Make assignments.
         ordered = reversed(assignments) if level % 2 else assignments
-        flags = f's {command[1]} -Orecurse --jobserver-auth={makeflag_word(fifo)} --no-print-directory -- '
+        short_flags = 'ks' if '-k' in command else 's'
+        flags = f'{short_flags} {command[1]} -Orecurse --jobserver-auth={makeflag_word(fifo)} --no-print-directory -- '
         if call['flags'] != flags + ' '.join(ordered):
             raise h.HarnessError('unexpected GNU Patch submake flags')
 
@@ -1486,6 +1506,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 or relink.intersection([recovery_name, *recovery['preserve']])):
             raise h.HarnessError('archive recovery requires distinct watched link targets')
         expected_steps += 3 if relink else 2
+    if project['id'] == ZLIB_OUT_OF_TREE:
+        expected_steps += 6
     if configuration is not None:
         expected_steps += 1
         row['configuration_command'] = [str(runtime / 'bin/make'), *configuration['args']]
@@ -1546,6 +1568,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     if bzip2_samples:
         expected_steps += 3
     staged = project.get('staged_install')
+    patch_stage = project['id'] == 'patch-2.8-parallel-fifo'
+    if patch_stage:
+        expected_steps += 4
     uninstall = None
     alias_retry = project['id'] == ZLIB_SHARED and not (install_retry or zlib_consumer)
     if alias_retry:
@@ -1609,10 +1634,11 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     drivers = [(binary, ()) for binary in binaries]
     if mixed_patch:
         gnu = binaries[0]
-        drivers = [(gnu, (gnu,) * 4), (gnu, (gnu,) * 4)]
+        drivers = [(gnu, (gnu,) * 5), (gnu, (gnu,) * 5)]
         if len(binaries) == 3:
             candidate = binaries[2]
-            drivers.extend([(gnu, (candidate, gnu) * 2), (candidate, (gnu, candidate) * 2)])
+            drivers.extend([(gnu, (candidate, gnu, candidate, gnu, candidate)),
+                            (candidate, (gnu, candidate, gnu, candidate, gnu))])
         row['submake_probe_sha256'] = h.sha256_file(LUA_SUBMAKE)
     for index, (binary, children) in enumerate(drivers):
         guard_gnu = (stop_on_unexpected_gnu or install_retry or zlib_consumer or mixed_patch) and index < 2
@@ -1667,7 +1693,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                 raise h.HarnessError(label + ': status/process bounds')
             if children:
                 if arguments[0] == command[0]:
-                    check_patch_submakes(runtime, command, children, calls)
+                    check_patch_submakes(runtime, arguments, children, calls,
+                                         recover_config=label == 'recover-config-header')
                 elif calls:
                     raise h.HarnessError(label + ': unexpected GNU Patch submakes during executable smoke')
             stdout = expected_stdout.get(label)
@@ -1739,6 +1766,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             rebuilt = {name: (runtime / 'work' / name).stat().st_mtime_ns for name in project['watched']}
             run['mtime_witness'] = {'fresh': fresh, 'noop': noop, 'header': stamp, 'rebuilt': rebuilt}
             check(freshness_errors(fresh, noop, rebuilt))
+            if project['id'] == ZLIB_OUT_OF_TREE:
+                run['relative_source_retry'] = zlib_relative_source_retry(
+                    step, runtime / 'work', rebuilt_observation.filesystem, command, project['watched'])
             if sdk_module and not sdk_refresh:
                 run['sdk_module_witness'] = staged_sdk_module(
                     step, runtime / 'work', rebuilt_observation.filesystem, command, project['sdk_compiler'])
@@ -1790,6 +1820,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             if bzip2_samples:
                 run['release_sample_recovery'] = bzip2_release_sample_retry(
                     step, runtime / 'work', smoke.filesystem, command)
+            if patch_stage:
+                run['staged_patch_install'] = patch_staged_install(
+                    step, project, runtime / 'work', steps[-1], command)
             if recovery is not None:
                 witness = {}
                 run['missing_output_witness'] = witness
@@ -2090,6 +2123,91 @@ def link_retry_campaign(project, fixture, runtime, binaries, plan, parts, *, mix
     return row
 
 
+PATCH_STAGE = Path('patch stage')
+PATCH_STAGE_PREFIX = PATCH_STAGE / 'usr/local'
+PATCH_STAGE_BIN = PATCH_STAGE_PREFIX / 'bin'
+PATCH_STAGE_MANUAL = PATCH_STAGE_PREFIX / 'share/man/man1/patch.1'
+
+
+def patch_stage_streams(work):
+    bin_dir = os.fsencode(work / PATCH_STAGE_BIN)
+    manual = os.fsencode(work / PATCH_STAGE_MANUAL)
+    manual_dir = os.fsencode(work / PATCH_STAGE_MANUAL.parent)
+
+    def recursive(goal, library=b'', data=b''):
+        return (b'Making ' + goal + b' in lib\nMaking ' + goal + b' in src\n' + library
+                + b'Making ' + goal + b' in tests\n' + data)
+
+    mkdir_bin = b" /usr/bin/mkdir -p '" + bin_dir + b"'\n"
+    failed_out = recursive(b'install', mkdir_bin, (
+        b" /usr/bin/mkdir -p '" + manual_dir + b"'\n"
+        b" /usr/bin/install -c -m 644 'patch.man' '" + manual + b"'\n"))
+    failed_err = (
+        b"/usr/bin/mkdir: cannot create directory '" + bin_dir + b"': File exists\n"
+        b"make[3]: *** [Makefile:1665: install-binPROGRAMS] Error 1\n"
+        b"make[3]: Target 'install-exec-am' not remade because of errors.\n"
+        b"make[2]: *** [Makefile:1843: install-am] Error 2\n"
+        b"make[2]: Target 'install' not remade because of errors.\n"
+        b"make[1]: *** [Makefile:1798: install-recursive] Error 1\n"
+        b"make: *** [Makefile:2104: install] Error 2\n")
+    exec_out = recursive(b'install-exec', mkdir_bin + b"  /usr/bin/install -c patch '" + bin_dir + b"'\n")
+    uninstall_out = recursive(b'uninstall', b" ( cd '" + bin_dir + b"' && rm -f patch )\n",
+                              b" ( cd '" + manual_dir + b"' && rm -f patch.1 )\n")
+    return failed_out, failed_err, exec_out, uninstall_out
+
+
+def patch_staged_install(step, project, work, baseline, command):
+    guard = work / PATCH_STAGE_BIN
+    guard.parent.mkdir(parents=True)
+    guard.write_bytes(b'owned Patch staging obstruction\n')
+    build = retained_file_metadata(work, (*project['watched'], 'patch.man'))
+    blocked = retained_file_metadata(work, (str(PATCH_STAGE_BIN),))
+    contents = baseline.filesystem
+    manual_key = 'work/' + str(PATCH_STAGE_MANUAL)
+    bin_key = 'work/' + str(PATCH_STAGE_BIN)
+    patch_key = bin_key + '/patch'
+    staged_dirs = {
+        'work/' + str(path): {'type': 'directory', 'mode': 0o755}
+        for path in PATCH_STAGE_MANUAL.parents if path.is_relative_to(PATCH_STAGE)
+    }
+    staged_manual = dict(contents['work/patch.man'], mode=0o644)
+    failed_out, failed_err, exec_out, uninstall_out = patch_stage_streams(work)
+    install = [*command[:-1], f'DESTDIR={work / PATCH_STAGE}']
+    expected_failure = (contents | staged_dirs | h.snapshot({bin_key: guard})
+                        | {manual_key: staged_manual})
+    failed = step('patch-install-failed', [*install, '-k', 'install'], expected_status=2)
+    if (failed.stdout != failed_out or failed.stderr != failed_err or failed.filesystem != expected_failure
+            or retained_file_metadata(work, blocked) != blocked or retained_file_metadata(work, build) != build):
+        raise h.HarnessError('failed recursive Patch install must preserve the blocker and install only the manual')
+    manual = retained_file_metadata(work, (str(PATCH_STAGE_MANUAL),))
+
+    guard.unlink()
+    expected_install = contents | staged_dirs | {
+        bin_key: {'type': 'directory', 'mode': 0o755},
+        manual_key: staged_manual,
+        patch_key: dict(contents['work/src/patch'], mode=0o755),
+    }
+    retried = step('patch-install-exec', [*install, 'install-exec'])
+    manual_after = retained_file_metadata(work, manual)
+    if (retried.stdout != exec_out or retried.stderr or retried.filesystem != expected_install
+            or manual_after != manual or retained_file_metadata(work, build) != build):
+        raise h.HarnessError('Patch install-exec retry must stage the executable and retain the manual')
+    smoke_command = list(project['smoke'])
+    smoke_command[-1] = smoke_command[-1].replace('./src/patch', shlex.quote('./' + str(PATCH_STAGE_BIN / 'patch')))
+    smoke = step('patch-install-smoke', smoke_command, 10)
+    if (not validate_smoke(smoke, baseline.stdout) or smoke.filesystem != retried.filesystem
+            or retained_file_metadata(work, manual) != manual):
+        raise h.HarnessError('staged Patch executable must apply the same patch without modifying installed files')
+
+    removed = step('patch-uninstall', [*install, 'uninstall'])
+    expected_uninstall = contents | staged_dirs | {bin_key: {'type': 'directory', 'mode': 0o755}}
+    if (removed.stdout != uninstall_out or removed.stderr or removed.filesystem != expected_uninstall
+            or retained_file_metadata(work, build) != build):
+        raise h.HarnessError('recursive Patch uninstall must remove both staged files and preserve the build')
+    return {'blocker': blocked, 'manual_before_retry': manual, 'manual_after_retry': manual_after,
+            'build': build, 'installed_patch': expected_install[patch_key]['sha256']}
+
+
 def configuration_campaign(project, fixture, runtime, binaries, parts, *, stop_on_unexpected_gnu=False):
     profile = project['configuration']
     case = h.Case(fixture, project['id'], 'integration.real-projects', 'required', (), 90, profile['environment'], {})
@@ -2135,6 +2253,53 @@ def configuration_campaign(project, fixture, runtime, binaries, parts, *, stop_o
     row['passed'] = not any(run['errors'] for run in row['runs']) and not any(
         fields for pair in row['differences'] for fields in pair)
     return row
+
+
+def zlib_relative_source_retry(step, work, files, command, watched):
+    source = work / 'adler32.c'
+    build = work / 'build'
+    before = retained_file_metadata(work, [str(path.relative_to(work)) for path in build.iterdir()])
+    target = command[-1]
+    explicit_source = ['-W', '../adler32.c']
+    query = step('relative-source-query', [*command[:-1], '-q', *explicit_source, target], expected_status=1)
+    local = step('build-directory-query', [*command[:-1], '-q', '-W', 'adler32.c', target])
+    plan = step('relative-source-plan', [*command[:-1], '-n', *explicit_source, target])
+    expected_recipes = (b' -c -o adler32.o ../adler32.c', b'ar rcsD libz.a ', b'(ranlib libz.a || true)',
+                        b' -o example ', b' -o minigzip ')
+    recipes = plan.stdout.splitlines(keepends=True)
+    if (any(value.stdout or value.stderr or value.filesystem != files for value in (query, local))
+            or plan.stderr or plan.filesystem != files or len(recipes) != len(expected_recipes)
+            or any(part not in recipe for part, recipe in zip(expected_recipes, recipes))
+            or retained_file_metadata(work, before) != before):
+        raise h.HarnessError('what-if must select one relative object and its archive and executable recipes')
+
+    source_mode = stat.S_IMODE(source.stat().st_mode)
+    contents = source.read_bytes()
+    source.unlink()
+    missing = dict(files)
+    del missing['work/adler32.c']
+    failed = step('relative-source-missing', command, expected_status=2)
+    if (failed.stdout or failed.stderr != b"make: *** No rule to make target '../adler32.c', needed by 'adler32.o'.  Stop.\n"
+            or failed.filesystem != missing or retained_file_metadata(work, before) != before):
+        raise h.HarnessError('missing relative source must report the actual dependency and preserve all outputs')
+    source.write_bytes(contents)
+    source.chmod(source_mode)
+
+    retried = step('relative-source-retry', command)
+    after = retained_file_metadata(work, before)
+    watched = set(watched)
+    stale = sorted(name for name in watched if after[name]['mtime_ns'] <= before[name]['mtime_ns'])
+    changed = sorted(name for name in before.keys() - watched if after[name] != before[name])
+    # The archive's ranlib recipe is printed only by dry-run.
+    visible_recipes = b''.join(recipes[:2] + recipes[3:])
+    if retried.stdout != visible_recipes or retried.stderr or retried.filesystem != files or stale or changed:
+        raise h.HarnessError(f'restored relative source must rebuild only the planned outputs: {stale=}, {changed=}')
+    warm = step('relative-source-noop', command)
+    if (warm.stdout != b"make: Nothing to be done for 'static'.\n" or warm.stderr
+            or warm.filesystem != files
+            or retained_file_metadata(work, after) != after):
+        raise h.HarnessError('recovered out-of-tree build must remain unchanged through no-op')
+    return {'before': before, 'after': after, 'rebuilt': sorted(watched)}
 
 
 def main(argv=None, *, verify_reference=None):
@@ -2327,6 +2492,10 @@ def main(argv=None, *, verify_reference=None):
             report['runtime_root'] = str(runtime)
             for project, source in selected:
                 fixture = extract(source, archives[source['id']], root / (project['id'] + '-source'))
+                configure_root = fixture
+                if project['id'] == ZLIB_OUT_OF_TREE:
+                    configure_root = fixture / 'build'
+                    configure_root.mkdir()
                 prepare = root / (project['id'] + '-prepare'); prepare.mkdir()
                 for name in ('home', 'tmp'): (prepare / name).mkdir()
                 configure_env = {**plan['environment'], 'CC': str(compiler), 'CFLAGS': '-O1 -g0'}
@@ -2345,7 +2514,7 @@ def main(argv=None, *, verify_reference=None):
                         (module / name).write_bytes(source_file.read_bytes())
                 preparation = None
                 if project.get('configure'):
-                    out, err, status, limit, leftovers = h.capture(project['configure'], fixture, environment, 60)
+                    out, err, status, limit, leftovers = h.capture(project['configure'], configure_root, environment, 60)
                     prepared = {'stdout_hex': out.hex(), 'stderr_hex': err.hex(), 'status': status,
                                 'limit': limit, 'leftovers': leftovers}
                     configured_cc = None
@@ -2360,7 +2529,7 @@ def main(argv=None, *, verify_reference=None):
                     elif launcher is not None and configured_cc is None:
                         error = 'GNU gzip configure did not select one consistent compiler in its recursive Makefiles'
                     elif args.cc is not None and project['id'] in ZLIB_PROFILES and not zlib_compiler_matches(
-                            fixture / 'Makefile', compiler, shared='staged_install' in project):
+                            configure_root / 'Makefile', compiler, shared='staged_install' in project):
                         error = 'zlib configure did not select the requested compiler and link command'
                     elif args.cc is not None and project['id'] in PATCH_PROFILES and not patch_compiler_matches(
                             fixture, compiler):
