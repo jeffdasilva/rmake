@@ -7,6 +7,7 @@ import argparse
 import base64
 from contextlib import suppress
 import dataclasses
+import gzip
 import hashlib
 import http.client
 import io
@@ -23,6 +24,7 @@ import tempfile
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 
 import conformance as h
 import integration_records
@@ -1398,6 +1400,85 @@ def minizip_link_retry(step, work, files, command, watched):
     return {'archive_sha256': archive['sha256'], 'retained_build': retained, 'preserved_outputs': preserved}
 
 
+def gzip_document_matches(entry, source, mtime_ns):
+    if entry.get('type') != 'file':
+        return False
+    compressed = base64.b64decode(entry['content'])
+    if (compressed[:3] != b'\x1f\x8b\x08' or compressed[9:10] != b'\xff'
+            or int.from_bytes(compressed[4:8], 'little') != mtime_ns // 1_000_000_000):
+        return False
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as archive:
+            return archive.read(len(source) + 1) == source
+    except (EOFError, OSError, zlib.error):
+        return False
+
+
+def gzip_compressed_document_retry(step, work, files, command, watched):
+    archive_name = 'gzip.doc.gz'
+    archive_key = 'work/' + archive_name
+    if archive_key in files or archive_key + '-t' in files:
+        raise h.HarnessError('gzip documentation restart requires an unused compressed output')
+    document = work / 'gzip.doc'
+    original_document = document.read_bytes()
+    build = set(watched) | {path.name for path in work.glob('*.o')}
+    binary_metadata = retained_file_metadata(work, build)
+    make_document = [*command[:-1], archive_name]
+    generated = step('gzip-doc-generate', make_document)
+    initial = generated.filesystem.get(archive_key, {})
+    if (not validate_smoke(generated, b'') or not gzip_document_matches(initial, original_document, document.stat().st_mtime_ns)
+            or generated.filesystem != files | {archive_key: initial}
+            or retained_file_metadata(work, build) != binary_metadata):
+        raise h.HarnessError('gzip must compress its shipped document with the rebuilt executable')
+
+    retained = binary_metadata | retained_file_metadata(work, (archive_name,))
+    refreshed_document = original_document + b'\nGNU gzip compressed documentation refresh.\n'
+    document.write_bytes(refreshed_document)
+    # gzip records the input mtime from stdin. Keep that input reproducible
+    # across engines and use Make's what-if option to schedule the refresh.
+    stamp = SOURCE_TIME + 1_000_000_000
+    os.utime(document, ns=(stamp, stamp))
+    force_document = [*command[:-1], '-W', 'gzip.doc']
+    refreshed_tree = generated.filesystem | h.snapshot({'work/gzip.doc': document})
+    retained |= retained_file_metadata(work, ('gzip.doc',))
+
+    blocker = work / (archive_name + '-t')
+    blocker.mkdir()
+    marker = blocker / 'keep'
+    marker.write_bytes(b'owned gzip document obstruction\n')
+    marker_name = str(marker.relative_to(work))
+    before_failure = retained | retained_file_metadata(work, (marker_name,))
+    blocked = refreshed_tree | h.snapshot({archive_key + '-t': blocker})
+    failed = step('gzip-doc-generation-failed', [*force_document, archive_name], expected_status=2)
+    diagnostics = failed.stderr.splitlines()
+    if (failed.stdout or len(diagnostics) != 2 or not diagnostics[0].endswith(b'gzip.doc.gz-t: Is a directory')
+            or diagnostics[1] != b'make: *** [Makefile:2604: gzip.doc.gz] Error 1'
+            or failed.filesystem != blocked or retained_file_metadata(work, before_failure) != before_failure):
+        raise h.HarnessError('failed gzip document generation must preserve the current compressed document and build')
+
+    marker.unlink()
+    blocker.rmdir()
+    checked = step('gzip-doc-check-retry', [*force_document, 'check-local'])
+    current = checked.filesystem.get(archive_key, {})
+    expected = refreshed_tree | {archive_key: current}
+    metadata = retained_file_metadata(work, retained)
+    unchanged = {name: witness for name, witness in retained.items() if name != archive_name}
+    if (not validate_smoke(checked, b'') or not gzip_document_matches(current, refreshed_document, stamp)
+            or checked.filesystem != expected
+            or metadata[archive_name]['mtime_ns'] <= retained[archive_name]['mtime_ns']
+            or any(metadata[name] != witness for name, witness in unchanged.items())):
+        raise h.HarnessError('gzip check-local retry must refresh and verify the document without rebuilding gzip')
+
+    query = step('gzip-doc-current-query', [*command[:-1], '-q', archive_name])
+    noop = step('gzip-doc-noop', make_document)
+    if (not validate_smoke(query, b'') or not validate_smoke(noop, b'') or query.filesystem != expected
+            or noop.filesystem != expected or retained_file_metadata(work, metadata) != metadata):
+        raise h.HarnessError('recovered gzip document must be current and unchanged by query or build')
+    return {'initial_sha256': initial['sha256'], 'refreshed_sha256': current['sha256'],
+            'initial_archive': retained[archive_name], 'refreshed_archive': metadata[archive_name],
+            'input_mtime_ns': stamp, 'retained_build': binary_metadata}
+
+
 def configuration_errors(profile, value):
     errors = []
     if value.stderr or not configuration_stdout_matches(profile, value.stdout):
@@ -1551,6 +1632,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     minizip_recovery = project['id'] == 'zlib-1.3.2-parallel-relink'
     if minizip_recovery:
         expected_steps += 4
+    gzip_doc = project['id'] == 'gzip-1.14-parallel-fifo'
+    if gzip_doc:
+        expected_steps += 5
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -1860,6 +1944,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
                     project['watched'], environment['PATH'])
             if minizip_recovery:
                 run['minizip_link_recovery'] = minizip_link_retry(
+                    step, runtime / 'work', steps[-1].filesystem, command, project['watched'])
+            if gzip_doc:
+                run['compressed_document_retry'] = gzip_compressed_document_retry(
                     step, runtime / 'work', steps[-1].filesystem, command, project['watched'])
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
