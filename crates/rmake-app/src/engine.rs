@@ -600,6 +600,10 @@ enum SharedRecipe {
     // A command-line goal already started this same recipe. A later
     // occurrence still has its own visit and summary in the next pass.
     RepeatedGoal,
+    // This visit joined a running double-colon chain. The original
+    // visit owns commands from later declarations, even if this goal
+    // resumes them or starts their prerequisites on a later pass.
+    SharedDeclarations,
     Reported,
 }
 
@@ -7525,6 +7529,17 @@ impl Engine {
                     .is_some_and(|visit| visit.parent.is_none())
             {
                 SharedRecipe::RepeatedGoal
+            } else if already_done
+                && self
+                    .pending_double_colon
+                    .get(&goal)
+                    .is_some_and(|state| state.awaiting_recipe && !state.branches.is_empty())
+                && self
+                    .parallel_goal_rule(&goal)
+                    .and_then(Self::explicit_double_colon_head)
+                    .is_some()
+            {
+                SharedRecipe::SharedDeclarations
             } else {
                 SharedRecipe::None
             };
@@ -7634,7 +7649,8 @@ impl Engine {
                         0,
                         None,
                         visit,
-                        Some(&mut goal.started_command),
+                        (!matches!(goal.shared_recipe, SharedRecipe::SharedDeclarations))
+                            .then_some(&mut goal.started_command),
                     );
                     if self.forced_query_stop {
                         failed |= outcome.failed;

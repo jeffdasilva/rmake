@@ -1184,14 +1184,23 @@ The goal still uses the intermediate's recorded timestamp for `$?`.
 
 When a parallel goal starts the first recipe of a double-colon rule,
 another command-line occurrence can reach that name during the same
-scan. The first goal resumes the remaining declarations. A later
-consumer of an explicitly named prerequisite can use the completed
-first branch. A stem-only lookup with no previous prerequisite mention
+scan. The first goal keeps credit for commands in the remaining
+declarations. A later consumer of an explicitly named prerequisite can
+use the completed first branch. A stem-only lookup with no previous prerequisite mention
 can instead re-enter the chain. The [parallel build tests](../crates/rmake/tests/build.rs)
 hold the first recipe until a separate goal releases it, then compare
 recipe order and the summaries for repeated goals. A requested file
 can still undergo intermediate inspection and remains protected from
 cleanup.
+
+A [worker held between goal visits](../tests/cases/rule-double-held-failure/Makefile)
+can finish just before the repeated goal resumes the chain. The repeat
+still reports the first declaration, including when it starts a
+[generated prerequisite](../tests/cases/rule-double-held-generated/Makefile)
+or a [failing archive recipe](../tests/cases/rule-double-held-permanent/Makefile).
+The [Linux helper](../tests/cases/rule-double-held-failure/wait-head.sh)
+checks for the worker's exit before the next visit. A failed first
+declaration still [suppresses the summary](../tests/cases/rule-double-held-failed-head/Makefile).
 
 When the shared intermediate is already visible while its recipe runs,
 the waiting goal rechecks the physical input as well. An input newer than
