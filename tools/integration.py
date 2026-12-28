@@ -1479,6 +1479,77 @@ def gzip_compressed_document_retry(step, work, files, command, watched):
             'input_mtime_ns': stamp, 'retained_build': binary_metadata}
 
 
+def gnu_make_renamed_package_retry(step, project, work, files, smoke_baseline, noop_baseline, command):
+    prefix = 'renamed-stage'
+    if 'work/' + prefix in files:
+        raise h.HarnessError('renamed GNU Make package requires a fresh stage')
+    program = prefix + '/usr/local/bin/gmake'
+    man_directory = prefix + '/usr/local/share/man/man1'
+    manual = man_directory + '/gmake.1'
+    program_key, manual_key = 'work/' + program, 'work/' + manual
+    stage_root = 'work/' + prefix
+    bin_dirs = {str(parent): {'type': 'directory', 'mode': 0o755}
+                for parent in PurePosixPath(program_key).parents if parent.is_relative_to(stage_root)}
+    man_dirs = {str(parent): {'type': 'directory', 'mode': 0o755}
+                for parent in PurePosixPath(manual_key).parents if parent.is_relative_to(stage_root)}
+    build = set(project['watched']) | {'doc/make.1'}
+    build.update(str(path.relative_to(work)) for path in (work / 'src').glob('*.o'))
+    original = retained_file_metadata(work, build)
+    install = [*command[:-1], '-s', 'DESTDIR=' + prefix, 'program_transform_name=s,^,g,']
+
+    staged = step('gnu-package-install-gmake', [*install, 'install-binPROGRAMS'])
+    binary_stage = files | bin_dirs | {program_key: dict(files['work/make'], mode=0o755)}
+    if (staged.stderr or staged.filesystem != binary_stage or retained_file_metadata(work, original) != original):
+        raise h.HarnessError('GNU Make program install must stage only the renamed executable')
+
+    obstructing_path = work / man_directory
+    obstructing_path.parent.mkdir(parents=True)
+    obstructing_path.write_bytes(b'owned GNU Make manual directory obstruction\n')
+    unrelated = obstructing_path.with_name('keep')
+    unrelated.write_bytes(b'unowned GNU Make manual directory file\n')
+    unrelated_name = str(unrelated.relative_to(work))
+    retained = original | retained_file_metadata(work, (program, unrelated_name))
+    blocked = retained | retained_file_metadata(work, (man_directory,))
+    without_manual = binary_stage | man_dirs | h.snapshot({'work/' + unrelated_name: unrelated})
+    obstructed = without_manual | h.snapshot({'work/' + man_directory: obstructing_path})
+    failed = step('gnu-package-manual-blocked', [*install, 'install-man1'], expected_status=2)
+    diagnostic = failed.stderr.splitlines()
+    if (len(diagnostic) != 2
+            or not diagnostic[0].endswith(f"cannot create directory '{man_directory}': File exists".encode('ascii'))
+            or diagnostic[1] != b'make: *** [Makefile:916: install-man1] Error 1'
+            or failed.filesystem != obstructed or retained_file_metadata(work, blocked) != blocked):
+        raise h.HarnessError('failed manual install must preserve the renamed executable and blocked staging directory')
+
+    obstructing_path.unlink()
+    retry = step('gnu-package-manual-retry', [*install, 'install-man1'])
+    expected = without_manual | {manual_key: dict(files['work/doc/make.1'], mode=0o644)}
+    if (retry.stderr or retry.filesystem != expected or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('GNU Make manual retry must install the manual under the transformed name')
+
+    removed = step('gnu-package-uninstall-manual', [*install, 'uninstall-man'])
+    if (removed.stderr or removed.filesystem != without_manual
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('GNU Make manual uninstall must remove only the transformed manual')
+    smoke_command = list(project['smoke'])
+    smoke_command[-1] = smoke_command[-1].replace('./make', './' + program)
+    smoke = step('gnu-package-installed-smoke', smoke_command, 10)
+    if (not validate_smoke(smoke, smoke_baseline.stdout) or smoke.filesystem != without_manual
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('renamed installed GNU Make must run its smoke with the manual removed')
+
+    restored = step('gnu-package-manual-reinstall', [*install, 'install-man1'])
+    if (restored.stdout != retry.stdout or restored.stderr or restored.filesystem != expected
+            or retained_file_metadata(work, retained) != retained):
+        raise h.HarnessError('GNU Make manual reinstall must restore the same renamed package')
+    final = retained | retained_file_metadata(work, (manual,))
+    noop = step('gnu-package-build-noop', command)
+    if (noop.stdout != noop_baseline.stdout or noop.stderr != noop_baseline.stderr or noop.filesystem != expected
+            or retained_file_metadata(work, final) != final):
+        raise h.HarnessError('GNU Make build no-op must preserve the renamed package and built executable')
+    return {'program': program, 'manual': manual, 'program_sha256': expected[program_key]['sha256'],
+            'manual_sha256': expected[manual_key]['sha256'], 'retained_files': final}
+
+
 def configuration_errors(profile, value):
     errors = []
     if value.stderr or not configuration_stdout_matches(profile, value.stdout):
@@ -1635,6 +1706,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
     gzip_doc = project['id'] == 'gzip-1.14-parallel-fifo'
     if gzip_doc:
         expected_steps += 5
+    renamed_package = project['id'] == 'gnu-make-4.4.1'
+    if renamed_package:
+        expected_steps += 7
     recovery = project.get('missing_output_recovery')
     if recovery is not None:
         recovery_name = str(safe_name(recovery['output']))
@@ -1948,6 +2022,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             if gzip_doc:
                 run['compressed_document_retry'] = gzip_compressed_document_retry(
                     step, runtime / 'work', steps[-1].filesystem, command, project['watched'])
+            if renamed_package:
+                run['renamed_package_recovery'] = gnu_make_renamed_package_retry(
+                    step, project, runtime / 'work', steps[-1].filesystem, smoke, noop_observation, command)
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:
