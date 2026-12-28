@@ -71,12 +71,97 @@ been bound, subsequent visits reuse that scope. A consumer with two stale
 intermediate prerequisites still follows their declaration order and uses the
 first parent's scope for a shared inferred recipe. When the consumer stays
 current and a later command goal requests the unbuilt file directly, the
-goal can inherit the scope of the final inspection.
+goal can inherit the scope of the final inspection. A permanent `GPATH`
+rename carries that parent into a later goal using the original spelling.
+An explicit operand for the permanent file supplies its own scope.
+
+For a local secondary selected by a pattern rule, the first inspection
+can expand the inputs under one parent while a later update uses another
+parent's variables. For example, an up-to-date goal can inspect `leaf.o`
+through `x`. A later request for `z` can build that same `leaf.o` under
+`z` without repeating the expansion. Forcing an update with `-B` still
+uses the variables of the updating parent. If the existing file was first
+visited for its own update, subsequent consumers compare its settled
+clock. A simulated update under `-n` supplies the assumed-new clock.
+With `-W seed`, the assumed age belongs to `seed`. Once a recipe has
+updated an existing local secondary, later consumers compare the
+secondary's own clock even when its recipe leaves the file unchanged.
+
+A missing secondary can also be inspected before a command-line goal
+builds it. If the selected recipe succeeds without creating the file,
+later consumers still compare its inputs against their own clocks.
+In particular, the absent file alone does not make it a newer input
+in `$?`. A failed pattern search leaves the missing-rule diagnostic
+with the parent that actually needs the file.
+
+A requested local secondary without a recipe can also supply a
+freshness check through its prerequisites. With no implicit or default
+recipe available, a missing secondary alone does not force a consumer
+to run. A normal prerequisite newer than one consumer can still make
+that consumer stale while an order-only prerequisite cannot.
+
+When a local pattern builds an explicitly requested `.INTERMEDIATE`
+file, an earlier consumer can still inspect its inputs. The parent
+that needs the recipe supplies its variables. With `-W seed`, later
+consumers compare the requested file's own clock after its recipe
+runs. Requesting the file as a goal protects it from intermediate
+cleanup.
+
+A directory search can also merge the logical name into an existing
+command-line file record without a matching `GPATH` entry. That destination
+uses its own scope until a consumer builds it. In a search that keeps the
+logical name, only the winning directory matters. An unrelated `GPATH`
+entry has no effect, and a local file still shadows the search. If the
+file is missing everywhere, a later consumer can check the original inputs
+without repeating the named goal's secondary expansion.
+
+For example, suppose `out` depends on missing secondary files `x` and `y`,
+both of which depend on `leaf.o`. A search finds the command-line goal
+`src/leaf.o`. When `out` is current its inspection can expand the leaf's
+inputs in the goal's own scope. If another goal then checks `y`, the visit
+can run the leaf's recipe in the scope of `y`. A dry run can still expand
+the recipe and perform `file` effects. Touch mode uses the selected name
+and applies timestamps only to the files that need an update.
+
+When two goals inspect a shared missing secondary, a later goal can name
+one of the intermediates directly. For example, let `out` inspect `x` and
+`y`, and let `other` inspect `y` and `z`. If both goals stay current, a
+request for `z` can run the searched leaf's recipe in the scope of `z`
+even when the leaf expanded its prerequisites under `x`. Under `-q`, a
+previous query about `y` leaves the file absent. That absence alone does
+not make an otherwise current consumer expand its remaining recipes.
 
 A secondary expansion can prepare prerequisites under one parent before
 another consumer triggers the recipe. The recipe can inherit the later
 parent's scope while using the saved prerequisites, file-local bindings,
 and activated pattern declarations.
+
+The same distinction applies to local files under `-j`. For example, let
+`other` depend on `y .WAIT z` and give both intermediates a shared local
+`leaf.o`. If `other` stays current, a separate request for `z` can run
+the leaf recipe with the variables of `z` after it expanded inputs with
+those of `y`. A query can expand the recipe without advancing the file's
+clock. A successful touch counts as an update for subsequent consumers.
+
+An assumed timestamp affects the freshness check separately from variable
+inheritance. With `-W y`, the first pass can see that `y` is newer without
+visiting its recipe or expanding its inputs. Another parent can therefore
+expand a shared input first. A dry run can simulate an update without
+creating the input, which still cannot be newer than the assumed-new `y`.
+With `-o y`, a sibling's earlier observation of an existing shared input
+survives the visit through `y`.
+
+An explicit local `.INTERMEDIATE` can inherit its recipe scope from a
+different parent than the one that expanded its inputs. Its cleanup still
+depends on how the file was used. If a recipe creates `x`, `y` and `z`,
+naming `z` as a goal protects it when make removes the other newly created
+intermediates. A preexisting local input can supply its original clock
+even when a later visit refreshes the file.
+
+Cleanup of assumed-old intermediates remains open. With `.INTERMEDIATE: y`
+and `-o y`, GNU Make 4.4.1 can remove an existing `y` even when the
+requested goal does not use it. rmake currently retains that file.
+A dry run can also omit the corresponding `rm` line.
 
 ## Assignment timing and stored values
 
