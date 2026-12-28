@@ -777,10 +777,16 @@ and the timestamps seen after rereading. The
 [required grouped double-colon case](../tests/cases/include-remake-nested-required-group-double-dry-touch/Makefile)
 checks the same completion order with dry-run and touch. Without a recipe on
 the earlier include, the [optional query case](../tests/cases/include-remake-nested-optional-group-touch-query-no-reread/Makefile)
-stays in the original pass. The [verbose model](../tests/debug-output/remake-cache-phase.toml)
-also checks both visits around the grouped worker's completion. Exact verbose
-visit and pruning output still needs coverage with a running prerequisite
-across `.WAIT` or a grouped double-colon declaration.
+stays in the original pass. The [verbose models](../tests/debug-output/remake-cache-phase.toml)
+check the member visits across a running `.WAIT` prerequisite and a reaped
+grouped double-colon branch. A loaded unruled include can fall
+[before](../tests/cases/include-remake-group-touch-inert-read-before/Makefile)
+or [after](../tests/cases/include-remake-group-touch-inert-read-after/Makefile)
+the named read. A subsequent unruled read clears the mode before the peer
+finishes. An [additional unread grouped member](../tests/cases/include-remake-group-touch-unread-double-peer/Makefile)
+can share the same prerequisites. Multi-command continuations and a
+recipe-less earlier include under pure touch with a grouped double-colon
+rule still need qualification.
 
 Extend coverage of expanded source identities and combinations of load limits,
 grouped remakes, build modes and debug output. Tests now cover
