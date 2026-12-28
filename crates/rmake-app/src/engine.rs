@@ -9797,8 +9797,24 @@ impl Engine {
         .then_some(time)
     }
 
+    fn direct_local_secondary_goal(&self, name: &[u8]) -> bool {
+        self.has_requested_goal_name(name)
+            && self.serial_secondary_input(name)
+            && self.local_implicit_history_allowed()
+            && !self.special(b".PHONY", name, false)
+            && self
+                .file_traversals
+                .visit(name)
+                .is_some_and(|visit| visit.parent.is_none())
+    }
+
     fn recheck_intermediate(&self, name: &[u8], comparison: Option<SystemTime>) -> bool {
         self.completed_intermediate(name)
+            || (self
+                .file_traversals
+                .outcome(name)
+                .is_some_and(|child| child.time.is_none() && !child.failed && child.ran_refresh())
+                && self.direct_local_secondary_goal(name))
             || (comparison.is_some()
                 && self
                     .assumptions
@@ -20899,8 +20915,11 @@ impl Engine {
             self.file_traversals.set_outcome(target, result);
             return result;
         }
-        if grouped {
-            // Expansion is per file, not once for every peer traversal.
+        // Grouped peers share each file's expansion. A later prerequisite
+        // check of a completed missing secondary also reuses its expansion.
+        if grouped
+            || (had_secondary && before.is_none() && self.direct_local_secondary_goal(target))
+        {
             self.store_expanded_rule(target, rule.clone());
         }
         let group = rule.grouped_targets().map(|_| {
