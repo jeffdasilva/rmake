@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-grouped-query-touch-wait-required-suffix-failure"
+requirement = "includes.remake"
+candidate = "required"
+description = "A required include crosses a .WAIT barrier and starts the recipe of a later optional read. Keep-going reports the recipe failure and rereads the grouped peer at its original timestamp."
+provenance = "Original held-barrier failure reduced to an ordinary case and verified against two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-k", "-q", "-t", "child.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "pass [] value [old] order [anchor]\npass [1] value [new] order [anchor owner tail1]\n"
+stderr = "make: *** [Makefile:14: tail1.mk] Error 1\nMakefile:6: Failed to remake makefile 'tail2.mk'.\n"
