@@ -292,8 +292,14 @@ Two more dry runs use `-f src/Makefile` from the project root with
 member finds the library in `src` but leaves the local library missing.
 The plan must include the member command, the project's archive recipe
 and `ranlib`. Adding `GPATH=src` keeps the searched name and plans only
-the member update to `src/liblua.a`. The gate records all four commands
-and checks that the recovered interpreter is untouched.
+the member update to `src/liblua.a`.
+
+Three further `GPATH` runs mark `src/lcode.o` newer. With `-W liblua.a`,
+visiting the member first must now plan the archive recipe and `ranlib`
+for `src/liblua.a` too. An earlier goal for `liblua.a` or `-o liblua.a`
+keeps that file complete. Only the member command remains in those two
+plans. The gate records all seven commands and checks that the recovered
+interpreter is untouched.
 The library, companion `luac` executable and existing object files must retain
 their identity and timestamps.
 

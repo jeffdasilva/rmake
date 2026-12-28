@@ -2031,8 +2031,12 @@ relink the recovered interpreter. The local archive fixtures also check a
 and a [skipped member](../tests/cases/archive-assumed-clock-skipped-member/Makefile).
 Lua also checks that a [tentative archive search](../tests/cases/archive-assumed-clock-vpath-rebuild/Makefile)
 still plans a local rebuild, with a [permanent search](../tests/cases/archive-assumed-clock-gpath-member/Makefile)
-as a control. Declared archive rules under `GPATH` can still run unexpectedly
-with `-o` or after a prior visit to a `-W` archive.
+as a control. With a newer object under `GPATH`, the archive recipe runs
+for an [unvisited archive](../tests/cases/archive-assumed-clock-gpath-pending/Makefile).
+It stays suppressed after [a prior goal](../tests/cases/archive-assumed-clock-gpath-cached-query/Makefile)
+or [an old-file option](../tests/cases/archive-assumed-clock-gpath-old/Makefile).
+These checks cover ordinary archive rules. Grouped and double-colon
+archive declarations still need separate qualification.
 
 The [recursive Lua retry check](project-integration.md#recursive-link-failure-and-retry)
 compares a failed link over the pipe and FIFO jobservers. It requires the
