@@ -22891,7 +22891,6 @@ impl Engine {
         }
         if !outcome.failed
             && !outcome.question_outdated
-            && group.is_none()
             && self.database.database_history().is_some()
             && self
                 .archive_reads
@@ -22899,8 +22898,8 @@ impl Engine {
                 .as_ref()
                 .is_some_and(|reads| !reads.unchecked_member_times.is_empty())
         {
-            // The final prerequisite comparison follows the checks made while
-            // updating each dependency. A missing archive never supplied a
+            // The final comparison revisits the recipe owner's prerequisites,
+            // including for a grouped rule. A missing archive never supplied a
             // cached member timestamp for this last read.
             for dependency in &recipe_rule.dependencies {
                 let name = dependency.name.as_slice();

@@ -388,6 +388,39 @@ fn archive_timestamp_reads_preserve_pruning_during_makefile_rebuild() {
 }
 
 #[test]
+fn database_compares_grouped_archive_inputs_for_the_recipe_owner() {
+    for (goal, lookups, owner_inputs) in [("all", 43, "first.o"), ("peer", 47, "first.o second.o")]
+    {
+        let project = Project::new(
+            b"all peer &: lib.a(first.o) ; @$(file >>seen,owner:$@:$^):\n\
+              peer: lib.a(second.o)\n\
+              lib.a(first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n",
+        );
+        project.file("seen", b"anchor\n", 1_600_000_000, 0);
+        let output = project
+            .command()
+            .args(["-j1", "-p", goal])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            stats.lines().next().unwrap(),
+            format!("# Load=8/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"),
+            "{goal}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            format!("anchor\nlib.a(first.o)\nlib.a(second.o)\nowner:{goal}:{owner_inputs}\n")
+                .as_bytes()
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
 fn database_observes_each_archive_prerequisite_without_revisiting_an_idle_wait() {
     let two_members =
         b"prior\nlib.a(first.o)\nlib.a(second.o)\ntail()\nparent:first.o second.o tail\n";
