@@ -22545,13 +22545,7 @@ impl Engine {
             } else {
                 self.observe_updated(dependency, child)
             };
-            if first
-                && unknown_archive
-                && !pending
-                && !child.failed
-                && !child.question_outdated
-                && !self.parallel_graph()
-            {
+            if first && unknown_archive && !pending && !child.failed && !child.question_outdated {
                 // A new edge to a completed member still compares its age
                 // after the visit. An absent container left no cached time.
                 self.record_unchecked_archive_lookup(dependency);
@@ -22563,6 +22557,11 @@ impl Engine {
                     self.record_unchecked_archive_lookup(dependency);
                 }
                 self.record_unchecked_archive_lookup(dependency);
+                if self.options.keep_going && !self.parallel_graph() {
+                    // A serial keep-going query continues with the edge's
+                    // change comparison even after it knows the result.
+                    self.record_unchecked_archive_lookup(dependency);
+                }
             }
             if observe_recipe_less {
                 // GNU checks for a change during this visit before comparing
