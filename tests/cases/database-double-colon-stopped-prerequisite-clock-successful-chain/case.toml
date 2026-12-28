@@ -1,0 +1,20 @@
+id = "database-double-colon-stopped-prerequisite-clock-successful-chain"
+requirement = "diagnostics.double-colon-stopped-prerequisite-clock"
+candidate = "required"
+description = "A completed declaration chain exposes the final physical clock."
+provenance = "Original rmake fixed-clock fixture checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 8
+
+[expected]
+exit_code = 0
+stdout = '''
+child status=0
+all::
+#  Last modified 2020-09-13 12:26:48
+#  File has been updated.
+all:: older
+#  Last modified 2020-09-13 12:26:48
+#  File has been updated.
+'''
+stderr = ""
