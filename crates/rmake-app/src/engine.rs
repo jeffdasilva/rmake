@@ -549,6 +549,8 @@ struct Outcome {
     debug_serial_group_peer: bool,
     debug_reentered_double_colon: bool,
     replayed_double_colon_goal_failure: bool,
+    // An input record took over the completed first declaration.
+    repeated_input_merge: bool,
 }
 
 impl Outcome {
@@ -597,6 +599,13 @@ struct DeferredQueryTail {
 enum SharedRecipe {
     None,
     Waiting,
+    // A command-line goal already started this same recipe. A later
+    // occurrence still has its own visit and summary in the next pass.
+    RepeatedGoal,
+    // This visit joined a running double-colon chain. The original
+    // visit owns commands from later declarations, even if this goal
+    // resumes them or starts their prerequisites on a later pass.
+    SharedDeclarations,
     Reported,
 }
 
@@ -1262,7 +1271,7 @@ struct MovedArchiveRecord {
 }
 
 enum MergedGoalReport {
-    CompletedSource(Vec<u8>),
+    CompletedSource { name: Vec<u8>, had_recipe: bool },
     CompletedVisitedSource(Vec<u8>),
     UnattemptedDestination,
 }
@@ -1272,6 +1281,7 @@ struct MergedGoalOwners {
     source: FileRecordId,
     destination: FileRecordId,
     destination_unattempted: bool,
+    source_had_recipe: bool,
 }
 
 struct TargetReads<'a> {
@@ -1751,6 +1761,7 @@ impl RuleState {
 enum BuildVisit {
     Ordinary,
     InitialGoal,
+    RepeatedDeclarations,
     NamedRemakeWithoutPoll,
     RemakeAfterWait,
     GoalPassStart,
@@ -1800,12 +1811,22 @@ struct DoubleColonState {
     awaiting_recipe: bool,
 }
 
+enum ParallelHeadSearch {
+    Permanent(Vec<u8>),
+    MergeWithInput,
+}
+
 struct SyntheticDoubleColonTail {
     assumed_time: Option<SystemTime>,
     head: Outcome,
 }
 
 impl DoubleColonState {
+    fn merge_with_input(&mut self) {
+        self.branches.clear();
+        self.combined.repeated_input_merge = true;
+    }
+
     fn single_active_branch(&self) -> bool {
         self.active.is_none_or(|ordinal| ordinal == 0) && self.branches.is_empty()
     }
@@ -7720,6 +7741,25 @@ impl Engine {
                     .is_some_and(|parent| self.graph_pending(parent));
             let shared_recipe = if shared_parent.is_some() {
                 SharedRecipe::Waiting
+            } else if entered_running
+                && self.ordinary_parallel_goal(&goal)
+                && self
+                    .file_traversals
+                    .visit(self.aliases.resolve(&goal))
+                    .is_some_and(|visit| visit.parent.is_none())
+            {
+                SharedRecipe::RepeatedGoal
+            } else if already_done
+                && self
+                    .pending_double_colon
+                    .get(&goal)
+                    .is_some_and(|state| state.awaiting_recipe && !state.branches.is_empty())
+                && self
+                    .parallel_goal_rule(&goal)
+                    .and_then(Self::explicit_double_colon_head)
+                    .is_some()
+            {
+                SharedRecipe::SharedDeclarations
             } else {
                 SharedRecipe::None
             };
@@ -7811,14 +7851,19 @@ impl Engine {
             self.graph_epoch = self.graph_epoch.wrapping_add(1);
             let pass_epoch = self.graph_epoch;
             let mut first_goal = true;
+            let mut ready_summary = false;
+            let mut merged_reports = HashMap::new();
             for goal in &mut requested {
                 let deferred = !stopped_on_failure
                     && !fatal
                     && self.graph_abort.is_none()
                     && self.queued_query_tail(&goal.name);
                 if self.graph_pending(&goal.name) || deferred {
+                    let repeated = matches!(goal.shared_recipe, SharedRecipe::SharedDeclarations);
                     let visit = if first_goal {
                         BuildVisit::GoalPassStart
+                    } else if repeated {
+                        BuildVisit::RepeatedDeclarations
                     } else {
                         BuildVisit::Ordinary
                     };
@@ -7828,7 +7873,7 @@ impl Engine {
                         0,
                         None,
                         visit,
-                        Some(&mut goal.started_command),
+                        (!repeated).then_some(&mut goal.started_command),
                     );
                     if self.forced_query_stop {
                         failed |= outcome.failed;
@@ -7838,10 +7883,23 @@ impl Engine {
                     if self.options.question {
                         self.ordinary_queries.record(outcome.first_branch_verdict);
                     }
-                    if !self.pending(&goal.name)
-                        && !self.queued_query_tail(&goal.name)
-                        && (outcome.late_input_failed || self.options.question)
+                    let settled = !self.pending(&goal.name) && !self.queued_query_tail(&goal.name);
+                    // The merged input has no later declaration to wait for.
+                    // Report it at the repeat, before an earlier consumer
+                    // resumes its own recipe or reports that it is current.
+                    if settled
+                        && self.debug_pass != last_goal_pass
+                        && visit == BuildVisit::RepeatedDeclarations
+                        && outcome.repeated_input_merge
+                        && !outcome.failed
+                        && !outcome.fatal
                     {
+                        let observed = self.observe_updated(&goal.name, outcome);
+                        self.report_goal(&goal.name, false, observed, true);
+                        merged_reports.insert(goal.name.as_slice(), observed);
+                        goal.shared_recipe = SharedRecipe::Reported;
+                    }
+                    if settled && (outcome.late_input_failed || self.options.question) {
                         failed |= outcome.failed;
                         self.ordinary_queries.record(outcome.goal_verdict());
                     }
@@ -7852,10 +7910,21 @@ impl Engine {
                     if !goal.already_done && !goal.awaiting_recipe {
                         goal.awaiting_recipe = self.goal_recipe_waiting(&goal.name);
                     }
+                    // A goal that settled without running a command still
+                    // needs its summary in the final scan. Keep any repeated
+                    // goal after that summary in command-line order.
+                    ready_summary |= settled && !goal.started_command;
+                } else if matches!(goal.shared_recipe, SharedRecipe::SharedDeclarations)
+                    && self.graph_abort.is_none()
+                    && let Some(&observed) = merged_reports.get(goal.name.as_slice())
+                {
+                    // Only replay a summary already emitted by a repeat in
+                    // this pass. A consumer can also finish the merge, but
+                    // its own summary must then keep its earlier position.
+                    self.report_goal(&goal.name, false, observed, true);
+                    goal.shared_recipe = SharedRecipe::Reported;
                 } else if self.debug_pass != last_goal_pass
-                    && matches!(goal.shared_recipe, SharedRecipe::Waiting)
-                    && let Some(&outcome) = self.file_traversals.outcome(&goal.name)
-                    && self.shared_goal_parent(&goal.name, outcome).is_some()
+                    && let Some(outcome) = self.shared_recipe_visit(goal, ready_summary)
                 {
                     // Visit the recipe started by an earlier goal at its own
                     // position in this pass. Once the child finishes, report
@@ -7942,6 +8011,12 @@ impl Engine {
             } else {
                 self.observe_updated(&goal.name, outcome)
             };
+            if matches!(goal.shared_recipe, SharedRecipe::RepeatedGoal)
+                && !outcome.failed
+                && self.graph_abort.is_none()
+            {
+                self.debug_cached_prerequisite_visit(&goal.name, 0, outcome);
+            }
             // The earlier goal still visits each declaration after a later
             // implicit rule completes the chain at prerequisite depth.
             if outcome.debug_reentered_double_colon
@@ -9813,6 +9888,24 @@ impl Engine {
         );
     }
 
+    fn shared_recipe_visit(&self, goal: &RequestedGoal, ready_summary: bool) -> Option<Outcome> {
+        match goal.shared_recipe {
+            SharedRecipe::Waiting => {
+                let outcome = *self.file_traversals.outcome(&goal.name)?;
+                self.shared_goal_parent(&goal.name, outcome)?;
+                Some(outcome)
+            }
+            SharedRecipe::RepeatedGoal if !ready_summary && self.graph_abort.is_none() => {
+                // The first goal may already have moved the file to its
+                // permanent name during this pass.
+                let name = self.aliases.resolve(&goal.name);
+                let outcome = *self.file_traversals.outcome(name)?;
+                (!outcome.failed && !outcome.fatal).then_some(outcome)
+            }
+            _ => None,
+        }
+    }
+
     fn settled_goal_parent(&self, name: &[u8], outcome: Outcome) -> Option<&[u8]> {
         if !outcome.ran_refresh()
             || self.output.debug_mask() != crate::debug::Mask::NONE
@@ -9875,6 +9968,14 @@ impl Engine {
     }
 
     fn report_goal(&self, goal: &[u8], started_command: bool, outcome: Outcome, cached: bool) {
+        // Keep the invocation verdict separate from the successful first
+        // declaration reported by a repeated goal under keep-going.
+        let outcome = if started_command {
+            outcome
+        } else {
+            self.successful_parallel_goal_head(goal, outcome)
+                .unwrap_or(outcome)
+        };
         if outcome.fatal || (outcome.failed && cached) {
             return;
         }
@@ -9938,7 +10039,7 @@ impl Engine {
             };
             let completed_source = match merged_report {
                 Some(
-                    MergedGoalReport::CompletedSource(name)
+                    MergedGoalReport::CompletedSource { name, .. }
                     | MergedGoalReport::CompletedVisitedSource(name),
                 ) => Some(name.as_slice()),
                 _ => None,
@@ -9968,7 +10069,7 @@ impl Engine {
             {
                 return;
             }
-            let has_recipe = rule.is_some_and(|rule| {
+            let declared_recipe = rule.is_some_and(|rule| {
                 rule.recipes.is_some()
                     || rule.double_colon.as_ref().is_some_and(|branches| {
                         if outcome.time.is_some()
@@ -9983,21 +10084,24 @@ impl Engine {
                             && merged_report.is_none()
                             && !self.aliases.contains_source_or_destination(goal)
                             && rmake_core::filenames::archive_parts(goal).is_none()
-                            && branches.iter().all(|branch| {
-                                branch.group.is_none()
-                                    && branch.stem.is_none()
-                                    && branch.secondary.is_none()
-                                    && branch.implicit_pattern.is_none()
-                                    && !branch.default_recipe
-                            })
+                            && let Some(head) = Self::explicit_double_colon_head(rule)
                         {
                             // A previous prerequisite or goal visit does not
                             // change which declaration supplies the summary.
-                            return branches.first().is_some_and(|head| head.recipes.is_some());
+                            return head.recipes.is_some();
                         }
                         branches.iter().any(|branch| branch.recipes.is_some())
                     })
-            }) && !self.special(b".PHONY", identity, false);
+            });
+            // The queued source keeps its own recipe state even when its
+            // new name already has a recipe in the destination record.
+            let has_recipe = match merged_report {
+                Some(MergedGoalReport::CompletedSource { had_recipe, .. }) => *had_recipe,
+                _ => self
+                    .parallel_goal_rule(goal)
+                    .and_then(Self::explicit_double_colon_head)
+                    .map_or(declared_recipe, |head| head.recipes.is_some()),
+            } && !self.special(b".PHONY", identity, false);
             let goal = reported_goal;
             let message = if has_recipe {
                 rmake_core::messages::Message::UpToDate(goal)
@@ -12673,11 +12777,12 @@ impl Engine {
             } else {
                 Vec::new()
             };
+            let reported = self.parallel_declaration_path(&target).unwrap_or(&target);
             let message = if let Some((code, source)) = error_code.zip(source.strip_suffix(b": ")) {
                 crate::messages::system(rmake_core::messages::Message::RecipeError {
                     prefix: if job.ignore { b"" } else { b"*** " },
                     source,
-                    target: &target,
+                    target: reported,
                     code,
                     ignored: &ignored,
                     suffix: self.shuffle.suffix(),
@@ -12687,7 +12792,7 @@ impl Engine {
                     if job.ignore { b"".as_slice() } else { b"*** " },
                     b"[",
                     &source,
-                    &target,
+                    reported,
                     b"] ",
                     &error,
                     &ignored,
@@ -13194,15 +13299,30 @@ impl Engine {
                 && (self.gpath_match(archive, path) || self.other_file_record(path, archive))
             {
                 let name = [path.as_slice(), b"(", member, b")"].concat();
-                let settled_container =
-                    if location.container_time.is_some() && self.gpath_match(archive, path) {
-                        self.settled_archive_record(archive)
+                let (settled_container, merged_owners) =
+                    if location.container_time.is_none() || !self.gpath_match(archive, path) {
+                        (None, None)
+                    } else if let Some(source) = self.completed_assumed_archive(archive, path) {
+                        let owners = self.database.file_records.id(path).map(|destination| {
+                            MergedGoalOwners {
+                                source,
+                                destination,
+                                destination_unattempted: true,
+                                source_had_recipe: self
+                                    .database
+                                    .rules
+                                    .get(archive)
+                                    .is_some_and(|rule| rule.recipes.is_some()),
+                            }
+                        });
+                        (Some(source), owners)
                     } else {
-                        None
+                        let settled = self.settled_archive_record(archive);
+                        let merged = settled
+                            .and_then(|_| self.late_goal_merge_owners(archive, path))
+                            .filter(|owners| owners.destination_unattempted);
+                        (settled, merged)
                     };
-                let merged_owners = settled_container
-                    .and_then(|_| self.late_goal_merge_owners(archive, path))
-                    .filter(|owners| owners.destination_unattempted);
                 let retained_owner = if self.database.file_records.contains(path) {
                     merged_owners.map(|owners| owners.destination)
                 } else {
@@ -13216,7 +13336,14 @@ impl Engine {
                     history.intern(path);
                     history.intern(&name);
                 }
-                self.rename_search_record(archive, path)?;
+                if self.aliases.resolve(archive) == path {
+                    // The member reentered an already renamed archive. Remove
+                    // that temporary key without turning the original rename
+                    // into a merge that would silence a later goal summary.
+                    self.database.file_records.rename(archive, path);
+                } else {
+                    self.rename_search_record(archive, path)?;
+                }
                 if let Some(owner) = retained_owner
                     && let Some(mut outcome) = self.file_traversals.remove_outcome(archive)
                 {
@@ -13227,6 +13354,12 @@ impl Engine {
                     if let Some(owners) = merged_owners {
                         outcome.database_result = DatabaseResult::MergedUnvisitedFile;
                         self.record_merged_goal_reports(owners, path);
+                    } else if let Some(considered) = &mut self.debug_considered
+                        && considered.remove(archive)
+                    {
+                        // A fresh rename keeps the current pass's visit. A merge
+                        // leaves the destination's own consideration unchanged.
+                        considered.insert(path.clone());
                     }
                     self.file_traversals.set_outcome(path, outcome);
                     self.archive_reads
@@ -13356,7 +13489,7 @@ impl Engine {
                 && name.len() > request.len()
                 && !reopened_phony
                 && self.ordinary_implicit_update()
-                && !self.parallel_graph()
+                && (!self.parallel_graph() || self.parallel_search_goal(request))
                 && !self.special(b".PHONY", &name, false)
                 && self.vpath_searchable(&name)
                 && !self.path_observations.contains_key(&name)
@@ -13373,6 +13506,43 @@ impl Engine {
                 .insert(name.clone(), Some((None, time)));
             return Ok(Some(name));
         }
+    }
+
+    fn completed_assumed_archive(&mut self, archive: &[u8], path: &[u8]) -> Option<FileRecordId> {
+        self.assumed_time(archive)?;
+        if self.file_traversals.has_outcome(path)
+            || self.assumed_time(path).is_some()
+            || [archive, path].into_iter().any(|name| {
+                self.visiting.contains(name)
+                    || self.pending(name)
+                    || self.aliases.contains_source_or_destination(name)
+                    || self
+                        .database
+                        .rules
+                        .get(name)
+                        .is_some_and(|rule| rule.double_colon.is_some() || rule.group.is_some())
+            })
+        {
+            return None;
+        }
+        let owner = self.database.file_records.id(archive)?;
+        // -W changes the clock but only an earlier visit can complete the file.
+        // -o marks it updated even before its first visit. Materialize that
+        // completion before GPATH changes the name used for later visits.
+        match self.file_traversals.outcome(archive) {
+            Some(outcome) if !outcome.ran && outcome.terminal_verdict().is_none() => {}
+            None if self.ignores_file_rules(archive) => {
+                self.file_traversals.set_outcome(
+                    archive,
+                    Outcome {
+                        completion: CompletionTime::Preserve,
+                        ..Outcome::default()
+                    },
+                );
+            }
+            _ => return None,
+        }
+        Some(owner)
     }
 
     fn settled_archive_record(&self, archive: &[u8]) -> Option<FileRecordId> {
@@ -14311,6 +14481,17 @@ impl Engine {
         } else {
             local_time
         };
+        // A tentative search can find the member in a different directory.
+        // The original archive spelling still describes the local file.
+        // Permanent names and record merges are resolved by the search path.
+        if self.assumptions.is_some()
+            && archive == container
+            && path.as_deref().is_none_or(|name| {
+                !self.gpath_match(archive, name) && !self.other_file_record(name, archive)
+            })
+        {
+            self.observe_archive_age(archive, local_time);
+        }
         // An unsuccessful container lookup updates the completed container's
         // physical time, but returns before setting the member's own mtime.
         let settled_missing_container = !refresh
@@ -14769,7 +14950,10 @@ impl Engine {
 
     fn record_merged_goal_reports(&mut self, owners: MergedGoalOwners, name: &[u8]) {
         let source = if owners.destination_unattempted {
-            MergedGoalReport::CompletedSource(name.to_vec())
+            MergedGoalReport::CompletedSource {
+                name: name.to_vec(),
+                had_recipe: owners.source_had_recipe,
+            }
         } else {
             MergedGoalReport::CompletedVisitedSource(name.to_vec())
         };
@@ -14781,12 +14965,22 @@ impl Engine {
     }
 
     fn late_goal_merge_owners(&self, from: &[u8], to: &[u8]) -> Option<MergedGoalOwners> {
+        let parallel_head = self
+            .parallel_goal_rule(from)
+            .and_then(Self::explicit_double_colon_head);
+        let eligible = if self.parallel_graph() {
+            self.parallel_search_goal(from)
+                || (parallel_head.is_some()
+                    && self.vpath_searchable(from)
+                    && !self.special(b".PHONY", from, false))
+        } else {
+            self.gpath_match(from, to)
+        };
         // A prior terminal verdict can stop GNU's completion-time search
         // without stopping subsequent goals under keep-going.
         if self.remaking
-            || self.parallel_graph()
+            || !eligible
             || self.ordinary_queries.first_verdict.is_some()
-            || !self.gpath_match(from, to)
             || self.aliases.contains(to)
             || rmake_core::filenames::archive_parts(from).is_some()
             || rmake_core::filenames::archive_parts(to).is_some()
@@ -14806,7 +15000,8 @@ impl Engine {
         let outcome = self.file_traversals.outcome(to);
         let destination_unattempted = !visited && outcome.is_none();
         if !destination_unattempted
-            && (!visited
+            && (self.parallel_graph()
+                || !visited
                 || rule.double_colon.is_some()
                 || MakefileModes::from_options(&self.options).active()
                 || self.assumed_time(to).is_some()
@@ -14829,13 +15024,21 @@ impl Engine {
         {
             return None;
         }
-        // The queued source keeps its success and adopts the new name. The
-        // destination keeps its own update result, including an earlier
-        // successful visit of an existing file without a recipe.
+        // The queued source keeps its success. The destination keeps its
+        // own update result, including an earlier successful visit of an
+        // existing file without a recipe.
         Some(MergedGoalOwners {
             source,
             destination,
             destination_unattempted,
+            source_had_recipe: if let Some(head) = parallel_head {
+                head.recipes.is_some()
+            } else {
+                rule.recipes.is_some()
+                    || rule.double_colon.as_ref().is_some_and(|branches| {
+                        branches.iter().any(|branch| branch.recipes.is_some())
+                    })
+            },
         })
     }
 
@@ -14847,7 +15050,11 @@ impl Engine {
         if self.parallel_failed || self.graph_abort.is_some() {
             return;
         }
-        let Some(outcome) = self.file_traversals.outcome(target).copied() else {
+        let Some(outcome) = self
+            .file_traversals
+            .outcome(self.aliases.resolve(target))
+            .copied()
+        else {
             return;
         };
         if !self.plain_completed_parallel_goal(target, outcome) {
@@ -14863,14 +15070,78 @@ impl Engine {
         }
     }
 
+    fn parallel_goal_rule(&self, goal: &[u8]) -> Option<&Rule> {
+        if !self.parallel_graph()
+            || !self.ordinary_implicit_update()
+            || self.assumptions.is_some()
+            || !self.has_requested_goal_name(goal)
+        {
+            return None;
+        }
+        let name = self.aliases.resolve(goal);
+        if rmake_core::filenames::archive_parts(name).is_some() {
+            return None;
+        }
+        self.database.rules.get(name)
+    }
+
+    fn successful_parallel_goal_head(&self, target: &[u8], outcome: Outcome) -> Option<Outcome> {
+        if !outcome.failed || outcome.fatal || !self.options.keep_going {
+            return None;
+        }
+        self.parallel_goal_rule(target)
+            .and_then(Self::explicit_double_colon_head)?;
+        self.database_branch_outcomes
+            .get(&(self.aliases.resolve(target).to_vec(), 0))
+            .copied()
+            .filter(|head| !head.failed && !head.fatal)
+    }
+
+    fn ordinary_parallel_goal(&self, goal: &[u8]) -> bool {
+        self.parallel_goal_rule(goal).is_some_and(|rule| {
+            rule.double_colon.is_none()
+                && rule.group.is_none()
+                && rule.implicit_pattern.is_none()
+                && !self.special(b".PHONY", self.aliases.resolve(goal), false)
+        })
+    }
+
+    // The first declaration determines whether to report an up-to-date
+    // goal, even when a later declaration supplies the only recipe.
+    fn explicit_double_colon_head(rule: &Rule) -> Option<&Rule> {
+        let branches = rule.double_colon.as_ref()?;
+        branches.first().filter(|_| {
+            branches.iter().all(|branch| {
+                branch.group.is_none()
+                    && branch.stem.is_none()
+                    && branch.secondary.is_none()
+                    && branch.implicit_pattern.is_none()
+                    && !branch.default_recipe
+            })
+        })
+    }
+
+    // Observe the completed file at its own position in the goal scan.
+    // A later client may already need the result of a tentative search.
+    fn parallel_search_goal(&self, goal: &[u8]) -> bool {
+        self.vpath_searchable(goal)
+            && self.ordinary_parallel_goal(goal)
+            && self.implicit_vpath_directories(goal).next().is_some()
+    }
+
     fn plain_completed_parallel_goal(&self, target: &[u8], outcome: Outcome) -> bool {
-        outcome.ran_refresh()
-            && !outcome.failed
-            && !outcome.search_after_update
-            && self.plain_implicit_basename(target)
+        if !outcome.ran_refresh()
+            || outcome.failed
+            || !self.parallel_graph()
+            || self.reopened_include_times.contains(target)
+        {
+            return false;
+        }
+        if outcome.search_after_update {
+            return self.parallel_search_goal(target);
+        }
+        self.plain_implicit_basename(target)
             && self.plain_implicit_history_allowed()
-            && self.parallel_graph()
-            && !self.reopened_include_times.contains(target)
             && self
                 .database
                 .rules
@@ -14954,6 +15225,13 @@ impl Engine {
         let observation = reopened_include
             .then(|| self.running_phony_include_observations.remove(target))
             .flatten();
+        // A later declaration may have removed or moved the first output.
+        // A permanent name still owns this observation, even if a subsequent
+        // directory now contains a file with the same basename.
+        let observation = observation.or_else(|| {
+            self.parallel_declaration_path(target)
+                .map(|path| Ok(Some((Some(path.to_vec()), self.modified(path)))))
+        });
         match observation.unwrap_or_else(|| self.find_vpath(target, false)) {
             Ok(observation) => {
                 self.database_unchecked_times.borrow_mut().remove(target);
@@ -15002,7 +15280,11 @@ impl Engine {
                                 outcome.database_result = DatabaseResult::MergedVisitedFile;
                                 retire_visited_source = true;
                             }
-                            self.record_merged_goal_reports(owners, &name);
+                            // A tentative lookup can join an existing file after
+                            // the recipe finishes. The source goal retains its
+                            // original spelling unless GPATH made it permanent.
+                            let reported = if permanent { name.as_slice() } else { target };
+                            self.record_merged_goal_reports(owners, reported);
                         }
                         if unvisited && !outcome.failed {
                             outcome.database_result = DatabaseResult::MergedUnvisitedFile;
@@ -15010,7 +15292,7 @@ impl Engine {
                         self.file_traversals.set_outcome(&name, outcome);
                         // A fresh GPATH rename preserves the current pass's
                         // consideration of the file under its permanent name.
-                        if !self.parallel_graph()
+                        if (!self.parallel_graph() || self.parallel_search_goal(target))
                             && self.ordinary_implicit_update()
                             && permanent
                             && !self.aliases.merged(target)
@@ -18420,6 +18702,7 @@ impl Engine {
     }
 
     fn report_missing_rule(&self, target: &[u8], parent: Option<&[u8]>) {
+        let parent = parent.map(|name| self.parallel_declaration_path(name).unwrap_or(name));
         let keep = self.options.keep_going;
         let body = crate::messages::system(rmake_core::messages::Message::NoRule {
             prefix: if keep { b"*** " } else { b"" },
@@ -18911,6 +19194,20 @@ impl Engine {
             } else {
                 None
             };
+            // A prerequisite visit may finish a recipe started by the
+            // command line. The parent reads the first declaration even
+            // when the last declaration finishes during this call.
+            let earlier_goal = state.depth == 0 && depth != 0;
+            // Either a repeated goal or a consumer can reach the completed
+            // first recipe before the original goal resumes the chain.
+            // Search before starting the next declaration in both cases.
+            let search_head = (earlier_goal || visit == BuildVisit::RepeatedDeclarations)
+                && state.awaiting_recipe
+                && state.depth == 0
+                && state.active == Some(0)
+                && state.before.is_none()
+                && !state.phony
+                && !state.branches.is_empty();
             // The initial scan already visited this chain through another
             // goal. The first consumer owns any remaining declarations.
             if shared_goal && state.awaiting_recipe {
@@ -18945,7 +19242,34 @@ impl Engine {
                     );
                 }
             }
-            return self.resume_double_colon(target);
+            if search_head
+                && !self.parallel_jobs.contains_key(target)
+                && let Some(head) = self.file_traversals.outcome(target).copied()
+                && let Some(search) = self.parallel_head_search(target, head, true)
+            {
+                match search {
+                    ParallelHeadSearch::Permanent(name) => {
+                        self.resolved_names.insert(target.to_vec(), name);
+                    }
+                    ParallelHeadSearch::MergeWithInput => {
+                        if let Some(chain) = self.pending_double_colon.get_mut(target) {
+                            chain.merge_with_input();
+                        }
+                    }
+                }
+            }
+            let result = self.resume_double_colon(target);
+            if earlier_goal && let Some(head) = self.successful_parallel_goal_head(target, result) {
+                return if self.pending(target) {
+                    head
+                } else {
+                    self.file_traversals
+                        .outcome(target)
+                        .copied()
+                        .unwrap_or(head)
+                };
+            }
+            return result;
         }
         if shared_goal
             && let Some(state) = self.pending_rules.get(target)
@@ -19184,7 +19508,11 @@ impl Engine {
         let debug_depth = depth + usize::from(self.remaking);
         // Merging into a pre-entered destination does not transfer the
         // request's considered bit to a later visit of that file.
-        let considered = if merged_search {
+        let considered = if merged_search
+            || (considering_name != target
+                && self.aliases.merged(considering_name)
+                && self.parallel_search_goal(considering_name))
+        {
             considering_name
         } else {
             target
@@ -21558,7 +21886,68 @@ impl Engine {
 
     fn searched_declaration_path(&self, target: &[u8]) -> Option<&[u8]> {
         let path = self.resolved_names.get(target)?;
-        self.serial_search_declarations(target).then_some(path)
+        if self.serial_search_declarations(target) {
+            Some(path)
+        } else {
+            self.parallel_declaration_path(target)
+        }
+    }
+
+    fn parallel_declaration_path(&self, target: &[u8]) -> Option<&[u8]> {
+        let selected = self.resolved_names.get(target)?;
+        (self.parallel_graph()
+            && self.ordinary_implicit_update()
+            && self.assumptions.is_none()
+            && self.gpath_match(target, selected)
+            && self.database.has_plain_double_colon_rules(target))
+        .then_some(selected)
+    }
+
+    fn parallel_head_search(
+        &mut self,
+        target: &[u8],
+        result: Outcome,
+        allow_input_merge: bool,
+    ) -> Option<ParallelHeadSearch> {
+        if !result.ran_refresh()
+            || result.failed
+            || !result.search_after_update
+            || !self.parallel_graph()
+            || !self.ordinary_implicit_update()
+            || self.assumptions.is_some()
+            || self.aliases.contains_source_or_destination(target)
+            || self.resolved_names.contains_key(target)
+            || !self.vpath_searchable(target)
+            || rmake_core::filenames::archive_parts(target).is_some()
+            || !self.implicit_vpath_directories(target).any(|dir| {
+                self.gpath_dirs.contains(dir)
+                    || (allow_input_merge
+                        && self
+                            .database
+                            .file_records
+                            .contains(&searched_name(dir, target)))
+            })
+        {
+            return None;
+        }
+        Self::explicit_double_colon_head(self.database.rules.get(target)?)?;
+        // Only a physical hit can commit the parent to a destination now.
+        let Ok(Some((Some(name), Some(_)))) = self.find_vpath(target, false) else {
+            return None;
+        };
+        if self.aliases.contains_source_or_destination(&name) {
+            return None;
+        }
+        if !self.database.file_records.contains(&name) {
+            return self
+                .gpath_match(target, &name)
+                .then_some(ParallelHeadSearch::Permanent(name));
+        }
+        (allow_input_merge
+            && !self.record_is_target(&name)
+            && self.file_traversals.visit(&name).is_none()
+            && !self.file_traversals.has_outcome(&name))
+        .then_some(ParallelHeadSearch::MergeWithInput)
     }
 
     fn serial_search_declarations(&self, target: &[u8]) -> bool {
@@ -21605,6 +21994,7 @@ impl Engine {
                 .is_some_and(|context| context.trace_initial_synthetic);
         state.last_epoch = Some(self.graph_epoch);
         let mut replay_cached_after_recipe = false;
+        let mut goal_search = None;
         let serial_remake_root = self.remaking
             && !self.parallel_makefile_remakes
             && state.depth == 0
@@ -21715,6 +22105,29 @@ impl Engine {
                     *time = GroupPeerTime::Outcome;
                 }
                 self.retain_interrupted_double_colon_times(target, ordinal, result, state.before);
+                if ordinal == 0
+                    && state.before.is_none()
+                    && !state.phony
+                    && !state.branches.is_empty()
+                    && let Some(search) =
+                        self.parallel_head_search(target, result, state.depth != 0)
+                {
+                    match search {
+                        // A parent checks the completed prerequisite before
+                        // the next declaration. An unvisited input record
+                        // takes ownership without inheriting that tail.
+                        ParallelHeadSearch::MergeWithInput => state.merge_with_input(),
+                        // A direct goal starts the next declaration first,
+                        // then adopts the permanent name before a running
+                        // command can report its result.
+                        ParallelHeadSearch::Permanent(name) if state.depth == 0 => {
+                            goal_search = Some(name);
+                        }
+                        ParallelHeadSearch::Permanent(name) => {
+                            self.resolved_names.insert(target.to_vec(), name);
+                        }
+                    }
+                }
                 self.record_graph_failure(result);
                 state.active = None;
                 if result.fatal || (result.failed && !self.options.keep_going) {
@@ -21833,6 +22246,24 @@ impl Engine {
                         state.combined.late_input_failed = true;
                         return state.combined;
                     }
+                }
+                // A later consumer of an earlier command-line goal sees the
+                // first declaration's result. The goal itself still returns
+                // the combined failure, even under keep-going.
+                if state.depth == 0
+                    && let Some(mut head) =
+                        self.successful_parallel_goal_head(target, state.combined)
+                {
+                    // The last recipe can replace or remove the head's file.
+                    if state.combined.ran && !state.phony && !head.search_after_update {
+                        head.time = self.modified(target);
+                    }
+                    self.file_traversals.set_outcome(target, head);
+                    // A consumer can finish the chain before the next goal
+                    // scan has a chance to record the aggregate failure.
+                    self.parallel_failed = true;
+                    state.combined.late_input_failed = true;
+                    return state.combined;
                 }
                 self.file_traversals.set_outcome(target, state.combined);
                 return state.combined;
@@ -22137,6 +22568,9 @@ impl Engine {
                 self.with_makefile_remake(Some(context), visit);
             } else {
                 visit(self);
+            }
+            if let Some(name) = goal_search.take() {
+                self.resolved_names.insert(target.to_vec(), name);
             }
             state.active = Some(ordinal);
         }
@@ -25992,7 +26426,12 @@ impl Engine {
                 crate::debug::emit(&self.output, crate::debug::Event::GiveUp(file, debug_depth));
                 // A double-colon goal reports each blocked declaration as it finishes.
                 if branch.is_some() && debug_depth == 0 && outcome.failed && outcome.blocked {
-                    self.report_blocked_goal(target);
+                    let reported = if branch == Some(0) {
+                        target
+                    } else {
+                        self.parallel_declaration_path(target).unwrap_or(target)
+                    };
+                    self.report_blocked_goal(reported);
                 }
             } else if report_remake {
                 crate::debug::emit(

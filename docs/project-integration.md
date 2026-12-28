@@ -43,8 +43,8 @@ with `--oracle PATH` and its verified profile with `--oracle-profile PATH`.
 Without the profile option, the runner uses the current checkout's profile.
 
 To compare an alternate C compiler, select any combination of xxHash, zlib,
-bzip2, Lua and GNU Patch profiles. Supply the compiler executable and name each profile
-explicitly.
+bzip2, Lua, GNU Patch, GNU gzip and GNU Make profiles. Supply the compiler
+executable and name each profile explicitly.
 
 ```sh
 python3 tools/integration.py --case xxhash-0.8.3 --cc /usr/bin/clang-19 \
@@ -55,8 +55,9 @@ python3 tools/integration.py --case xxhash-0.8.3 --cc /usr/bin/clang-19 \
   --report artifacts/integration/alternate-compiler.json
 ```
 
-The runner replaces the compiler in the single `CC` operand for each selected
-profile. Lua keeps its `-std=gnu99` flag through the recursive build under
+GNU gzip and GNU Make use the compiler selected by `configure`. For the other
+profiles the runner replaces the compiler in the single `CC` operand.
+Lua keeps its `-std=gnu99` flag through the recursive build under
 both pipe and FIFO jobservers. The `--link-retry` campaign also accepts
 an alternate compiler with explicit Lua profile selections. The `--mixed-lua`
 campaign uses the pinned compiler. The report records the identity of the
@@ -136,6 +137,20 @@ removed, retrying only the pkg-config install target must preserve the generated
 metadata, the built CLI, and the other staged files. A native client then
 reports the versions from both the installed header and the staged archive.
 
+The same xxHash profile exercises upstream `install_libxxhash`. A directory
+blocks the unversioned linker alias after the versioned shared object and SONAME
+link are installed. A targeted retry publishes the linker alias while retaining
+the built library and the staged static SDK. A downstream client links with
+`-lxxhash` and verifies that the loader selected the staged SONAME. It checks
+the header and library versions and the known empty-input checksum. A no-op
+must preserve the client and the complete SDK.
+
+The upstream `test-cli-ignore-missing` target verifies ordinary checksums, a
+manifest with both present and missing files, and a manifest with no files
+available to verify. The recursive recipes use a byte-identical copy of the
+rebuilt CLI and remove their temporary files. A subsequent `xxhsum` no-op
+preserves the original build and the test copy.
+
 The serial [zlib 1.3.2](https://zlib.net/) profile watches `adler32.o`, `libz.a`
 and `minigzip`, then checks a compression/decompression round trip. Both serial
 profiles append an original comment to their watched header to trigger a rebuild.
@@ -157,6 +172,14 @@ The full tree must regain its original contents and modes. All object files
 must keep their device, inode and timestamps. Another build must leave these
 files, the archive and both programs untouched. The recovered program then
 repeats the compression round trip.
+
+The parallel static profile also builds the bundled MiniZip tools from their
+upstream Makefile. A directory blocks the `minizip` link while keep-going
+completes `miniunz` and the object files. Retry must link the missing tool while
+preserving the completed tools and zlib build. The tools then create, list,
+and extract a ZIP with a fixed input timestamp. The runner independently
+checks the archive entry and payload, and a build no-op preserves the tools,
+archive, and extracted file.
 
 The out-of-tree zlib profile configures in `build/` and leaves the sources
 in its parent directory. A what-if query selects `../adler32.c` from that
@@ -289,6 +312,21 @@ SONAME link while preserving the PIC objects and original static build. The
 shared executable must load the local library and produce the same compressed
 bytes as the static executable.
 
+The serial bzip2 profile also runs upstream `make install` with a private
+absolute `PREFIX`. A directory blocks the last generated manual alias,
+`bzcmp.1`, after the executables, shell aliases, archive, headers, and earlier
+manuals have been installed. The retry must complete the same staged package.
+The installed compression tools and shell aliases then check a round trip,
+a literal search, and a comparison. A build no-op preserves the package,
+the original binaries and objects, and an unrelated staged file.
+
+The parallel FIFO profile also builds the upstream `bzip2recover` target, removes
+the executable and relinks it from the retained object. The restored command
+extracts the two compressed streams from the unmodified release `sample2.bz2`.
+The compressor decodes both streams in order and checks their combined bytes
+against `sample2.ref`. A subsequent no-op preserves the build and recovered
+streams.
+
 ### Lua
 
 Both [Lua 5.4.9](https://www.lua.org/ftp/) profiles build through the original
@@ -299,8 +337,28 @@ independent input and print the expected result with their respective versions.
 Silent mode provides stable output while preserving every observed byte.
 The pipe profile also removes the rebuilt `src/lua` in the disposable build
 tree and reruns the upstream `linux` target. It checks that the executable is
-recreated with the same bytes and mode and passes the same smoke test. The
-library, companion `luac` executable and existing object files must retain
+recreated with the same bytes and mode and passes the same smoke test.
+
+In the recovered `src` tree, `-q -W liblua.a lua` must report that the
+interpreter needs a relink. A dry run with `liblua.a(lapi.o)` before `lua`
+reads the archive's physical timestamp. The deterministic member date is
+zero, so the plan must contain exactly `ar rcsD liblua.a lapi.o`. The
+recovered interpreter already follows the archive and must stay current.
+
+Two more dry runs use `-f src/Makefile` from the project root with
+`-W liblua.a` and a two-object `BASE_O`. With `VPATH=src`, reading the
+member finds the library in `src` but leaves the local library missing.
+The plan must include the member command, the project's archive recipe
+and `ranlib`. Adding `GPATH=src` keeps the searched name and plans only
+the member update to `src/liblua.a`.
+
+Three further `GPATH` runs mark `src/lcode.o` newer. With `-W liblua.a`,
+visiting the member first must now plan the archive recipe and `ranlib`
+for `src/liblua.a` too. An earlier goal for `liblua.a` or `-o liblua.a`
+keeps that file complete. Only the member command remains in those two
+plans. The gate records all seven commands and checks that the recovered
+interpreter is untouched.
+The library, companion `luac` executable and existing object files must retain
 their identity and timestamps.
 
 The FIFO smoke also uses the two built `luac` executables to compile the
@@ -319,6 +377,14 @@ binaries and headers are staged. The retry completes the staged SDK and
 builds a separate C client against its installed headers and static archive.
 The client and the staged Lua must run, and the statically linked client
 must still run after `make uninstall` removes the staged files.
+
+The FIFO profile stages the stock Lua package using upstream `make install`.
+After the version rebuild, `install TO_BIN=luac` updates the staged compiler
+while preserving the stock interpreter and a user module. The refreshed
+compiler generates a chunk that the stock interpreter must still load.
+`install TO_BIN=lua` then updates the interpreter while preserving the
+compiler and generated chunk. The new interpreter loads the same user module
+from the staged path, and a build no-op preserves the package.
 
 ### Mixed recursive Lua archive failure and retry
 
@@ -429,12 +495,6 @@ the failure while preserving the build. A normal retry must recreate the
 version source and relink gzip. The following query and executable check must
 leave the recovered build unchanged.
 
-The serial gzip profile also rebuilds `zgrep` and `zdiff` through the upstream
-`.in` suffix rule. A blocked `zgrep-t` makes the recipe remove the stale
-script and fail while keep-going regenerates `zdiff`. Retry must create only
-`zgrep`. Both generated scripts must report the updated version and run
-against compressed input with the existing gzip executable.
-
 Run `make test-integration-staged-gzip` to install the rebuilt serial profile
 in a disposable `DESTDIR=stage`. The gate checks all 25 installed files
 against their built inputs, including the `gunzip` and `uncompress` hardlink
@@ -444,6 +504,29 @@ frame and recovered payload. Uninstall must preserve the build and an
 unrelated staged file. Reinstall must reproduce the package and pass the
 installed command checks again. The pinned upstream install hook requires a
 staging path without spaces.
+
+The serial gzip profile also rebuilds `zgrep` and `zdiff` through the upstream
+`.in` suffix rule. A blocked `zgrep-t` makes the recipe remove the stale
+script and fail while keep-going regenerates `zdiff`. Retry must create only
+`zgrep`. Both generated scripts must report the updated version and run
+against compressed input with the existing gzip executable.
+
+The serial gzip profile also runs the upstream `install-exec` and
+`install-exec-hook` targets in a disposable stage. A private link command
+rejects the hard-link attempt for `uncompress`, so the hook must fall back to
+a relative symbolic link to the installed `gunzip`. Running the original hook
+again with the host link command must restore the hard link to the same
+`gunzip` inode. Both forms must decompress a frame produced by the staged
+rebuilt `gzip`, and a build no-op must preserve the installed commands.
+
+The gzip FIFO profile also refreshes the compressed manual using the upstream
+`gzip.doc.gz` rule. A blocked temporary destination must preserve the previous
+archive after the rendered document changes. The test fixes the input mtime
+and uses `-W gzip.doc` to schedule compression. The upstream `check-local`
+target then regenerates the archive and runs gzip’s documentation and
+compression comparisons. The runner independently decompresses the new archive
+and checks its contents and timestamp. A query and no-op build preserve the compressed document and
+the gzip build.
 
 [GNU Patch 2.8](https://lists.gnu.org/archive/html/info-gnu/2025-03/msg00014.html)
 configures once per profile and builds through `lib`, `src` and `tests`. It watches
@@ -459,11 +542,13 @@ check. The x86-64 dynamic musl job runs this FIFO
 profile with musl GNU Make and rmake and retains the full comparison report.
 The project executable uses the host compiler, and recipes use the host shell.
 
-The Patch FIFO build also installs into an absolute `DESTDIR` containing a
-space. A file blocks the staged `bin` directory, so recursive `make -k install`
-must report the error and still install the manual. An `install-exec` retry
-must stage the executable and retain the manual's identity. The staged
-executable applies the same patch before `uninstall` removes both staged files.
+The serial GNU Patch profile also exercises the upstream `install-strip`
+release target. A controlled strip failure after the executable is copied to
+its temporary destination must preserve the working staged package and clean
+up the temporary copy. Retrying with the host strip tool must produce the
+same executable bytes as an independent strip of the built program. The
+staged executable then applies the original smoke-test patch, and a normal
+build no-op preserves the source build and stage.
 
 Both GNU Patch profiles accept an explicitly selected compiler. The runner
 passes the compiler to `configure` and checks the generated `CC` setting in
@@ -477,6 +562,12 @@ python3 tools/integration.py --cc /usr/bin/clang-19 \
   --report artifacts/integration/patch-clang.json
 ```
 
+The Patch FIFO build also installs into an absolute `DESTDIR` containing a
+space. A file blocks the staged `bin` directory, so recursive `make -k install`
+must report the error and still install the manual. An `install-exec` retry
+must stage the executable and retain the manual's identity. The staged
+executable applies the same patch before `uninstall` removes both staged files.
+
 The GNU Make profiles use the same release archive as the pinned reference,
 with their own dependency-tracking configuration and Guile/NLS disabled.
 The FIFO profile checks upstream `clean` followed by a rebuild in the same
@@ -488,6 +579,31 @@ must rebuild both outputs. The fresh and rebuilt executables report their
 respective versions and execute a small original Makefile from stdin. Here the
 built GNU executable is an integration output checked by the suite. The parallel
 profile also compares the `lib`, `po` and `doc` announcements.
+
+To compile GNU Make itself with another compiler, select either or both
+ordinary profiles.
+
+```sh
+python3 tools/integration.py --cc /usr/bin/clang-19 \
+  --case gnu-make-4.4.1 --case gnu-make-4.4.1-parallel-fifo \
+  --candidate target/release/rmake --stop-on-unexpected-gnu \
+  --report artifacts/integration/make-clang.json
+```
+
+A private launcher preserves paths with spaces. The top-level, library and
+documentation Makefiles must agree on the launcher and any C dialect option
+selected by `configure`. The serial build retains all compiler warnings.
+With an explicit compiler, the FIFO build adds `-Wno-string-compare` to
+`CFLAGS` because Clang diagnoses the upstream `streq` macro in parallel
+compilations. The FIFO comparison requires empty stderr.
+
+For each phase, `compiler_calls` in the raw record contains the working
+directory relative to the build root and every argument to the launcher.
+The runner sorts the calls to allow parallel completion in either order.
+Both the fresh build and the version rebuild must compile every object under
+`src` and `lib` exactly once and link `make` with `src/version.o` and
+`lib/libgnu.a`. The other phases must issue no compiler calls. Each driver's
+calls must match the first GNU run, including repeated arguments.
 
 Run `make test-integration-gnu-sdk-module` to check a downstream native module
 against the pinned GNU Make SDK. After the version rebuild, the upstream
@@ -503,9 +619,10 @@ upstream `install-includeHEADERS`. A query must recognize the changed header
 and the retained module must still report its original result. The next build
 must recompile and relink using the generated dependency on the staged header.
 The staged GNU Make and the selected driver must both report the new header
-value, and a final no-op must preserve the refreshed files. To build its
-module with another compiler, pass `--gnu-sdk-module --case
-gnu-make-4.4.1-parallel-fifo --cc /path/to/cc` to `tools/integration.py`.
+value, and a final no-op must preserve the refreshed files. With
+`--gnu-sdk-module`, the `--cc` option selects the module compiler alone.
+The SDK build keeps `/usr/bin/cc`. For example, pass `--gnu-sdk-module
+--case gnu-make-4.4.1-parallel-fifo --cc /path/to/cc` to `tools/integration.py`.
 
 The native AArch64 glibc job runs the ordinary GNU Make FIFO integration
 profile with the optimized rmake build and retains the comparison report.
@@ -525,6 +642,14 @@ version rebuild. Each handoff must use the selected binary, directory,
 target, and exported flags, and share the original private FIFO. The
 campaign compares the full build streams and filesystem and verifies the
 watched timestamps and both executable checks.
+
+The serial profile also installs the executable as `gmake` using upstream
+`program_transform_name`. A file in place of the manual directory makes
+`install-man1` fail while preserving the executable. The retry installs
+`gmake.1`, and `uninstall-man` must remove only that page. The installed
+`gmake` runs the version and rule checks with the page absent. Reinstalling
+the manual and running a build no-op preserve the staged executable and
+the original build.
 
 ### GNU sed
 

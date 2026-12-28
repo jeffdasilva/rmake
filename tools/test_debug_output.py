@@ -302,11 +302,49 @@ class DebugOutputTests(unittest.TestCase):
                           replace(good, stdout=good.stdout.replace(b'TAIL-a\n', b''))):
                 self.assertFalse(d.assess(model, case, runtime, filesystem, [wrong] * 3)['passed'])
 
+    def assert_held_product(self, model):
+        product, = set(model.expected_mtimes_ns) - set(model.mtimes_ns)
+        self.assertNotIn(product, model.files)
+        self.assertEqual(model.expected_mtimes_ns[product], 1_600_000_020_000_000_000)
+        self.assertEqual(model.updates['done'], b'done\n')
+        if product.endswith('.a'):
+            self.assertTrue(model.updates[product].startswith(b'!<arch>\none.o/'))
+        else:
+            self.assertEqual(model.updates[product], b'product\n')
+
+    def test_parallel_gpath_workers_hold_the_archive_until_the_consumer_is_observed(self):
+        models = [model for model in d.models() if model.id.startswith('debug-gpath-archive-')
+                  or model.id.startswith('debug-gpath-ordinary-')]
+        self.assertEqual(len(models), 10)
+        for model in models:
+            with self.subTest(model=model.id):
+                output = bytes.fromhex(model.expected['stdout_template_hex'])
+                self.assertEqual(output.count(model.release_after), 1)
+                self.assert_held_product(model)
+
+    def test_repeated_goal_workers_preserve_summary_order_and_tentative_names(self):
+        prefix = 'debug-parallel-revisit-'
+        models = {m.id.removeprefix(prefix): m for m in d.models() if m.id.startswith(prefix)}
+        self.assertEqual(len(models), 12)
+        for name, model in models.items():
+            with self.subTest(model=name):
+                output = bytes.fromhex(model.expected['stdout_template_hex'])
+                self.assertEqual(output.count(model.release_after), 1)
+                tail = output.split(model.release_after)[1]
+                self.assert_held_product(model)
+                if name == 'vpath-declared-repeat':
+                    self.assertTrue(tail.endswith(b"Pruning file 'stage/lib.a'.\n"))
+                else:
+                    goal = model.args[-1].encode()
+                    self.assertTrue(tail.endswith(b"make: '" + goal + b"' is up to date.\n"))
+                if name.endswith('merged-repeat'):
+                    self.assertIn(b"Considering target file 'stage/lib.a'.\n", tail)
+
     def test_static_inventory_and_retained_history_hashes(self):
         models = d.models()
         model_ids = {model.id for model in models}
-        self.assertEqual(len(models), 1071)
-        self.assertEqual(len(model_ids), 1071)
+        self.assertEqual(len(models), 1093)
+        self.assertEqual(len(model_ids), 1093)
         self.assertIn('debug-remake-grouped-touch-continuation-skips-after-owner', model_ids)
         self.assertIn('debug-remake-grouped-touch-continuation-finishes-before-owner', model_ids)
         self.assertIn('debug-remake-grouped-dry-touch-continuation-simulates-touch', model_ids)

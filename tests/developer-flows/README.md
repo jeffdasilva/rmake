@@ -80,6 +80,27 @@ The report records `initial_runs`, `rejected_runs`, `changed_runs` and
 Select it with `DEVELOPER_FLOW_CASE=build-stale-lock-retry`. The self-hosted
 report is `artifacts/developer-flows/selfhost-lock-retry.json`.
 
+Four mixed builds repeat the stale lock recovery through a recursive Make
+invocation with two jobs and `--output-sync=recurse`. In both controls GNU
+Make runs at both levels. The candidate takes one role in the third run.
+
+| Candidate role | Pipe jobserver | FIFO jobserver |
+| --- | --- | --- |
+| Parent | `build-mixed-parent-pipe-retry` | `build-mixed-parent-fifo-retry` |
+| Child | `build-mixed-child-pipe-retry` | `build-mixed-child-fifo-retry` |
+
+The parent unexports `RMAKE_INCLUDEDIR`. The child must recover the path
+with spaces as a command-line variable from `MAKEFLAGS`, then run the
+repository's `build` recipe. On rejection the child reports Cargo's error
+101 and the parent reports its child's error 2. Each phase records both
+live Make executables from Linux `/proc`, the full flags and the jobserver
+device and inode under `jobserver` in the file witness. A recursive probe
+checks pipe descriptor access modes without reading any tokens. Both levels
+must see the same jobserver. The FIFO must disappear when the parent exits.
+
+For example, run `make test-developer-flows DEVELOPER_FLOW_CASE=build-mixed-child-pipe-retry`.
+The self-hosted reports use `artifacts/developer-flows/selfhost-mixed-<role>-<style>.json`.
+
 The `build-compile-error-retry` flow uses two pipe job slots and recursive
 output synchronization. After a successful build, the gate changes the
 include path and inserts a `compile_error!` in its private `src/main.rs`.

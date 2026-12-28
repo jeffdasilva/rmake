@@ -1,0 +1,12 @@
+id = "archive-order-recipe-gpath-declared"
+requirement = "archives.observation-order"
+candidate = "required"
+description = "A destination declared before the recipe runs keeps its own goal status through a member lookup."
+provenance = "Independently authored archive fixture checked against GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "lib.a", "lib.a(one.o)", "lib.a"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout_hex = "6d616b653a202773746167652f6c69622e61286f6e652e6f292720697320757020746f20646174652e0a"
+stderr_hex = ""

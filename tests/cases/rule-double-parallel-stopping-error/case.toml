@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "rule-double-parallel-stopping-error"
+requirement = "rules.explicit"
+candidate = "required"
+description = "Stopping on the later error preserves the failure and omits the repeated summary."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "result", "result", "release"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "make: Nothing to be done for 'release'.\n"
+stderr = "make: *** [Makefile:4: result] Error 1\n"
