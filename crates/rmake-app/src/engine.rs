@@ -9718,7 +9718,7 @@ impl Engine {
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
             && self.secondary_input(target)
-            && (self.single_secondary_search_route(target)
+            && (self.secondary_search_route_supported(target)
                 || self.explicit_secondary_has_searched_prerequisite(target))
             // Before its own goal pass, an explicit secondary can be inspected
             // through a consuming edge while no other update is pending.
@@ -9741,7 +9741,7 @@ impl Engine {
                 };
                 !input.order_only
                     && self.secondary_input(&input.name)
-                    && self.single_secondary_search_route(&input.name)
+                    && self.secondary_search_route_supported(&input.name)
             })
     }
 
@@ -9978,7 +9978,7 @@ impl Engine {
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
             && !self.gpath_dirs.is_empty()
-            && self.single_secondary_search_route(target)
+            && self.secondary_search_route_supported(target)
             && self.aliases.contains_source_or_destination(target)
             && self.has_requested_goal_file(target)
             && !self.has_requested_goal_name(target)
@@ -10017,7 +10017,7 @@ impl Engine {
             && !self.gpath_dirs.is_empty()
             && (self.serial_goal_execution() || self.idle_query())
             && self.searched_secondary_rule_allowed(target)
-            && self.single_secondary_search_route(target)
+            && self.secondary_search_route_supported(target)
             && self.aliases.contains_source_or_destination(target)
             && self.secondary_input(target)
             && parent.branch.is_none()
@@ -10159,7 +10159,7 @@ impl Engine {
             && self.assumptions.is_none()
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
-            && self.single_secondary_search_route(target)
+            && self.secondary_search_route_supported(target)
             && (!self.gpath_dirs.is_empty() || modified(target).is_none())
             && (self.secondary_input(target) || self.secondary_input(searched))
             && self.database.rules.get(searched).is_some_and(|rule| {
@@ -14747,7 +14747,7 @@ impl Engine {
                 || (self.gpath_dirs.len() == 1 && self.gpath_dirs.contains(directory)))
     }
 
-    fn single_secondary_search_route(&self, target: &[u8]) -> bool {
+    fn secondary_search_route_supported(&self, target: &[u8]) -> bool {
         if self.single_global_vpath_route() {
             return true;
         }
@@ -14762,9 +14762,15 @@ impl Engine {
             .logical_name(target)
             .unwrap_or(target);
         let mut directories = self.database.vpath_directories(logical);
-        directories.next().is_some_and(|directory| {
-            self.simple_vpath_directory(directory) && directories.next().is_none()
-        })
+        let Some(first) = directories.next() else {
+            return false;
+        };
+        self.simple_vpath_directory(first)
+            && if self.gpath_dirs.is_empty() {
+                directories.all(|directory| self.simple_vpath_directory(directory))
+            } else {
+                directories.next().is_none()
+            }
     }
 
     fn new_double_colon_intermediate(&self, name: &[u8]) -> bool {
@@ -18017,7 +18023,7 @@ impl Engine {
                 && !self.options.check_symlink_times
                 && self.shuffle.preserves_order()
                 && self.gpath_dirs.is_empty()
-                && self.single_secondary_search_route(target)
+                && self.secondary_search_route_supported(target)
                 && matches!(
                     self.path_observations.get(target),
                     Some(Some((Some(_), Some(_))))
