@@ -1747,6 +1747,7 @@ impl RuleState {
 enum BuildVisit {
     Ordinary,
     InitialGoal,
+    RepeatedDeclarations,
     NamedRemakeWithoutPoll,
     GoalPassStart,
     RevisitPrerequisite,
@@ -7638,8 +7639,11 @@ impl Engine {
                     && self.graph_abort.is_none()
                     && self.queued_query_tail(&goal.name);
                 if self.graph_pending(&goal.name) || deferred {
+                    let repeated = matches!(goal.shared_recipe, SharedRecipe::SharedDeclarations);
                     let visit = if first_goal {
                         BuildVisit::GoalPassStart
+                    } else if repeated {
+                        BuildVisit::RepeatedDeclarations
                     } else {
                         BuildVisit::Ordinary
                     };
@@ -7649,8 +7653,7 @@ impl Engine {
                         0,
                         None,
                         visit,
-                        (!matches!(goal.shared_recipe, SharedRecipe::SharedDeclarations))
-                            .then_some(&mut goal.started_command),
+                        (!repeated).then_some(&mut goal.started_command),
                     );
                     if self.forced_query_stop {
                         failed |= outcome.failed;
@@ -17748,6 +17751,16 @@ impl Engine {
             // command line. The parent reads the first declaration even
             // when the last declaration finishes during this call.
             let earlier_goal = state.depth == 0 && depth != 0;
+            // A repeat can reach a completed first recipe before the
+            // original goal resumes the chain. Its permanent search
+            // result then supplies the next declaration's name.
+            let repeated_head = visit == BuildVisit::RepeatedDeclarations
+                && state.awaiting_recipe
+                && state.depth == 0
+                && state.active == Some(0)
+                && state.before.is_none()
+                && !state.phony
+                && !state.branches.is_empty();
             // The initial scan already visited this chain through another
             // goal. The first consumer owns any remaining declarations.
             if shared_goal && state.awaiting_recipe {
@@ -17761,6 +17774,14 @@ impl Engine {
                 if remaining {
                     return outcome;
                 }
+            }
+            if repeated_head
+                && !self.parallel_jobs.contains_key(target)
+                && let Some(head) = self.file_traversals.outcome(target).copied()
+                && let Some(ParallelHeadSearch::Permanent(name)) =
+                    self.parallel_head_search(target, head, false)
+            {
+                self.resolved_names.insert(target.to_vec(), name);
             }
             let result = self.resume_double_colon(target);
             if earlier_goal && let Some(head) = self.successful_parallel_goal_head(target, result) {
@@ -23979,7 +24000,12 @@ impl Engine {
                 crate::debug::emit(&self.output, crate::debug::Event::GiveUp(file, debug_depth));
                 // A double-colon goal reports each blocked declaration as it finishes.
                 if branch.is_some() && debug_depth == 0 && outcome.failed && outcome.blocked {
-                    self.report_blocked_goal(target);
+                    let reported = if branch == Some(0) {
+                        target
+                    } else {
+                        self.parallel_declaration_path(target).unwrap_or(target)
+                    };
+                    self.report_blocked_goal(reported);
                 }
             } else if report_remake {
                 crate::debug::emit(

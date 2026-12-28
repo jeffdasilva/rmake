@@ -1202,6 +1202,14 @@ The [Linux helper](../tests/cases/rule-double-held-failure/wait-head.sh)
 checks for the worker's exit before the next visit. A failed first
 declaration still [suppresses the summary](../tests/cases/rule-double-held-failed-head/Makefile).
 
+A repeated goal can find the first archive recipe complete before the
+original goal resumes the remaining declarations. A permanent search
+then supplies the next recipe's `$@` and the name in both diagnostics for
+a [missing input](../tests/cases/rule-double-held-permanent-missing/Makefile).
+If the [worker is still running](../tests/cases/rule-double-held-permanent-running/Makefile)
+or the [repeat comes earlier](../tests/cases/rule-double-held-permanent-earlier/Makefile),
+the next recipe expands the original target name.
+
 When the shared intermediate is already visible while its recipe runs,
 the waiting goal rechecks the physical input as well. An input newer than
 the goal can force a rebuild even if the recipe left the intermediate at

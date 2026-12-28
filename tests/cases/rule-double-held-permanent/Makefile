@@ -4,7 +4,7 @@ GPATH = stage
 lib.a:: one.o
 	@echo $$$$ >running; attempt=0; until test -f gatef; do attempt=$$((attempt + 1)); test $$attempt -lt 200 || exit 8; sleep 0.01; done; ar rcsD stage/lib.a one.o
 lib.a:: one.o
-	@false
+	@printf '%s\n' '$@|$<|$^|$?' >receipt; false
 lib.a(one.o): ;
 client: lib.a
 	@printf '%s\n' '$@|$^|$?' >linked
