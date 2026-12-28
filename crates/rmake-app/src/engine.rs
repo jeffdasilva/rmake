@@ -14737,21 +14737,21 @@ impl Engine {
         let [directory] = self.vpath_dirs.as_slice() else {
             return false;
         };
-        !self.database.has_vpaths() && self.simple_vpath_directory(directory)
+        !self.database.has_vpaths()
+            && self.simple_vpath_directory(directory)
+            && (self.gpath_dirs.is_empty()
+                || (self.gpath_dirs.len() == 1 && self.gpath_dirs.contains(directory)))
     }
 
     fn simple_vpath_directory(&self, directory: &[u8]) -> bool {
-        self.plain_implicit_basename(directory)
-            && !matches!(directory, b"" | b"." | b"..")
-            && (self.gpath_dirs.is_empty()
-                || (self.gpath_dirs.len() == 1 && self.gpath_dirs.contains(directory)))
+        self.plain_implicit_basename(directory) && !matches!(directory, b"" | b"." | b"..")
     }
 
     fn secondary_search_route_supported(&self, target: &[u8]) -> bool {
         if self.single_global_vpath_route() {
             return true;
         }
-        if !self.vpath_dirs.is_empty() {
+        if !self.vpath_dirs.is_empty() || self.gpath_dirs.len() > 1 {
             return false;
         }
         // A permanent rename can already own the record whose original name
@@ -14765,12 +14765,13 @@ impl Engine {
         let Some(first) = directories.next() else {
             return false;
         };
-        self.simple_vpath_directory(first)
-            && if self.gpath_dirs.is_empty() {
-                directories.all(|directory| self.simple_vpath_directory(directory))
-            } else {
-                directories.next().is_none()
-            }
+        // The search keeps its declared order even when only one possible
+        // destination can be retained. The selected file determines its name.
+        let mut supports_retention = self.gpath_dirs.is_empty();
+        std::iter::once(first).chain(directories).all(|directory| {
+            supports_retention |= self.gpath_dirs.contains(directory);
+            self.simple_vpath_directory(directory)
+        }) && supports_retention
     }
 
     fn new_double_colon_intermediate(&self, name: &[u8]) -> bool {
