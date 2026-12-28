@@ -690,6 +690,10 @@ impl MakefileModes {
         self.question && !self.dry_run && !self.touch
     }
 
+    fn only_touch(self) -> bool {
+        self.touch && !self.dry_run && !self.question
+    }
+
     fn check_update(self, outcome: Outcome) -> bool {
         !self.dry_run
             && !self.question
@@ -5131,8 +5135,7 @@ impl Engine {
                                 .and_then(|rule| rule.double_colon.as_deref())
                                 .is_none_or(|branches| branches.len() <= 1))
                 });
-            let serial_touch =
-                self.job_slots() == 1 && modes.touch && !modes.question && !modes.dry_run;
+            let serial_touch = self.job_slots() == 1 && modes.only_touch();
             // An existing unruled primary has no recipe to run in dry-run mode.
             let serial_ordinary_source_clocks = self.job_slots() == 1
                 && modes.active()
@@ -6646,8 +6649,16 @@ impl Engine {
                     } else {
                         changed |= record_change && physically_changed;
                     }
-                    changed |=
-                        record_change && result.remake_group_peer_updated && !tracked_group_change;
+                    // A named touch peer retains an ordinary group's unchanged clock
+                    // before a source failure selects the failed remake pass.
+                    changed |= record_change
+                        && result.remake_group_peer_updated
+                        && !tracked_group_change
+                        && (!visit_modes.only_touch()
+                            || result.completion != CompletionTime::Refresh
+                            || physically_changed
+                            || failed
+                            || optional_remake_failed);
                     // Use the simulated clock of a loaded required source after
                     // all named declarations have settled at the same physical time.
                     if !changed
