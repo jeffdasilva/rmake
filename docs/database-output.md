@@ -38,6 +38,8 @@ restarted reader reports the physical timestamp. GNU Make 4.4.1 uses
 `src/remake.c` functions `update_goal_chain` and `notice_finished_file` to
 distinguish a named touch from automatically remade includes and preserve
 the selected file's logical time until the reader restarts.
+When every loaded member of a group is named, each file touched in the
+remake pass publishes its own logical clock in the first dump.
 
 When the post-read flag decoder applies assignments from `GNUMAKEFLAGS` or
 `MAKEFLAGS`, each assignment records its normal variable-table operations.

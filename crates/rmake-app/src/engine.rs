@@ -23559,7 +23559,10 @@ impl Engine {
                     && let Some(group) = &rule.group
                     && group.implicit_identity.is_none()
                     && group.targets.iter().all(|peer| {
-                        peer == target || !self.makefile_names.contains(self.aliases.resolve(peer))
+                        let resolved = self.aliases.resolve(peer);
+                        peer == target
+                            || !self.makefile_names.contains(resolved)
+                            || self.has_requested_goal_name(resolved)
                     })
                 {
                     // The pre-restart dump retains the selected touch. The
