@@ -1210,6 +1210,15 @@ If the [worker is still running](../tests/cases/rule-double-held-permanent-runni
 or the [repeat comes earlier](../tests/cases/rule-double-held-permanent-earlier/Makefile),
 the next recipe expands the original target name.
 
+A repeat can also find the completed file under a name already mentioned
+as an [ordinary](../tests/cases/rule-double-held-input-record/Makefile) or
+[order-only](../tests/cases/rule-double-held-input-order/Makefile) prerequisite.
+If that input has not been visited, it takes over without running the later
+declarations. A [VPATH search](../tests/cases/rule-double-held-input-vpath-record/Makefile)
+can therefore skip a missing prerequisite as well. A destination with
+[its own single-colon rule](../tests/cases/rule-double-held-input-explicit/Makefile)
+still reports the conflicting rename.
+
 When the shared intermediate is already visible while its recipe runs,
 the waiting goal rechecks the physical input as well. An input newer than
 the goal can force a rebuild even if the recipe left the intermediate at
