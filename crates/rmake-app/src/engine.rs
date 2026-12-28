@@ -19779,7 +19779,11 @@ impl Engine {
                         Some([branch]) => (branch, true),
                         Some(_) => return false,
                     };
-                    rule.group.is_none()
+                    (rule.group.is_none()
+                        || (matches!(
+                            completion,
+                            DatabaseResult::PhysicalTouch | DatabaseResult::SimulatedTouch
+                        ) && self.explicit_touch_remake_group(target, rule)))
                         && rule.implicit_pattern.is_none()
                         && !rule.default_recipe
                         && rule.recipes.as_ref().is_some_and(|recipes| {
@@ -19808,6 +19812,18 @@ impl Engine {
                         })
                 })
         })
+    }
+
+    fn explicit_touch_remake_group(&self, target: &[u8], rule: &Rule) -> bool {
+        // The visited target supplies the clock when no sibling is a read source.
+        self.assumptions.is_none()
+            && rule.group.as_ref().is_some_and(|group| {
+                group.double_id.is_none()
+                    && group.implicit_identity.is_none()
+                    && group.targets.iter().all(|peer| {
+                        peer == target || !self.makefile_names.contains(self.aliases.resolve(peer))
+                    })
+            })
     }
 
     fn failed_remake_has_updated_assumed_source(
@@ -23408,13 +23424,15 @@ impl Engine {
                 } else if execution.touch != TouchCompletion::None
                     && self.remaking
                     && !execution.pending
-                    && rule.grouped_targets().is_none()
                     && execution.status == Status::Success
                     && outcome.completion == CompletionTime::AssumeNew
                     && (((self.options.dry_run || self.options.question)
                         && self.makefile_names.contains(target)
-                        && self.has_requested_goal_name(target))
-                        || (!self.parallel_makefile_remakes
+                        && self.has_requested_goal_name(target)
+                        && (rule.group.is_none()
+                            || self.explicit_touch_remake_group(target, &rule)))
+                        || (rule.group.is_none()
+                            && !self.parallel_makefile_remakes
                             && branch.is_some_and(|ordinal| {
                                 self.assumed_new_makefile_branches(target, false)
                                     .is_some_and(|(_, ordinals)| ordinals.contains(&ordinal))
