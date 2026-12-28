@@ -2976,6 +2976,87 @@ fn a_named_secondary_uses_the_scope_of_the_consumer_that_needs_it() {
 }
 
 #[test]
+fn explicit_intermediates_inherit_the_updating_scope_and_keep_requested_files() {
+    let source = br#".INTERMEDIATE: x y z leaf.o
+.SECONDEXPANSION:
+scope := GLOBAL
+x: scope = X
+y: scope = Y
+z: scope = Z
+
+out: x .WAIT y ; @$(file >>events,out $^ $?):
+other: y .WAIT z ; @$(file >>events,other $^ $?):
+x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?)$(file >$@,middle):
+leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?)$(file >$@,leaf):
+"#;
+    for (args, status, stdout, events, keep_z) in [
+        (
+            "-j2 other z out",
+            0,
+            "expand leaf.o-Y\nrmake: 'z' is up to date.\nrm y x\n",
+            "leaf=leaf.o Z seed seed\nmid=y Y leaf.o leaf.o\nmid=z Z leaf.o leaf.o\nother y z y z\nmid=x X leaf.o leaf.o\nout x y x y\n",
+            true,
+        ),
+        (
+            "-j2 -W y other z out",
+            0,
+            "expand leaf.o-Z\nrmake: 'z' is up to date.\nrm x\n",
+            "leaf=leaf.o Y seed seed\nmid=z Z leaf.o leaf.o\nother y z y z\nmid=x X leaf.o leaf.o\nout x y x y\n",
+            true,
+        ),
+        (
+            "-j2 -q other z out",
+            1,
+            "expand leaf.o-Y\n",
+            "leaf=leaf.o Z seed seed\n",
+            false,
+        ),
+        (
+            "-j2 out other",
+            0,
+            "expand leaf.o-X\nrm y z x\n",
+            "leaf=leaf.o Y seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y x y\nmid=z Z leaf.o leaf.o\nother y z y z\n",
+            false,
+        ),
+    ] {
+        let project = Project::new(source);
+        for (name, clock) in [("out", 20), ("other", 12), ("seed", 10), ("leaf.o", 5)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command_with_builtins()
+            .arg("--jobserver-style=pipe")
+            .args(args.split_ascii_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{args}: {result:?}");
+        assert!(result.stderr.is_empty(), "{args}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{args}");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes(),
+            "{args}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("leaf.o")).unwrap(),
+            b"leaf\n",
+            "{args}"
+        );
+        for name in ["x", "y"] {
+            assert!(!project.0.join(name).exists(), "{args}: {name}");
+        }
+        assert_eq!(project.0.join("z").exists(), keep_z, "{args}");
+        if keep_z {
+            assert_eq!(
+                fs::read(project.0.join("z")).unwrap(),
+                b"middle\n",
+                "{args}"
+            );
+        }
+    }
+}
+
+#[test]
 fn touching_a_local_secondary_updates_its_clock_for_the_next_consumer() {
     for (rule, expected) in [
         (
