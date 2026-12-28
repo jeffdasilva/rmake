@@ -21041,7 +21041,7 @@ impl Engine {
                     .group
                     .as_ref()
                     .is_some_and(|group| group.frontiers_enabled));
-        let mut group_waiting = false;
+        let mut scan_waiting = false;
         let mut segment_index = 0;
         let mut question_in_scan = !group_frontier && state.outcome.question_outdated;
         let previous_query_skips = if group_frontier {
@@ -21175,7 +21175,7 @@ impl Engine {
                 {
                     segment_index += 1;
                 }
-                if group_waiting {
+                if scan_waiting {
                     // Defer this segment's tail while other peers can still
                     // reach their own prerequisite barrier.
                     let end = group
@@ -21191,18 +21191,20 @@ impl Engine {
                 continue;
             }
             if occurrence.is_wait_barrier() {
-                // Only the first prefix scan is a visit in this goal pass.
-                let visit = std::mem::replace(&mut resume_visit, PrerequisiteVisit::Resume);
-                for position in 0..state.next {
-                    let index = state.order.get(position).copied().unwrap_or(position);
-                    let prior = &state.rule.dependencies[index];
-                    if prior.is_wait_barrier() || state.dropped.contains(&prior.name) {
-                        continue;
+                if scan_waiting || state.waited_for_prerequisites {
+                    // Only the first prefix scan is a visit in this goal pass.
+                    let visit = std::mem::replace(&mut resume_visit, PrerequisiteVisit::Resume);
+                    for position in 0..state.next {
+                        let index = state.order.get(position).copied().unwrap_or(position);
+                        let prior = &state.rule.dependencies[index];
+                        if prior.is_wait_barrier() || state.dropped.contains(&prior.name) {
+                            continue;
+                        }
+                        let (child, pending) =
+                            self.visit_prerequisite(target, &mut state, index, visit);
+                        waiting |= pending;
+                        merge_child(&mut state.outcome, child);
                     }
-                    let (child, pending) =
-                        self.visit_prerequisite(target, &mut state, index, visit);
-                    waiting |= pending;
-                    merge_child(&mut state.outcome, child);
                 }
                 if waiting {
                     break;
@@ -21261,7 +21263,7 @@ impl Engine {
             let (child, pending) = self.visit_prerequisite(target, &mut state, index, visit);
             normal_prerequisite_was_pending |=
                 pending && !state.rule.dependencies[index].order_only;
-            group_waiting |= pending;
+            scan_waiting |= pending;
             merge_child(&mut state.outcome, child);
             question_in_scan |= child.question_outdated;
             let deferred = child.deferred_spawn_failure && self.optional_remake();
@@ -21297,7 +21299,7 @@ impl Engine {
         // Revisit suspended children in traversal order without replaying the
         // parent's dependency expansion, circular diagnostics or scope setup.
         if group_frontier {
-            waiting |= group_waiting;
+            waiting |= scan_waiting;
         } else {
             for position in 0..state.next {
                 let index = state.order.get(position).copied().unwrap_or(position);
@@ -22527,6 +22529,17 @@ impl Engine {
             } else {
                 self.observe_updated(dependency, child)
             };
+            if first
+                && unknown_archive
+                && !pending
+                && !child.failed
+                && !child.question_outdated
+                && !self.parallel_graph()
+            {
+                // A new edge to a completed member still compares its age
+                // after the visit. An absent container left no cached time.
+                self.record_unchecked_archive_lookup(dependency);
+            }
             if first && !pending && child.question_outdated && !child.failed {
                 // The question verdict still leaves check_dep's timestamp
                 // observation to the parent before it stops scanning.
