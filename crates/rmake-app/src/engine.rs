@@ -17112,11 +17112,8 @@ impl Engine {
         }
     }
 
-    fn ordinary_missing_rule_stop(&self, target: &[u8]) -> bool {
-        !self.remaking
-            && self.active_makefile_remake.is_none()
-            && !self.options.keep_going
-            && rmake_core::filenames::archive_parts(target).is_none()
+    fn ordinary_missing_rule_stop(&self) -> bool {
+        !self.remaking && self.active_makefile_remake.is_none() && !self.options.keep_going
     }
 
     fn report_missing_rule(&self, target: &[u8], parent: Option<&[u8]>) {
@@ -18020,10 +18017,10 @@ impl Engine {
             }
             let result = Outcome {
                 failed: true,
-                database_result: if self.ordinary_missing_rule_stop(target) {
-                    DatabaseResult::MissingRuleStop
-                } else if source_or_archive_stop {
+                database_result: if source_or_archive_stop {
                     DatabaseResult::UnfinishedUpdate
+                } else if self.ordinary_missing_rule_stop() {
+                    DatabaseResult::MissingRuleStop
                 } else {
                     DatabaseResult::Outcome
                 },
@@ -23578,7 +23575,7 @@ impl Engine {
                     self.report_missing_rule(target, parent);
                 }
                 // A record with hidden inputs can still lack a rule.
-                if self.ordinary_missing_rule_stop(target) {
+                if self.ordinary_missing_rule_stop() {
                     outcome.database_result = DatabaseResult::MissingRuleStop;
                 }
                 outcome.failed = true;

@@ -198,7 +198,10 @@ NUL boundaries, rebinding and cancellation.
   `./.WAIT` names a member. Successful member wildcard matches leave a pending
   barrier for the next unmatched archive pattern or ordinary prerequisite in
   that list. A marker left at the end of the list is discarded.
-  The wildcard function preserves the original filename spelling.
+  The wildcard function preserves the original filename spelling. A fatal
+  missing-member rule leaves the member and its interrupted prerequisite
+  chain unupdated. When the archive is absent, the member's own modification
+  time remains unchecked.
 - [Target scopes](target-scopes.md), [pattern scopes](pattern-scopes.md) and
   [conditional delimiters](conditional-whitespace.md). The target gate includes
   recipe-time `eval` in the active file scope, nested declarations and shell status.
