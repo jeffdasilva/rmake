@@ -2077,8 +2077,17 @@ expands the next recipe with the original `$@` and reports its failure
 with the searched name. A [client that starts the update](../tests/cases/archive-order-rename-parent/Makefile)
 uses the permanent name for both. That name survives a [move to a second
 directory](../tests/cases/archive-order-rename-moved/Makefile) during the
-next recipe. Previously entered destinations, grouped archive declarations
-and verbose visits still need separate qualification.
+next recipe.
+
+If a different rule names the output as a prerequisite before a
+[client starts the archive update](../tests/cases/archive-order-merged-gpath/Makefile),
+the first recipe can merge into that unvisited input record. The client
+then links against the archive without [building the next declaration’s
+input](../tests/cases/archive-order-merged-generated/Makefile). A
+[tentative merge](../tests/cases/archive-order-merged-vpath/Makefile)
+keeps the original goal name. A [direct archive goal](../tests/cases/archive-order-merged-direct/Makefile)
+still starts the next recipe. Failures on that direct path, grouped
+archive declarations and verbose visits still need separate qualification.
 
 The [recursive Lua retry check](project-integration.md#recursive-link-failure-and-retry)
 compares a failed link over the pipe and FIFO jobservers. It requires the

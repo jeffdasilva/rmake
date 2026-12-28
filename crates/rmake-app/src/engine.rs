@@ -1790,6 +1790,11 @@ struct DoubleColonState {
     awaiting_recipe: bool,
 }
 
+enum ParallelHeadSearch {
+    Permanent(Vec<u8>),
+    MergeWithInput,
+}
+
 struct SyntheticDoubleColonTail {
     assumed_time: Option<SystemTime>,
     head: Outcome,
@@ -20196,11 +20201,15 @@ impl Engine {
         .then_some(selected)
     }
 
-    fn fresh_parallel_head_path(&mut self, target: &[u8], result: Outcome) -> Option<Vec<u8>> {
+    fn parallel_head_search(
+        &mut self,
+        target: &[u8],
+        result: Outcome,
+        as_prerequisite: bool,
+    ) -> Option<ParallelHeadSearch> {
         if !result.ran_refresh()
             || result.failed
             || !result.search_after_update
-            || self.gpath_dirs.is_empty()
             || !self.parallel_graph()
             || !self.ordinary_implicit_update()
             || self.assumptions.is_some()
@@ -20208,22 +20217,35 @@ impl Engine {
             || self.resolved_names.contains_key(target)
             || !self.vpath_searchable(target)
             || rmake_core::filenames::archive_parts(target).is_some()
-            || !self
-                .implicit_vpath_directories(target)
-                .any(|d| self.gpath_dirs.contains(d))
+            || !self.implicit_vpath_directories(target).any(|dir| {
+                self.gpath_dirs.contains(dir)
+                    || (as_prerequisite
+                        && self
+                            .database
+                            .file_records
+                            .contains(&searched_name(dir, target)))
+            })
         {
             return None;
         }
         Self::explicit_double_colon_head(self.database.rules.get(target)?)?;
-        // Only an unambiguous physical hit is an early rename. Leave
-        // tentative searches, existing records and errors to observe_updated.
+        // Only a physical hit can commit the parent to a destination now.
         let Ok(Some((Some(name), Some(_)))) = self.find_vpath(target, false) else {
             return None;
         };
-        (self.gpath_match(target, &name)
-            && !self.database.file_records.contains(&name)
-            && !self.aliases.contains_source_or_destination(&name))
-        .then_some(name)
+        if self.aliases.contains_source_or_destination(&name) {
+            return None;
+        }
+        if !self.database.file_records.contains(&name) {
+            return self
+                .gpath_match(target, &name)
+                .then_some(ParallelHeadSearch::Permanent(name));
+        }
+        (as_prerequisite
+            && !self.record_is_target(&name)
+            && self.file_traversals.visit(&name).is_none()
+            && !self.file_traversals.has_outcome(&name))
+        .then_some(ParallelHeadSearch::MergeWithInput)
     }
 
     fn serial_search_declarations(&self, target: &[u8]) -> bool {
@@ -20385,16 +20407,23 @@ impl Engine {
                     && state.before.is_none()
                     && !state.phony
                     && !state.branches.is_empty()
-                    && let Some(name) = self.fresh_parallel_head_path(target, result)
+                    && let Some(search) =
+                        self.parallel_head_search(target, result, state.depth != 0)
                 {
-                    // A parent checks its prerequisite before the next
-                    // declaration expands. A direct goal starts that next
-                    // declaration first, then adopts the permanent name
-                    // before a running command can report its result.
-                    if state.depth == 0 {
-                        goal_search = Some(name);
-                    } else {
-                        self.resolved_names.insert(target.to_vec(), name);
+                    match search {
+                        // A parent checks the completed prerequisite before
+                        // the next declaration. An unvisited input record
+                        // takes ownership without inheriting that tail.
+                        ParallelHeadSearch::MergeWithInput => state.branches.clear(),
+                        // A direct goal starts the next declaration first,
+                        // then adopts the permanent name before a running
+                        // command can report its result.
+                        ParallelHeadSearch::Permanent(name) if state.depth == 0 => {
+                            goal_search = Some(name);
+                        }
+                        ParallelHeadSearch::Permanent(name) => {
+                            self.resolved_names.insert(target.to_vec(), name);
+                        }
                     }
                 }
                 self.record_graph_failure(result);
