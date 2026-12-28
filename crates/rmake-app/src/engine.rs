@@ -1742,6 +1742,7 @@ enum BuildVisit {
     NamedRemakeWithoutPoll,
     GoalPassStart,
     RevisitPrerequisite,
+    ObserveArchiveTime,
     DeferredQuery,
     InspectIntermediate,
     IntermediateInput,
@@ -17607,7 +17608,12 @@ impl Engine {
                     input,
                 );
             }
-            if !traced_optional_failure && visit != BuildVisit::InspectIntermediate {
+            if !traced_optional_failure
+                && !matches!(
+                    visit,
+                    BuildVisit::InspectIntermediate | BuildVisit::ObserveArchiveTime
+                )
+            {
                 if reentered {
                     self.debug_completed_double_colon_declarations(target, 0..1, debug_depth);
                 } else if visit == BuildVisit::DeferredQuery
@@ -22440,6 +22446,14 @@ impl Engine {
                     BuildVisit::InspectIntermediate
                 } else if first && state.replay_cached_after_recipe {
                     BuildVisit::PrerequisiteAfterRecipe
+                } else if visit == PrerequisiteVisit::Resume
+                    && unknown_archive
+                    && !self.remaking
+                    && !self.pending(dependency)
+                {
+                    // The resume scan can sample the absent archive again.
+                    // Only a graph visit should report a pruning diagnostic.
+                    BuildVisit::ObserveArchiveTime
                 } else if !first
                     && !unknown_archive
                     && state.branch.is_none()

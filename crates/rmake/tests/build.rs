@@ -299,6 +299,52 @@ fn archive_glob_wait_leaves_matching_members_runnable() {
 }
 
 #[test]
+fn archive_timestamp_reads_preserve_real_pruning_diagnostics() {
+    for (prerequisites, prunes, effects) in [
+        (
+            "lib.a(first.o) lib.a(second.o)",
+            0,
+            b"lib.a(first.o)\nlib.a(second.o)\nparent:first.o second.o\n".as_slice(),
+        ),
+        (
+            "lib.a(first.o) lib.a(first.o)",
+            1,
+            b"lib.a(first.o)\nparent:first.o\n".as_slice(),
+        ),
+    ] {
+        let source = format!(
+            "all: {prerequisites} ; @$(file >>seen,parent:$^):\n\
+             lib.a(first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for database in [false, true] {
+            let mut command = project.command();
+            command.args(["-j1", "--debug=a"]);
+            if database {
+                command.arg("-p");
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let emitted: Vec<_> = stdout
+                .lines()
+                .map(str::trim_start)
+                .filter(|line| line.starts_with("Pruning file 'lib.a("))
+                .collect();
+            assert_eq!(
+                emitted,
+                vec!["Pruning file 'lib.a(first.o)'."; prunes],
+                "{stdout}"
+            );
+            assert_eq!(fs::read(project.0.join("seen")).unwrap(), effects);
+            assert!(!project.0.join("lib.a").exists());
+            fs::remove_file(project.0.join("seen")).unwrap();
+        }
+    }
+}
+
+#[test]
 fn database_observes_each_archive_prerequisite_without_revisiting_an_idle_wait() {
     let two_members =
         b"prior\nlib.a(first.o)\nlib.a(second.o)\ntail()\nparent:first.o second.o tail\n";
