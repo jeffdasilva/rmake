@@ -21487,22 +21487,27 @@ impl Engine {
                                 child.question_outdated && child.ran
                             })
                     }));
-            // A named makefile queried with parallel remakes can still have no
-            // running worker. Visit its inferred input after the ordinary verdict.
-            let idle_remake_query = self.parallel_makefile_remakes
+            // An ordinary prerequisite can answer a named remake query
+            // while its inferred input still needs a visit.
+            let named_implicit_query = self.parallel_makefile_remakes
                 && self.remaking
                 && self.options.question
                 && !self.forced_query_stop
-                && !waiting
-                && self.parallel_jobs.is_empty()
                 && state.outcome.question_outdated
                 && !state.outcome.failed
-                && !state.outcome.ran
                 && state.depth == 0
                 && state.branch.is_none()
                 && state.group.is_none()
                 && state.rule.implicit_pattern.is_some()
                 && self.makefile_names.contains(target);
+            let idle_remake_query = named_implicit_query
+                && !waiting
+                && self.parallel_jobs.is_empty()
+                && !state.outcome.ran;
+            // The early range already identifies inputs that can overlap a
+            // live forced prerequisite during a simulated update.
+            let parallel_inferred_remake_query =
+                idle_remake_query || (named_implicit_query && early_deferred_end.is_some());
             if idle_remake_query && state.stopped {
                 let end = state.rule.dependencies.len();
                 self.defer_unvisited_intermediates(&mut state, end);
@@ -21530,7 +21535,7 @@ impl Engine {
                 && !self.remaking
                 && self.assumptions.is_some()
                 && self.output.debug_mask().has(crate::debug::Mask::VERBOSE);
-            let inferred_remake_query = serial_remake_query || idle_remake_query;
+            let inferred_remake_query = serial_remake_query || parallel_inferred_remake_query;
             if (state.stale || early_deferred_end.is_some())
                 && !state.deferred_intermediates.is_empty()
                 && (can_build || trace_old || inferred_remake_query)
