@@ -254,15 +254,138 @@ fn archive_rule_members_keep_dot_spelling_attached_to_the_archive() {
     );
 }
 
+const FIXED_TWO_MEMBER_ARCHIVE: &str = concat!(
+    "!<arch>\n",
+    "first.o/        1600000000  0     0     100644  14        `\n",
+    "first payload\n",
+    "second.o/       1600000000  0     0     100644  15        `\n",
+    "second payload\n\n",
+);
+
+#[test]
+fn database_observes_archive_container_before_reading_each_member() {
+    for declared in [false, true] {
+        let source = format!(
+            "all: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,$^):\n{}",
+            if declared { "lib.a:\n" } else { "" }
+        );
+        let project = Project::new(source.as_bytes());
+        project.file(
+            "lib.a",
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+            1_600_000_000,
+            0,
+        );
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let output = String::from_utf8(output.stdout).unwrap();
+        let (_, files) = output.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            files.lines().next().unwrap(),
+            "# Load=7/1024=1%, Rehash=0, Collisions=0/26=0%",
+            "container declared: {declared}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"first.o second.o\n"
+        );
+        assert_eq!(
+            fs::read(project.0.join("lib.a")).unwrap(),
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn database_records_the_first_archive_lookup_during_implicit_search() {
+    let project = Project::new(
+        b".DEFAULT_GOAL := result.out\n\
+          %.out: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,$@:$^):\n",
+    );
+    project.file(
+        "lib.a",
+        FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+        1_600_000_000,
+        0,
+    );
+    let output = project.command().args(["-j1", "-p"]).output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("\nresult.out: lib.a(first.o) lib.a(second.o)\n"));
+    assert!(
+        stdout.contains(
+            "\n# files hash-table stats:\n# Load=7/1024=1%, Rehash=0, Collisions=0/30=0%\n"
+        )
+    );
+    assert!(stdout.contains("\n# strcache performance: lookups = 22 / hit rate = 36%\n"));
+    assert_eq!(
+        fs::read(project.0.join("seen")).unwrap(),
+        b"result.out:first.o second.o\n"
+    );
+    assert_eq!(
+        fs::read(project.0.join("lib.a")).unwrap(),
+        FIXED_TWO_MEMBER_ARCHIVE.as_bytes()
+    );
+}
+
+#[test]
+fn database_caches_full_names_from_archive_wildcard_matches() {
+    let cases = [
+        ("lib.a( miss*.o )", (0, 0, 0), "lib.a(miss*.o)"),
+        ("lib.a( f*.o s*.o )", (0, 0, 2), "lib.a lib.a"),
+        ("./lib.a( f*.o s*.o )", (2, 35, 2), "./lib.a ./lib.a"),
+    ];
+    let mut baseline = None;
+    for (pattern, change, expanded) in cases {
+        let source = format!(
+            "$(file >>seen,$(wildcard {pattern}))\n\
+             all: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,$^):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file(
+            "lib.a",
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+            1_600_000_000,
+            0,
+        );
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(output.status.success(), "{pattern}: {:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{pattern}: {:?}", output.stderr);
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            format!("{expanded}\nfirst.o second.o\n").as_bytes()
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let [strings, storage, lookups] =
+            [" strings = ", " storage = ", " lookups = "].map(|field| {
+                stdout
+                    .split_once(field)
+                    .unwrap()
+                    .1
+                    .split_ascii_whitespace()
+                    .next()
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap()
+            });
+        let (base_strings, base_storage, base_lookups) =
+            *baseline.get_or_insert((strings, storage, lookups));
+        assert_eq!(
+            (
+                strings - base_strings,
+                storage - base_storage,
+                lookups - base_lookups
+            ),
+            change,
+            "{pattern}"
+        );
+    }
+}
+
 #[test]
 fn archive_member_globs_expand_in_deferred_and_extra_prerequisites() {
-    let archive = concat!(
-        "!<arch>\n",
-        "first.o/        1600000000  0     0     100644  14        `\n",
-        "first payload\n",
-        "second.o/       1600000000  0     0     100644  15        `\n",
-        "second payload\n\n",
-    );
     let prelude = "$(file >>seen,wild:$(wildcard lib.a( ./f*.o .//s*.o )))\n";
     let cases = [
         (
@@ -281,7 +404,12 @@ fn archive_member_globs_expand_in_deferred_and_extra_prerequisites() {
     for (rule, expected) in cases {
         let source = format!("{prelude}{rule}");
         let project = Project::new(source.as_bytes());
-        project.file("lib.a", archive.as_bytes(), 1_600_000_000, 0);
+        project.file(
+            "lib.a",
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+            1_600_000_000,
+            0,
+        );
         project.file("plain", b"present\n", 1_600_000_000, 0);
         let output = project.command().arg("-j1").output().unwrap();
         assert!(output.status.success(), "{rule}: {:?}", output.stderr);
@@ -290,7 +418,7 @@ fn archive_member_globs_expand_in_deferred_and_extra_prerequisites() {
         assert_eq!(fs::read(project.0.join("seen")).unwrap(), expected);
         assert_eq!(
             fs::read(project.0.join("lib.a")).unwrap(),
-            archive.as_bytes()
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes()
         );
     }
 }

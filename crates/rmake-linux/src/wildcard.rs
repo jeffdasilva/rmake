@@ -878,7 +878,7 @@ impl<O> Wildcard<O> {
         for matched in paths {
             let repeats = if let Some(member) = member {
                 if magic(member) {
-                    archive_matches(&matched, member)?
+                    archive_matches(&matched, member, self.database_history.as_ref())?
                 } else {
                     0
                 }
@@ -916,7 +916,11 @@ fn append(output: &mut Vec<u8>, value: &[u8]) -> Result<(), Vec<u8>> {
     Ok(())
 }
 
-fn archive_matches(path: &[u8], pattern: &[u8]) -> Result<usize, FilesystemError> {
+fn archive_matches(
+    path: &[u8],
+    pattern: &[u8],
+    history: Option<&rmake_core::database::History>,
+) -> Result<usize, FilesystemError> {
     let Ok(mut file) = posix::open_archive(path) else {
         return Ok(0);
     };
@@ -932,6 +936,12 @@ fn archive_matches(path: &[u8], pattern: &[u8]) -> Result<usize, FilesystemError
             count += 1;
             if count > MAX_OUTPUT / (path.len() + 1) {
                 return Err(LIMIT.to_vec().into());
+            }
+            if let Some(history) = history {
+                // The archive scan interns the complete member before the
+                // wildcard expression emits the archive spelling.
+                let name = [path, b"(", member.name, b")"].concat();
+                history.intern(&name);
             }
         }
         Ok(None::<()>)
