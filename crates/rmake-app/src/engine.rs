@@ -597,6 +597,9 @@ struct DeferredQueryTail {
 enum SharedRecipe {
     None,
     Waiting,
+    // A command-line goal already started this same recipe. A later
+    // occurrence still has its own visit and summary in the next pass.
+    RepeatedGoal,
     Reported,
 }
 
@@ -7509,6 +7512,14 @@ impl Engine {
                     .is_some_and(|parent| self.graph_pending(parent));
             let shared_recipe = if shared_parent.is_some() {
                 SharedRecipe::Waiting
+            } else if entered_running
+                && self.parallel_gpath_goal(&goal)
+                && self
+                    .file_traversals
+                    .visit(self.aliases.resolve(&goal))
+                    .is_some_and(|visit| visit.parent.is_none())
+            {
+                SharedRecipe::RepeatedGoal
             } else {
                 SharedRecipe::None
             };
@@ -7600,6 +7611,7 @@ impl Engine {
             self.graph_epoch = self.graph_epoch.wrapping_add(1);
             let pass_epoch = self.graph_epoch;
             let mut first_goal = true;
+            let mut ready_summary = false;
             for goal in &mut requested {
                 let deferred = !stopped_on_failure
                     && !fatal
@@ -7641,10 +7653,14 @@ impl Engine {
                     if !goal.already_done && !goal.awaiting_recipe {
                         goal.awaiting_recipe = self.goal_recipe_waiting(&goal.name);
                     }
+                    // A goal that settled without running a command still
+                    // needs its summary in the final scan. Keep any repeated
+                    // goal after that summary in command-line order.
+                    ready_summary |= !self.gpath_dirs.is_empty()
+                        && !goal.started_command
+                        && !self.pending(&goal.name);
                 } else if self.debug_pass != last_goal_pass
-                    && matches!(goal.shared_recipe, SharedRecipe::Waiting)
-                    && let Some(&outcome) = self.file_traversals.outcome(&goal.name)
-                    && self.shared_goal_parent(&goal.name, outcome).is_some()
+                    && let Some(outcome) = self.shared_recipe_visit(goal, ready_summary)
                 {
                     // Visit the recipe started by an earlier goal at its own
                     // position in this pass. Once the child finishes, report
@@ -7731,6 +7747,12 @@ impl Engine {
             } else {
                 self.observe_updated(&goal.name, outcome)
             };
+            if matches!(goal.shared_recipe, SharedRecipe::RepeatedGoal)
+                && !outcome.failed
+                && self.graph_abort.is_none()
+            {
+                self.debug_cached_prerequisite_visit(&goal.name, 0, outcome);
+            }
             // The earlier goal still visits each declaration after a later
             // implicit rule completes the chain at prerequisite depth.
             if outcome.debug_reentered_double_colon
@@ -9157,6 +9179,24 @@ impl Engine {
                 Event::Already(name, 0)
             },
         );
+    }
+
+    fn shared_recipe_visit(&self, goal: &RequestedGoal, ready_summary: bool) -> Option<Outcome> {
+        match goal.shared_recipe {
+            SharedRecipe::Waiting => {
+                let outcome = *self.file_traversals.outcome(&goal.name)?;
+                self.shared_goal_parent(&goal.name, outcome)?;
+                Some(outcome)
+            }
+            SharedRecipe::RepeatedGoal if !ready_summary && self.graph_abort.is_none() => {
+                // The first goal may already have moved the file to its
+                // permanent name during this pass.
+                let name = self.aliases.resolve(&goal.name);
+                let outcome = *self.file_traversals.outcome(name)?;
+                (!outcome.failed && !outcome.fatal).then_some(outcome)
+            }
+            _ => None,
+        }
     }
 
     fn settled_goal_parent(&self, name: &[u8], outcome: Outcome) -> Option<&[u8]> {
@@ -12135,7 +12175,7 @@ impl Engine {
                 && name.len() > request.len()
                 && !reopened_phony
                 && self.ordinary_implicit_update()
-                && !self.parallel_graph()
+                && (!self.parallel_graph() || self.parallel_gpath_goal(request))
                 && !self.special(b".PHONY", &name, false)
                 && self.vpath_searchable(&name)
                 && !self.path_observations.contains_key(&name)
@@ -13592,7 +13632,7 @@ impl Engine {
         // A prior terminal verdict can stop GNU's completion-time search
         // without stopping subsequent goals under keep-going.
         if self.remaking
-            || self.parallel_graph()
+            || (self.parallel_graph() && !self.parallel_gpath_goal(from))
             || self.ordinary_queries.first_verdict.is_some()
             || !self.gpath_match(from, to)
             || self.aliases.contains(to)
@@ -13614,7 +13654,8 @@ impl Engine {
         let outcome = self.file_traversals.outcome(to);
         let destination_unattempted = !visited && outcome.is_none();
         if !destination_unattempted
-            && (!visited
+            && (self.parallel_graph()
+                || !visited
                 || rule.double_colon.is_some()
                 || MakefileModes::from_options(&self.options).active()
                 || self.assumed_time(to).is_some()
@@ -13660,7 +13701,11 @@ impl Engine {
         if self.parallel_failed || self.graph_abort.is_some() {
             return;
         }
-        let Some(outcome) = self.file_traversals.outcome(target).copied() else {
+        let Some(outcome) = self
+            .file_traversals
+            .outcome(self.aliases.resolve(target))
+            .copied()
+        else {
             return;
         };
         if !self.plain_completed_parallel_goal(target, outcome) {
@@ -13676,14 +13721,43 @@ impl Engine {
         }
     }
 
+    // An ordinary command-line goal can leave its output under a permanent
+    // search path. Observe the finished recipe at that goal's own position
+    // so later consumers see the chosen name before their next visit.
+    fn parallel_gpath_goal(&self, goal: &[u8]) -> bool {
+        if self.gpath_dirs.is_empty()
+            || !self.parallel_graph()
+            || !self.ordinary_implicit_update()
+            || self.assumptions.is_some()
+            || !self.vpath_searchable(goal)
+            || !self.has_requested_goal_name(goal)
+        {
+            return false;
+        }
+        let name = self.aliases.resolve(goal);
+        rmake_core::filenames::archive_parts(name).is_none()
+            && self.database.rules.get(name).is_some_and(|r| {
+                r.double_colon.is_none() && r.group.is_none() && r.implicit_pattern.is_none()
+            })
+            && !self.special(b".PHONY", name, false)
+            && self
+                .implicit_vpath_directories(goal)
+                .any(|directory| self.gpath_dirs.contains(directory))
+    }
+
     fn plain_completed_parallel_goal(&self, target: &[u8], outcome: Outcome) -> bool {
-        outcome.ran_refresh()
-            && !outcome.failed
-            && !outcome.search_after_update
-            && self.plain_implicit_basename(target)
+        if !outcome.ran_refresh()
+            || outcome.failed
+            || !self.parallel_graph()
+            || self.reopened_include_times.contains(target)
+        {
+            return false;
+        }
+        if outcome.search_after_update {
+            return self.parallel_gpath_goal(target);
+        }
+        self.plain_implicit_basename(target)
             && self.plain_implicit_history_allowed()
-            && self.parallel_graph()
-            && !self.reopened_include_times.contains(target)
             && self
                 .database
                 .rules
@@ -13823,7 +13897,7 @@ impl Engine {
                         self.file_traversals.set_outcome(&name, outcome);
                         // A fresh GPATH rename preserves the current pass's
                         // consideration of the file under its permanent name.
-                        if !self.parallel_graph()
+                        if (!self.parallel_graph() || self.parallel_gpath_goal(target))
                             && self.ordinary_implicit_update()
                             && permanent
                             && !self.aliases.merged(target)
@@ -17822,7 +17896,12 @@ impl Engine {
         let debug_depth = depth + usize::from(self.remaking);
         // Merging into a pre-entered destination does not transfer the
         // request's considered bit to a later visit of that file.
-        let considered = if merged_search {
+        let considered = if merged_search
+            || (considering_name != target
+                && self.aliases.merged(considering_name)
+                && self.gpath_match(considering_name, target)
+                && self.parallel_gpath_goal(considering_name))
+        {
             considering_name
         } else {
             target

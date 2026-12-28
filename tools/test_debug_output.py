@@ -266,10 +266,27 @@ class DebugOutputTests(unittest.TestCase):
                           replace(good, stdout=good.stdout.replace(b'TAIL-a\n', b''))):
                 self.assertFalse(d.assess(model, case, runtime, filesystem, [wrong] * 3)['passed'])
 
+    def test_parallel_gpath_workers_hold_the_archive_until_the_consumer_is_observed(self):
+        models = [model for model in d.models() if model.id.startswith('debug-gpath-archive-')
+                  or model.id.startswith('debug-gpath-ordinary-')]
+        self.assertEqual(len(models), 10)
+        for model in models:
+            with self.subTest(model=model.id):
+                output = bytes.fromhex(model.expected['stdout_template_hex'])
+                self.assertEqual(output.count(model.release_after), 1)
+                product, = set(model.expected_mtimes_ns) - set(model.mtimes_ns)
+                self.assertNotIn(product, model.files)
+                self.assertEqual(model.expected_mtimes_ns[product], 1_600_000_020_000_000_000)
+                self.assertEqual(model.updates['done'], b'done\n')
+                if product.endswith('.a'):
+                    self.assertTrue(model.updates[product].startswith(b'!<arch>\none.o/'))
+                else:
+                    self.assertEqual(model.updates[product], b'product\n')
+
     def test_static_inventory_and_retained_history_hashes(self):
         models = d.models()
-        self.assertEqual(len(models), 1050)
-        self.assertEqual(len({model.id for model in models}), 1050)
+        self.assertEqual(len(models), 1060)
+        self.assertEqual(len({model.id for model in models}), 1060)
         self.assertEqual(sum(m.id.startswith('debug-old-file-') for m in models), 10)
         self.assertEqual(sum(m.id.startswith('debug-phony-assumed-') for m in models), 13)
         self.assertEqual(sum(m.id.startswith('debug-newer-query-') for m in models), 11)

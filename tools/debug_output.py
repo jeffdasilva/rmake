@@ -130,6 +130,7 @@ def _model_file(filename: str) -> list[Model]:
 def models() -> list[Model]:
     result = (_model_file('models.toml') + _model_file('extension.toml')
               + _model_file('child.toml') + _model_file('vpath.toml')
+              + _model_file('gpath-completion.toml')
               + _model_file('dispatch.toml') + _model_file('revisit.toml')
               + _model_file('prerequisite-wait.toml') + _model_file('post-reap.toml')
               + _model_file('wait-reap.toml') + _model_file('grouped-reap.toml')
