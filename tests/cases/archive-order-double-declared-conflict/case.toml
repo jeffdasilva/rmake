@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "archive-order-double-declared-conflict"
+requirement = "archives.observation-order"
+candidate = "required"
+description = "A declared single-colon destination still conflicts with the double-colon archive source."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "lib.a", "lib.a(one.o)", "lib.a", "release"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "make: *** can't rename double-colon 'lib.a' to single-colon 'stage/lib.a'.  Stop.\n"

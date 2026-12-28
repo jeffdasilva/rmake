@@ -1,0 +1,12 @@
+id = "include-remake-failed-optional-peer-named-grouped-double-read-sibling-query-touch"
+requirement = "includes.remake"
+candidate = "required"
+description = "The named grouped double-colon declaration keeps its physical touch after a optional failure and a later sibling read."
+provenance = "Original fixture with fixed clocks and independent GNU Make 4.4.1 controls."
+args = ["-rR", "--no-print-directory", "-j2", "-q", "-t", "good.cfg"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 0
+stdout = "read [] clock [old] peer [old]\nloaded [Makefile good.cfg bad.cfg other.cfg]\ntouch good.cfg\nread [1] clock [changed] peer [old]\nloaded [Makefile good.cfg bad.cfg other.cfg]\n"
+stderr = ""

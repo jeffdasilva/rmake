@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "archive-order-double-vpath-tail"
+requirement = "archives.observation-order"
+candidate = "required"
+description = "The original archive name supplies the repeated summary after a tentative merge and a later recipe."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "lib.a", "lib.a(one.o)", "lib.a", "release"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "make: 'lib.a(one.o)' is up to date.\nmake: Nothing to be done for 'release'.\nmake: Nothing to be done for 'lib.a'.\n"
+stderr = ""

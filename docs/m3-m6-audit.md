@@ -182,6 +182,26 @@ NUL boundaries, rebinding and cancellation.
 
 **Evidence**
 
+- Static-pattern fields use filename parsing without expanding tildes or
+  globs. A spaced archive group contributes one pattern per member. Each
+  filename token loses leading `./` components before archive grouping. The
+  reader records each spelling before checking the number
+  of patterns and records any spelling produced by percent unquoting before
+  checking for a wildcard. The database checks cover direct reading and nested
+  `eval`, including the cache statistics retained after either check fails.
+- Archive target declarations, target-specific assignments and prerequisites
+  remove leading `./` from separate member tokens before joining them to the
+  archive name. A member spelling attached to the opening parenthesis keeps
+  its dots. Prerequisites produced by implicit secondary expansion and
+  extra prerequisites follow the same archive token and glob rules. Inside
+  an archive prerequisite group, a bare `.WAIT` sets a barrier, while
+  `./.WAIT` names a member. Successful member wildcard matches leave a pending
+  barrier for the next unmatched archive pattern or ordinary prerequisite in
+  that list. A marker left at the end of the list is discarded.
+  The wildcard function preserves the original filename spelling. A fatal
+  missing-member rule leaves the member and its interrupted prerequisite
+  chain unupdated. When the archive is absent, the member's own modification
+  time remains unchecked.
 - [Target scopes](target-scopes.md), [pattern scopes](pattern-scopes.md) and
   [conditional delimiters](conditional-whitespace.md). The target gate includes
   recipe-time `eval` in the active file scope, nested declarations and shell status.
@@ -768,6 +788,81 @@ the recipe began. The [restored grouped owner](../tests/cases/include-remake-run
 and [repeated ordinary source](../tests/cases/include-remake-running-source-plain-repeat/Makefile)
 check both restart outcomes during an active write.
 
+A parallel remake can start a grouped recipe through a prerequisite of an
+earlier required include. When a later read names the other member on the
+command line, its touch mode applies as the running recipe finishes. The
+[nested optional query and touch case](../tests/cases/include-remake-nested-optional-group-touch-query-wait/Makefile)
+checks a real child beyond a `.WAIT` barrier, the completed recipe's owner,
+and the timestamps seen after rereading. The
+[required grouped double-colon case](../tests/cases/include-remake-nested-required-group-double-dry-touch/Makefile)
+checks the same completion order with dry-run and touch. Without a recipe on
+the earlier include, the [optional query case](../tests/cases/include-remake-nested-optional-group-touch-query-no-reread/Makefile)
+stays in the original pass. The [verbose models](../tests/debug-output/remake-cache-phase.toml)
+check the member visits across a running `.WAIT` prerequisite and a reaped
+grouped double-colon branch. A loaded unruled include can fall
+[before](../tests/cases/include-remake-group-touch-inert-read-before/Makefile)
+or [after](../tests/cases/include-remake-group-touch-inert-read-after/Makefile)
+the named read. A subsequent unruled read clears the mode before the peer
+finishes. An [additional unread grouped member](../tests/cases/include-remake-group-touch-unread-double-peer/Makefile)
+can share the same prerequisites. With a recipe-less earlier include
+under pure touch, the named grouped double-colon member keeps its physical
+file observation when the owner finishes with a logical touch clock. Its
+completed grouped update can trigger a reread when the peer is
+[rewritten at its original timestamp](../tests/cases/include-remake-recipe-less-grouped-double-touch-peer-current-clock/Makefile)
+or [removed](../tests/cases/include-remake-recipe-less-grouped-double-touch-required-removed/Makefile).
+The [question and touch control](../tests/cases/include-remake-recipe-less-grouped-double-query-touch-third-peer/Makefile)
+stays in the original pass after the grouped recipe changes the named
+file. A [trailing include with a recipe](../tests/cases/include-remake-grouped-touch-dependent-tail-current-clock/Makefile)
+can wait on the grouped owner through a normal or order-only prerequisite.
+Its other prerequisites are local files or phony leaves that run no recipe.
+Once that pass succeeds, pure touch uses the grouped member's completed
+read even at its original timestamp. If the trailing recipe fails, the
+[failing pass](../tests/cases/include-remake-grouped-query-touch-dependent-tail-kept-failure/Makefile)
+compares the peer timestamp sampled at reap with the timestamp from before
+the remakes. A later restoration preserves that comparison. The
+[unchanged sample control](../tests/cases/include-remake-grouped-touch-dependent-tail-failure-current-clock/Makefile)
+also checks a failed optional tail that retimes its own file.
+Trailing includes with ordinary explicit prerequisite graphs can share
+the remake queue with the grouped owner. An
+[independent prerequisite](../tests/cases/include-remake-grouped-touch-overlapping-prerequisite/Makefile)
+can run while the owner is held, and the trailing recipe waits for both.
+[Two trailing sources](../tests/cases/include-remake-grouped-touch-overlapping-trailing-sources/Makefile)
+can also enter the queue together after their common owner finishes.
+A recipe-less phony prerequisite can be declared by `.PHONY` alone.
+The held debug models exercise both completion orders for a failed required
+include under keep-going. When the optional named peer completes first,
+it ends the pass at its original clock. A required worker reaped under the
+retained mode then supplies a logical completion clock, even if its recipe
+leaves every makefile timestamp fixed. A stopped optional include waits for
+its already-running grouped prerequisite before reporting its own failure.
+Ordinary trailing sources can also depend on one another through normal
+or order-only prerequisites. The [reverse-order chain](../tests/cases/include-remake-grouped-touch-interdependent-reverse-same-clock/Makefile)
+reads three files before updating them in dependency order at their
+original clocks. The [kept failure](../tests/cases/include-remake-grouped-query-touch-interdependent-kept-failure/Makefile)
+reports the intermediary that depended on the failed optional read and
+rereads using the grouped peer's earlier sample. Held traces cover an
+optional failure while the owner is still running and a successful
+dependent read after both workers finish. A cycle control preserves the
+single dropped edge and the prerequisite visits before a stopped failure.
+A required read first reached through an optional source reports its
+cached failure with the original prerequisite's consumer when revisited.
+The same trailing-source graph preserves verbose visits across `.WAIT`
+barriers. The resumed prerequisite uses the depth of the consumer that
+reaches it. When a [required include opens the barrier](../tests/cases/include-remake-grouped-query-touch-wait-required-suffix-failure/Makefile)
+and starts a later optional source's recipe, GNU reports the recipe failure.
+If the optional recipe had already started independently, the required
+consumer reports the retained prerequisite failure. Held cases cover both
+orders and a reverse-read chain with multiple barriers.
+The [multi-command include](../tests/cases/include-remake-grouped-touch-overlapping-recipe-continuation/Makefile)
+continues through the worker queue in touch and dry-run/touch passes.
+A blocking reap waits for a completed recipe when an exited child starts
+another command. If the optional named member finishes first, its retained
+mode can skip the remaining commands. Held tests cover both completion
+orders and the simulated touch under dry-run.
+Question-mode passes retain their existing scheduling. GNU can remove an
+unchanged loaded include when query stops a continuation after a real
+child. That continuation behavior and inferred prerequisites remain open.
+
 Extend coverage of expanded source identities and combinations of load limits,
 grouped remakes, build modes and debug output. Tests now cover
 serial and parallel explicit grouped rules that restart after leaving a read peer
@@ -1187,14 +1282,62 @@ The goal still uses the intermediate's recorded timestamp for `$?`.
 
 When a parallel goal starts the first recipe of a double-colon rule,
 another command-line occurrence can reach that name during the same
-scan. The first goal resumes the remaining declarations. A later
-consumer of an explicitly named prerequisite can use the completed
-first branch. A stem-only lookup with no previous prerequisite mention
+scan. The first goal keeps credit for commands in the remaining
+declarations. A later consumer of an explicitly named prerequisite can
+use the completed first branch. A stem-only lookup with no previous prerequisite mention
 can instead re-enter the chain. The [parallel build tests](../crates/rmake/tests/build.rs)
 hold the first recipe until a separate goal releases it, then compare
 recipe order and the summaries for repeated goals. A requested file
 can still undergo intermediate inspection and remains protected from
 cleanup.
+
+A [worker held between goal visits](../tests/cases/rule-double-held-failure/Makefile)
+can finish just before the repeated goal resumes the chain. The repeat
+still reports the first declaration, including when it starts a
+[generated prerequisite](../tests/cases/rule-double-held-generated/Makefile)
+or a [failing archive recipe](../tests/cases/rule-double-held-permanent/Makefile).
+The [Linux helper](../tests/cases/rule-double-held-failure/wait-head.sh)
+checks for the worker's exit before the next visit. A failed first
+declaration still [suppresses the summary](../tests/cases/rule-double-held-failed-head/Makefile).
+
+A repeated goal can find the first archive recipe complete before the
+original goal resumes the remaining declarations. A permanent search
+then supplies the next recipe's `$@` and the name in both diagnostics for
+a [missing input](../tests/cases/rule-double-held-permanent-missing/Makefile).
+If the [worker is still running](../tests/cases/rule-double-held-permanent-running/Makefile)
+or the [repeat comes earlier](../tests/cases/rule-double-held-permanent-earlier/Makefile),
+the next recipe expands the original target name.
+
+A repeat can also find the completed file under a name already mentioned
+as an [ordinary](../tests/cases/rule-double-held-input-record/Makefile) or
+[order-only](../tests/cases/rule-double-held-input-order/Makefile) prerequisite.
+If that input has not been visited, it takes over without running the later
+declarations. A [VPATH search](../tests/cases/rule-double-held-input-vpath-record/Makefile)
+can therefore skip a missing prerequisite as well. A destination with
+[its own single-colon rule](../tests/cases/rule-double-held-input-explicit/Makefile)
+still reports the conflicting rename.
+
+After the input takes over, the repeated goal reports the archive before
+an earlier client resumes its [link command](../tests/cases/rule-double-merged-report-link/Makefile)
+or [reports a current file](../tests/cases/rule-double-merged-report-vpath/Makefile).
+This also applies if the [client started the archive recipe](../tests/cases/rule-double-merged-report-client/Makefile).
+A [member reported earlier](../tests/cases/rule-double-merged-report-member/Makefile)
+keeps its original position.
+
+A consumer can also reach that completed recipe before the original goal
+resumes the chain. It can [use an unvisited input](../tests/cases/rule-double-held-consumer-record/Makefile)
+or [stay current](../tests/cases/rule-double-held-consumer-vpath/Makefile)
+without starting a later declaration. A new [permanent name](../tests/cases/rule-double-held-consumer-permanent/Makefile)
+applies to the next declaration even when the consumer visits first.
+A [conflicting rule](../tests/cases/rule-double-held-consumer-explicit/Makefile)
+still stops the rename.
+
+If the repeat reports a merged input, each further request in the same
+pass also reports before the waiting [link command](../tests/cases/rule-double-input-repeats-link/Makefile)
+or [current client](../tests/cases/rule-double-input-repeats-vpath/Makefile).
+This includes a [client that started the recipe](../tests/cases/rule-double-input-repeats-owner/Makefile).
+If the consumer performed the merge, [its earlier summary](../tests/cases/rule-double-input-repeats-current/Makefile)
+keeps its position.
 
 When the shared intermediate is already visible while its recipe runs,
 the waiting goal rechecks the physical input as well. An input newer than
@@ -1984,13 +2127,19 @@ interfaces retain their separate compatibility and correctness requirements.
 
 **Evidence**
 
-The [pinned project corpus](project-integration.md) defines 20 profiles across
+The [pinned project corpus](project-integration.md) defines 21 profiles across
 ten projects, including serial builds and recursive builds with shared
 jobservers. Build profiles compare exact outputs across fresh builds,
 no-ops and incremental rebuilds, with independent executable checks.
-The runner accepts `--cc` for ten explicitly selected profiles across xxHash,
-zlib, bzip2, Lua and GNU Patch. For zlib, the runner verifies that the generated
-Makefile uses the selected compiler for the shared-library link as well.
+The [runner](../tools/integration.py) accepts `--cc` for explicitly selected
+profiles across xxHash, zlib, bzip2, Lua, GNU Patch, GNU gzip and GNU Make.
+With an explicit compiler, both GNU Make profiles compare its arguments
+for every object and link during the fresh build and version rebuild. The
+FIFO build disables the upstream string comparison warning in this mode.
+In the separate SDK campaign, `--cc`
+selects the downstream module compiler alone. For zlib, the runner verifies
+that the generated Makefile uses the selected compiler for the shared-library
+link as well.
 The Lua link retry checks also accept an alternate compiler when the caller
 selects the pipe or FIFO profile explicitly.
 
@@ -2019,6 +2168,72 @@ The [parallel static zlib profile](project-integration.md#xxhash-and-zlib)
 adds a missing-archive check. Both programs must relink against the restored
 library while every object file keeps its identity and timestamps. The next
 build checks that all those products stay current.
+
+The [Lua pipe build](project-integration.md#lua) checks that reading an archive
+member replaces the container's assumed-new age before deciding whether to
+relink the recovered interpreter. The local archive fixtures also check a
+[prior visit](../tests/cases/archive-assumed-clock-cached/Makefile),
+[old recipe suppression](../tests/cases/archive-assumed-clock-old/Makefile)
+and a [skipped member](../tests/cases/archive-assumed-clock-skipped-member/Makefile).
+Lua also checks that a [tentative archive search](../tests/cases/archive-assumed-clock-vpath-rebuild/Makefile)
+still plans a local rebuild, with a [permanent search](../tests/cases/archive-assumed-clock-gpath-member/Makefile)
+as a control. With a newer object under `GPATH`, the archive recipe runs
+for an [unvisited archive](../tests/cases/archive-assumed-clock-gpath-pending/Makefile).
+It stays suppressed after [a prior goal](../tests/cases/archive-assumed-clock-gpath-cached-query/Makefile)
+or [an old-file option](../tests/cases/archive-assumed-clock-gpath-old/Makefile).
+Verbose output [prunes the renamed archive](../tests/cases/archive-assumed-clock-gpath-prune-client/Makefile)
+after a prior visit in the same pass. A [merge into another record](../tests/cases/archive-assumed-clock-gpath-prune-merged/Makefile)
+keeps that record's own visit history. When a recipe creates the archive
+in a search directory, a later member lookup must preserve the
+[repeated goal summary](../tests/cases/archive-order-recipe-gpath-fresh/Makefile).
+A [declared destination](../tests/cases/archive-order-recipe-gpath-declared/Makefile)
+keeps its own result.
+
+The [parallel archive cases](../tests/debug-output/gpath-completion.toml)
+hold a real worker until make reaches a specific diagnostic. They check
+when a later client sees the permanent archive name and which goal
+reports first. A failed sibling checks the final job drain. Separate
+ordinary file cases put the client before and after a repeated goal.
+The [parallel goal revisits](../tests/debug-output/parallel-revisits.toml)
+check the same order without a search path. When the worker creates an
+archive under a tentative VPATH, a client can see the archive before a
+repeated goal reports the original name. The tests distinguish a fresh
+lookup, a destination already named as a prerequisite and a declared
+target. An unrelated GPATH leaves the lookup tentative.
+
+For an explicit double-colon archive goal, the first declaration
+determines the summary even if a [later recipe writes the archive](../tests/cases/archive-order-double-gpath-trace/Makefile).
+A [tentative merge](../tests/cases/archive-order-double-vpath-tail/Makefile)
+keeps the source spelling. A [permanent merge](../tests/cases/archive-order-double-gpath-head/Makefile)
+uses the searched name. Under keep-going, a [failed later recipe](../tests/cases/rule-double-parallel-tail-after-write/Makefile)
+can leave a successful first declaration to report while the invocation
+still fails.
+
+A [later client](../tests/cases/archive-order-client-gpath-relink/Makefile)
+can relink against that successful archive under keep-going. The
+[reverse goal order](../tests/cases/archive-order-client-parent-first/Makefile)
+checks that a client which starts the declarations sees their combined
+failure. A failing recipe can also [remove the archive](../tests/cases/archive-order-client-removed/Makefile)
+or [change its timestamp](../tests/cases/archive-order-client-replaced/Makefile)
+before the client checks it.
+
+When the first recipe creates a fresh GPATH hit in a parallel build,
+the [direct goal](../tests/cases/archive-order-rename-goal/Makefile)
+expands the next recipe with the original `$@` and reports its failure
+with the searched name. A [client that starts the update](../tests/cases/archive-order-rename-parent/Makefile)
+uses the permanent name for both. That name survives a [move to a second
+directory](../tests/cases/archive-order-rename-moved/Makefile) during the
+next recipe.
+
+If a different rule names the output as a prerequisite before a
+[client starts the archive update](../tests/cases/archive-order-merged-gpath/Makefile),
+the first recipe can merge into that unvisited input record. The client
+then links against the archive without [building the next declaration’s
+input](../tests/cases/archive-order-merged-generated/Makefile). A
+[tentative merge](../tests/cases/archive-order-merged-vpath/Makefile)
+keeps the original goal name. A [direct archive goal](../tests/cases/archive-order-merged-direct/Makefile)
+still starts the next recipe. Failures on that direct path, grouped
+archive declarations and verbose visits still need separate qualification.
 
 The [recursive Lua retry check](project-integration.md#recursive-link-failure-and-retry)
 compares a failed link over the pipe and FIFO jobservers. It requires the
@@ -2268,12 +2483,12 @@ the unchanged no-op filesystem and timestamps, and both compression round
 trips before and after the header rebuild.
 [Native dynamic musl Zstandard pipe-fallback job](https://github.com/jeffdasilva/rmake/actions/runs/47497002747/job/145602241596)
 
-The [developer-flow gate](../tests/developer-flows/README.md) defines 27
-top-level workflows under GNU Make and rmake. `make test-selfhost` selects
-ten of them, including all five Cargo build flows and a cold bootstrap
-retry after rejecting a corrupt cached GNU source archive. Other cases
-cover warm oracle bootstrap, catalog installation, cleanup modes, benchmark
-failures and positive untimed reports.
+The [developer-flow gate](../tests/developer-flows/README.md) compares the
+[top-level workflows](../tools/developer_flows.py) under GNU Make and rmake.
+`make test-selfhost` selects 14 of them, including all nine Cargo build flows
+and a cold bootstrap retry after rejecting a corrupt cached GNU source archive.
+Other cases cover warm oracle bootstrap, catalog installation, cleanup modes,
+benchmark failures and positive untimed reports.
 
 The incremental build flow changes the packager's `RMAKE_INCLUDEDIR`
 setting through the top-level Makefile. It checks the compiled path, a real
@@ -2290,6 +2505,12 @@ retrying clears the cached error and publishes the changed executable.
 The release-only compile retry checks both live profile outputs after a
 successful development goal and failed release compile. Restoring the module
 and retrying the release goal changes only the release executable.
+
+Four recursive builds repeat the stale lock recovery with rmake as parent
+or child of GNU Make under pipe and FIFO jobservers. Both levels must share
+the same live jobserver and preserve the command-line overrides. The gate
+checks both error locations, the rebuilt path with spaces, the warm no-op
+and FIFO cleanup against two runs with GNU Make at both levels.
 
 At `ff8b1cd25`, all 24 developer workflows matched two GNU runs in both
 default builds. Each build covered 36 phases, with three observations per

@@ -1,0 +1,11 @@
+id = "intermediate-remake-cleanup-dry-keep"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A kept remake failure restores dry-run cleanup and retains the real intermediate."
+provenance = "Original remake fixture checked against GNU Make 4.4.1. The filesystem comparison distinguishes actual removal from a printed dry-run command."
+args = ["-rR", "--no-print-directory", "-n", "-k", "all"]
+
+[expected]
+exit_code = 2
+stdout = "rm stamp\n"
+stderr = "make: *** [Makefile:3: Makefile] Error 1\nmake: Failed to remake makefile 'Makefile'.\n"

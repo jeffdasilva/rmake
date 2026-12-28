@@ -50,6 +50,22 @@ when observing an existing peer. Effects from successful recipe expansion
 can create intermediate files without a shell command. A fatal expansion
 before execution leaves its effects in place.
 
+During nested inspection, GNU Make 4.4.1 can select an implicit recipe before
+checking the timestamp of an existing file named in `.INTERMEDIATE`. Its
+`check_dep` and `file_mtime` paths in `src/remake.c` keep the intermediate role
+in that order. A successful rebuild then makes the file eligible for
+`remove_intermediates` in `src/file.c`. The [cleanup fixture](../tests/cases/intermediate-implicit-rebuilt-existing-serial/Makefile)
+checks removal of the rebuilt file. Direct visits and nested targets with
+explicit recipes observe the clock first. Current, precious and unstarted
+targets have their own retention controls.
+
+An immediate failure while rebuilding a required makefile uses the
+remake's active mode for cleanup. For example, even under `-n` the
+makefile remake can run real commands. If one produced an intermediate
+before the failure, make removes it. If it produced no file, make omits
+the removal message. An optional read or a kept failure can return to
+the requested goal mode before cleanup, leaving that intermediate in place.
+
 The interpreter compiles the three settings after each complete Makefile read.
 It indexes literal names, includes every double-colon branch, and rejects named
 `.NOTINTERMEDIATE`/`.INTERMEDIATE` and `.NOTINTERMEDIATE`/`.SECONDARY` conflicts

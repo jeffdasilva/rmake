@@ -183,6 +183,42 @@ class DebugOutputTests(unittest.TestCase):
             wrong = replace(good, stdout=early)
             self.assertFalse(d.assess(model, case, runtime, filesystem, [wrong] * 3)['passed'])
 
+    def test_paired_workers_wait_for_the_parent_before_either_release(self):
+        model = replace(self.model, wait_after_first_reap=True,
+                        release_sequence=(('first', b'start\n'), ('last', b'next\n')))
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            work = runtime / 'work'
+            work.mkdir()
+            proc = runtime / 'proc'
+            children = proc / '123/task/123/children'
+            children.parent.mkdir(parents=True)
+            children.write_text('201 202')
+            for name, pid in [('first', '201'), ('last', '202')]:
+                (work / (name + '.started')).write_bytes(b'started\n')
+                (work / (name + '.pid')).write_text(pid)
+                (proc / pid).mkdir()
+                (proc / pid / 'stat').write_bytes(b'0 (worker) S' + b' 1' * 19)
+
+            def execute(case, root, binary, *, observe):
+                observe(123, b'start\n')
+                self.assertFalse((work / 'first.release').exists())
+                observe(123, b'start\n')
+                self.assertEqual((work / 'first.release').read_bytes(), b'yes\n')
+                (work / 'first.done').touch()
+                children.write_text('202')
+                (proc / '201').rename(proc / 'reaped')
+                observe(123, b'start\nnext\n')
+                self.assertFalse((work / 'last.release').exists())
+                observe(123, b'start\nnext\n')
+                self.assertEqual((work / 'last.release').read_bytes(), b'yes\n')
+                return self.good
+
+            with patch.object(d.h, 'execute', side_effect=execute), \
+                    patch.object(d, 'Path', side_effect=lambda root, *parts: proc.joinpath(*parts)), \
+                    patch.object(d, 'blocking_child_wait', side_effect=[False, True, False, True]):
+                d.execute_model(model, self.case, runtime, Path('/engine'))
+
     def test_two_barrier_release_waits_for_tail_and_both_started_workers(self):
         model = next(row for row in d.models()
                      if row.id == 'debug-implicit-group-frontier-two-barriers-pipe-all')
@@ -266,10 +302,73 @@ class DebugOutputTests(unittest.TestCase):
                           replace(good, stdout=good.stdout.replace(b'TAIL-a\n', b''))):
                 self.assertFalse(d.assess(model, case, runtime, filesystem, [wrong] * 3)['passed'])
 
+    def assert_held_product(self, model):
+        product, = set(model.expected_mtimes_ns) - set(model.mtimes_ns)
+        self.assertNotIn(product, model.files)
+        self.assertEqual(model.expected_mtimes_ns[product], 1_600_000_020_000_000_000)
+        self.assertEqual(model.updates['done'], b'done\n')
+        if product.endswith('.a'):
+            self.assertTrue(model.updates[product].startswith(b'!<arch>\none.o/'))
+        else:
+            self.assertEqual(model.updates[product], b'product\n')
+
+    def test_parallel_gpath_workers_hold_the_archive_until_the_consumer_is_observed(self):
+        models = [model for model in d.models() if model.id.startswith('debug-gpath-archive-')
+                  or model.id.startswith('debug-gpath-ordinary-')]
+        self.assertEqual(len(models), 10)
+        for model in models:
+            with self.subTest(model=model.id):
+                output = bytes.fromhex(model.expected['stdout_template_hex'])
+                self.assertEqual(output.count(model.release_after), 1)
+                self.assert_held_product(model)
+
+    def test_repeated_goal_workers_preserve_summary_order_and_tentative_names(self):
+        prefix = 'debug-parallel-revisit-'
+        models = {m.id.removeprefix(prefix): m for m in d.models() if m.id.startswith(prefix)}
+        self.assertEqual(len(models), 12)
+        for name, model in models.items():
+            with self.subTest(model=name):
+                output = bytes.fromhex(model.expected['stdout_template_hex'])
+                self.assertEqual(output.count(model.release_after), 1)
+                tail = output.split(model.release_after)[1]
+                self.assert_held_product(model)
+                if name == 'vpath-declared-repeat':
+                    self.assertTrue(tail.endswith(b"Pruning file 'stage/lib.a'.\n"))
+                else:
+                    goal = model.args[-1].encode()
+                    self.assertTrue(tail.endswith(b"make: '" + goal + b"' is up to date.\n"))
+                if name.endswith('merged-repeat'):
+                    self.assertIn(b"Considering target file 'stage/lib.a'.\n", tail)
+
     def test_static_inventory_and_retained_history_hashes(self):
         models = d.models()
-        self.assertEqual(len(models), 1050)
-        self.assertEqual(len({model.id for model in models}), 1050)
+        model_ids = {model.id for model in models}
+        self.assertEqual(len(models), 1093)
+        self.assertEqual(len(model_ids), 1093)
+        self.assertIn('debug-remake-grouped-touch-continuation-skips-after-owner', model_ids)
+        self.assertIn('debug-remake-grouped-touch-continuation-finishes-before-owner', model_ids)
+        self.assertIn('debug-remake-grouped-dry-touch-continuation-simulates-touch', model_ids)
+        self.assertIn('debug-remake-grouped-wait-reverse-required-worker-failure', model_ids)
+        self.assertIn('debug-remake-grouped-wait-forward-retained-optional-failure', model_ids)
+        self.assertIn('debug-remake-grouped-wait-reverse-chain-resumes-at-consumer', model_ids)
+        self.assertIn('debug-remake-grouped-query-touch-interdependent-cycle-required-report', model_ids)
+        self.assertIn('debug-remake-grouped-touch-interdependent-optional-failure', model_ids)
+        self.assertIn('debug-remake-grouped-dry-touch-interdependent-held-success', model_ids)
+        self.assertIn('debug-remake-grouped-touch-interdependent-cycle-failed-edge', model_ids)
+        self.assertIn('debug-remake-grouped-touch-overlapping-required-failure-owner-first', model_ids)
+        self.assertIn('debug-remake-grouped-touch-overlapping-required-failure-tail-first', model_ids)
+        self.assertIn('debug-remake-grouped-dry-touch-overlapping-success-owner-first', model_ids)
+        self.assertIn('debug-remake-grouped-touch-overlapping-optional-failed-prerequisite', model_ids)
+        self.assertIn('debug-remake-grouped-touch-dependent-tail-prunes-owner', model_ids)
+        self.assertIn('debug-remake-recipe-less-grouped-double-touch-reread', model_ids)
+        self.assertTrue({
+            'debug-remake-nested-optional-group-touch-completion',
+            'debug-remake-nested-optional-group-touch-wait',
+            'debug-remake-nested-required-group-double-dry-touch',
+        }.issubset(model_ids))
+        self.assertEqual({m.id for m in models if m.id.startswith('debug-remake-required-write-before-')},
+                         {'debug-remake-required-write-before-optional-dispatch-stopping',
+                          'debug-remake-required-write-before-optional-dispatch-blocked'})
         self.assertEqual(sum(m.id.startswith('debug-old-file-') for m in models), 10)
         self.assertEqual(sum(m.id.startswith('debug-phony-assumed-') for m in models), 13)
         self.assertEqual(sum(m.id.startswith('debug-newer-query-') for m in models), 11)

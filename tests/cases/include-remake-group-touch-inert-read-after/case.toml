@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-group-touch-inert-read-after"
+requirement = "includes.remake"
+candidate = "required"
+description = "A later unruled include clears touch before the grouped peer completes, while the driver completion still touches its file."
+provenance = "Original grouped include case checked with two pinned GNU Make 4.4.1 runs in reset workspaces."
+args = ["-rR", "--no-print-directory", "-j2", "-q", "-t", "--jobserver-style=pipe", "child.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "read [] [old] [Makefile driver.mk child.mk extra.mk] [fixed fixed] [anchor]\ntouch driver.mk\nread [1] [new] [Makefile driver.mk child.mk extra.mk] [fixed touched] [anchor group:peer.mk driver]\n"
+stderr = ""

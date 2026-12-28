@@ -1,0 +1,12 @@
+id = "include-remake-current-group-peer-touch-later-required-failure"
+requirement = "includes.remake"
+candidate = "required"
+description = "A named touch of a current grouped peer keeps its clock when a later required include fails."
+provenance = "Original fixture with fixed clocks and independent GNU Make 4.4.1 controls."
+args = ["-rR", "--no-print-directory", "-j1", "-k", "-t", "good.cfg"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 2
+stdout = "reading [] clock [old]\n"
+stderr = "make: *** [Makefile:10: bad.cfg] Error 3\nMakefile:7: Failed to remake makefile 'bad.cfg'.\n"

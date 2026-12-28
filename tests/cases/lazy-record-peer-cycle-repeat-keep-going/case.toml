@@ -1,0 +1,12 @@
+id = "lazy-record-peer-cycle-repeat-keep-going"
+requirement = "rules.lazy-records"
+candidate = "required"
+description = "Keep-going revisits a peer cycle after a prerequisite worker fails"
+provenance = "Original rmake fixture with a delayed prerequisite worker and a visible completion marker."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-k", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "make: Circular all <- all dependency dropped.\ninput failed\nmake: *** [Makefile:3: n] Error 1\nmake: Circular all <- all dependency dropped.\nmake: Target 'all' not remade because of errors.\n"

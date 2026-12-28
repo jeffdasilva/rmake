@@ -1,0 +1,11 @@
+id = "include-remake-keep-secondary-reread-after-failure"
+requirement = "includes.remake"
+candidate = "required"
+description = "A successful sibling include restarts the reader and each optional remake reaches its deferred secondary recipe."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs. The differential snapshot compares file effects."
+args = ["-rR", "--no-print-directory", "-j2", "-k"]
+
+[expected]
+exit_code = 0
+stdout = "read []\nresumed\nread [1]\nresumed\ngoal ready\n"
+stderr = ""

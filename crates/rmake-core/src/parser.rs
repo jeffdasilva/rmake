@@ -2826,49 +2826,79 @@ impl Database {
             let names = if scan {
                 let mut names = Vec::new();
                 let mut size = 0usize;
-                for (mut name, emit, offset) in crate::filenames::sequence_events(bytes, ARCHIVES) {
-                    let wait_barrier = name == b".WAIT";
-                    let skip = name.len() - crate::filenames::without_dot_prefix(&name).len();
-                    name.drain(..skip);
-                    if session {
-                        name = self.write_filename(&name, offset.saturating_sub(skip));
+                let mut push_name = |name: Vec<u8>, wait_before| {
+                    size = size.saturating_add(name.len() + 1);
+                    if wait_before {
+                        size = size.saturating_add(b".WAIT".len() + 1);
+                        names.push((b".WAIT".to_vec(), true));
                     }
-                    if !emit {
-                        continue;
+                    if size > MAX_OUTPUT {
+                        return Err(ExpandError::ExpansionLimit);
                     }
+                    names.push((name, false));
+                    Ok(())
+                };
+                let mode = if skip_wait_history {
+                    crate::filenames::FilenameMode::Prerequisites
+                } else {
+                    crate::filenames::FilenameMode::Rule
+                };
+                let mut pending_wait = false;
+                for event in crate::filenames::sequence_events(bytes, ARCHIVES, mode) {
+                    let mut name = match event {
+                        crate::filenames::FilenameEvent::Name {
+                            mut name,
+                            emit,
+                            offset,
+                        } => {
+                            if session {
+                                name = self.write_filename(&name, offset);
+                            }
+                            if !emit {
+                                continue;
+                            }
+                            name
+                        }
+                        crate::filenames::FilenameEvent::Wait => {
+                            pending_wait = true;
+                            continue;
+                        }
+                    };
                     if name.starts_with(b"~") {
                         name = self.rule_tilde(&name, context)?.into_owned();
                     }
                     let glob = name.iter().any(|b| matches!(b, b'*' | b'?' | b'['));
-                    if glob {
-                        let effect = if ARCHIVES && crate::filenames::archive_parts(&name).is_some()
-                        {
-                            FilesystemEffect::ArchiveGlob(&name)
-                        } else {
-                            FilesystemEffect::RuleGlob(&name)
-                        };
-                        let result = context
-                            .perform_filesystem(effect)
-                            .ok_or_else(|| ExpandError::Unsupported(b"rule wildcard".to_vec()))?
-                            .map_err(|error| match error {
-                                FilesystemError::Caller(message) => ExpandError::FileError(message),
-                                FilesystemError::Unlocated(message) => {
-                                    ExpandError::UnlocatedError(message)
-                                }
-                            })?;
-                        for name in result.split(|&b| b == 0).filter(|name| !name.is_empty()) {
-                            size = size.saturating_add(name.len() + 1);
-                            if size > MAX_OUTPUT {
-                                return Err(ExpandError::ExpansionLimit);
+                    if !glob {
+                        push_name(name, std::mem::take(&mut pending_wait))?;
+                        continue;
+                    }
+                    let archive = ARCHIVES && crate::filenames::archive_parts(&name).is_some();
+                    let first_fallback = std::cell::Cell::new((!archive).then_some(0));
+                    let effect = match (archive, pending_wait) {
+                        (true, true) => FilesystemEffect::ArchiveGlobWithFirstFallback {
+                            pattern: &name,
+                            first_fallback: &first_fallback,
+                        },
+                        (true, false) => FilesystemEffect::ArchiveGlob(&name),
+                        (false, _) => FilesystemEffect::RuleGlob(&name),
+                    };
+                    let result = context
+                        .perform_filesystem(effect)
+                        .ok_or_else(|| ExpandError::Unsupported(b"rule wildcard".to_vec()))?
+                        .map_err(|error| match error {
+                            FilesystemError::Caller(message) => ExpandError::FileError(message),
+                            FilesystemError::Unlocated(message) => {
+                                ExpandError::UnlocatedError(message)
                             }
-                            names.push((name.to_vec(), false));
-                        }
-                    } else {
-                        size = size.saturating_add(name.len() + 1);
-                        if size > MAX_OUTPUT {
-                            return Err(ExpandError::ExpansionLimit);
-                        }
-                        names.push((name, wait_barrier));
+                        })?;
+                    for (index, name) in result
+                        .split(|&b| b == 0)
+                        .filter(|name| !name.is_empty())
+                        .enumerate()
+                    {
+                        let wait_before = first_fallback.get() == Some(index)
+                            && std::mem::take(&mut pending_wait);
+                        push_name(name.to_vec(), wait_before)?;
                     }
                 }
                 Some(names)
@@ -3386,8 +3416,12 @@ impl Database {
                                     .unwrap_or(error);
                             ParseError {
                                 unlocated: error.is_unlocated(),
-                                location: location.clone(),
-                                message: error.diagnostic(),
+                                location: context
+                                    .eval_argument_location
+                                    .as_deref()
+                                    .unwrap_or(location)
+                                    .clone(),
+                                message: context.freeze_diagnostic(error.diagnostic()),
                             }
                         })? + 1
                     }
@@ -5194,20 +5228,15 @@ impl Database {
         })
     }
 
+    // Malformed syntax is reported by the opening or chained directive.
+    // Expansion failures retain their own terminal diagnostic.
     fn condition(
         &mut self,
         bytes: &[u8],
         location: &Location,
-        opening: bool,
         physical_source: bool,
         context: &mut ExpansionContext<'_>,
     ) -> Result<Option<bool>, ParseError> {
-        let invalid = |database: &mut Self, context: &mut ExpansionContext<'_>| {
-            if opening {
-                database.retain_native_reader_error(location, context);
-            }
-            ParseError::system(location.clone(), Message::InvalidConditional, context)
-        };
         for (keyword, negate) in [(b"ifdef".as_slice(), false), (b"ifndef", true)] {
             if let Some(name) = directive(bytes, keyword) {
                 let name = self.expand(name, location, context)?;
@@ -5216,7 +5245,7 @@ impl Database {
                     .position(|byte| is_c_space(*byte))
                     .unwrap_or(name.len());
                 if !assignment_start(&name[end..]).is_empty() {
-                    return Err(invalid(self, context));
+                    return Ok(None);
                 }
                 let name = &name[..end];
                 let lexical = self.evaluation_lexical_binding(name);
@@ -5286,7 +5315,9 @@ impl Database {
                             _ => {}
                         }
                     }
-                    let comma = comma.ok_or_else(|| invalid(self, context))?;
+                    let Some(comma) = comma else {
+                        return Ok(None);
+                    };
                     // GNU evaluates the complete left operand before it checks
                     // that the right operand has a closing delimiter.
                     let left = &args[1..comma];
@@ -5310,37 +5341,35 @@ impl Database {
                             _ => {}
                         }
                     }
-                    let closing = closing.ok_or_else(|| invalid(self, context))?;
+                    let Some(closing) = closing else {
+                        return Ok(None);
+                    };
                     (
                         left,
                         assignment_start(&args[comma + 1..closing]),
                         &args[closing + 1..],
                     )
                 } else {
-                    let quote = *args.first().ok_or_else(|| invalid(self, context))?;
-                    if quote != b'\'' && quote != b'"' {
-                        return Err(invalid(self, context));
-                    }
-                    let end = args[1..]
-                        .iter()
-                        .position(|b| *b == quote)
-                        .ok_or_else(|| invalid(self, context))?
-                        + 1;
+                    let Some(quote @ (b'\'' | b'"')) = args.first().copied() else {
+                        return Ok(None);
+                    };
+                    let Some(end) = args[1..].iter().position(|byte| *byte == quote) else {
+                        return Ok(None);
+                    };
+                    let end = end + 1;
                     let left = self.expand(&args[1..end], location, context)?;
                     let rest = assignment_start(&args[end + 1..]);
-                    let (right, extra) =
-                        match *rest.first().ok_or_else(|| invalid(self, context))? {
-                            b')' => (&b""[..], &rest[1..]),
-                            quote @ (b'\'' | b'"') => {
-                                let end = rest[1..]
-                                    .iter()
-                                    .position(|b| *b == quote)
-                                    .ok_or_else(|| invalid(self, context))?
-                                    + 1;
-                                (&rest[1..end], &rest[end + 1..])
-                            }
-                            _ => return Err(invalid(self, context)),
-                        };
+                    let (right, extra) = match rest.first().copied() {
+                        Some(b')') => (&b""[..], &rest[1..]),
+                        Some(quote @ (b'\'' | b'"')) => {
+                            let Some(end) = rest[1..].iter().position(|byte| *byte == quote) else {
+                                return Ok(None);
+                            };
+                            let end = end + 1;
+                            (&rest[1..end], &rest[end + 1..])
+                        }
+                        _ => return Ok(None),
+                    };
                     (left, right, extra)
                 };
                 if !assignment_start(extra).is_empty() {
@@ -5427,7 +5456,7 @@ impl Database {
         let (normal, order) = crate::filenames::split_order(&value);
         let mut dependencies = Vec::new();
         for (text, order_only) in [(normal.as_ref(), false), (order.unwrap_or_default(), true)] {
-            for (name, wait_barrier) in self.prepared_filenames::<true>(text, context, false)? {
+            for (name, wait_barrier) in self.prepared_filenames::<true>(text, context, true)? {
                 let literal_wait = !wait_barrier && name == b".WAIT".as_slice();
                 dependencies.push(Dependency {
                     name: name.into_owned(),
@@ -6559,10 +6588,21 @@ impl Database {
             }
             let keyword = directive_keyword(text);
             if [b"ifdef".as_slice(), b"ifndef", b"ifeq", b"ifneq"].contains(&keyword) {
-                let yes = active
-                    && self
-                        .condition(text, &location, true, evaluated_at.is_none(), context)?
-                        .unwrap_or(false);
+                let yes = if active {
+                    let Some(yes) =
+                        self.condition(text, &location, evaluated_at.is_none(), context)?
+                    else {
+                        self.retain_native_reader_error(&location, context);
+                        return Err(ParseError::system(
+                            location,
+                            Message::InvalidConditional,
+                            context,
+                        ));
+                    };
+                    yes
+                } else {
+                    false
+                };
                 conditions.push(Conditional {
                     parent: active,
                     active: yes,
@@ -6589,26 +6629,39 @@ impl Database {
                     ));
                 }
                 let eligible = top.parent && !top.taken;
-                top.active = if rest.is_empty() {
-                    top.otherwise = true;
-                    eligible
-                } else if [b"ifdef".as_slice(), b"ifndef", b"ifeq", b"ifneq"]
-                    .contains(&directive_keyword(rest))
-                {
-                    eligible
-                        && self
-                            .condition(rest, &location, false, evaluated_at.is_none(), context)?
-                            .unwrap_or(false)
+                let chained = matches!(
+                    directive_keyword(rest),
+                    b"ifdef" | b"ifndef" | b"ifeq" | b"ifneq"
+                );
+                let (selected, malformed) = if chained && eligible {
+                    match self.condition(rest, &location, evaluated_at.is_none(), context)? {
+                        Some(yes) => (yes, false),
+                        None => (true, true),
+                    }
                 } else {
+                    (!chained && eligible, false)
+                };
+                top.active = selected;
+                top.taken |= selected;
+                top.otherwise = rest.is_empty();
+                if malformed || (!chained && !rest.is_empty()) {
                     record_warning(
                         &mut self.warnings,
                         context,
                         location.clone(),
                         Diagnostic::system(Message::DirectiveTail(b"else")),
                     );
-                    eligible
-                };
-                top.taken |= top.active;
+                }
+                if malformed {
+                    // GNU has entered a nested level before finding the error.
+                    // Skip its body until the matching endif.
+                    conditions.push(Conditional {
+                        parent: false,
+                        active: false,
+                        taken: false,
+                        otherwise: false,
+                    });
+                }
                 continue;
             }
             if let Some(rest) = directive(text, b"endif") {
@@ -7327,25 +7380,27 @@ impl Database {
             let mut prereqs = &expanded[delimiter.tail_start..];
             let static_pattern = if let Some(second) = expanded_separator(prereqs, b':') {
                 let pattern_text = crate::filenames::target_colons(&prereqs[..second]);
-                let patterns: Vec<_> = crate::filenames::words(&pattern_text).collect();
-                if patterns.len() != 1 || !Pattern::new(&patterns[0]).has_wildcard() {
-                    let message = if patterns.is_empty() {
-                        Message::MissingTargetPattern
-                    } else if patterns.len() > 1 {
-                        Message::MultipleTargetPatterns
-                    } else {
-                        Message::TargetPatternWithoutPercent
-                    };
+                // The static-pattern field is a filename sequence without
+                // tilde or glob expansion. Record each name before validating
+                // the count, even when the reader will exit with an error.
+                let patterns = crate::filenames::sequence_without_dot_prefixes(&pattern_text);
+                if let Some(history) = &self.database_history {
+                    for name in &patterns {
+                        history.intern(name);
+                    }
+                }
+                let (pattern, message) = match patterns.as_slice() {
+                    [] => (None, Message::MissingTargetPattern),
+                    [name] => (
+                        Some(self.parsed_target_pattern(name)).filter(Pattern::has_wildcard),
+                        Message::TargetPatternWithoutPercent,
+                    ),
+                    _ => (None, Message::MultipleTargetPatterns),
+                };
+                let Some(pattern) = pattern else {
                     self.retain_native_reader_error(&location, context);
                     return Err(ParseError::system(location, message, context));
-                }
-                // Match the spelling registered for the pattern, with the
-                // same leading dot components removed as on the targets.
-                let name = crate::filenames::without_dot_prefix(&patterns[0]);
-                let pattern = Pattern::new(name);
-                if let Some(history) = &self.database_history {
-                    history.intern(name);
-                }
+                };
                 prereqs = &prereqs[second + 1..];
                 Some(pattern)
             } else {
@@ -9002,6 +9057,25 @@ mod tests {
         let mut db = Database::default();
         db.read(b"ifeq (a,b)\n$(error hidden)\nifeq ($(error hidden),x)\nendif\nelse ifeq (c,c)\nX=yes\nelse\nX=no\nendif\nall: ;\n", b"Makefile").unwrap();
         assert_eq!(db.variables.expand(b"$(X)").unwrap(), b"yes");
+    }
+
+    #[test]
+    fn malformed_else_if_keeps_its_nested_body_inactive() {
+        let mut db = Database::default();
+        db.read(
+            b"ifeq (a,b)\nelse ifeq\n$(error hidden)\nelse\n$(error hidden)\nendif\nX=yes\nendif\n",
+            b"Makefile",
+        )
+        .unwrap();
+        assert_eq!(db.variables.expand(b"$(X)").unwrap(), b"yes");
+        let [(location, diagnostic)] = db.warnings.as_slice() else {
+            panic!("expected one else directive warning");
+        };
+        assert_eq!(location.line, 2);
+        assert_eq!(
+            diagnostic.as_bytes(),
+            b"extraneous text after 'else' directive"
+        );
     }
 
     #[test]

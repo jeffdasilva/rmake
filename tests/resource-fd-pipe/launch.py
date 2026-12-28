@@ -16,7 +16,10 @@ reader, writer = os.pipe()
 if (reader, writer) != (3, 4):
     raise SystemExit('fixture did not receive its declared wire numbers')
 identity = os.fstat(reader)
-os.write(writer, b'+' if mode == 'tokens' else b'Q')
+# The wire-only probe never reserves a slot. A second byte in a live
+# probe lets the observer distinguish an idle token from a returned one.
+seed = {'wire': b'Q', 'tokens': b'+', 'single': b'Q', 'pair': b'QZ'}[mode]
+os.write(writer, seed)
 child = os.fork()
 if child == 0:
     for fd in (reader, writer):
@@ -35,12 +38,12 @@ while time.monotonic() < deadline:
     if pid:
         status = code
         break
-    if mode == 'tokens' and not events and all(Path(name + '.ready').exists() for name in 'ab'):
+    if mode != 'wire' and not events and all(Path(name + '.ready').exists() for name in 'ab'):
         count = array.array('i', [0])
         fcntl.ioctl(reader, termios.FIONREAD, count, True)
         events.append(f'live-token-bytes={count[0]}')
         Path('a.release').touch(exist_ok=False)
-    if mode == 'tokens' and len(events) == 1 and Path('a.done').exists():
+    if mode != 'wire' and len(events) == 1 and Path('a.done').exists():
         events.append('a-done-before-b-release')
         Path('b.release').touch(exist_ok=False)
     time.sleep(.002)

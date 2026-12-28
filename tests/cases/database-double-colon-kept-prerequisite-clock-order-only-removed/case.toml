@@ -1,0 +1,22 @@
+id = "database-double-colon-kept-prerequisite-clock-order-only-removed"
+requirement = "diagnostics.double-colon-kept-prerequisite-clock"
+candidate = "required"
+description = "Publish the absent owner after a completed recipe and a kept order-only prerequisite failure."
+provenance = "Original rmake fixed-clock fixture checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 8
+
+[expected]
+exit_code = 0
+stdout = '''
+child status=2
+all::
+#  File does not exist.
+#  File has been updated.
+#  Successfully updated.
+all:: | missing
+#  File does not exist.
+#  File has been updated.
+#  Failed to be updated.
+'''
+stderr = "make[1]: *** No rule to make target 'missing', needed by 'all'.\nmake[1]: Target 'all' not remade because of errors.\n"

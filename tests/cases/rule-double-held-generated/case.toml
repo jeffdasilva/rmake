@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "rule-double-held-generated"
+requirement = "rules.explicit"
+candidate = "required"
+description = "The original visit owns the later recipe even when the repeat must also build its prerequisite."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j3", "--jobserver-style=pipe", "-k", "result", "gate", "result", "release"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 0
+stdout = "make: Nothing to be done for 'release'.\nmake: 'result' is up to date.\n"
+stderr = ""

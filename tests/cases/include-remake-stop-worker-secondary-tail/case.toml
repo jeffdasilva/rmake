@@ -1,0 +1,11 @@
+id = "include-remake-stop-worker-secondary-tail"
+requirement = "includes.remake"
+candidate = "required"
+description = "A stopped parallel optional remake visits its first deferred secondary recipe after a worker failure."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs. The differential snapshot compares file effects."
+args = ["-rR", "--no-print-directory", "-j2"]
+
+[expected]
+exit_code = 0
+stdout = "middle\ngoal\n"
+stderr = ""

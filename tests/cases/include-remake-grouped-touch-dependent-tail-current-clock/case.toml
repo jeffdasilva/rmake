@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-grouped-touch-dependent-tail-current-clock"
+requirement = "includes.remake"
+candidate = "required"
+description = "A later include with an order-only dependency on the grouped owner succeeds, allowing a pure-touch reread at the original named peer timestamp."
+provenance = "Original dependent include case checked with two pinned GNU Make 4.4.1 runs in reset workspaces."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-S", "-t", "child.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "read <> value=<old> files=<Makefile driver.mk child.mk tail.mk> seen=<anchor>\nread <1> value=<new> files=<Makefile driver.mk child.mk tail.mk> seen=<anchor group:peer.mk tail>\nmake: Nothing to be done for 'child.mk'.\nmake: Nothing to be done for 'all'.\n"
+stderr = ""

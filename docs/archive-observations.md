@@ -72,6 +72,33 @@ Consulted the verified GNU Make 4.4.1 archive, SHA-256
 and anchors are independently written; no upstream implementation/tests were
 copied or translated.
 
+### Archive filename and database follow-up
+
+These GNU Make 4.4.1 source references explain the behavior checked by the
+independently authored archive and database probes.
+
+| rmake change | GNU Make 4.4.1 source | Behavior investigated |
+| --- | --- | --- |
+| `bb0ffb77c` | `src/rule.c`, `convert_to_pattern` and `convert_suffix_rule` | An explicit grouped suffix declaration contributes a separate single-output pattern, including the archive-member pattern. |
+| `5b254a1fb` and `1c3da505a` | `src/remake.c`, `f_mtime` and `notice_finished_file`, and `src/file.c`, `print_file` | An absent archive leaves the member clock unchecked in ordinary and query database output. A present archive with a missing member has a known absent clock. |
+| `7ba417ad5` | `src/remake.c`, `f_mtime` | First observation of an archive member enters an unknown container name into the filename table and string cache. |
+| `e69946f4a` | `src/read.c`, `parse_file_seq` | Separate archive member tokens have their leading `./` removed before assembly. A member attached to the opening parenthesis keeps its spelling. |
+| `6302b52f7` | `src/remake.c`, `f_mtime`, and `src/ar.c`, `ar_member_date` | An archive member timestamp visit looks up the container before scanning. The member date scan can look up the same container again. |
+| `e904b9a45` | `src/ar.c`, `ar_glob_match`, `src/read.c`, `parse_file_seq`, and `src/function.c`, `func_wildcard` and `string_glob` | Matching archive members are interned under their full names before the wildcard function emits the archive spellings. |
+| `9d57b4d5f` | `src/main.c`, `main` | Default-goal selection enters the chosen filename before starting implicit rule search. |
+| `a60539d59` | `src/implicit.c`, `pattern_search`, `src/dir.c`, `file_exists_p`, and `src/ar.c`, `ar_member_date` | The existence test for an undeclared implicit archive prerequisite looks up its container. A local container can enter the file table before candidate selection completes. |
+| `96f3b35f1` | `src/read.c`, `parse_file_seq`, and `src/ar.c`, `ar_glob` | A successful archive-member chain leaves `.WAIT` pending. An unmatched member or ordinary filename consumes the marker. |
+| `a3f2eed40` | `src/remake.c`, `complain`, `remake_file` and `f_mtime` | A fatal missing rule interrupts the active record chain before completion. An absent archive returns before setting the member's modification time. |
+| Implicit archive directory state | `src/implicit.c`, `pattern_search`, and `src/dir.c`, `file_impossible_p` and `find_directory` | The impossible-name check opens or refreshes the directory before a declared archive prerequisite can bypass the membership test. |
+| Serial `.WAIT` and repeated archive prerequisites | `src/remake.c`, `update_file_1` and `check_dep` | An idle barrier does not revisit the completed prefix. Every prerequisite occurrence still compares its modification time after the update check, including repeated references to a member whose container is absent. |
+| Archive timestamp reads and pruning diagnostics | `src/remake.c`, `update_goal_chain`, `update_file`, `update_file_1` and `check_dep` | Repeated graph visits in the same consideration pass can emit a pruning diagnostic. A later timestamp read for a settled prerequisite does not enter the graph again. Original controls repeat real prerequisites with and without an archive and hold a child across an observed parallel wait during both goal updates and Makefile rebuilds. |
+| Grouped archive prerequisite database lookup counts | `src/remake.c`, `update_file_1` and `f_mtime` | The first prerequisite pass updates inputs from the selected target and its grouped peers. The final timestamp comparison reads only the selected target’s inputs. An absent archive requires another container lookup on each such read. |
+| Reused archive query verdicts | `src/remake.c`, `update_file_1`, `check_dep`, and `f_mtime` | The next prerequisite edge reads the clock before the update check and again inside the check even when the query verdict is already known. An absent container leaves the archive member clock unchecked and both reads look up the container. |
+| Parallel archive inputs and keep-going queries | `src/remake.c`, `check_dep` and `update_file_1` | The dependency check rereads a completed member on a new edge during parallel traversal. A serial keep-going query also performs the edge change comparison after its question verdict. An absent archive leaves each read without a cached member time. |
+
+The Rust changes and regression programs for this follow-up were written for
+rmake. No GNU implementation or test material was copied or translated.
+
 No persistent archive index or timestamp survives an invocation. The bounded
 scanner/resource policy remains documented; arbitrary allocator behavior and
 concurrent external mutation are not promised deterministic GNU parity. M4's

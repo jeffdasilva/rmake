@@ -1,5 +1,5 @@
 {
-  "classification": "Original wait notices with a held sibling and literal stream anchors.",
+  "classification": "Original wait notices and retained-recipe completion diagnostics with literal stream anchors.",
   "reference_catalog_sha256": "dd9f6c8d75cf94c0f4a01e4ad3ee2b833b4b552f13d0adf461b83a1356ed17a4",
   "fixture_sha256": {},
   "rows": [
@@ -242,6 +242,154 @@
         "held": "72656164790a",
         "release": "7965730a"
       }
+    },
+  {
+    "id": "nls-wait-retained-owner-c",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j2",
+      "--jobserver-style=pipe"
+    ],
+    "environment": {
+      "LC_ALL": "C",
+      "LANG": "C",
+      "LANGUAGE": "C"
+    },
+    "files": {
+      "Makefile": "2e5348454c4c464c414753203d202428696620242877696c6463617264207265616479292c24286572726f722068616c746564292c2428696620242877696c64636172642073746172746564292c242866696c65203e72656164792c32292c242866696c65203e737461727465642c312929292d630a616c6c3a0a0940747275650a092d40726d616b655f6e6c735f6e6f5f737563685f7265636970650a09406563686f20666f7262696464656e0a",
+      "seen": "616e63686f720a"
+    },
+    "modules": [],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "make: rmake_nls_no_such_recipe: No such file or directory\nmake: [Makefile:4: all] Error 127 (ignored)\nMakefile:5: *** halted.  Stop.\nmake: *** Waiting for unfinished jobs....\nmake: *** [Makefile:5: all] Error 127\n",
+      "seen": "anchor\n"
+    },
+    "updates": {
+      "started": "310a",
+      "ready": "320a"
     }
+  },
+  {
+    "id": "nls-wait-retained-owner-de",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j2",
+      "--jobserver-style=pipe"
+    ],
+    "environment": {
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANG": "fr_FR.UTF-8",
+      "LANGUAGE": "de"
+    },
+    "files": {
+      "Makefile": "2e5348454c4c464c414753203d202428696620242877696c6463617264207265616479292c24286572726f722068616c746564292c2428696620242877696c64636172642073746172746564292c242866696c65203e72656164792c32292c242866696c65203e737461727465642c312929292d630a616c6c3a0a0940747275650a092d40726d616b655f6e6c735f6e6f5f737563685f7265636970650a09406563686f20666f7262696464656e0a",
+      "seen": "616e63686f720a"
+    },
+    "modules": [],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "make: rmake_nls_no_such_recipe: No such file or directory\nmake: [Makefile:4: all] Fehler 127 (ignoriert)\nMakefile:5: *** halted.  Schluss.\nmake: *** Es wird auf noch nicht beendete Prozesse gewartet …\nmake: *** [Makefile:5: all] Fehler 127\n",
+      "seen": "anchor\n"
+    },
+    "updates": {
+      "started": "310a",
+      "ready": "320a"
+    }
+  },
+  {
+    "id": "nls-wait-retained-owner-ja-target",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j2",
+      "--jobserver-style=pipe",
+      "--output-sync=target"
+    ],
+    "environment": {
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANG": "fr_FR.UTF-8",
+      "LANGUAGE": "ja"
+    },
+    "files": {
+      "Makefile": "2e5348454c4c464c414753203d202428696620242877696c6463617264207265616479292c24286572726f722068616c746564292c2428696620242877696c64636172642073746172746564292c242866696c65203e72656164792c32292c242866696c65203e737461727465642c312929292d630a616c6c3a0a0940747275650a092d40726d616b655f6e6c735f6e6f5f737563685f7265636970650a09406563686f20666f7262696464656e0a",
+      "seen": "616e63686f720a"
+    },
+    "modules": [],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "Makefile:5: *** halted.  中止.\nmake: *** 未完了のジョブを待っています....\nmake: rmake_nls_no_such_recipe: No such file or directory\nmake: [Makefile:4: all] エラー 127 (無視されました)\nmake: *** [Makefile:5: all] エラー 127\n",
+      "seen": "anchor\n"
+    },
+    "updates": {
+      "started": "310a",
+      "ready": "320a"
+    }
+  },
+  {
+    "id": "nls-wait-retained-owner-de-target-shuffle",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j2",
+      "--jobserver-style=pipe",
+      "--output-sync=target",
+      "--shuffle=123"
+    ],
+    "environment": {
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANG": "fr_FR.UTF-8",
+      "LANGUAGE": "de"
+    },
+    "files": {
+      "Makefile": "2e5348454c4c464c414753203d202428696620242877696c6463617264207265616479292c24286572726f722068616c746564292c2428696620242877696c64636172642073746172746564292c242866696c65203e72656164792c32292c242866696c65203e737461727465642c312929292d630a616c6c3a0a0940747275650a092d40726d616b655f6e6c735f6e6f5f737563685f7265636970650a09406563686f20666f7262696464656e0a",
+      "seen": "616e63686f720a"
+    },
+    "modules": [],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "Makefile:5: *** halted.  Schluss.\nmake: *** Es wird auf noch nicht beendete Prozesse gewartet …\nmake: rmake_nls_no_such_recipe: No such file or directory\nmake: [Makefile:4: all] Fehler 127 (ignoriert) shuffle=123\nmake: *** [Makefile:5: all] Fehler 127 shuffle=123\n",
+      "seen": "anchor\n"
+    },
+    "updates": {
+      "started": "310a",
+      "ready": "320a"
+    }
+  },
+  {
+    "id": "nls-wait-without-retained-owner-de",
+    "args": [
+      "-rR",
+      "--no-print-directory",
+      "-j2",
+      "--jobserver-style=pipe"
+    ],
+    "environment": {
+      "LC_ALL": "fr_FR.UTF-8",
+      "LANG": "fr_FR.UTF-8",
+      "LANGUAGE": "de"
+    },
+    "files": {
+      "Makefile": "2e5348454c4c464c414753203d202428696620242877696c6463617264207265616479292c24286572726f722068616c746564292c2428696620242877696c64636172642073746172746564292c242866696c65203e72656164792c32292c242866696c65203e737461727465642c312929292d630a616c6c3a0a09403a0a092d40726d616b655f6e6c735f6e6f5f737563685f7265636970650a09406563686f20666f7262696464656e0a",
+      "seen": "616e63686f720a"
+    },
+    "modules": [],
+    "expected": {
+      "exit_code": 2,
+      "stdout": "",
+      "stderr": "make: rmake_nls_no_such_recipe: No such file or directory\nmake: [Makefile:4: all] Fehler 127 (ignoriert)\nMakefile:5: *** halted.  Schluss.\n",
+      "seen": "anchor\n"
+    },
+    "updates": {
+      "started": "310a",
+      "ready": "320a"
+    }
+  }
   ]
 }

@@ -150,6 +150,85 @@ records = ["all: n z n | n gate n gate"]
 existing = true
 
 [[case]]
+id = "parallel-touch-records-physical-completion"
+makefile = "seen: ; @false\n"
+records = []
+seen_hex = ""
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+explicit_goal = false
+
+[[case]]
+id = "parallel-touch-records-simulated-completion"
+makefile = "all: ; @false\n"
+records = ["all:"]
+flags = ["-p", "-nt", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
+id = "parallel-touch-records-completion-after-forced-command"
+makefile = '''
+seen:
+	+@printf 'forced\n' >seen
+	@false
+'''
+records = []
+seen_hex = "666f726365640a"
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+explicit_goal = false
+
+[[case]]
+id = "parallel-touch-all-recursive-control"
+makefile = "all: ; +@printf 'recursive\\n'\n"
+records = ["all:"]
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
+id = "parallel-touch-phony-control"
+makefile = ".PHONY: all\nall: ; @false\n"
+records = ["all:"]
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+
+[[case]]
+id = "parallel-group-touch-existing-owner"
+makefile = '''
+all peer &: n ; @$(file >seen,unexpected):
+'''
+records = ["all: n"]
+flags = ["-p", "-t", "-B", "-j2", "--jobserver-style=pipe"]
+existing = true
+
+[[case]]
+id = "parallel-double-group-touch-existing-owner"
+makefile = '''
+all peer &:: n ; @$(file >seen,unexpected-head):
+all peer &:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-B", "-j2", "--jobserver-style=pipe"]
+existing = true
+
+[[case]]
+id = "parallel-double-colon-dry-touch-existing-owner"
+makefile = '''
+all:: n ; @$(file >seen,unexpected-head):
+all:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-n", "-B", "-j2", "--jobserver-style=pipe"]
+existing = true
+
+[[case]]
+id = "parallel-group-touch-after-forced-command"
+makefile = '''
+seen peer &:
+	+@printf 'forced\n' >seen
+	@false
+'''
+records = []
+seen_hex = "666f726365640a"
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+explicit_goal = false
+
+[[case]]
 id = "order-first"
 makefile = '''
 all: | n gate n gate ; @printf '%s\n' 'values[$<][$+][$^][$?][$|]' > seen
@@ -313,6 +392,56 @@ flags = ["-q"]
 status = 1
 
 [[case]]
+id = "seeded-shuffle-grouped-cycle-uses-peer-suffix"
+makefile = '''
+all peer &: all z ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+'''
+records = ["all: z"]
+flags = ["-p", "--shuffle=7"]
+stderr = "make: Circular all <- all dependency dropped.\nmake: Circular all <- all dependency dropped.\n"
+seen_hex = "7a7c7a7c7a7c7a7c0a"
+
+[[case]]
+id = "reverse-shuffle-grouped-cycle-leading-duplicates"
+makefile = '''
+all peer &: all all z ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+'''
+records = ["all: z"]
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe", "--shuffle=reverse"]
+stderr = "make: Circular all <- all dependency dropped.\nmake: Circular all <- all dependency dropped.\nmake: Circular all <- all dependency dropped.\nmake: Circular all <- all dependency dropped.\n"
+
+[[case]]
+id = "seeded-shuffle-grouped-cycle-selects-requested-owner"
+makefile = '''
+all peer &: peer z ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+'''
+records = ["all: peer z"]
+flags = ["-p", "-j2", "--jobserver-style=pipe", "--shuffle=7", "peer"]
+stderr = "make: Circular peer <- peer dependency dropped.\nmake: Circular peer <- peer dependency dropped.\n"
+seen_hex = "7a7c7a7c7a7c7a7c0a"
+explicit_goal = false
+
+[[case]]
+id = "seeded-shuffle-grouped-cycle-query-owner"
+makefile = '''
+all peer &: all z ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+'''
+records = ["all: z"]
+flags = ["-p", "-q", "-j2", "--jobserver-style=pipe", "--shuffle=7"]
+stderr = "make: Circular all <- all dependency dropped.\nmake: Circular all <- all dependency dropped.\n"
+status = 1
+
+[[case]]
+id = "reverse-shuffle-grouped-cycle-middle-edge-control"
+makefile = '''
+all peer &: z all n ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+'''
+records = ["all: z n"]
+flags = ["-p", "--shuffle=reverse"]
+stderr = "make: Circular all <- all dependency dropped.\nmake: Circular all <- all dependency dropped.\n"
+seen_hex = "7a7c7a206e7c7a206e7c7a206e7c0a"
+
+[[case]]
 id = "dry-run-phony-prepares"
 makefile = '''
 .PHONY: all
@@ -377,6 +506,66 @@ MAKEFLAGS += -p
 '''
 records = ["all: n z n | n gate n gate"]
 flags = ["-t"]
+
+[[case]]
+id = "parallel-query-forced-status-one-keeps-mixed-clock"
+makefile = '''
+all:
+	+@false
+	@false
+'''
+records = ["all:"]
+flags = ["-p", "-q", "-j2", "--jobserver-style=pipe"]
+status = 1
+
+[[case]]
+id = "parallel-dry-run-forced-error-keeps-mixed-clock"
+makefile = '''
+all:
+	+@exit 2
+	@false
+'''
+records = ["all:"]
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe"]
+status = 2
+stderr = "make: *** [Makefile:2: all] Error 2\n"
+
+[[case]]
+id = "parallel-touch-forced-error-keeps-mixed-clock-after-cleanup"
+makefile = '''
+.DELETE_ON_ERROR:
+seen:
+	+@printf 'forced\n' >$@; touch -d @1600000002 $@; exit 4
+	@false
+'''
+records = []
+flags = ["-p", "-t", "-j2", "--jobserver-style=pipe"]
+status = 2
+stderr = "make: *** [Makefile:3: seen] Error 4\nmake: *** Deleting file 'seen'\n"
+explicit_goal = false
+
+[[case]]
+id = "parallel-query-forced-status-one-all-recursive-control"
+makefile = '''
+all:
+	+@false
+	+@printf 'not reached\n'
+'''
+records = ["all:"]
+flags = ["-p", "-q", "-j2", "--jobserver-style=pipe"]
+status = 1
+
+[[case]]
+id = "ordinary-parallel-forced-error-mixed-clock-control"
+makefile = '''
+all:
+	+@exit 2
+	@false
+'''
+records = ["all:"]
+flags = ["-p", "-j2", "--jobserver-style=pipe"]
+status = 2
+stderr = "make: *** [Makefile:2: all] Error 2\n"
 
 [[case]]
 id = "secondary-direct"
@@ -451,6 +640,38 @@ records = ["unused: unused", "all:"]
 flags = ["-p", "-n"]
 
 [[case]]
+id = "seeded-cycle-recipe-sees-retained-newer-inputs"
+makefile = "all: z all | n ; @printf '%s\\n' '$<|$^|$+|$?|$|' >seen\n"
+records = ["all: z all"]
+flags = ["-p", "--shuffle=7"]
+stderr = "make: Circular all <- all dependency dropped.\n"
+seen_hex = "7a7c7a20616c6c7c7a20616c6c7c7a20616c6c7c0a"
+
+[[case]]
+id = "seeded-cycle-dry-run-sees-retained-newer-inputs"
+makefile = "all: z all | n ; @printf '%s\\n' '$<|$^|$+|$?|$|' >seen\n"
+records = ["all: z all"]
+flags = ["-p", "-n", "-j2", "--jobserver-style=pipe", "--shuffle=7"]
+stderr = "make: Circular all <- all dependency dropped.\n"
+
+[[case]]
+id = "seeded-cycle-forced-recipe-sees-retained-newer-inputs"
+makefile = "all: z all | n ; @printf '%s\\n' '$<|$^|$+|$?|$|' >seen\n"
+records = ["all: z all"]
+flags = ["-p", "-B", "--shuffle=7"]
+stderr = "make: Circular all <- all dependency dropped.\n"
+seen_hex = "7a7c7a20616c6c7c7a20616c6c7c7a20616c6c7c0a"
+existing = true
+
+[[case]]
+id = "reverse-cycle-newer-order-only-control"
+makefile = "all: z all | n ; @printf '%s\\n' '$<|$^|$+|$?|$|' >seen\n"
+records = ["all: z | n"]
+flags = ["-p", "--shuffle=reverse"]
+stderr = "make: Circular all <- all dependency dropped.\n"
+seen_hex = "7a7c7a7c7a7c7a7c6e0a"
+
+[[case]]
 id = "wait-follows-promoted-occurrence"
 makefile = '''
 all: z | n .WAIT z ; @$(file >>seen,$@:$<:$^:$+:$|:$*):
@@ -458,6 +679,64 @@ all: z | n .WAIT z ; @$(file >>seen,$@:$<:$^:$+:$|:$*):
 records = ["all: z .WAIT z | n"]
 seen_hex = "616c6c3a7a3a7a3a7a3a6e3a0a"
 flags = ["-p"]
+
+[[case]]
+id = "grouped-peer-only-cycle-gives-owner-normal-input"
+makefile = '''
+all peer &: ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+peer: all n
+'''
+records = ["all: n"]
+flags = ["-p", "-j2", "--jobserver-style=pipe"]
+seen_hex = "6e7c6e7c6e7c6e7c0a"
+stderr = "make: Circular all <- all dependency dropped.\n"
+
+[[case]]
+id = "grouped-peer-only-cycle-gives-owner-order-only-input"
+makefile = '''
+all peer &: ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+peer: | all n
+'''
+records = ["all: | n"]
+flags = ["-p"]
+seen_hex = "7c7c7c7c6e0a"
+stderr = "make: Circular all <- all dependency dropped.\n"
+
+[[case]]
+id = "grouped-peer-only-cycle-observes-built-input"
+makefile = '''
+all peer &: ; @printf '%s\n' '$<|$^|$+|$?|$|' >>seen
+peer: all n
+.PHONY: n
+n: ; @printf 'child\n' >seen
+'''
+records = ["all: n"]
+flags = ["-p"]
+seen_hex = "6368696c640a6e7c6e7c6e7c6e7c0a"
+stderr = "make: Circular all <- all dependency dropped.\n"
+
+[[case]]
+id = "grouped-peer-only-cycle-selects-active-owner"
+makefile = '''
+all peer &: ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+all: peer z
+'''
+records = ["all: peer z"]
+flags = ["-p", "peer"]
+seen_hex = "7a7c7a7c7a7c7a7c0a"
+stderr = "make: Circular peer <- peer dependency dropped.\n"
+explicit_goal = false
+
+[[case]]
+id = "grouped-peer-only-middle-cycle-control"
+makefile = '''
+all peer &: ; @printf '%s\n' '$<|$^|$+|$?|$|' >seen
+peer: z all n
+'''
+records = ["all:"]
+flags = ["-p"]
+seen_hex = "7c7c7c7c0a"
+stderr = "make: Circular all <- all dependency dropped.\n"
 
 [[case]]
 id = "wait-keeps-unprepared-occurrence"
@@ -743,6 +1022,53 @@ all: $$(N) ; @$(file >>seen,$^):
 '''
 records = ["all: n | n z"]
 flags = ["-p", "-t"]
+
+[[case]]
+id = "explicit-group-touch-existing-owner"
+makefile = '''
+all peer &: n ; @$(file >seen,unexpected):
+'''
+records = ["all: n"]
+flags = ["-p", "-t", "-B"]
+existing = true
+
+[[case]]
+id = "explicit-double-group-touch-existing-owner"
+makefile = '''
+all peer &:: n ; @$(file >seen,unexpected-head):
+all peer &:: z ; @$(file >seen,unexpected-tail):
+'''
+records = ["all:: n", "all:: z"]
+flags = ["-p", "-t", "-B"]
+existing = true
+
+[[case]]
+id = "implicit-group-touch-existing-owner"
+makefile = '''
+a% peer% &: n ; @$(file >seen,unexpected):
+'''
+records = ["all: n"]
+flags = ["-p", "-t", "-B"]
+existing = true
+directory_identity = true
+
+[[case]]
+id = "explicit-group-dry-touch-existing-owner"
+makefile = '''
+all peer &: n ; @$(file >seen,unexpected):
+'''
+records = ["all: n"]
+flags = ["-p", "-t", "-n", "-B"]
+existing = true
+
+[[case]]
+id = "explicit-group-current-touch-control"
+makefile = '''
+all n &: z ; @$(file >seen,unexpected):
+'''
+records = ["all: z"]
+flags = ["-p", "-t"]
+existing = true
 
 [[case]]
 id = "secondary-waits-stop-at-partition-boundaries"
@@ -3115,3 +3441,54 @@ stderr = '''
 make: missing.mk: No such file or directory
 make: *** [Makefile:2: missing.mk] Error 1
 '''
+
+[[case]]
+id = "archive-prerequisites-unchecked-container-ordinary"
+makefile = '''
+all: lib.a(item.o) lib.a(other.o) ; @:
+lib.a(item.o) lib.a(other.o): ; @$(file >>seen,$@($%)):
+'''
+records = ["all: lib.a(item.o) lib.a(other.o)"]
+seen_hex = "6c69622e61286974656d2e6f290a6c69622e61286f746865722e6f290a"
+flags = ["-p"]
+
+[[case]]
+id = "archive-prerequisites-unchecked-container-query"
+makefile = '''
+all: lib.a(item.o) lib.a(other.o) ; @:
+lib.a(item.o) lib.a(other.o): ; @printf '%s\n' ran > seen
+'''
+records = ["all: lib.a(item.o) lib.a(other.o)"]
+flags = ["-q", "-p"]
+status = 1
+
+[[case]]
+id = "archive-prerequisites-unchecked-container-dry"
+makefile = '''
+all: lib.a(item.o) lib.a(other.o) ; @:
+lib.a(item.o) lib.a(other.o): ; @printf '%s\n' ran > seen
+'''
+records = ["all: lib.a(item.o) lib.a(other.o)"]
+flags = ["-n", "-p"]
+
+[[case]]
+id = "default-goal-enters-implicit-file-record"
+makefile = '''
+.DEFAULT_GOAL := all
+a%: n ; @$(file >>seen,$@:$*:$^):
+'''
+records = ["all: n"]
+explicit_goal = false
+seen_hex = "616c6c3a6c6c3a6e0a"
+flags = ["-p"]
+directory_identity = true
+
+[[case]]
+id = "default-goal-enters-existing-file-record"
+makefile = '''
+.DEFAULT_GOAL := ./all
+'''
+records = ["all:"]
+explicit_goal = false
+flags = ["-q", "-p"]
+existing = true

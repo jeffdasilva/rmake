@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-recipe-less-grouped-double-touch-peer-current-clock"
+requirement = "includes.remake"
+candidate = "required"
+description = "Pure touch rereads the completed grouped double-colon member even at its original physical time."
+provenance = "Original grouped include case checked with two pinned GNU Make 4.4.1 runs in reset workspaces."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-t", "child.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "read [] [old] [Makefile driver.mk child.mk] [fixed fixed] [anchor]\ntouch peer.mk\nread [1] [new] [Makefile driver.mk child.mk] [touched fixed] [anchor group:peer.mk]\nmake: Nothing to be done for 'child.mk'.\nmake: Nothing to be done for 'all'.\n"
+stderr = ""

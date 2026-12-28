@@ -291,7 +291,18 @@ impl<O> Wildcard<O> {
     /// Rule declarations keep complete archive-member names, unlike GNU's
     /// non-interned wildcard function. NUL delimiters preserve filename bytes.
     pub fn archive_rule(&mut self, pattern: &[u8]) -> Result<Vec<u8>, FilesystemError> {
+        self.archive_rule_with_first_fallback(pattern, None)
+    }
+
+    pub(crate) fn archive_rule_with_first_fallback(
+        &mut self,
+        pattern: &[u8],
+        first_fallback: Option<&std::cell::Cell<Option<usize>>>,
+    ) -> Result<Vec<u8>, FilesystemError> {
         let Some((path, member)) = rmake_core::filenames::archive_parts(pattern) else {
+            if let Some(first_fallback) = first_fallback {
+                first_fallback.set(Some(0));
+            }
             return Ok(pattern.to_vec());
         };
         let mut paths = if path.iter().any(|b| matches!(b, b'*' | b'?' | b'[')) {
@@ -303,6 +314,7 @@ impl<O> Wildcard<O> {
             paths.push(path.to_vec());
         }
         let mut output = Vec::new();
+        let mut result_count = 0;
         for path in paths {
             let mut names = Vec::new();
             let mut bytes = 0usize;
@@ -327,10 +339,16 @@ impl<O> Wildcard<O> {
                 })?;
             }
             if names.is_empty() {
+                if let Some(first_fallback) = first_fallback
+                    && first_fallback.get().is_none()
+                {
+                    first_fallback.set(Some(result_count));
+                }
                 names.push(member.to_vec());
             } else {
                 names.sort_unstable();
             }
+            result_count += names.len();
             for member in names {
                 if output
                     .len()
@@ -878,7 +896,7 @@ impl<O> Wildcard<O> {
         for matched in paths {
             let repeats = if let Some(member) = member {
                 if magic(member) {
-                    archive_matches(&matched, member)?
+                    archive_matches(&matched, member, self.database_history.as_ref())?
                 } else {
                     0
                 }
@@ -916,7 +934,11 @@ fn append(output: &mut Vec<u8>, value: &[u8]) -> Result<(), Vec<u8>> {
     Ok(())
 }
 
-fn archive_matches(path: &[u8], pattern: &[u8]) -> Result<usize, FilesystemError> {
+fn archive_matches(
+    path: &[u8],
+    pattern: &[u8],
+    history: Option<&rmake_core::database::History>,
+) -> Result<usize, FilesystemError> {
     let Ok(mut file) = posix::open_archive(path) else {
         return Ok(0);
     };
@@ -932,6 +954,12 @@ fn archive_matches(path: &[u8], pattern: &[u8]) -> Result<usize, FilesystemError
             count += 1;
             if count > MAX_OUTPUT / (path.len() + 1) {
                 return Err(LIMIT.to_vec().into());
+            }
+            if let Some(history) = history {
+                // The archive scan interns the complete member before the
+                // wildcard expression emits the archive spelling.
+                let name = [path, b"(", member.name, b")"].concat();
+                history.intern(&name);
             }
         }
         Ok(None::<()>)

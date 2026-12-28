@@ -31,6 +31,12 @@ impl Project {
     }
 
     fn command(&self) -> Command {
+        let mut command = self.command_with_builtins();
+        command.arg("-rR");
+        command
+    }
+
+    fn command_with_builtins(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rmake"));
         command
             .current_dir(&self.0)
@@ -38,7 +44,7 @@ impl Project {
             .env("PATH", "/usr/bin:/bin")
             .env("LC_ALL", "C")
             .env("HOME", &self.0)
-            .args(["-rR", "--no-print-directory"]);
+            .arg("--no-print-directory");
         command
     }
 
@@ -117,6 +123,661 @@ fn database_distinguishes_absent_archives_from_their_missing_members() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn database_keeps_static_pattern_names_after_reader_failure() {
+    let missing = "missing target pattern";
+    let literal = "target pattern contains no '%'";
+    let multiple = "multiple target patterns";
+    let cases = [
+        ("", missing, (0, 0, 0)),
+        ("all", literal, (0, 0, 1)),
+        ("././nopercent", literal, (1, 10, 1)),
+        (r"escaped\%", literal, (2, 19, 2)),
+        ("./first first", multiple, (1, 6, 2)),
+        (r"escaped\% a%", multiple, (2, 13, 2)),
+        ("lib(%.o aux.o)", multiple, (2, 20, 2)),
+        ("lib( ././%.o .//other)", multiple, (2, 20, 2)),
+        ("lib( name.o )", literal, (1, 12, 1)),
+        ("lib( ./// )", literal, (1, 8, 1)),
+        ("lib(a .///)", literal, (1, 7, 1)),
+    ];
+    for nested in [false, true] {
+        let mut baseline = None;
+        for (pattern, message, expected_change) in cases {
+            let declaration = format!("all: {pattern}: $(file >>seen,prerequisites)\n");
+            let reader = if nested {
+                "$(eval $(eval $(file <patterns.mk)))\n"
+            } else {
+                &declaration
+            };
+            let source = format!("$(file >>seen,read)\n{reader}$(file >>seen,after)\n");
+            let project = Project::new(source.as_bytes());
+            if nested {
+                project.file("patterns.mk", declaration.as_bytes(), 1_600_000_000, 0);
+            }
+            let result = project.command().args(["-j1", "-p"]).output().unwrap();
+            assert_eq!(result.status.code(), Some(2));
+            assert_eq!(
+                result.stderr,
+                format!("Makefile:2: *** {message}.  Stop.\n").as_bytes()
+            );
+            assert_eq!(
+                fs::read(project.0.join("seen")).unwrap(),
+                b"read\nprerequisites\n"
+            );
+
+            let stdout = String::from_utf8(result.stdout).unwrap();
+            let [strings, storage, lookups] =
+                [" strings = ", " storage = ", " lookups = "].map(|field| {
+                    stdout
+                        .split_once(field)
+                        .unwrap()
+                        .1
+                        .split_ascii_whitespace()
+                        .next()
+                        .unwrap()
+                        .parse::<usize>()
+                        .unwrap()
+                });
+            // The configured include prefix contributes a platform-specific
+            // number of bytes. GNU's deltas from the empty pattern are fixed.
+            let (base_strings, base_storage, base_lookups) =
+                *baseline.get_or_insert((strings, storage, lookups));
+            assert_eq!(
+                (
+                    strings - base_strings,
+                    storage - base_storage,
+                    lookups - base_lookups
+                ),
+                expected_change,
+                "{nested}: {pattern}"
+            );
+        }
+    }
+}
+
+#[test]
+fn static_pattern_accepts_an_archive_group_with_one_member() {
+    for pattern in ["lib.a(%.o)", "lib.a( %.o )", "./lib.a( .//%.o )"] {
+        let source = format!("lib.a(alpha.o): {pattern}: ; @$(file >>seen,$@($%):$*):\n");
+        let project = Project::new(source.as_bytes());
+        let result = project.command().output().unwrap();
+        assert!(result.status.success(), "{:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"lib.a(alpha.o):alpha\n"
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn archive_rule_members_use_their_own_filename_tokens() {
+    let rules = b".DEFAULT_GOAL := all\n\
+                  .SECONDEXPANSION:\n\
+                  MEMBERS = ./lib.a( ./first.o .WAIT ./.WAIT .//second.o)\n\
+                  all: $$(MEMBERS) | lib.a( .//end.o ) ; @$(file >>seen,all:$^:$|):\n\
+                  ./lib.a( ./first.o ./.WAIT .//second.o .//end.o ): LOCAL = parsed\n\
+                  ./lib.a( ./first.o ./.WAIT .//second.o .//end.o ): ; @$(file >>seen,$@($%):$(LOCAL)):\n";
+    for eval in [false, true] {
+        let project = if eval {
+            let project = Project::new(b"$(eval $(file <rules.mk))\n");
+            project.file("rules.mk", rules, 1_600_000_000, 0);
+            project
+        } else {
+            Project::new(rules)
+        };
+        let output = project.command().arg("-j1").output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"lib.a(first.o):parsed\nlib.a(.WAIT):parsed\nlib.a(second.o):parsed\n\
+              lib.a(end.o):parsed\nall:first.o .WAIT second.o:end.o\n"
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn archive_rule_members_keep_dot_spelling_attached_to_the_archive() {
+    let project = Project::new(
+        b"all: lib.a(./first.o .//second.o) ; @$(file >>seen,all:$^:$|):\n\
+          lib.a(./first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n",
+    );
+    let output = project.command().arg("-j1").output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    assert_eq!(
+        fs::read(project.0.join("seen")).unwrap(),
+        b"lib.a(./first.o)\nlib.a(second.o)\nall:./first.o second.o:\n"
+    );
+}
+
+const FIXED_TWO_MEMBER_ARCHIVE: &str = concat!(
+    "!<arch>\n",
+    "first.o/        1600000000  0     0     100644  14        `\n",
+    "first payload\n",
+    "second.o/       1600000000  0     0     100644  15        `\n",
+    "second payload\n\n",
+);
+
+#[test]
+fn archive_glob_wait_leaves_matching_members_runnable() {
+    let project = Project::new(
+        b".PHONY: all tail lib.a(first.o) lib.a(second.o)\n\
+          all: lib.a( f*.o .WAIT s*.o ) tail\n\
+          lib.a(first.o):\n\
+          \t@i=0; while [ ! -e second.started ] && [ \"$$i\" -lt 150 ]; do \
+          i=$$((i+1)); sleep 0.01; done; test -e second.started && printf first > first.done\n\
+          lib.a(second.o):\n\
+          \t@printf second > second.started\n\
+          tail:\n\
+          \t@test -e first.done && test -e second.started && printf tail > tail.done\n",
+    );
+    project.file(
+        "lib.a",
+        FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+        1_600_000_000,
+        0,
+    );
+    let output = project
+        .command()
+        .args(["-j2", "--jobserver-style=pipe", "-Otarget"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    for (name, contents) in [
+        ("first.done", b"first".as_slice()),
+        ("second.started", b"second".as_slice()),
+        ("tail.done", b"tail".as_slice()),
+    ] {
+        assert_eq!(fs::read(project.0.join(name)).unwrap(), contents);
+    }
+}
+
+#[test]
+fn archive_timestamp_reads_preserve_real_pruning_diagnostics() {
+    for (prerequisites, prunes, effects) in [
+        (
+            "lib.a(first.o) lib.a(second.o)",
+            0,
+            b"lib.a(first.o)\nlib.a(second.o)\nparent:first.o second.o\n".as_slice(),
+        ),
+        (
+            "lib.a(first.o) lib.a(first.o)",
+            1,
+            b"lib.a(first.o)\nparent:first.o\n".as_slice(),
+        ),
+    ] {
+        let source = format!(
+            "all: {prerequisites} ; @$(file >>seen,parent:$^):\n\
+             lib.a(first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for database in [false, true] {
+            let mut command = project.command();
+            command.args(["-j1", "--debug=a"]);
+            if database {
+                command.arg("-p");
+            }
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let emitted: Vec<_> = stdout
+                .lines()
+                .map(str::trim_start)
+                .filter(|line| line.starts_with("Pruning file 'lib.a("))
+                .collect();
+            assert_eq!(
+                emitted,
+                vec!["Pruning file 'lib.a(first.o)'."; prunes],
+                "{stdout}"
+            );
+            assert_eq!(fs::read(project.0.join("seen")).unwrap(), effects);
+            assert!(!project.0.join("lib.a").exists());
+            fs::remove_file(project.0.join("seen")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn archive_timestamp_reads_preserve_pruning_during_makefile_rebuild() {
+    for (prerequisites, prune_count) in [
+        ("lib.a(first.o)", 0),
+        ("lib.a(first.o) .WAIT lib.a(first.o)", 1),
+    ] {
+        let source = format!(
+            "include rebuilt.mk\n\
+             ifeq ($(MAKE_RESTARTS),)\n\
+             rebuilt.mk: {prerequisites} ; @$(file >rebuilt.mk,recorded = 1)$(file >>seen,include):\n\
+             lib.a(first.o): ; @$(file >>seen,$@($%)):\n\
+             endif\n\
+             all: ; @$(file >>seen,root):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        let output = project
+            .command()
+            .args(["-j1", "--debug=a"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            stdout
+                .lines()
+                .filter(|line| line.trim_start() == "Pruning file 'lib.a(first.o)'.")
+                .count(),
+            prune_count,
+            "{stdout}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("rebuilt.mk")).unwrap(),
+            b"recorded = 1\n"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"lib.a(first.o)\ninclude\nroot\n"
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn database_compares_grouped_archive_inputs_for_the_recipe_owner() {
+    for (goal, lookups, owner_inputs) in [("all", 43, "first.o"), ("peer", 47, "first.o second.o")]
+    {
+        let project = Project::new(
+            b"all peer &: lib.a(first.o) ; @$(file >>seen,owner:$@:$^):\n\
+              peer: lib.a(second.o)\n\
+              lib.a(first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n",
+        );
+        project.file("seen", b"anchor\n", 1_600_000_000, 0);
+        let output = project
+            .command()
+            .args(["-j1", "-p", goal])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            stats.lines().next().unwrap(),
+            format!("# Load=8/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"),
+            "{goal}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            format!("anchor\nlib.a(first.o)\nlib.a(second.o)\nowner:{goal}:{owner_inputs}\n")
+                .as_bytes()
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn database_observes_a_cached_archive_query_on_each_prerequisite_edge() {
+    for (goals, present, lookups) in [
+        (["all"].as_slice(), false, 32),
+        (["all"].as_slice(), true, 27),
+        (["all", "peer"].as_slice(), false, 39),
+        (["all", "peer"].as_slice(), true, 28),
+    ] {
+        let project = Project::new(
+            b"all peer &: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,owner:$@:$^):\n\
+              lib.a(first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n",
+        );
+        project.file("seen", b"anchor\n", 1_600_000_000, 0);
+        if present {
+            project.file("lib.a", b"!<arch>\n", 1_600_000_000, 0);
+        }
+        let output = project
+            .command()
+            .args(["-j1", "-p", "-q"])
+            .args(goals)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            stats.lines().next().unwrap(),
+            format!("# Load=8/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"),
+            "goals={goals:?}, archive present={present}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"anchor\nlib.a(first.o)\n"
+        );
+        assert_eq!(project.0.join("lib.a").exists(), present);
+    }
+}
+
+#[test]
+fn database_compares_grouped_archive_inputs_in_parallel_and_keep_going_query() {
+    for (args, present, status, lookups) in [
+        (["-j", "-p"].as_slice(), false, 0, 49),
+        (["-j", "-p"].as_slice(), true, 0, 35),
+        (["-j1", "-p", "-k", "-q"].as_slice(), false, 1, 46),
+        (["-j1", "-p", "-k", "-q"].as_slice(), true, 1, 30),
+    ] {
+        let project = Project::new(
+            b"all peer &: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,owner:$@:$^):\n\
+              lib.a(first.o) lib.a(second.o): ; @$(file >>seen,$@($%)):\n",
+        );
+        project.file("seen", b"anchor\n", 1_600_000_000, 0);
+        if present {
+            project.file("lib.a", b"!<arch>\n", 1_600_000_000, 0);
+        }
+        let output = project.command().args(args).arg("all").output().unwrap();
+        assert_eq!(output.status.code(), Some(status), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            stats.lines().next().unwrap(),
+            format!("# Load=8/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"),
+            "{args:?}, archive present={present}"
+        );
+        let expected = if status == 0 {
+            b"anchor\nlib.a(first.o)\nlib.a(second.o)\nowner:all:first.o second.o\n".as_slice()
+        } else {
+            b"anchor\nlib.a(first.o)\nlib.a(second.o)\n".as_slice()
+        };
+        assert_eq!(fs::read(project.0.join("seen")).unwrap(), expected);
+        assert_eq!(project.0.join("lib.a").exists(), present);
+    }
+}
+
+#[test]
+fn database_observes_each_archive_prerequisite_without_revisiting_an_idle_wait() {
+    let two_members =
+        b"prior\nlib.a(first.o)\nlib.a(second.o)\ntail()\nparent:first.o second.o tail\n";
+    let repeated_member = b"prior\nlib.a(first.o)\ntail()\nparent:first.o tail\n";
+    for (prerequisites, lookups, expected) in [
+        (
+            "lib.a(first.o) lib.a(second.o) .WAIT tail",
+            40,
+            two_members.as_slice(),
+        ),
+        (
+            "lib.a(first.o) tail lib.a(first.o)",
+            37,
+            repeated_member.as_slice(),
+        ),
+        (
+            "lib.a(first.o) .WAIT tail lib.a(first.o)",
+            37,
+            repeated_member.as_slice(),
+        ),
+    ] {
+        let source = format!(
+            "all: {prerequisites} ; @$(file >>seen,parent:$^):\n\
+             lib.a(first.o) lib.a(second.o) tail: ; @$(file >>seen,$@($%)):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file("seen", b"prior\n", 1_600_000_000, 0);
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let (_, stats) = stdout.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            stats.lines().next().unwrap(),
+            format!("# Load=8/1024=1%, Rehash=0, Collisions=0/{lookups}=0%"),
+            "{prerequisites}"
+        );
+        assert_eq!(fs::read(project.0.join("seen")).unwrap(), expected);
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn database_places_archive_glob_wait_before_first_fallback() {
+    let prereqs = "lib.a(first.o) .WAIT banks*.a(s*.o) plain";
+    let first_only = FIXED_TWO_MEMBER_ARCHIVE.split_once("second.o/").unwrap().0;
+    for secondary in [false, true] {
+        let rule = if secondary {
+            format!(
+                ".DEFAULT_GOAL := all.out\n\
+                 .SECONDEXPANSION:\n\
+                 MEMBERS = {prereqs}\n\
+                 %.out: $$(MEMBERS) ; @:\n"
+            )
+        } else {
+            format!("all: {prereqs} ; @:\n")
+        };
+        let source = format!("{rule}banks1.a(s*.o): ; @$(file >>seen,fallback):\n");
+        let project = Project::new(source.as_bytes());
+        for (path, archive) in [
+            ("lib.a", FIXED_TWO_MEMBER_ARCHIVE),
+            ("banks0.a", FIXED_TWO_MEMBER_ARCHIVE),
+            ("banks1.a", first_only),
+        ] {
+            project.file(path, archive.as_bytes(), 1_600_000_000, 0);
+        }
+        project.file("plain", b"present\n", 1_600_000_000, 0);
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(
+            output.status.success(),
+            "secondary={secondary}: {:?}",
+            output.stderr
+        );
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let target = if secondary { "all.out" } else { "all" };
+        assert!(
+            stdout.contains(&format!(
+                "\n{target}: lib.a(first.o) banks0.a(second.o) .WAIT banks1.a(s*.o) plain\n"
+            )),
+            "{stdout}"
+        );
+        assert_eq!(fs::read(project.0.join("seen")).unwrap(), b"fallback\n");
+    }
+}
+
+#[test]
+fn database_observes_archive_container_before_reading_each_member() {
+    for declared in [false, true] {
+        let source = format!(
+            "all: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,$^):\n{}",
+            if declared { "lib.a:\n" } else { "" }
+        );
+        let project = Project::new(source.as_bytes());
+        project.file(
+            "lib.a",
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+            1_600_000_000,
+            0,
+        );
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let output = String::from_utf8(output.stdout).unwrap();
+        let (_, files) = output.split_once("# files hash-table stats:\n").unwrap();
+        assert_eq!(
+            files.lines().next().unwrap(),
+            "# Load=7/1024=1%, Rehash=0, Collisions=0/26=0%",
+            "container declared: {declared}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"first.o second.o\n"
+        );
+        assert_eq!(
+            fs::read(project.0.join("lib.a")).unwrap(),
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn database_records_the_first_archive_lookup_during_implicit_search() {
+    let project = Project::new(
+        b".DEFAULT_GOAL := result.out\n\
+          %.out: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,$@:$^):\n",
+    );
+    project.file(
+        "lib.a",
+        FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+        1_600_000_000,
+        0,
+    );
+    let output = project.command().args(["-j1", "-p"]).output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("\nresult.out: lib.a(first.o) lib.a(second.o)\n"));
+    assert!(
+        stdout.contains(
+            "\n# files hash-table stats:\n# Load=7/1024=1%, Rehash=0, Collisions=0/30=0%\n"
+        )
+    );
+    assert!(stdout.contains("\n# strcache performance: lookups = 22 / hit rate = 36%\n"));
+    assert_eq!(
+        fs::read(project.0.join("seen")).unwrap(),
+        b"result.out:first.o second.o\n"
+    );
+    assert_eq!(
+        fs::read(project.0.join("lib.a")).unwrap(),
+        FIXED_TWO_MEMBER_ARCHIVE.as_bytes()
+    );
+}
+
+#[test]
+fn implicit_archive_prerequisites_refresh_directory_without_reading_entries() {
+    for mode in ["-p", "-pn"] {
+        let project = Project::new(
+            b"$(file >>seen,start)\n\
+              .DEFAULT_GOAL := all.out\n\
+              %.out: lib.a(%-first.o) ; @$(file >>seen,goal):\n\
+              lib.a(all-first.o): ; @$(file >>seen,member):\n\
+              $(file >>seen,end)\n",
+        );
+        project.file("seen", b"prior\n", 1_600_000_000, 0);
+        let output = project.command().args(["-j1", mode]).output().unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let directory = stdout
+            .lines()
+            .find(|line| line.starts_with("# . (device "))
+            .unwrap();
+        assert!(
+            directory.ends_with(": No files, no impossibilities so far."),
+            "{mode}: {directory}"
+        );
+        assert!(stdout.contains("\n# No files, no impossibilities in 1 directories.\n"));
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            b"prior\nstart\nend\nmember\ngoal\n"
+        );
+        assert!(!project.0.join("lib.a").exists());
+    }
+}
+
+#[test]
+fn database_caches_full_names_from_archive_wildcard_matches() {
+    let cases = [
+        ("lib.a( miss*.o )", (0, 0, 0), "lib.a(miss*.o)"),
+        ("lib.a( f*.o s*.o )", (0, 0, 2), "lib.a lib.a"),
+        ("./lib.a( f*.o s*.o )", (2, 35, 2), "./lib.a ./lib.a"),
+    ];
+    let mut baseline = None;
+    for (pattern, change, expanded) in cases {
+        let source = format!(
+            "$(file >>seen,$(wildcard {pattern}))\n\
+             all: lib.a(first.o) lib.a(second.o) ; @$(file >>seen,$^):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file(
+            "lib.a",
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+            1_600_000_000,
+            0,
+        );
+        let output = project.command().args(["-j1", "-p"]).output().unwrap();
+        assert!(output.status.success(), "{pattern}: {:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{pattern}: {:?}", output.stderr);
+        assert_eq!(
+            fs::read(project.0.join("seen")).unwrap(),
+            format!("{expanded}\nfirst.o second.o\n").as_bytes()
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let [strings, storage, lookups] =
+            [" strings = ", " storage = ", " lookups = "].map(|field| {
+                stdout
+                    .split_once(field)
+                    .unwrap()
+                    .1
+                    .split_ascii_whitespace()
+                    .next()
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap()
+            });
+        let (base_strings, base_storage, base_lookups) =
+            *baseline.get_or_insert((strings, storage, lookups));
+        assert_eq!(
+            (
+                strings - base_strings,
+                storage - base_storage,
+                lookups - base_lookups
+            ),
+            change,
+            "{pattern}"
+        );
+    }
+}
+
+#[test]
+fn archive_member_globs_expand_in_deferred_and_extra_prerequisites() {
+    let prelude = "$(file >>seen,wild:$(wildcard lib.a( ./f*.o .//s*.o )))\n";
+    let cases = [
+        (
+            ".DEFAULT_GOAL := all.out\n\
+             .SECONDEXPANSION:\n\
+             MEMBERS = lib.a( ./f*.o .WAIT .//s*.o )\n\
+             %.out: $$(MEMBERS) ; @$(file >>seen,$^:$|):\n",
+            b"wild:lib.a(./f*.o) lib.a(.//s*.o)\nfirst.o second.o:\n".as_slice(),
+        ),
+        (
+            "all: .EXTRA_PREREQS = lib.a( ./f*.o .WAIT .//s*.o ) .WAIT plain\n\
+             all: ; @$(file >>seen,$^:$|):\n",
+            b"wild:lib.a(./f*.o) lib.a(.//s*.o)\n:\n".as_slice(),
+        ),
+    ];
+    for (rule, expected) in cases {
+        let source = format!("{prelude}{rule}");
+        let project = Project::new(source.as_bytes());
+        project.file(
+            "lib.a",
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes(),
+            1_600_000_000,
+            0,
+        );
+        project.file("plain", b"present\n", 1_600_000_000, 0);
+        let output = project.command().arg("-j1").output().unwrap();
+        assert!(output.status.success(), "{rule}: {:?}", output.stderr);
+        assert!(output.stdout.is_empty(), "{rule}: {:?}", output.stdout);
+        assert!(output.stderr.is_empty(), "{rule}: {:?}", output.stderr);
+        assert_eq!(fs::read(project.0.join("seen")).unwrap(), expected);
+        assert_eq!(
+            fs::read(project.0.join("lib.a")).unwrap(),
+            FIXED_TWO_MEMBER_ARCHIVE.as_bytes()
+        );
     }
 }
 
@@ -1396,6 +2057,134 @@ fn a_later_consumer_can_bind_an_unbuilt_inferred_intermediate() {
 }
 
 #[test]
+fn secondary_expansion_and_rebuild_use_their_respective_parent_scopes() {
+    for (marked, first_deps, head, (first, second), current_goal, events) in [
+        (
+            "left right leaf",
+            "left",
+            "leaf",
+            (20, 8),
+            "first",
+            "leaf=leaf RIGHT LEFT LEFT\n",
+        ),
+        (
+            "left right leaf",
+            "left right",
+            "leaf",
+            (20, 8),
+            "second",
+            "leaf=leaf RIGHT LEFT LEFT\n",
+        ),
+        (
+            "left right leaf",
+            "left",
+            "l%",
+            (20, 8),
+            "first",
+            "leaf=leaf RIGHT LEFT LEFT\nmid=right RIGHT leaf leaf\nconsumer=second SECOND right \n",
+        ),
+        (
+            "",
+            "left leaf",
+            "l%",
+            (8, 20),
+            "second",
+            "leaf=leaf LEFT LEFT LEFT\nmid=left LEFT leaf leaf\nconsumer=first FIRST left leaf \n",
+        ),
+    ] {
+        let makefile = format!(
+            ".SECONDARY: {marked}\n.SECONDEXPANSION:\n\
+             scope = GLOBAL\nfirst: scope = FIRST\nsecond: scope = SECOND\n\
+             left: scope = LEFT\nright: scope = RIGHT\n\
+             first: {first_deps} ; @$(file >>events,consumer=$@ $(scope) $^ $?):\n\
+             second: right ; @$(file >>events,consumer=$@ $(scope) $^ $?):\n\
+             left right: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+             {head}: $$(info expanding $$@-$$(scope)) $$(scope) ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
+        );
+        let project = Project::new(makefile.as_bytes());
+        for (name, clock) in [
+            ("first", first),
+            ("second", second),
+            ("leaf", 5),
+            ("LEFT", 10),
+            ("RIGHT", 10),
+            ("FIRST", 10),
+            ("SECOND", 10),
+            ("GLOBAL", 10),
+        ] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command()
+            .args(["first", "second"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(
+            result.stdout,
+            format!("expanding leaf-LEFT\nrmake: '{current_goal}' is up to date.\n").as_bytes()
+        );
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn a_later_goal_uses_the_last_scope_of_an_unbuilt_inferred_secondary() {
+    let makefile = b".SECONDARY: x y leaf\n.SECONDEXPANSION:\nscope = GLOBAL\n\
+        out: scope = OUT\nx: scope = X\ny: scope = Y\n\
+        out: x y ; @$(file >>events,out $^ $?):\n\
+        x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+        l%: seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n";
+    for (args, out, status, stdout, events) in [
+        (
+            &["out", "leaf"][..],
+            20,
+            0,
+            "rmake: 'out' is up to date.\n",
+            "leaf=leaf Y seed seed\n",
+        ),
+        (
+            &["-q", "out", "leaf"][..],
+            20,
+            1,
+            "",
+            "leaf=leaf Y seed seed\n",
+        ),
+        (
+            &["leaf", "out"][..],
+            20,
+            0,
+            "rmake: 'out' is up to date.\n",
+            "leaf=leaf GLOBAL seed seed\n",
+        ),
+        (
+            &["out", "leaf"][..],
+            8,
+            0,
+            "rmake: 'leaf' is up to date.\n",
+            "leaf=leaf X seed seed\nmid=x X leaf leaf\nmid=y Y leaf leaf\nout x y \n",
+        ),
+    ] {
+        let project = Project::new(makefile);
+        for (name, clock) in [("out", out), ("leaf", 5), ("seed", 10)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project.command().args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes()
+        );
+    }
+}
+
+#[test]
 fn a_searched_secondary_supplies_its_clock_to_later_consumers() {
     let rules = ".SECONDARY: x y leaf\n\
         out: x y ; @$(file >>events,out):\nother: y ; @$(file >>events,other):\n\
@@ -1464,6 +2253,129 @@ fn a_searched_secondary_supplies_its_clock_to_later_consumers() {
 }
 
 #[test]
+fn a_gpath_secondary_expands_under_its_permanent_name() {
+    let makefile = b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf\n.SECONDEXPANSION:\n\
+        scope = GLOBAL\nout: scope = OUT\nother: scope = OTHER\nx: scope = X\ny: scope = Y\n\
+        out: x y ; @$(file >>events,out $^ $?):\n\
+        other: y ; @$(file >>events,other $^ $?):\n\
+        x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+        leaf: $$(info pass $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n";
+    for (args, status, stdout, events) in [
+        (
+            &["out", "other"][..],
+            0,
+            "pass src/leaf-X\n",
+            "leaf=src/leaf X seed seed\nmid=x X src/leaf src/leaf\nmid=y Y src/leaf src/leaf\nout x y \nother y \n",
+        ),
+        (
+            &["-q", "out", "other"][..],
+            1,
+            "pass src/leaf-X\n",
+            "leaf=src/leaf X seed seed\n",
+        ),
+        (
+            &["-q", "leaf", "out"][..],
+            1,
+            "pass src/leaf-GLOBAL\n",
+            "leaf=src/leaf GLOBAL seed seed\n",
+        ),
+    ] {
+        let project = Project::new(makefile);
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [("out", 20), ("other", 12), ("src/leaf", 25), ("seed", 30)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project.command().args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn gpath_secondaries_preserve_their_clocks_and_named_goal_scope() {
+    let makefile = b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf\n.SECONDEXPANSION:\n\
+        scope = GLOBAL\nx: scope = X\ny: scope = Y\n\
+        out: x y ; @$(file >>events,out $^ $?):\n\
+        other: y ; @$(file >>events,other $^ $?):\n\
+        x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+        leaf: seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n";
+    for (args, leaf, status, stdout, events) in [
+        (
+            &["-n", "out", "other"][..],
+            15,
+            0,
+            "rmake: 'out' is up to date.\n:\n:\n",
+            "mid=y Y src/leaf src/leaf\nother y y\n",
+        ),
+        (
+            &["-n", "leaf", "out"][..],
+            5,
+            0,
+            ":\n:\n:\n:\n",
+            "leaf=src/leaf GLOBAL seed seed\nmid=x X src/leaf src/leaf\nmid=y Y src/leaf src/leaf\nout x y x y\n",
+        ),
+        (
+            &["out", "leaf"][..],
+            5,
+            0,
+            "rmake: 'out' is up to date.\n",
+            "leaf=src/leaf Y seed seed\n",
+        ),
+        (
+            &["-q", "out", "leaf"][..],
+            5,
+            1,
+            "",
+            "leaf=src/leaf Y seed seed\n",
+        ),
+        (
+            &["-n", "out", "leaf"][..],
+            5,
+            0,
+            "rmake: 'out' is up to date.\n:\n",
+            "leaf=src/leaf Y seed seed\n",
+        ),
+        (
+            &["out", "src/leaf"][..],
+            5,
+            0,
+            "rmake: 'out' is up to date.\n",
+            "leaf=src/leaf GLOBAL seed seed\n",
+        ),
+        (
+            &["out", "leaf", "src/leaf"][..],
+            5,
+            0,
+            "rmake: 'out' is up to date.\nrmake: 'src/leaf' is up to date.\n",
+            "leaf=src/leaf GLOBAL seed seed\n",
+        ),
+    ] {
+        let project = Project::new(makefile);
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [("out", 20), ("other", 12), ("src/leaf", leaf), ("seed", 10)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let leaf = project.0.join("src/leaf");
+        let clock = fs::metadata(&leaf).unwrap().modified().unwrap();
+        let result = project.command().args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes()
+        );
+        assert_eq!(fs::read(&leaf).unwrap(), b"src/leaf");
+        assert_eq!(fs::metadata(&leaf).unwrap().modified().unwrap(), clock);
+    }
+}
+
+#[test]
 fn nested_vpath_secondary_is_inspected_before_its_first_ordinary_visit() {
     for (prerequisites, stdout, events) in [
         (
@@ -1499,6 +2411,2221 @@ fn nested_vpath_secondary_is_inspected_before_its_first_ordinary_visit() {
         );
         assert_eq!(fs::read(project.0.join("src/leaf")).unwrap(), b"src/leaf");
         assert!(!project.0.join("leaf").exists());
+    }
+}
+
+#[test]
+fn dry_run_inspects_a_tentative_vpath_secondary_before_updating_consumers() {
+    for (leaf_time, stdout, events) in [
+        (
+            5,
+            ":\n:\n:\n:\n:\n",
+            "leaf=leaf seed seed\nmid=x leaf leaf\nmid=y leaf leaf\nout x y x y\nother y y\n",
+        ),
+        (
+            15,
+            "rmake: 'out' is up to date.\n:\n:\n",
+            "mid=y src/leaf src/leaf\nother y y\n",
+        ),
+    ] {
+        for options in ["-n", "-kn", "-nj1"] {
+            let project = Project::new(
+                b"VPATH = src\n.SECONDARY: x y leaf\n\
+                   out: x y ; @$(file >>events,out $^ $?):\n\
+                   other: y ; @$(file >>events,other $^ $?):\n\
+                   x y: leaf ; @$(file >>events,mid=$@ $^ $?):\n\
+                   leaf: seed ; @$(file >>events,leaf=$@ $^ $?):\n",
+            );
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [
+                ("out", 20),
+                ("other", 12),
+                ("seed", 10),
+                ("src/leaf", leaf_time),
+            ] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+            let searched_leaf = project.0.join("src/leaf");
+            let observed = fs::metadata(&searched_leaf).unwrap().modified().unwrap();
+
+            let result = project
+                .command()
+                .args([options, "out", "other"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(0), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes()
+            );
+            assert_eq!(
+                fs::metadata(searched_leaf).unwrap().modified().unwrap(),
+                observed
+            );
+            assert!(!project.0.join("leaf").exists());
+        }
+    }
+}
+
+#[test]
+fn serial_vpath_secondary_prerequisites_and_recipes_bind_at_their_own_visits() {
+    for (options, status, commands, events) in [
+        (
+            &[][..],
+            0,
+            "",
+            "leaf=leaf Y seed seed\nmid=x X leaf leaf\nmid=y Y leaf leaf\nout x y \n",
+        ),
+        (&["-q"][..], 1, "", "leaf=leaf Y seed seed\n"),
+        (&["-qn"][..], 1, "", "leaf=leaf Y seed seed\n"),
+        (&["-nq"][..], 1, "", "leaf=leaf Y seed seed\n"),
+        (
+            &["-n"][..],
+            0,
+            ":\n:\n:\n:\n",
+            "leaf=leaf Y seed seed\nmid=x X leaf leaf\nmid=y Y leaf leaf\nout x y x y\n",
+        ),
+    ] {
+        for (leaf_time, seed_time, expansion_scope) in [(5, 10, "X"), (25, 30, "Y")] {
+            let project = Project::new(
+            b"VPATH = src\n.SECONDARY: x y leaf\n.SECONDEXPANSION:\n\
+               x: scope = X\n\
+               y: scope = Y\n\
+               out: x y ; @$(file >>events,out $^ $?):\n\
+               x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+               leaf: $$(info expansion $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+        );
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [("out", 20), ("seed", seed_time), ("src/leaf", leaf_time)] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+
+            let result = project.command().args(options).arg("out").output().unwrap();
+            assert_eq!(result.status.code(), Some(status), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(
+                result.stdout,
+                format!("expansion leaf-{expansion_scope}\n{commands}").as_bytes()
+            );
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn combining_query_and_dry_run_preserves_a_later_gpath_consumer() {
+    for flags in ["-q", "-nq", "-qn"] {
+        let project = Project::new(
+            b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf\n\
+               out: x y ; @$(file >>events,out $^ $?):\n\
+               other: y ; @$(file >>events,other $^ $?):\n\
+               x y: leaf ; @$(file >>events,mid=$@ $^ $?):\n\
+               leaf: seed ; @$(file >>events,leaf=$@ $^ $?):\n",
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [("out", 20), ("other", 12), ("seed", 10), ("src/leaf", 15)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let leaf = project.0.join("src/leaf");
+        let clock = fs::metadata(&leaf).unwrap().modified().unwrap();
+        let outcome = project
+            .command()
+            .args([flags, "out", "other"])
+            .output()
+            .unwrap();
+
+        assert_eq!(outcome.status.code(), Some(1), "{outcome:?}");
+        assert!(outcome.stdout.is_empty(), "{outcome:?}");
+        assert!(outcome.stderr.is_empty(), "{outcome:?}");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            b"mid=y src/leaf src/leaf\n"
+        );
+        assert_eq!(fs::metadata(leaf).unwrap().modified().unwrap(), clock);
+        assert!(!project.0.join("leaf").exists());
+    }
+}
+
+#[test]
+fn serial_touch_uses_searched_secondary_clocks_before_choosing_targets() {
+    for (route, input_clock, goals, stdout, created, touched) in [
+        (
+            "",
+            5,
+            &["out"][..],
+            "touch leaf\ntouch x\ntouch y\ntouch out\n",
+            &["leaf", "x", "y"][..],
+            "out",
+        ),
+        (
+            "GPATH = src\n",
+            15,
+            &["out", "other"][..],
+            "touch y\ntouch other\n",
+            &["y"][..],
+            "other",
+        ),
+    ] {
+        for (flags, physical) in [("-qt", true), ("-qnt", false)] {
+            let source = format!(
+                "VPATH = src\n{route}.SECONDARY: x y leaf\n\
+                 out: x y ; @$(file >>events,out $^ $?):\n\
+                 other: y ; @$(file >>events,other $^ $?):\n\
+                 x y: leaf ; @$(file >>events,mid=$@ $^ $?):\n\
+                 leaf: seed ; @$(file >>events,leaf=$@ $^ $?):\n"
+            );
+            let project = Project::new(source.as_bytes());
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [
+                ("out", 20),
+                ("other", 12),
+                ("seed", 10),
+                ("src/leaf", input_clock),
+            ] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+            let time = |name| {
+                fs::metadata(project.0.join(name))
+                    .unwrap()
+                    .modified()
+                    .unwrap()
+            };
+            let source_clock = time("src/leaf");
+            let output_clock = time(touched);
+
+            let result = project.command().arg(flags).args(goals).output().unwrap();
+            assert_eq!(result.status.code(), Some(0), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert!(!project.0.join("events").exists());
+            assert_eq!(time("src/leaf"), source_clock);
+            assert_eq!(time(touched) > output_clock, physical);
+            for target in created {
+                assert_eq!(project.0.join(target).exists(), physical);
+            }
+        }
+    }
+}
+
+#[test]
+fn serial_touch_defers_a_named_intermediate_until_its_goal() {
+    for mark in [
+        ".SECONDARY: x y leaf",
+        ".SECONDARY:",
+        ".INTERMEDIATE: x y leaf",
+    ] {
+        for (flags, stdout, physical) in [
+            ("-t", "rmake: 'out' is up to date.\ntouch leaf\n", true),
+            ("-qt", "touch leaf\n", true),
+            ("-nt", "rmake: 'out' is up to date.\ntouch leaf\n", false),
+        ] {
+            let source = format!(
+                "{mark}\n\
+                 out: x y ; @$(file >>events,out):\n\
+                 x y: leaf ; @$(file >>events,$@):\n\
+                 leaf: seed ; @$(file >>events,leaf):\n"
+            );
+            let project = Project::new(source.as_bytes());
+            project.file("out", b"out", 1_600_000_020, 0);
+            project.file("seed", b"seed", 1_600_000_010, 0);
+            let out = project.0.join("out");
+            let original_clock = fs::metadata(&out).unwrap().modified().unwrap();
+
+            let result = project
+                .command()
+                .args([flags, "out", "leaf"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(0), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::metadata(out).unwrap().modified().unwrap(),
+                original_clock
+            );
+            assert_eq!(project.0.join("leaf").exists(), physical);
+            for path in ["x", "y", "events"] {
+                assert!(!project.0.join(path).exists());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_later_named_secondary_uses_the_last_inspected_recipe_scope() {
+    for secondary in [".SECONDARY: x y leaf", ".SECONDARY:"] {
+        let source = format!(
+            "{secondary}\n.SECONDEXPANSION:\n\
+             x: scope = X\n\
+             y: scope = Y\n\
+             out: x y ; @$(file >>events,out $^ $?):\n\
+             x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+             leaf: $$(info expansion $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
+        );
+        for (options, status, stdout) in [
+            (
+                &[][..],
+                0,
+                "expansion leaf-X\nrmake: 'out' is up to date.\n",
+            ),
+            (
+                &["-n"][..],
+                0,
+                "expansion leaf-X\nrmake: 'out' is up to date.\n:\n",
+            ),
+            (&["-q"][..], 1, "expansion leaf-X\n"),
+            (&["-nq"][..], 1, "expansion leaf-X\n"),
+            (
+                &["-j2", "--jobserver-style=pipe", "-q"][..],
+                1,
+                "expansion leaf-X\n",
+            ),
+            (
+                &["-j3", "--jobserver-style=fifo", "-nq"][..],
+                1,
+                "expansion leaf-X\n",
+            ),
+        ] {
+            let project = Project::new(source.as_bytes());
+            project.file("out", b"out", 1_600_000_020, 0);
+            project.file("seed", b"seed", 1_600_000_010, 0);
+
+            let result = project
+                .command()
+                .args(options)
+                .args(["out", "leaf"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(status), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                b"leaf=leaf Y seed seed\n"
+            );
+            assert!(!project.0.join("x").exists());
+            assert!(!project.0.join("y").exists());
+        }
+    }
+}
+
+#[test]
+fn parallel_updates_use_tentative_vpath_scope_while_workers_are_idle() {
+    for (jobs, style) in [
+        ("-j2", "--jobserver-style=pipe"),
+        ("-j3", "--jobserver-style=fifo"),
+    ] {
+        for (options, status, events) in [
+            (
+                &[][..],
+                0,
+                "leaf=leaf Y seed seed\nmid=x X leaf leaf\nmid=y Y leaf leaf\nout x y \n",
+            ),
+            (&["-q"][..], 1, "leaf=leaf Y seed seed\n"),
+            (&["-nq"][..], 1, "leaf=leaf Y seed seed\n"),
+        ] {
+            for (leaf_time, seed_time, expansion_scope) in [(5, 10, "X"), (25, 30, "Y")] {
+                let project = Project::new(
+                    b"VPATH = src\n.SECONDARY: x y leaf\n.SECONDEXPANSION:\n\
+                       x: scope = X\n\
+                       y: scope = Y\n\
+                       out: x y ; @$(file >>events,out $^ $?):\n\
+                       x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+                       leaf: $$(info expansion $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+                );
+                fs::create_dir(project.0.join("src")).unwrap();
+                for (name, clock) in [("out", 20), ("seed", seed_time), ("src/leaf", leaf_time)] {
+                    project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+                }
+                let old = fs::metadata(project.0.join("src/leaf"))
+                    .unwrap()
+                    .modified()
+                    .unwrap();
+
+                let result = project
+                    .command()
+                    .args([jobs, style])
+                    .args(options)
+                    .arg("out")
+                    .output()
+                    .unwrap();
+                assert_eq!(result.status.code(), Some(status), "{result:?}");
+                assert!(result.stderr.is_empty(), "{result:?}");
+                assert_eq!(
+                    result.stdout,
+                    format!("expansion leaf-{expansion_scope}\n").as_bytes()
+                );
+                assert_eq!(
+                    fs::read(project.0.join("events")).unwrap(),
+                    events.as_bytes()
+                );
+                assert_eq!(
+                    fs::metadata(project.0.join("src/leaf"))
+                        .unwrap()
+                        .modified()
+                        .unwrap(),
+                    old
+                );
+                assert!(!project.0.join("leaf").exists());
+            }
+        }
+    }
+}
+
+#[test]
+fn explicit_vpath_secondaries_keep_their_scope_with_builtin_rules_enabled() {
+    for search in ["VPATH = src", "vpath %.o src", "vpath leaf.o src"] {
+        for (options, status, events) in [
+            (
+                &[][..],
+                0,
+                "leaf=leaf.o Y seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \n",
+            ),
+            (
+                &["-j2", "--jobserver-style=pipe"][..],
+                0,
+                "leaf=leaf.o Y seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \n",
+            ),
+            (
+                &["-j3", "--jobserver-style=fifo", "-q"][..],
+                1,
+                "leaf=leaf.o Y seed seed\n",
+            ),
+        ] {
+            let source = format!(
+                "{search}\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+                   x: scope = X\n\
+                   y: scope = Y\n\
+                   out: x y ; @$(file >>events,out $^ $?):\n\
+                   x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+                   leaf.o: $$(info expanded $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+            );
+            let project = Project::new(source.as_bytes());
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [("out", 20), ("seed", 10), ("src/leaf.o", 5)] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+
+            let result = project
+                .command_with_builtins()
+                .args(options)
+                .arg("out")
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(status), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, b"expanded leaf.o-X\n");
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes()
+            );
+            assert!(!project.0.join("leaf.o").exists());
+        }
+    }
+}
+
+#[test]
+fn idle_parallel_vpath_inspection_uses_a_named_secondary_as_a_prerequisite_first() {
+    for (jobserver, flags) in [
+        ("--jobserver-style=pipe", &["-rR"][..]),
+        ("--jobserver-style=fifo", &[][..]),
+    ] {
+        for (goals, scope, stdout) in [
+            (
+                ["out", "leaf.o"],
+                "Y",
+                "expand leaf.o-Y\nrmake: 'leaf.o' is up to date.\n",
+            ),
+            (["leaf.o", "out"], "GLOBAL", "expand leaf.o-GLOBAL\n"),
+        ] {
+            let project = Project::new(
+                b"VPATH = src\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+                   scope := GLOBAL\n\
+                   x: scope = X\n\
+                   y: scope = Y\n\
+                   out: x y ; @$(file >>events,out $^ $?):\n\
+                   x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+                   leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+            );
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [("out", 20), ("seed", 30), ("src/leaf.o", 25)] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+
+            let result = project
+                .command_with_builtins()
+                .args(flags)
+                .args(["-j2", jobserver])
+                .args(goals)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                format!("leaf=leaf.o {scope} seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \n").as_bytes()
+            );
+            assert!(!project.0.join("leaf.o").exists());
+        }
+    }
+}
+
+#[test]
+fn explicit_gpath_secondaries_keep_search_names_with_builtin_rules_enabled() {
+    for search in ["VPATH = src", "vpath %.o src", "vpath leaf.o src"] {
+        for (options, status, stdout, events) in [
+            (
+                &[][..],
+                0,
+                "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
+                "mid=y Y src/leaf.o src/leaf.o\nother y \n",
+            ),
+            (
+                &["-j2", "-q", "--jobserver-style=pipe"][..],
+                1,
+                "expand src/leaf.o-X\n",
+                "mid=y Y src/leaf.o src/leaf.o\n",
+            ),
+        ] {
+            let source = format!(
+                "{search}\nGPATH = src\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+                   x: scope = X\n\
+                   y: scope = Y\n\
+                   out: x y ; @$(file >>events,out $^ $?):\n\
+                   other: y ; @$(file >>events,other $^ $?):\n\
+                   x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+                   leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+            );
+            let project = Project::new(source.as_bytes());
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [("out", 20), ("other", 12), ("seed", 10), ("src/leaf.o", 15)] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+
+            let result = project
+                .command_with_builtins()
+                .args(options)
+                .args(["out", "other"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(status), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes()
+            );
+            assert_eq!(
+                fs::metadata(project.0.join("src/leaf.o"))
+                    .unwrap()
+                    .modified()
+                    .unwrap(),
+                SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_015)
+            );
+            assert!(!project.0.join("leaf.o").exists());
+        }
+    }
+}
+
+#[test]
+fn a_later_named_local_secondary_keeps_prerequisite_scope_with_builtins() {
+    for (args, status, stdout, touch) in [
+        (
+            &[][..],
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\n",
+            false,
+        ),
+        (
+            &["-n"][..],
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\n:\n",
+            false,
+        ),
+        (
+            &["-q", "-j2", "--jobserver-style=fifo"][..],
+            1,
+            "expand leaf.o-X\n",
+            false,
+        ),
+        (
+            &["-t"][..],
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\ntouch leaf.o\n",
+            true,
+        ),
+    ] {
+        let project = Project::new(
+            b".SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+               x: scope = X\n\
+               y: scope = Y\n\
+               out: x y ; @$(file >>events,out $^ $?):\n\
+               x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+               leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+        );
+        project.file("out", b"out", 1_600_000_020, 0);
+        project.file("seed", b"seed", 1_600_000_010, 0);
+
+        let result = project
+            .command_with_builtins()
+            .args(args)
+            .args(["out", "leaf.o"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(project.0.join("leaf.o").exists(), touch);
+        if touch {
+            assert!(!project.0.join("events").exists());
+        } else {
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                b"leaf=leaf.o Y seed seed\n"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_named_gpath_secondary_inherits_the_later_inspection_scope_with_builtins() {
+    for (options, status, stdout) in [
+        (&[][..], 0, "rmake: 'out' is up to date.\n"),
+        (&["-n"][..], 0, "rmake: 'out' is up to date.\n:\n"),
+        (&["-q"][..], 1, ""),
+    ] {
+        let project = Project::new(
+            b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf.o\n\
+               x: scope = X\n\
+               y: scope = Y\n\
+               out: x y ; @$(file >>events,out $^ $?):\n\
+               x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+               leaf.o: seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [("out", 20), ("seed", 10), ("src/leaf.o", 5)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+
+        let result = project
+            .command_with_builtins()
+            .args(options)
+            .args(["out", "leaf.o"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            b"leaf=src/leaf.o Y seed seed\n"
+        );
+        assert!(!project.0.join("leaf.o").exists());
+    }
+}
+
+#[test]
+fn idle_parallel_gpath_clock_reaches_a_later_goal_with_builtins() {
+    for jobserver in ["--jobserver-style=pipe", "--jobserver-style=fifo"] {
+        let project = Project::new(
+            b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+               x: scope = X\n\
+               y: scope = Y\n\
+               out: x y ; @$(file >>events,out $^ $?):\n\
+               other: y ; @$(file >>events,other $^ $?):\n\
+               x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+               leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [("out", 20), ("other", 12), ("seed", 10), ("src/leaf.o", 15)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+
+        let result = project
+            .command_with_builtins()
+            .args(["-j2", jobserver, "out", "other"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(
+            result.stdout,
+            b"expand src/leaf.o-X\nrmake: 'out' is up to date.\n"
+        );
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            b"mid=y Y src/leaf.o src/leaf.o\nother y \n"
+        );
+    }
+}
+
+#[test]
+fn a_named_gpath_secondary_rebinds_its_recipe_after_secondary_expansion() {
+    for flags in [&[][..], &["-rR"][..]] {
+        for (mode, leaf_time, seed_time, status, stdout, events) in [
+            (
+                &[][..],
+                5,
+                10,
+                0,
+                "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
+                "leaf=src/leaf.o Y seed seed\n",
+            ),
+            (
+                &[][..],
+                25,
+                30,
+                0,
+                "expand src/leaf.o-X\nrmake: 'src/leaf.o' is up to date.\n",
+                "leaf=src/leaf.o X seed seed\nmid=x X src/leaf.o src/leaf.o\nmid=y Y src/leaf.o src/leaf.o\nout x y \n",
+            ),
+            (
+                &["-j2", "--jobserver-style=pipe"][..],
+                5,
+                10,
+                0,
+                "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
+                "leaf=src/leaf.o Y seed seed\n",
+            ),
+            (
+                &["-j3", "--jobserver-style=fifo"][..],
+                25,
+                30,
+                0,
+                "expand src/leaf.o-X\nrmake: 'src/leaf.o' is up to date.\n",
+                "leaf=src/leaf.o X seed seed\nmid=x X src/leaf.o src/leaf.o\nmid=y Y src/leaf.o src/leaf.o\nout x y \n",
+            ),
+            (
+                &["-n"][..],
+                5,
+                10,
+                0,
+                "expand src/leaf.o-X\nrmake: 'out' is up to date.\n:\n",
+                "leaf=src/leaf.o Y seed seed\n",
+            ),
+            (
+                &["-q"][..],
+                5,
+                10,
+                1,
+                "expand src/leaf.o-X\n",
+                "leaf=src/leaf.o Y seed seed\n",
+            ),
+            (
+                &["-q"][..],
+                25,
+                30,
+                1,
+                "expand src/leaf.o-X\n",
+                "leaf=src/leaf.o X seed seed\n",
+            ),
+            (
+                &["-j2", "--jobserver-style=pipe", "-q"][..],
+                5,
+                10,
+                1,
+                "expand src/leaf.o-X\n",
+                "leaf=src/leaf.o Y seed seed\n",
+            ),
+            (
+                &["-j3", "--jobserver-style=fifo", "-nq"][..],
+                5,
+                10,
+                1,
+                "expand src/leaf.o-X\n",
+                "leaf=src/leaf.o Y seed seed\n",
+            ),
+            (
+                &["-j3", "--jobserver-style=fifo", "-nq"][..],
+                25,
+                30,
+                1,
+                "expand src/leaf.o-X\n",
+                "leaf=src/leaf.o X seed seed\n",
+            ),
+            (
+                &["-n"][..],
+                25,
+                30,
+                0,
+                "expand src/leaf.o-X\n:\n:\n:\n:\nrmake: 'src/leaf.o' is up to date.\n",
+                "leaf=src/leaf.o X seed seed\nmid=x X src/leaf.o src/leaf.o\nmid=y Y src/leaf.o src/leaf.o\nout x y x y\n",
+            ),
+        ] {
+            let project = Project::new(
+                b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+                   x: scope = X\n\
+                   y: scope = Y\n\
+                   out: x y ; @$(file >>events,out $^ $?):\n\
+                   x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+                   leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+            );
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [("out", 20), ("seed", seed_time), ("src/leaf.o", leaf_time)] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+
+            let result = project
+                .command_with_builtins()
+                .args(flags)
+                .args(mode)
+                .args(["out", "leaf.o"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(status), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes()
+            );
+            assert!(!project.0.join("leaf.o").exists());
+        }
+    }
+}
+
+#[test]
+fn a_named_gpath_destination_uses_its_own_scope_until_a_consumer_builds_it() {
+    for (args, leaf, seed, status, stdout, events) in [
+        (
+            &[][..],
+            5,
+            10,
+            0,
+            "expand tree/src/leaf.o-GLOBAL\nrmake: 'out' is up to date.\n",
+            "leaf=tree/src/leaf.o GLOBAL seed seed\n",
+        ),
+        (
+            &["-j2", "--jobserver-style=pipe"][..],
+            5,
+            30,
+            0,
+            "expand tree/src/leaf.o-GLOBAL\nrmake: 'tree/src/leaf.o' is up to date.\n",
+            "leaf=tree/src/leaf.o X seed seed\nmid=x X tree/src/leaf.o tree/src/leaf.o\nmid=y Y tree/src/leaf.o tree/src/leaf.o\nout x y \n",
+        ),
+        (
+            &["-rR", "-j2", "--jobserver-style=fifo", "-q"][..],
+            25,
+            30,
+            1,
+            "expand tree/src/leaf.o-X\n",
+            "leaf=tree/src/leaf.o X seed seed\n",
+        ),
+    ] {
+        let project = Project::new(
+            b"GPATH = tree/src tree/alt\nvpath %.o tree/alt tree/src\n\
+              .SECONDARY: x y leaf.o\n.SECONDEXPANSION:\nscope := GLOBAL\n\
+              x: scope = X\ny: scope = Y\n\
+              out: x y ; @$(file >>events,out $^ $?):\n\
+              x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+              leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+        );
+        for directory in ["tree/src", "tree/alt"] {
+            fs::create_dir_all(project.0.join(directory)).unwrap();
+        }
+        for (name, clock) in [("out", 20), ("seed", seed), ("tree/src/leaf.o", leaf)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command_with_builtins()
+            .args(args)
+            .args(["out", "tree/src/leaf.o"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes()
+        );
+        assert!(!project.0.join("leaf.o").exists());
+    }
+}
+
+#[test]
+fn a_named_secondary_uses_the_observed_file_even_with_an_unrelated_gpath() {
+    let cases = [
+        (
+            &["-j2", "out", "leaf"][..],
+            &["src/leaf"][..],
+            0,
+            "expand leaf-X\nrmake: 'leaf' is up to date.\n",
+            "leaf=leaf Y seed seed\nmid=x X leaf leaf\nmid=y Y leaf leaf\nout x y \n",
+        ),
+        (
+            &["-j2", "out", "leaf"][..],
+            &["src/leaf", "leaf"][..],
+            0,
+            "expand leaf-X\nrmake: 'leaf' is up to date.\n",
+            "leaf=leaf Y seed seed\n",
+        ),
+        (
+            &["-rR", "-j1", "leaf", "out"][..],
+            &["src/leaf"][..],
+            0,
+            "expand leaf-GLOBAL\n",
+            "leaf=leaf GLOBAL seed seed\nmid=x X leaf leaf\nmid=y Y leaf leaf\nout x y \n",
+        ),
+        (
+            &["-j2", "out", "src/leaf"][..],
+            &["src/leaf"][..],
+            0,
+            "expand src/leaf-GLOBAL\nrmake: 'out' is up to date.\n",
+            "leaf=src/leaf GLOBAL seed seed\n",
+        ),
+        (
+            &["-j2", "-q", "out", "src/leaf"][..],
+            &["src/leaf"][..],
+            1,
+            "expand src/leaf-GLOBAL\n",
+            "leaf=src/leaf GLOBAL seed seed\n",
+        ),
+        (
+            &["-j2", "out", "leaf"][..],
+            &[][..],
+            0,
+            "expand leaf-X\nrmake: 'out' is up to date.\n",
+            "leaf=leaf Y seed seed\n",
+        ),
+        (
+            &["-rR", "-j1", "leaf", "out"][..],
+            &[][..],
+            0,
+            "expand leaf-GLOBAL\nrmake: 'out' is up to date.\n",
+            "leaf=leaf GLOBAL seed seed\n",
+        ),
+    ];
+    for search in ["VPATH = alt src", "vpath % src\nGPATH = alt"] {
+        let makefile = format!(
+            "{search}\n.SECONDARY: x y leaf\n.SECONDEXPANSION:\nscope := GLOBAL\n\
+             x: scope = X\ny: scope = Y\n\
+             out: x y ; @$(file >>events,out $^ $?):\n\
+             x y: leaf ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+             leaf: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
+        );
+        for (goals, files, code, stdout, events) in cases {
+            let project = Project::new(makefile.as_bytes());
+            for dir in ["src", "alt"] {
+                fs::create_dir(project.0.join(dir)).unwrap();
+            }
+            project.file("out", b"previous", 1_600_000_020, 0);
+            project.file("seed", b"input", 1_600_000_010, 0);
+            for name in files {
+                project.file(name, b"original", 1_600_000_005, 0);
+            }
+            let result = project
+                .command_with_builtins()
+                .arg("--jobserver-style=pipe")
+                .args(goals)
+                .output()
+                .unwrap();
+            let context = format!("{search} {goals:?} {files:?} {result:?}");
+            assert_eq!(result.status.code(), Some(code), "{context}");
+            assert!(result.stderr.is_empty(), "{context}");
+            assert_eq!(result.stdout, stdout.as_bytes(), "{context}");
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes(),
+                "{context}"
+            );
+            for name in ["leaf", "src/leaf"] {
+                let path = project.0.join(name);
+                if files.contains(&name) {
+                    assert_eq!(fs::read(path).unwrap(), b"original", "{context}");
+                } else {
+                    assert!(!path.exists(), "{context}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_second_consumer_visits_the_named_search_destination_after_inspection() {
+    for (args, seed, status, stdout, events) in [
+        (
+            "-j2 -n out src/leaf.o",
+            10,
+            0,
+            "expand src/leaf.o-GLOBAL\nrmake: 'out' is up to date.\n:\n",
+            "leaf=src/leaf.o GLOBAL seed seed\n",
+        ),
+        (
+            "out other src/leaf.o",
+            10,
+            0,
+            "expand src/leaf.o-GLOBAL\nrmake: 'out' is up to date.\nrmake: 'src/leaf.o' is up to date.\n",
+            "leaf=src/leaf.o Y seed seed\n",
+        ),
+        (
+            "-j2 -n out other src/leaf.o",
+            10,
+            0,
+            "expand src/leaf.o-GLOBAL\nrmake: 'out' is up to date.\n:\n:\n:\nrmake: 'src/leaf.o' is up to date.\n",
+            "leaf=src/leaf.o Y seed seed\nmid=y Y src/leaf.o src/leaf.o\nother y y\n",
+        ),
+        (
+            "-rR -j2 -q out other src/leaf.o",
+            10,
+            1,
+            "expand src/leaf.o-GLOBAL\n",
+            "leaf=src/leaf.o Y seed seed\n",
+        ),
+        (
+            "-j2 out other src/leaf.o",
+            30,
+            0,
+            "expand src/leaf.o-GLOBAL\nrmake: 'other' is up to date.\nrmake: 'src/leaf.o' is up to date.\n",
+            "leaf=src/leaf.o X seed seed\nmid=x X src/leaf.o src/leaf.o\nmid=y Y src/leaf.o src/leaf.o\nout x y \n",
+        ),
+    ] {
+        let project = Project::new(
+            b"GPATH = src alt\nvpath %.o alt src\n.SECONDARY: x y leaf.o\n\
+              .SECONDEXPANSION:\nscope := GLOBAL\nx: scope = X\ny: scope = Y\n\
+              out: x y ; @$(file >>events,out $^ $?):\n\
+              other: y ; @$(file >>events,other $^ $?):\n\
+              x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+              leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n",
+        );
+        for dir in ["alt", "src"] {
+            fs::create_dir(project.0.join(dir)).unwrap();
+        }
+        for (name, clock) in [
+            ("out", 20),
+            ("other", 12),
+            ("seed", seed),
+            ("src/leaf.o", 5),
+        ] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command_with_builtins()
+            .arg("--jobserver-style=pipe")
+            .args(args.split_ascii_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{args}: {result:?}");
+        assert!(result.stderr.is_empty(), "{args}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{args}");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes(),
+            "{args}"
+        );
+        for name in ["leaf.o", "x", "y"] {
+            assert!(!project.0.join(name).exists(), "{args}: {name}");
+        }
+    }
+}
+
+#[test]
+fn a_named_secondary_uses_the_scope_of_the_consumer_that_needs_it() {
+    for (search, args, leaf, seed, status, stdout, events) in [
+        (
+            "GPATH = src\nvpath %.o alt src",
+            "-j2 out other z leaf.o",
+            Some(5),
+            10,
+            0,
+            "expand src/leaf.o-X local\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\nrmake: 'src/leaf.o' is up to date.\n",
+            "leaf=src/leaf.o Z local seed seed\nmid=z Z src/leaf.o src/leaf.o\n",
+        ),
+        (
+            "GPATH = src\nvpath %.o alt src",
+            "-j2 -q other out leaf.o",
+            Some(15),
+            10,
+            1,
+            "expand src/leaf.o-Y local\n",
+            "mid=y Y src/leaf.o src/leaf.o\n",
+        ),
+        (
+            "VPATH = src",
+            "-j2 -q other out leaf.o",
+            Some(15),
+            10,
+            1,
+            "expand leaf.o-Z local\n",
+            "mid=y Y src/leaf.o src/leaf.o\n",
+        ),
+        (
+            "VPATH = src\nGPATH = src",
+            "-j2 -q leaf.o out",
+            None,
+            10,
+            1,
+            "expand leaf.o-GLOBAL local\n",
+            "leaf=leaf.o GLOBAL local seed seed\n",
+        ),
+        (
+            "GPATH = src\nvpath %.o alt src",
+            "-j2 other z out",
+            Some(5),
+            10,
+            0,
+            "expand src/leaf.o-Y local\nrmake: 'other' is up to date.\nrmake: 'out' is up to date.\n",
+            "leaf=src/leaf.o Z local seed seed\nmid=z Z src/leaf.o src/leaf.o\n",
+        ),
+        (
+            "GPATH = src\nvpath %.o alt src",
+            "-j2 other out y leaf.o",
+            Some(15),
+            30,
+            0,
+            "expand src/leaf.o-Y local\nrmake: 'y' is up to date.\nrmake: 'src/leaf.o' is up to date.\n",
+            "leaf=src/leaf.o Y local seed seed\nmid=y Y src/leaf.o src/leaf.o\nmid=z Z src/leaf.o src/leaf.o\nother y z \nmid=x X src/leaf.o src/leaf.o\nout x y \n",
+        ),
+        (
+            "VPATH = src",
+            "-j2 -q y out other leaf.o",
+            Some(15),
+            10,
+            1,
+            "expand leaf.o-Y local\n",
+            "mid=y Y src/leaf.o src/leaf.o\n",
+        ),
+        (
+            "",
+            "-j2 other z out",
+            Some(5),
+            10,
+            0,
+            "expand leaf.o-Y local\nrmake: 'out' is up to date.\n",
+            "leaf=leaf.o Z local seed seed\nmid=z Z leaf.o leaf.o\n",
+        ),
+        (
+            "",
+            "-j2 -q other z out",
+            Some(5),
+            10,
+            1,
+            "expand leaf.o-Y local\n",
+            "leaf=leaf.o Z local seed seed\n",
+        ),
+        (
+            "",
+            "-j2 -q other out leaf.o",
+            Some(15),
+            10,
+            1,
+            "expand leaf.o-Z local\n",
+            "mid=y Y leaf.o leaf.o\n",
+        ),
+        (
+            "",
+            "-j2 out other z leaf.o",
+            None,
+            10,
+            0,
+            "expand leaf.o-X local\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Z local seed seed\nmid=z Z leaf.o leaf.o\n",
+        ),
+        (
+            "",
+            "-j2 other z out",
+            None,
+            10,
+            0,
+            "expand leaf.o-Y local\nrmake: 'other' is up to date.\nrmake: 'out' is up to date.\n",
+            "leaf=leaf.o Z local seed seed\nmid=z Z leaf.o leaf.o\n",
+        ),
+        (
+            "",
+            "-q leaf.o out",
+            None,
+            10,
+            1,
+            "expand leaf.o-GLOBAL local\n",
+            "leaf=leaf.o GLOBAL local seed seed\n",
+        ),
+        (
+            "",
+            "-j2 -W seed out other leaf.o",
+            Some(5),
+            10,
+            0,
+            "expand leaf.o-X local\nrmake: 'other' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y local seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \n",
+        ),
+        (
+            "",
+            "-j2 -W unrelated other z out",
+            Some(5),
+            10,
+            0,
+            "expand leaf.o-Y local\nrmake: 'out' is up to date.\n",
+            "leaf=leaf.o Z local seed seed\nmid=z Z leaf.o leaf.o\n",
+        ),
+        (
+            "",
+            "-q -B out other leaf.o",
+            Some(5),
+            10,
+            1,
+            "expand leaf.o-X local\n",
+            "leaf=leaf.o Y local seed seed\n",
+        ),
+        (
+            "",
+            "-j2 -o y other z out",
+            Some(15),
+            30,
+            0,
+            "expand leaf.o-Z local\nrmake: 'z' is up to date.\nrmake: 'out' is up to date.\n",
+            "leaf=leaf.o Z local seed seed\nmid=z Z leaf.o leaf.o\nother y z \n",
+        ),
+        (
+            "",
+            "-j2 -o y out other",
+            Some(5),
+            10,
+            0,
+            "expand leaf.o-X local\nrmake: 'other' is up to date.\n",
+            "leaf=leaf.o Y local seed seed\n",
+        ),
+        (
+            "",
+            "-j2 -n -W y out other leaf.o",
+            None,
+            10,
+            0,
+            "expand leaf.o-X local\n:\n:\n:\n:\n:\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o X local seed seed\nmid=x X leaf.o leaf.o\nout x y x y\nmid=z Z leaf.o leaf.o\nother y z y z\n",
+        ),
+        (
+            "",
+            "-j2 -W y other z out",
+            Some(5),
+            10,
+            0,
+            "expand leaf.o-Z local\nrmake: 'z' is up to date.\n",
+            "leaf=leaf.o Y local seed seed\nmid=z Z leaf.o leaf.o\nother y z y\nmid=x X leaf.o leaf.o\nout x y y\n",
+        ),
+        (
+            "",
+            "-j2 -o leaf.o other out y leaf.o",
+            Some(5),
+            10,
+            0,
+            "expand leaf.o-Y local\nrmake: 'other' is up to date.\nrmake: 'out' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "mid=y Y leaf.o leaf.o\n",
+        ),
+        (
+            "",
+            "-j2 -q -W leaf.o other out y leaf.o",
+            Some(5),
+            10,
+            1,
+            "expand leaf.o-Y local\n",
+            "mid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\n",
+        ),
+    ] {
+        let source = format!(
+            "{search}\n.SECONDARY: x y z leaf.o\n.SECONDEXPANSION:\n\
+             scope := GLOBAL\nx: scope = X\ny: scope = Y\nz: scope = Z\n\
+             leaf.o: scope += local\n\
+             out: x .WAIT y ; @$(file >>events,out $^ $?):\n\
+             other: y .WAIT z ; @$(file >>events,other $^ $?):\n\
+             x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+             leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for dir in ["alt", "src"] {
+            fs::create_dir(project.0.join(dir)).unwrap();
+        }
+        for (name, clock) in [("out", 20), ("other", 12), ("seed", seed)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let path = if search.is_empty() {
+            "leaf.o"
+        } else {
+            "src/leaf.o"
+        };
+        if let Some(clock) = leaf {
+            project.file(path, b"source", 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command_with_builtins()
+            .arg("--jobserver-style=pipe")
+            .args(args.split_ascii_whitespace())
+            .output()
+            .unwrap();
+        let context = format!("{args} with {search}, leaf {leaf:?}, seed {seed}");
+        assert_eq!(result.status.code(), Some(status), "{context}: {result:?}");
+        assert!(result.stderr.is_empty(), "{context}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{context}");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes(),
+            "{context}"
+        );
+        for name in ["leaf.o", "src/leaf.o", "x", "y", "z"] {
+            assert_eq!(
+                project.0.join(name).exists(),
+                name == path && leaf.is_some(),
+                "{context}: {name}"
+            );
+        }
+    }
+}
+
+const INFERRED_SECONDARY_CLIENTS: &[u8] = br#".SECONDARY: x y z leaf.o
+.SECONDEXPANSION:
+scope := GLOBAL
+x: scope = X
+y: scope = Y
+z: scope = Z
+
+out: x .WAIT y ; @$(file >>events,out $^ $?):
+other: y .WAIT z ; @$(file >>events,other $^ $?):
+x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):
+%.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):
+"#;
+
+#[test]
+fn inferred_secondaries_use_the_updating_parent_without_repeating_expansion() {
+    // The same existing leaf can be inspected under x and updated under
+    // y or z. Visiting y as a goal first also changes the next age check.
+    for (args, has_y, seed, leaf, status, stdout, events) in [
+        (
+            "-j2 out other z leaf.o",
+            false,
+            10,
+            Some(5),
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\n",
+        ),
+        (
+            "-j2 -kq out other leaf.o",
+            false,
+            10,
+            Some(5),
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 out other z leaf.o",
+            true,
+            30,
+            Some(15),
+            0,
+            "expand leaf.o-X\nrmake: 'z' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nout x y \nmid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+        (
+            "-j2 y out other leaf.o",
+            false,
+            30,
+            Some(15),
+            0,
+            "expand leaf.o-Y\nrmake: 'out' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=z Z leaf.o leaf.o\nother y z \n",
+        ),
+        (
+            "-j1 other z out",
+            false,
+            30,
+            Some(15),
+            0,
+            "expand leaf.o-Y\nrmake: 'z' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=z Z leaf.o leaf.o\nother y z \nmid=x X leaf.o leaf.o\nout x y \n",
+        ),
+        (
+            "-j2 -n other z out",
+            false,
+            10,
+            Some(5),
+            0,
+            "expand leaf.o-Y\nrmake: 'other' is up to date.\n:\n:\n:\n:\n:\n",
+            "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y x y\n",
+        ),
+        // -W may apply to the selected input, another goal, or an
+        // unrelated name. A completed leaf keeps its own timestamp.
+        (
+            "-j2 -W seed y out other leaf.o",
+            false,
+            10,
+            Some(5),
+            0,
+            "expand leaf.o-Y\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\n",
+        ),
+        (
+            "-j1 -W unrelated out other leaf.o",
+            true,
+            10,
+            Some(5),
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+        (
+            "-j2 -kq -W unrelated out other leaf.o",
+            true,
+            10,
+            Some(5),
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 -W seed -W other out other leaf.o",
+            true,
+            10,
+            Some(5),
+            0,
+            "expand leaf.o-X\nrmake: 'other' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o \nmid=x X leaf.o leaf.o\nout x y \n",
+        ),
+        (
+            "-W seed -j2 out other leaf.o",
+            true,
+            10,
+            None,
+            0,
+            "expand leaf.o-X\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o \nmid=x X leaf.o leaf.o\nout x y \nmid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+        // -B forces the update, but the first inspection still does
+        // not choose the recipe scope of a later updating parent.
+        (
+            "-j2 -B out other leaf.o",
+            true,
+            10,
+            Some(5),
+            0,
+            "expand leaf.o-X\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nout x y x y\nmid=z Z leaf.o leaf.o\nother y z y z\n",
+        ),
+        (
+            "-j1 -B out other leaf.o",
+            true,
+            10,
+            Some(15),
+            0,
+            "expand leaf.o-X\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nout x y x y\nmid=z Z leaf.o leaf.o\nother y z y z\n",
+        ),
+        (
+            "-B -j2 -n out other leaf.o",
+            true,
+            10,
+            None,
+            0,
+            "expand leaf.o-X\n:\n:\n:\n:\n:\n:\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nout x y x y\nmid=z Z leaf.o leaf.o\nother y z y z\n",
+        ),
+        (
+            "-B -j2 -kq out other leaf.o",
+            true,
+            10,
+            None,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Y seed seed\n",
+        ),
+        // A missing leaf can stay absent after a successful recipe.
+        // Its inputs still participate in later freshness checks.
+        (
+            "-j2 out other leaf.o",
+            false,
+            10,
+            None,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 out other",
+            false,
+            16,
+            None,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=z Z leaf.o leaf.o\nother y z \n",
+        ),
+        (
+            "-j1 other out leaf.o",
+            true,
+            10,
+            None,
+            0,
+            "expand leaf.o-Y\nrmake: 'out' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+        (
+            "-j2 out other leaf.o",
+            true,
+            30,
+            None,
+            0,
+            "expand leaf.o-X\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o \nmid=x X leaf.o leaf.o\nout x y \nmid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+        (
+            "-j2 -n other z out",
+            false,
+            10,
+            None,
+            0,
+            "expand leaf.o-Y\nrmake: 'other' is up to date.\n:\n:\n:\n:\n:\n",
+            "leaf=leaf.o Z seed seed\nmid=z Z leaf.o leaf.o\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y x y\n",
+        ),
+        (
+            "-j2 -kq out other leaf.o",
+            false,
+            10,
+            None,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 leaf.o out other",
+            false,
+            10,
+            None,
+            0,
+            "expand leaf.o-GLOBAL\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\n",
+            "leaf=leaf.o GLOBAL seed seed\n",
+        ),
+    ] {
+        let project = Project::new(INFERRED_SECONDARY_CLIENTS);
+        for (name, age) in [("out", 20), ("other", 12), ("seed", seed)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + age, 0);
+        }
+        if let Some(age) = leaf {
+            project.file("leaf.o", b"leaf.o", 1_600_000_000 + age, 0);
+        }
+        if has_y {
+            project.file("y", b"y", 1_600_000_014, 0);
+        }
+        let result = project
+            .command()
+            .arg("--jobserver-style=pipe")
+            .args(args.split_ascii_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{args}: {result:?}");
+        assert!(result.stderr.is_empty(), "{args}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{args} {seed} {has_y}");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes(),
+            "{args} {seed} {has_y}"
+        );
+        let path = project.0.join("leaf.o");
+        if leaf.is_some() {
+            assert_eq!(fs::read(path).unwrap(), b"leaf.o");
+        } else {
+            assert!(!path.exists(), "{args} {seed} {has_y}");
+        }
+        assert_eq!(project.0.join("y").exists(), has_y);
+        assert!(!project.0.join("x").exists());
+        assert!(!project.0.join("z").exists());
+    }
+}
+
+#[test]
+fn requested_inferred_intermediate_keeps_its_file_and_uses_the_updating_scope() {
+    let source = std::str::from_utf8(INFERRED_SECONDARY_CLIENTS)
+        .unwrap()
+        .replace(".SECONDARY:", ".INTERMEDIATE:");
+    for (flags, present, has_y, status, stdout, events) in [
+        // The first inspection expands the rule under x. With -W on
+        // its input, y supplies the recipe scope and still compares
+        // the untouched leaf's own timestamp.
+        (
+            "-j2 -W seed",
+            true,
+            true,
+            0,
+            "expand leaf.o-X\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o \nmid=x X leaf.o leaf.o\nout x y \nmid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+        (
+            "-j2 -kq -W seed",
+            true,
+            true,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Y seed seed\n",
+        ),
+        (
+            "-j2 -kq -W unrelated",
+            true,
+            true,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        // An assumption on the file itself, or an old parent, still
+        // affects which recipe is needed.
+        (
+            "-j2 -kq -W leaf.o",
+            true,
+            true,
+            1,
+            "expand leaf.o-X\n",
+            "mid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nmid=z Z leaf.o leaf.o\n",
+        ),
+        (
+            "-j2 -kq -o y -W seed",
+            true,
+            true,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o X seed seed\n",
+        ),
+        (
+            "-j2",
+            false,
+            false,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j1",
+            true,
+            false,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 -n",
+            true,
+            false,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'other' is up to date.\n:\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 -kq",
+            false,
+            false,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        (
+            "-j2 -B",
+            true,
+            true,
+            0,
+            "expand leaf.o-X\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nout x y x y\nmid=z Z leaf.o leaf.o\nother y z y z\n",
+        ),
+        (
+            "-j2 -o seed",
+            true,
+            true,
+            0,
+            "expand leaf.o-X\nrmake: 'out' is up to date.\nrmake: 'leaf.o' is up to date.\n",
+            "mid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+    ] {
+        let project = Project::new(source.as_bytes());
+        for (name, age) in [("out", 20), ("other", 12), ("seed", 10)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + age, 0);
+        }
+        if present {
+            project.file("leaf.o", b"original", 1_600_000_005, 0);
+        }
+        if has_y {
+            project.file("y", b"y", 1_600_000_014, 0);
+        }
+        let result = project
+            .command()
+            .arg("--jobserver-style=pipe")
+            .args(flags.split_ascii_whitespace())
+            .args(["out", "other", "leaf.o"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{flags}: {result:?}");
+        assert!(result.stderr.is_empty(), "{flags}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{flags}");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes(),
+            "{flags}"
+        );
+        let leaf = project.0.join("leaf.o");
+        if present {
+            assert_eq!(fs::read(leaf).unwrap(), b"original");
+        } else {
+            assert!(!leaf.exists(), "{flags}");
+        }
+        assert_eq!(project.0.join("y").exists(), has_y);
+        assert!(!project.0.join("x").exists());
+        assert!(!project.0.join("z").exists());
+    }
+}
+
+#[test]
+fn requested_secondary_without_a_recipe_compares_inputs_before_running_consumers() {
+    let (clients, _) = std::str::from_utf8(INFERRED_SECONDARY_CLIENTS)
+        .unwrap()
+        .split_once("\n%.o:")
+        .unwrap();
+    const CURRENT: &str = "rmake: 'out' is up to date.\nrmake: 'other' is up to date.\nrmake: Nothing to be done for 'leaf.o'.\n";
+    for (args, inputs, seed, stdout, events) in [
+        ("-j1", "seed", 10, CURRENT, None),
+        ("-j2", "seed", 10, CURRENT, None),
+        ("-j2 -W unrelated", "seed", 10, CURRENT, None),
+        ("-j2 -t", "seed", 10, CURRENT, None),
+        ("-j2 -n", "| seed", 30, CURRENT, None),
+        ("-j2 -kq", "seed", 10, "", None),
+        ("-j2 -kq", "", 30, "", None),
+        (
+            "-j2",
+            "$$(info expanded $$(scope)) seed",
+            15,
+            "expanded X\nrmake: 'out' is up to date.\nrmake: Nothing to be done for 'leaf.o'.\n",
+            Some("mid=y Y leaf.o leaf.o\nmid=z Z leaf.o leaf.o\nother y z \n"),
+        ),
+        (
+            "-j2",
+            "seed",
+            30,
+            "rmake: Nothing to be done for 'leaf.o'.\n",
+            Some(
+                "mid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \nmid=z Z leaf.o leaf.o\nother y z \n",
+            ),
+        ),
+    ] {
+        let source = format!("{clients}\nleaf.o: {inputs}\n");
+        let project = Project::new(source.as_bytes());
+        for (name, age) in [("out", 20), ("other", 12), ("seed", seed)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + age, 0);
+        }
+        let result = project
+            .command()
+            .arg("--jobserver-style=pipe")
+            .args(args.split_ascii_whitespace())
+            .args(["out", "other", "leaf.o"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(0), "{args} {inputs}: {result:?}");
+        assert!(result.stderr.is_empty(), "{args} {inputs}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{args} {inputs} {seed}");
+        let log = project.0.join("events");
+        if let Some(events) = events {
+            assert_eq!(fs::read(log).unwrap(), events.as_bytes(), "{args} {seed}");
+        } else {
+            assert!(!log.exists(), "{args} {inputs} {seed}");
+        }
+        for path in ["leaf.o", "x", "y", "z"] {
+            assert!(!project.0.join(path).exists(), "{args} {inputs} {path}");
+        }
+    }
+}
+
+#[test]
+fn unrelated_assumed_clock_does_not_repeat_a_failed_secondary_search() {
+    let project = Project::new(INFERRED_SECONDARY_CLIENTS);
+    project.file("out", b"out", 1_600_000_020, 0);
+    project.file("other", b"other", 1_600_000_012, 0);
+    let result = project
+        .command()
+        .args([
+            "--jobserver-style=pipe",
+            "-j2",
+            "-W",
+            "unrelated",
+            "y",
+            "out",
+            "other",
+            "leaf.o",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(result.stdout, b"expand leaf.o-Y\nexpand leaf.o-Y\n");
+    assert_eq!(
+        result.stderr,
+        b"rmake: *** No rule to make target 'leaf.o', needed by 'y'.  Stop.\n"
+    );
+    assert!(!project.0.join("events").exists());
+    assert!(!project.0.join("leaf.o").exists());
+}
+
+#[test]
+fn missing_secondary_without_an_applicable_pattern_keeps_its_diagnostic_parent() {
+    let source = std::str::from_utf8(INFERRED_SECONDARY_CLIENTS).unwrap();
+    let (base, _) = source.split_once("%.o:").unwrap();
+    for suffix in ["", "%.other: seed ; @:\n"] {
+        let project = Project::new(format!("{base}{suffix}").as_bytes());
+        for (name, age) in [("out", 20), ("other", 12), ("seed", 10)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + age, 0);
+        }
+        let result = project
+            .command()
+            .args([
+                "--jobserver-style=pipe",
+                "-j2",
+                "-kq",
+                "out",
+                "leaf.o",
+                "other",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(result.stdout.is_empty(), "{result:?}");
+        assert_eq!(
+            result.stderr,
+            b"rmake: *** No rule to make target 'leaf.o', needed by 'y'.\n"
+        );
+        assert!(!project.0.join("events").exists());
+        assert!(!project.0.join("leaf.o").exists());
+    }
+}
+
+#[test]
+fn explicit_intermediates_inherit_the_updating_scope_and_keep_requested_files() {
+    let source = br#".INTERMEDIATE: x y z leaf.o
+.SECONDEXPANSION:
+scope := GLOBAL
+x: scope = X
+y: scope = Y
+z: scope = Z
+
+out: x .WAIT y ; @$(file >>events,out $^ $?):
+other: y .WAIT z ; @$(file >>events,other $^ $?):
+x y z: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?)$(file >$@,middle):
+leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?)$(file >$@,leaf):
+"#;
+    for (args, status, stdout, events, keep_z) in [
+        (
+            "-j2 other z out",
+            0,
+            "expand leaf.o-Y\nrmake: 'z' is up to date.\nrm y x\n",
+            "leaf=leaf.o Z seed seed\nmid=y Y leaf.o leaf.o\nmid=z Z leaf.o leaf.o\nother y z y z\nmid=x X leaf.o leaf.o\nout x y x y\n",
+            true,
+        ),
+        (
+            "-j2 -W y other z out",
+            0,
+            "expand leaf.o-Z\nrmake: 'z' is up to date.\nrm x\n",
+            "leaf=leaf.o Y seed seed\nmid=z Z leaf.o leaf.o\nother y z y z\nmid=x X leaf.o leaf.o\nout x y x y\n",
+            true,
+        ),
+        (
+            "-j2 -q other z out",
+            1,
+            "expand leaf.o-Y\n",
+            "leaf=leaf.o Z seed seed\n",
+            false,
+        ),
+        (
+            "-j2 out other",
+            0,
+            "expand leaf.o-X\nrm y z x\n",
+            "leaf=leaf.o Y seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y x y\nmid=z Z leaf.o leaf.o\nother y z y z\n",
+            false,
+        ),
+    ] {
+        let project = Project::new(source);
+        for (name, clock) in [("out", 20), ("other", 12), ("seed", 10), ("leaf.o", 5)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command_with_builtins()
+            .arg("--jobserver-style=pipe")
+            .args(args.split_ascii_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(status), "{args}: {result:?}");
+        assert!(result.stderr.is_empty(), "{args}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{args}");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes(),
+            "{args}"
+        );
+        assert_eq!(
+            fs::read(project.0.join("leaf.o")).unwrap(),
+            b"leaf\n",
+            "{args}"
+        );
+        for name in ["x", "y"] {
+            assert!(!project.0.join(name).exists(), "{args}: {name}");
+        }
+        assert_eq!(project.0.join("z").exists(), keep_z, "{args}");
+        if keep_z {
+            assert_eq!(
+                fs::read(project.0.join("z")).unwrap(),
+                b"middle\n",
+                "{args}"
+            );
+        }
+    }
+}
+
+#[test]
+fn touching_a_local_secondary_updates_its_clock_for_the_next_consumer() {
+    for (rule, expected) in [
+        (
+            "leaf.o",
+            "expand leaf.o-Y\ntouch leaf.o\ntouch y\ntouch z\ntouch other\nrmake: 'z' is up to date.\ntouch x\ntouch out\n",
+        ),
+        (
+            "%.o",
+            "expand leaf.o-Y\nrmake: 'other' is up to date.\ntouch leaf.o\ntouch z\ntouch x\ntouch y\ntouch out\n",
+        ),
+    ] {
+        let source = format!(
+            ".SECONDARY: x y z leaf.o\n.SECONDEXPANSION:\n\
+             x: scope = X\ny: scope = Y\nz: scope = Z\n\
+             out: x .WAIT y ; @:\nother: y .WAIT z ; @:\n\
+             x y z: leaf.o ; @:\n\
+             {rule}: $$(info expand $$@-$$(scope)) seed ; @:\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for (name, clock) in [("out", 20), ("other", 12), ("seed", 10), ("leaf.o", 5)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command_with_builtins()
+            .args([
+                "--jobserver-style=pipe",
+                "-rR",
+                "-j2",
+                "-t",
+                "other",
+                "z",
+                "out",
+            ])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{rule}: {result:?}");
+        assert!(result.stderr.is_empty(), "{rule}: {result:?}");
+        assert_eq!(result.stdout, expected.as_bytes(), "{rule}");
+        for name in ["x", "y", "z"] {
+            assert!(project.0.join(name).is_file(), "{rule}: {name}");
+        }
+    }
+}
+
+#[test]
+fn touch_uses_the_winning_path_before_selecting_the_secondary_scope() {
+    for (goal, leaf, stdout, touched) in [
+        (
+            "leaf.o",
+            5,
+            "expand src/leaf.o-X\nrmake: 'out' is up to date.\ntouch src/leaf.o\n",
+            false,
+        ),
+        (
+            "src/leaf.o",
+            25,
+            "expand src/leaf.o-X\ntouch x\ntouch y\ntouch out\nrmake: 'src/leaf.o' is up to date.\n",
+            true,
+        ),
+    ] {
+        let project = Project::new(
+            b"GPATH = src alt\nvpath %.o alt src\n.SECONDARY: x y leaf.o\n\
+              .SECONDEXPANSION:\nscope := GLOBAL\nx: scope = X\ny: scope = Y\n\
+              out: x y ; @false\nx y: leaf.o ; @false\n\
+              leaf.o: $$(info expand $$@-$$(scope)) seed ; @false\n",
+        );
+        for dir in ["alt", "src"] {
+            fs::create_dir(project.0.join(dir)).unwrap();
+        }
+        for (name, clock) in [("out", 20), ("seed", 10), ("src/leaf.o", leaf)] {
+            project.file(name, b"prior", 1_600_000_000 + clock, 0);
+        }
+        let result = project
+            .command_with_builtins()
+            .args(["-t", "out", goal])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{goal}: {result:?}");
+        assert!(result.stderr.is_empty(), "{goal}: {result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes(), "{goal}");
+        for name in ["x", "y"] {
+            assert_eq!(project.0.join(name).exists(), touched, "{goal}: {name}");
+        }
+        for (name, clock, expected) in [("out", 20, touched), ("src/leaf.o", leaf, !touched)] {
+            let path = project.0.join(name);
+            assert_eq!(fs::read(&path).unwrap(), b"prior");
+            assert_eq!(
+                fs::metadata(path).unwrap().mtime() > (1_600_000_000 + clock) as i64,
+                expected
+            );
+        }
+        assert!(!project.0.join("leaf.o").exists());
+    }
+}
+
+#[test]
+fn an_explicit_secondary_uses_the_first_matching_selective_vpath_directory() {
+    for search in ["vpath %.o alt src", "vpath %.o alt\nvpath %.o src"] {
+        for (first_exists, stdout, events) in [
+            (
+                false,
+                "expand leaf.o-X\n",
+                "leaf=leaf.o Y seed seed\nmid=x X leaf.o leaf.o\nmid=y Y leaf.o leaf.o\nout x y \nother y \n",
+            ),
+            (
+                true,
+                "expand leaf.o-Y\n",
+                "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
+            ),
+        ] {
+            let source = format!(
+                "{search}\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+                 x: scope = X\n\
+                 y: scope = Y\n\
+                 out: x y ; @$(file >>events,out $^ $?):\n\
+                 other: y ; @$(file >>events,other $^ $?):\n\
+                 x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+                 leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
+            );
+            let project = Project::new(source.as_bytes());
+            fs::create_dir(project.0.join("src")).unwrap();
+            fs::create_dir(project.0.join("alt")).unwrap();
+            for (name, clock) in [("out", 20), ("other", 12), ("seed", 10), ("src/leaf.o", 5)] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+            if first_exists {
+                project.file("alt/leaf.o", b"alt", 1_600_000_026, 0);
+            }
+
+            let result = project
+                .command_with_builtins()
+                .args(["out", "other"])
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes()
+            );
+            assert!(!project.0.join("leaf.o").exists());
+        }
+    }
+}
+
+#[test]
+fn an_explicit_secondary_retains_the_selected_ordered_search_path() {
+    let fallback = (
+        15,
+        None,
+        "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
+        "mid=y Y src/leaf.o src/leaf.o\nother y \n",
+    );
+    let first_match = (
+        5,
+        Some(26),
+        "expand alt/leaf.o-X\n",
+        "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
+    );
+    for search in ["vpath %.o alt src", "vpath %.o alt\nvpath %.o src"] {
+        for (retained, (source_clock, alternate_clock, stdout, events)) in [
+            ("src", fallback),
+            ("alt", first_match),
+            ("src alt", first_match),
+            ("alt src", fallback),
+        ] {
+            let source = format!(
+                "{search}\nGPATH = {retained}\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+                 x: scope = X\n\
+                 y: scope = Y\n\
+                 out: x y ; @$(file >>events,out $^ $?):\n\
+                 other: y ; @$(file >>events,other $^ $?):\n\
+                 x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+                 leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
+            );
+            let project = Project::new(source.as_bytes());
+            fs::create_dir(project.0.join("src")).unwrap();
+            fs::create_dir(project.0.join("alt")).unwrap();
+            for (name, clock) in [
+                ("out", 20),
+                ("other", 12),
+                ("seed", 10),
+                ("src/leaf.o", source_clock),
+            ] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+            if let Some(clock) = alternate_clock {
+                project.file("alt/leaf.o", b"alt", 1_600_000_000 + clock, 0);
+            }
+
+            let result = project
+                .command_with_builtins()
+                .args(["out", "other"])
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes()
+            );
+            assert!(!project.0.join("leaf.o").exists());
+        }
+    }
+}
+
+#[test]
+fn an_explicit_secondary_searches_selective_routes_before_global_fallback() {
+    let fallback = (
+        &[("fallback/leaf.o", 15)][..],
+        "expand leaf.o-X\nrmake: 'out' is up to date.\n",
+        "mid=y Y fallback/leaf.o fallback/leaf.o\nother y \n",
+    );
+    let first_match = (
+        &[
+            ("src/leaf.o", 5),
+            ("alt/leaf.o", 26),
+            ("fallback/leaf.o", 38),
+        ][..],
+        "expand leaf.o-Y\n",
+        "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
+    );
+    let retained_selective = (
+        &[("src/leaf.o", 15), ("fallback/leaf.o", 38)][..],
+        "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
+        "mid=y Y src/leaf.o src/leaf.o\nother y \n",
+    );
+    let retained_fallback = (
+        fallback.0,
+        "expand fallback/leaf.o-X\nrmake: 'out' is up to date.\n",
+        "mid=y Y fallback/leaf.o fallback/leaf.o\nother y \n",
+    );
+    let retained_first = (
+        first_match.0,
+        "expand alt/leaf.o-X\n",
+        "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
+    );
+    let nested_selective = (
+        &[("tree/src/leaf.o", 5), ("tree/alt/leaf.o", 26)][..],
+        "expand leaf.o-Y\n",
+        "mid=x X tree/alt/leaf.o tree/alt/leaf.o\nmid=y Y tree/alt/leaf.o tree/alt/leaf.o\nout x y \nother y \n",
+    );
+    let nested_global_retained = (
+        &[("tree/src/leaf.o", 15)][..],
+        "expand tree/src/leaf.o-X\nrmake: 'out' is up to date.\n",
+        "mid=y Y tree/src/leaf.o tree/src/leaf.o\nother y \n",
+    );
+    for (search, (files, stdout, events)) in [
+        ("vpath %.o alt src\nVPATH = fallback", first_match),
+        ("vpath %.o alt src\nVPATH = fallback", fallback),
+        ("vpath %.unused alt src\nVPATH = fallback", fallback),
+        ("vpath leaf.unused alt src\nVPATH = fallback", fallback),
+        ("VPATH = alt src fallback", first_match),
+        (
+            "vpath %.unused other\nVPATH = alt src fallback",
+            first_match,
+        ),
+        ("VPATH = spare alt fallback", fallback),
+        ("vpath %.o tree/alt tree/src", nested_selective),
+        (
+            "VPATH = tree/alt tree/src\nGPATH = tree/src tree/alt",
+            nested_global_retained,
+        ),
+        ("VPATH = alt src fallback\nGPATH = src", retained_selective),
+        (
+            "vpath %.unused other\nVPATH = alt src fallback\nGPATH = src alt",
+            retained_first,
+        ),
+        (
+            "vpath %.o alt src\nVPATH = fallback\nGPATH = src",
+            retained_selective,
+        ),
+        (
+            "vpath %.o alt src\nVPATH = fallback\nGPATH = fallback",
+            retained_fallback,
+        ),
+        (
+            "vpath %.o alt src\nVPATH = fallback\nGPATH = src fallback",
+            retained_fallback,
+        ),
+    ] {
+        let source = format!(
+            "{search}\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
+              x: scope = X\n\
+              y: scope = Y\n\
+              out: x y ; @$(file >>events,out $^ $?):\n\
+              other: y ; @$(file >>events,other $^ $?):\n\
+              x y: leaf.o ; @$(file >>events,mid=$@ $(scope) $^ $?):\n\
+              leaf.o: $$(info expand $$@-$$(scope)) seed ; @$(file >>events,leaf=$@ $(scope) $^ $?):\n"
+        );
+        let project = Project::new(source.as_bytes());
+        for directory in ["src", "alt", "fallback", "tree/alt", "tree/src"] {
+            fs::create_dir_all(project.0.join(directory)).unwrap();
+        }
+        for (name, clock) in [("out", 20), ("other", 12), ("seed", 10)]
+            .into_iter()
+            .chain(files.iter().copied())
+        {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+
+        let result = project
+            .command_with_builtins()
+            .args(["out", "other"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        assert_eq!(result.stdout, stdout.as_bytes());
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            events.as_bytes()
+        );
+        assert!(!project.0.join("leaf.o").exists());
+    }
+}
+
+#[test]
+fn a_completed_named_secondary_keeps_its_expansion_on_a_later_check() {
+    for (command, seed_time, rebuilt) in [
+        (":", 10, false),
+        (":", 30, true),
+        ("printf saved >leaf", 10, true),
+    ] {
+        let source = format!(
+            ".SECONDARY: x y leaf\n.SECONDEXPANSION:\n\
+             out: x y ; @$(file >>events,out):\n\
+             x y: leaf ; @$(file >>events,$@):\n\
+             leaf: $$(info expanded-$$@) seed ; @$(file >>events,leaf){command}\n"
+        );
+        let project = Project::new(source.as_bytes());
+        project.file("out", b"out", 1_600_000_020, 0);
+        project.file("seed", b"seed", 1_600_000_000 + seed_time, 0);
+
+        let result = project.command().args(["leaf", "out"]).output().unwrap();
+        assert_eq!(result.status.code(), Some(0), "{result:?}");
+        assert!(result.stderr.is_empty(), "{result:?}");
+        if rebuilt {
+            assert_eq!(result.stdout, b"expanded-leaf\n");
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                b"leaf\nx\ny\nout\n"
+            );
+        } else {
+            assert_eq!(
+                result.stdout,
+                b"expanded-leaf\nrmake: 'out' is up to date.\n"
+            );
+            assert_eq!(fs::read(project.0.join("events")).unwrap(), b"leaf\n");
+        }
     }
 }
 
@@ -2136,6 +5263,143 @@ fn recipe_less_database_goal_observes_hidden_prerequisite_changes() {
             assert!(!hidden.exists());
         }
         assert_eq!(fs::read(project.0.join("target")).unwrap(), b"retained");
+    }
+}
+
+#[test]
+fn database_records_the_named_grouped_include_touch_before_restart() {
+    const OLD: u64 = 1_600_000_000;
+    const NEW_CLOCK: &str = "#  Last modified 2514-05-30 01:53:03.107374182";
+    for jobs in ["-j1", "-j"] {
+        for named in [false, true] {
+            let project = Project::new(
+                b".DEFAULT_GOAL := all\n\
+                  include generated.mk\n\
+                  ifeq ($(MAKE_RESTARTS),)\n\
+                  generated.mk peer &: input ; @$(file >generated.mk,mark := rebuilt)$(file >effects,$@):\n\
+                  endif\n\
+                  .PHONY: all\n\
+                  all: ; @:\n",
+            );
+            project.file("generated.mk", b"mark := original\n", OLD, 0);
+            project.file("peer", b"peer bytes\0\n", OLD, 0);
+            project.file("input", b"input\n", OLD + 100, 0);
+            let include = project.0.join("generated.mk");
+            let peer = project.0.join("peer");
+            let initial_include = fs::metadata(&include).unwrap();
+            let initial_peer = fs::metadata(&peer).unwrap();
+            let goal = if named { "generated.mk" } else { "all" };
+            let output = project
+                .command()
+                .env("TZ", "UTC0")
+                .args([jobs, "-p", "-t", goal])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{jobs} {goal}: {:?}",
+                output.stderr
+            );
+            assert!(
+                output.stderr.is_empty(),
+                "{jobs} {goal}: {:?}",
+                output.stderr
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let clocks: Vec<_> = stdout
+                .split("\n# Files\n")
+                .skip(1)
+                .filter_map(|dump| {
+                    dump.lines()
+                        .skip_while(|line| !line.starts_with("generated.mk:"))
+                        .take_while(|line| !line.is_empty())
+                        .find(|line| line.starts_with("#  Last modified "))
+                })
+                .collect();
+            let [before_restart, after_restart] = clocks.as_slice() else {
+                panic!("{jobs} {goal}: expected an include clock in each dump: {clocks:?}");
+            };
+            assert_eq!(*before_restart == NEW_CLOCK, named, "{jobs} {goal}");
+            assert_ne!(*after_restart, NEW_CLOCK, "{jobs} {goal}");
+            assert_eq!(fs::read(&peer).unwrap(), b"peer bytes\0\n");
+            let settled_peer = fs::metadata(&peer).unwrap();
+            assert_eq!(settled_peer.ino(), initial_peer.ino());
+            assert_eq!(settled_peer.mtime(), initial_peer.mtime());
+            assert_eq!(settled_peer.mode(), initial_peer.mode());
+            let settled_include = fs::metadata(&include).unwrap();
+            assert!(settled_include.mtime() > initial_include.mtime());
+            if named {
+                assert!(stdout.lines().any(|line| line == "touch generated.mk"));
+                assert!(!project.0.join("effects").exists());
+                assert_eq!(fs::read(&include).unwrap(), b"mark := original\n");
+                assert_eq!(settled_include.ino(), initial_include.ino());
+                assert_eq!(settled_include.mode(), initial_include.mode());
+            } else {
+                assert_eq!(fs::read(&include).unwrap(), b"mark := rebuilt\n");
+                assert_eq!(
+                    fs::read(project.0.join("effects")).unwrap(),
+                    b"generated.mk\n"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn database_records_touches_of_two_named_grouped_includes() {
+    const OLD: u64 = 1_600_000_000;
+    const NEW_CLOCK: &str = "#  Last modified 2514-05-30 01:53:03.107374182";
+    let includes = [
+        ("generated.mk", b"a := original\n"),
+        ("peer.mk", b"b := original\n"),
+    ];
+    for jobs in ["-j1", "-j"] {
+        let project = Project::new(
+            b".DEFAULT_GOAL := all\n\
+              include generated.mk peer.mk\n\
+              ifeq ($(MAKE_RESTARTS),)\n\
+              generated.mk peer.mk &: input ; @$(file >effects,$@):\n\
+              endif\n\
+              all: ; @:\n",
+        );
+        project.file("input", b"input\n", OLD + 100, 0);
+        let initial = includes.map(|(name, bytes)| {
+            project.file(name, bytes, OLD, 0);
+            fs::metadata(project.0.join(name)).unwrap()
+        });
+        let output = project
+            .command()
+            .env("TZ", "UTC0")
+            .args([jobs, "-p", "-t", "generated.mk", "peer.mk"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{jobs}: {:?}", output.stderr);
+        assert!(output.stderr.is_empty(), "{jobs}: {:?}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let dumps: Vec<_> = stdout.split("\n# Files\n").skip(1).collect();
+        let [before_restart, after_restart] = dumps.as_slice() else {
+            panic!("{jobs}: expected two database dumps");
+        };
+        for ((name, bytes), metadata) in includes.into_iter().zip(initial) {
+            assert!(stdout.lines().any(|line| line == format!("touch {name}")));
+            let header = format!("{name}:");
+            for (dump, logical) in [(*before_restart, true), (*after_restart, false)] {
+                let clock = dump
+                    .lines()
+                    .skip_while(|line| !line.starts_with(&header))
+                    .take_while(|line| !line.is_empty())
+                    .find(|line| line.starts_with("#  Last modified "))
+                    .unwrap();
+                assert_eq!(clock == NEW_CLOCK, logical, "{jobs} {name}");
+            }
+            let path = project.0.join(name);
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            let settled = fs::metadata(path).unwrap();
+            assert_eq!(settled.ino(), metadata.ino());
+            assert_eq!(settled.mode(), metadata.mode());
+            assert!(settled.mtime() > metadata.mtime());
+        }
+        assert!(!project.0.join("effects").exists());
     }
 }
 
@@ -6301,6 +9565,54 @@ fn missing_rule_stops_leave_the_interrupted_query_chain_unfinished() {
                 let record = record.split_once("\n\n").unwrap().0;
                 assert!(record.contains(status), "{jobs} {mode} {header}\n{record}");
             }
+        }
+    }
+}
+
+#[test]
+fn archive_missing_rule_stops_leave_interrupted_records_unfinished() {
+    for archive_present in [false, true] {
+        let project = Project::new(
+            b"all: middle ; @$(file >>seen,all):\n\
+              middle: lib.a(./miss.o .//second.o ) ; @$(file >>seen,middle):\n\
+              lib.a(second.o): ; @:\n",
+        );
+        if archive_present {
+            project.file("lib.a", b"!<arch>\n", 1_600_000_000, 0);
+        }
+        for mode in ["-p", "-pn", "-pq", "-pk"] {
+            if mode == "-pk" && !archive_present {
+                continue;
+            }
+            let output = project.command().args(["-j1", mode]).output().unwrap();
+            assert_eq!(output.status.code(), Some(2), "{:?}", output.stderr);
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                stderr.contains("No rule to make target 'lib.a(./miss.o)', needed by 'middle'"),
+                "{stderr}"
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let status = if mode == "-pk" {
+                "#  File has been updated.\n#  Failed to be updated."
+            } else {
+                "#  File has not been updated."
+            };
+            for header in [
+                "lib.a(./miss.o):",
+                "middle: lib.a(./miss.o) lib.a(second.o)",
+                "all: middle",
+            ] {
+                let (_, record) = stdout.split_once(&format!("\n{header}\n")).unwrap();
+                let (record, _) = record.split_once("\n\n").unwrap();
+                assert!(record.contains(status), "{mode} {header}\n{record}");
+                let timestamp = if header == "lib.a(./miss.o):" && !archive_present {
+                    "#  Modification time never checked."
+                } else {
+                    "#  File does not exist."
+                };
+                assert!(record.contains(timestamp), "{mode} {header}\n{record}");
+            }
+            assert!(!project.0.join("seen").exists());
         }
     }
 }

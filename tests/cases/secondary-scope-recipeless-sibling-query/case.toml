@@ -1,0 +1,12 @@
+id = "secondary-scope-recipeless-sibling-query"
+requirement = "scope.secondary-retained"
+candidate = "required"
+description = "A serial keep-going query expands a recipe-less secondary input in the scope of the later sibling."
+provenance = "Original rmake fixture. Independently authored and measured against the pinned GNU Make 4.4.1 oracle."
+args = ["-rR", "--no-print-directory", "-q", "-k", "first", "second"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = "seed seed-RIGHT\n"
+stderr = ""

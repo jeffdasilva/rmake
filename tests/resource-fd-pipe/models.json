@@ -309,6 +309,227 @@
         "b.done": "",
         "observer": "live-token-bytes=0\na-done-before-b-release\nshared-reader-nonblocking=1\nshared-writer-nonblocking=0\nreturned=2b\n"
       }
+    },
+    {
+      "id": "borrowed-sentinel-direct-fd8-exit0",
+      "nofile": 8,
+      "args": [
+        "-rR",
+        "--no-print-directory"
+      ],
+      "borrowed": "single",
+      "files": {
+        "Makefile": ".PHONY: all a b\nall: a b\na:\n\t@./wire a 0\nb:\n\t@./wire b 0\n"
+      },
+      "stdout": "a:start:original\nb:start:fifo\na:done\nb:done\n",
+      "stderr": "",
+      "status": 0,
+      "created": {
+        "a.ready": "",
+        "a.release": "",
+        "a.done": "",
+        "b.ready": "",
+        "b.release": "",
+        "b.done": "",
+        "observer": "live-token-bytes=0\na-done-before-b-release\nshared-reader-nonblocking=1\nshared-writer-nonblocking=0\nreturned=2b\n"
+      }
+    },
+    {
+      "id": "borrowed-sentinel-direct-fd8-exit7",
+      "nofile": 8,
+      "args": [
+        "-rR",
+        "--no-print-directory"
+      ],
+      "borrowed": "single",
+      "files": {
+        "Makefile": ".PHONY: all a b\nall: a b\na:\n\t@./wire a 0\nb:\n\t@./wire b 7\n"
+      },
+      "stdout": "a:start:original\nb:start:fifo\na:done\nb:done\n",
+      "stderr": "make: *** [Makefile:6: b] Error 7\n",
+      "status": 2,
+      "created": {
+        "a.ready": "",
+        "a.release": "",
+        "a.done": "",
+        "b.ready": "",
+        "b.release": "",
+        "b.done": "",
+        "observer": "live-token-bytes=0\na-done-before-b-release\nshared-reader-nonblocking=1\nshared-writer-nonblocking=0\nreturned=2b\n"
+      }
+    },
+    {
+      "id": "borrowed-sentinel-recursive-fd6-exit0",
+      "nofile": 6,
+      "args": [
+        "-rR",
+        "--no-print-directory"
+      ],
+      "borrowed": "pair",
+      "files": {
+        "Makefile": ".PHONY: all a b\nall: a b\na:\n\t@./wire a 0\nb:\n\t@$(MAKE) -f child.mk b\n",
+        "child.mk": "b:\n\t@./wire b 0\n"
+      },
+      "stdout": "a:start:original\nb:start:original\na:done\nb:done\n",
+      "stderr": "",
+      "status": 0,
+      "created": {
+        "a.ready": "",
+        "a.release": "",
+        "a.done": "",
+        "b.ready": "",
+        "b.release": "",
+        "b.done": "",
+        "observer": "live-token-bytes=1\na-done-before-b-release\nshared-reader-nonblocking=1\nshared-writer-nonblocking=0\nreturned=5a2b\n"
+      }
+    },
+    {
+      "id": "borrowed-sentinel-recursive-fd6-exit7",
+      "nofile": 6,
+      "args": [
+        "-rR",
+        "--no-print-directory"
+      ],
+      "borrowed": "pair",
+      "files": {
+        "Makefile": ".PHONY: all a b\nall: a b\na:\n\t@./wire a 0\nb:\n\t@$(MAKE) -f child.mk b\n",
+        "child.mk": "b:\n\t@./wire b 7\n"
+      },
+      "stdout": "a:start:original\nb:start:original\na:done\nb:done\n",
+      "stderr": "make[1]: *** [child.mk:2: b] Error 7\nmake: *** [Makefile:6: b] Error 2\n",
+      "status": 2,
+      "created": {
+        "a.ready": "",
+        "a.release": "",
+        "a.done": "",
+        "b.ready": "",
+        "b.release": "",
+        "b.done": "",
+        "observer": "live-token-bytes=1\na-done-before-b-release\nshared-reader-nonblocking=1\nshared-writer-nonblocking=0\nreturned=5a2b\n"
+      }
+    },
+    {
+      "id": "borrowed-sentinel-restart-fd7-exit0",
+      "nofile": 7,
+      "args": [
+        "-rR",
+        "--no-print-directory"
+      ],
+      "borrowed": "pair",
+      "files": {
+        "Makefile": ".PHONY: all a b\nall: a b\na:\n\t@$(if $(filter 1,$(MAKE_RESTARTS)),,$(error missing restart))./wire a 0\nb:\n\t@$(MAKE) -f child.mk b\ninclude again.mk\nagain.mk:\n\t@touch $@\n",
+        "child.mk": "b:\n\t@./wire b 0\n"
+      },
+      "stdout": "a:start:original\nb:start:fifo\na:done\nb:done\n",
+      "stderr": "",
+      "status": 0,
+      "created": {
+        "a.ready": "",
+        "a.release": "",
+        "a.done": "",
+        "b.ready": "",
+        "b.release": "",
+        "b.done": "",
+        "observer": "live-token-bytes=1\na-done-before-b-release\nshared-reader-nonblocking=1\nshared-writer-nonblocking=0\nreturned=5a2b\n",
+        "again.mk": ""
+      }
+    },
+    {
+      "id": "borrowed-sentinel-restart-fd7-exit7",
+      "nofile": 7,
+      "args": [
+        "-rR",
+        "--no-print-directory"
+      ],
+      "borrowed": "pair",
+      "files": {
+        "Makefile": ".PHONY: all a b\nall: a b\na:\n\t@$(if $(filter 1,$(MAKE_RESTARTS)),,$(error missing restart))./wire a 0\nb:\n\t@$(MAKE) -f child.mk b\ninclude again.mk\nagain.mk:\n\t@touch $@\n",
+        "child.mk": "b:\n\t@./wire b 7\n"
+      },
+      "stdout": "a:start:original\nb:start:fifo\na:done\nb:done\n",
+      "stderr": "make[1]: *** [child.mk:2: b] Error 7\nmake: *** [Makefile:6: b] Error 2\n",
+      "status": 2,
+      "created": {
+        "a.ready": "",
+        "a.release": "",
+        "a.done": "",
+        "b.ready": "",
+        "b.release": "",
+        "b.done": "",
+        "observer": "live-token-bytes=1\na-done-before-b-release\nshared-reader-nonblocking=1\nshared-writer-nonblocking=0\nreturned=5a2b\n",
+        "again.mk": ""
+      }
+    },
+    {
+      "id": "borrowed-sentinel-restart-fd8-exit0",
+      "nofile": 8,
+      "args": [
+        "-rR",
+        "--no-print-directory"
+      ],
+      "borrowed": "pair",
+      "files": {
+        "Makefile": ".PHONY: all a b\nall: a b\na:\n\t@$(if $(filter 1,$(MAKE_RESTARTS)),,$(error missing restart))./wire a 0\nb:\n\t@$(MAKE) -f child.mk b\ninclude again.mk\nagain.mk:\n\t@touch $@\n",
+        "child.mk": "b:\n\t@./wire b 0\n"
+      },
+      "stdout": "a:start:original\nb:start:fifo\na:done\nb:done\n",
+      "stderr": "",
+      "status": 0,
+      "created": {
+        "a.ready": "",
+        "a.release": "",
+        "a.done": "",
+        "b.ready": "",
+        "b.release": "",
+        "b.done": "",
+        "observer": "live-token-bytes=1\na-done-before-b-release\nshared-reader-nonblocking=1\nshared-writer-nonblocking=0\nreturned=5a2b\n",
+        "again.mk": ""
+      }
+    },
+    {
+      "id": "borrowed-sentinel-restart-fd8-exit7",
+      "nofile": 8,
+      "args": [
+        "-rR",
+        "--no-print-directory"
+      ],
+      "borrowed": "pair",
+      "files": {
+        "Makefile": ".PHONY: all a b\nall: a b\na:\n\t@$(if $(filter 1,$(MAKE_RESTARTS)),,$(error missing restart))./wire a 0\nb:\n\t@$(MAKE) -f child.mk b\ninclude again.mk\nagain.mk:\n\t@touch $@\n",
+        "child.mk": "b:\n\t@./wire b 7\n"
+      },
+      "stdout": "a:start:original\nb:start:fifo\na:done\nb:done\n",
+      "stderr": "make[1]: *** [child.mk:2: b] Error 7\nmake: *** [Makefile:6: b] Error 2\n",
+      "status": 2,
+      "created": {
+        "a.ready": "",
+        "a.release": "",
+        "a.done": "",
+        "b.ready": "",
+        "b.release": "",
+        "b.done": "",
+        "observer": "live-token-bytes=1\na-done-before-b-release\nshared-reader-nonblocking=1\nshared-writer-nonblocking=0\nreturned=5a2b\n",
+        "again.mk": ""
+      }
+    },
+    {
+      "id": "borrowed-sentinel-include-fd6-before-reservation",
+      "nofile": 6,
+      "args": [
+        "-rR",
+        "--no-print-directory"
+      ],
+      "borrowed": "pair",
+      "files": {
+        "Makefile": ".PHONY: all a b\nall: a b\na:\n\t@$(if $(filter 1,$(MAKE_RESTARTS)),,$(error missing restart))./wire a 0\nb:\n\t@$(MAKE) -f child.mk b\ninclude again.mk\nagain.mk:\n\t@touch $@\n",
+        "child.mk": "b:\n\t@./wire b 0\n"
+      },
+      "stdout": "",
+      "stderr": "Makefile:7: *** Too many open files.  Stop.\n",
+      "status": 2,
+      "created": {
+        "observer": "shared-reader-nonblocking=1\nshared-writer-nonblocking=0\nreturned=515a\n"
+      }
     }
   ]
 }

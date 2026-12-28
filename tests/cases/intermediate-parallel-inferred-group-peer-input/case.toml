@@ -1,0 +1,12 @@
+id = "intermediate-parallel-inferred-group-peer-input"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A grouped owner can start an inferred prerequisite while a peer has its own ordinary input."
+provenance = "Original fixture using bounded worker coordination, checked against independent GNU Make 4.4.1 runs. The differential snapshot compares peer file effects."
+args = ["-rR", "--no-print-directory", "-j2"]
+timeout_seconds = 6
+
+[expected]
+exit_code = 0
+stdout = "done\nrm x.mid\n"
+stderr = ""

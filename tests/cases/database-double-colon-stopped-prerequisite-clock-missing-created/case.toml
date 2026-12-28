@@ -1,0 +1,20 @@
+id = "database-double-colon-stopped-prerequisite-clock-missing-created"
+requirement = "diagnostics.double-colon-stopped-prerequisite-clock"
+candidate = "required"
+description = "Retain the original absence when a previous recipe creates the owner."
+provenance = "Original rmake fixed-clock fixture checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory"]
+timeout_seconds = 8
+
+[expected]
+exit_code = 0
+stdout = '''
+child status=2
+all::
+#  Modification time never checked.
+#  File has been updated.
+all:: missing
+#  File does not exist.
+#  File has not been updated.
+'''
+stderr = "make[1]: *** No rule to make target 'missing', needed by 'all'.  Stop.\n"

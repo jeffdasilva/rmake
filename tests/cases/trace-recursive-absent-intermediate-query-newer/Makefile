@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+seed := $(shell touch -d @1600000002 out; touch -d @1600000008 newer)
+.SECONDARY: dep
+out: dep newer ; @printf '%s|%s|%s\n' '$@' '$?' '$|' > recipe-seen
+dep: newer ; +@printf updated > dep-seen

@@ -1,0 +1,34 @@
+id = "debug-double-colon-forced-current-unconditional"
+requirement = "diagnostics.double-colon-forced-current"
+candidate = "required"
+description = "Report the unconditional double-colon declaration with no prerequisites."
+provenance = "Original rmake fixed-clock fixture checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "--debug=v", "-B"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+GNU Make 4.4.1
+Built for x86_64-pc-linux-gnu
+Copyright (C) 1988-2023 Free Software Foundation, Inc.
+License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>
+This is free software: you are free to change and redistribute it.
+There is NO WARRANTY, to the extent permitted by law.
+Reading makefiles...
+Reading makefile 'Makefile'...
+Updating makefiles....
+Updating goal targets....
+Considering target file 'all'.
+Finished prerequisites of target file 'all'.
+Target 'all' is double-colon and has no prerequisites.
+Must remake target 'all'.
+Successfully remade target file 'all'.
+Considering target file 'all'.
+Finished prerequisites of target file 'all'.
+Target 'all' is double-colon and has no prerequisites.
+Must remake target 'all'.
+Successfully remade target file 'all'.
+Pruning file 'all'.
+'''
+stderr = ""

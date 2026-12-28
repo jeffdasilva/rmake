@@ -1916,15 +1916,7 @@ impl VariableStore {
                 });
             }
         }
-        self.push_inherited_bindings(&mut layers);
-        layers.extend(self.layers.iter().map(|layer| VariableLayer {
-            file_locals: layer.file_locals,
-            variables: Arc::clone(&layer.variables),
-            target: layer.target.clone(),
-            inherited: true,
-            global: layer.global,
-            pattern: layer.pattern,
-        }));
+        self.push_inherited_layers(&mut layers);
         let mut local_variables = if self.file_locals
             && self.variables.is_empty()
             && self.variables.database_history.is_none()
@@ -2209,6 +2201,27 @@ impl VariableStore {
             return None;
         }
         self.append_declarations(layer)?.get(name)
+    }
+
+    /// Refresh an initialized file's ancestors while preserving its locals
+    /// and already activated pattern bindings.
+    pub fn replace_parent_scope(&mut self, parent: &Self) {
+        let mut layers: Vec<_> = self
+            .layers
+            .iter()
+            .take_while(|layer| !layer.inherited)
+            .cloned()
+            .collect();
+        parent.push_inherited_layers(&mut layers);
+        self.layers = VariableLayers::new(layers);
+    }
+
+    fn push_inherited_layers(&self, layers: &mut Vec<VariableLayer>) {
+        self.push_inherited_bindings(layers);
+        layers.extend(self.layers.iter().cloned().map(|mut layer| {
+            layer.inherited = true;
+            layer
+        }));
     }
 
     fn push_inherited_bindings(&self, layers: &mut Vec<VariableLayer>) {
@@ -5631,9 +5644,16 @@ impl Expansion<'_, '_> {
                 let session = self.store.begin_filename_session(first.contains(&b'~'));
                 let result = (|| {
                     let mut output = Vec::new();
-                    for (mut pattern, emit, offset) in
-                        crate::filenames::sequence_events(first, true)
-                    {
+                    use crate::filenames::{FilenameEvent, FilenameMode, sequence_events};
+                    for event in sequence_events(first, true, FilenameMode::Literal) {
+                        let FilenameEvent::Name {
+                            name: mut pattern,
+                            emit,
+                            offset,
+                        } = event
+                        else {
+                            continue;
+                        };
                         if session {
                             pattern = self.store.write_filename(&pattern, offset);
                         }
@@ -6186,7 +6206,13 @@ fn expansion_reference_span_with(
     let close = if input[opening] == b'(' { b')' } else { b'}' };
     let first = body.iter().position(|byte| *byte == close);
     let prefix = &body[..first.unwrap_or(body.len())];
-    if let Some(end) = prefix.iter().position(gnu_whitespace)
+    // End of input can terminate a function name in an incomplete reference.
+    // A closing delimiter still makes a bare name a variable reference.
+    let name_end = prefix
+        .iter()
+        .position(gnu_whitespace)
+        .or_else(|| first.is_none().then_some(prefix.len()));
+    if let Some(end) = name_end
         && is_function(&prefix[..end])
     {
         let end = reference_end(input, opening).map_err(|_| ExpandError::UnterminatedFunction {
@@ -6940,6 +6966,28 @@ mod tests {
         assert_eq!(
             store.expand(b"$(call $(NAME),a)").unwrap(),
             b"[ \x0buser]/a"
+        );
+    }
+
+    #[test]
+    fn incomplete_function_names_at_end_of_input() {
+        let mut store = VariableStore::new();
+        store
+            .define_literal(b"word", b"value", Origin::File)
+            .unwrap();
+        for (input, close) in [(b"$(word".as_slice(), b')'), (b"${word", b'}')] {
+            assert_eq!(
+                store.expand(input),
+                Err(ExpandError::UnterminatedFunction {
+                    function: b"word".to_vec(),
+                    close,
+                })
+            );
+        }
+        assert_eq!(store.expand(b"$(word) ${word}").unwrap(), b"value value");
+        assert_eq!(
+            store.expand(b"$(word_UNKNOWN"),
+            Err(ExpandError::UnterminatedReference)
         );
     }
 
@@ -8389,6 +8437,7 @@ mod tests {
                 FilesystemEffect::Realpath(path) => paths.push(path.to_vec()),
                 FilesystemEffect::Wildcard(_)
                 | FilesystemEffect::ArchiveGlob(_)
+                | FilesystemEffect::ArchiveGlobWithFirstFallback { .. }
                 | FilesystemEffect::RuleGlob(_)
                 | FilesystemEffect::IncludeGlob(_)
                 | FilesystemEffect::Tilde(_)

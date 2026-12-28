@@ -1,0 +1,19 @@
+id = "trace-deferred-absent-forced-parent"
+requirement = "diagnostics.trace-deferred-absent"
+candidate = "required"
+description = "Forced processing retains the reference change list for an absent secondary."
+provenance = "Original rmake fixed-clock fixture checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "--trace", "-j2", "--jobserver-style=pipe", "-B"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = '''
+Makefile:5: update target 'b' due to: target does not exist
+sleep .015; printf 'b bytes\000\377\n' > b; touch -d @1600000005 b
+Makefile:4: update target 'a' due to: target does not exist
+printf 'a ran\n' > a-seen
+Makefile:3: update target 'all' due to: a b
+printf 'new=%s normal=%s repeated=%s order=%s\n' 'a b' 'a b' 'a b' '' > seen
+'''
+stderr = ""

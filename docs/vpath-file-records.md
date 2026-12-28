@@ -182,12 +182,26 @@ persistent cache and does not cache filesystem timestamps across invocations.
 
 When an existing secondary is found through `GPATH` during an intermediate
 inspection, its searched name and observed age carry into later consumers.
+The permanent name is available to secondary expansion when the inspection
+first finds the file. A later edge can compare the saved clock directly.
+A dry run uses that physical timestamp until a simulated update supplies
+its logical timestamp.
 A query can report a stale consumer while the secondary itself stays
 current. A local file created after the inspection leaves that permanent
 name in place. The first nested freshness inspection of a tentative
 `VPATH` secondary compares its searched timestamp and prerequisites
 before an ordinary visit chooses the file's final name and timestamp.
+Serial builds and queries use the same sequence of scope decisions.
+Combining `-q` and `-n` keeps the query freshness check and exit status.
+A serial dry run makes the same choice for automatic variables and later
+consumers without changing the file on disk. Comparing the searched clock
+can defer secondary expansion until a later edge requests the recipe. If an
+earlier edge already expanded the prerequisites, the recipe inherits the
+later edge's scope while the expanded prerequisites keep their first values.
 Later consumers use that recorded timestamp for their own comparisons.
+A serial touch applies the same search before choosing which targets to
+touch. With `-n`, it prints those decisions and leaves their physical clocks
+unchanged.
 Parallel updates can observe searched clocks while the job queue and
 suspended updates are idle. In an ordinary parallel build, a consumer
 settles the clock of an intermediate secondary after its deferred

@@ -1,0 +1,11 @@
+id = "include-remake-stop-optional-secondary-tail"
+requirement = "includes.remake"
+candidate = "required"
+description = "A stopped serial optional remake still visits its first deferred secondary recipe."
+provenance = "Original minimized fixture checked against two independent GNU Make 4.4.1 runs. The differential snapshot compares file effects."
+args = ["-rR", "--no-print-directory"]
+
+[expected]
+exit_code = 0
+stdout = "middle\ngoal\n"
+stderr = ""

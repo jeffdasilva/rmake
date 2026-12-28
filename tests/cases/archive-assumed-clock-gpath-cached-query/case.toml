@@ -1,0 +1,12 @@
+id = "archive-assumed-clock-gpath-cached-query"
+requirement = "archives.observation-order"
+candidate = "required"
+description = "A prior visit to a what-if archive stays complete after the member publishes its physical time."
+provenance = "Independently authored archive fixture checked against GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "-q", "-j2", "--jobserver-style=pipe", "-W", "lib.a", "lib.a", "lib.a(one.o)", "client"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout_hex = ""
+stderr_hex = ""

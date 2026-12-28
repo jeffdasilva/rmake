@@ -226,6 +226,34 @@
       "stderr": "make: rmake-nproc-denied-probe: Not a directory\nmake: *** [Makefile:2: all] Error 127\n",
       "stdout": "",
       "status": 2
+    },
+    {
+      "id": "reader-capture-descriptor-exhaustion",
+      "args": [
+        "-rR",
+        "--no-print-directory"
+      ],
+      "nofile": 8,
+      "files": {
+        "Makefile": "CAPTURE := $(shell /usr/bin/touch forbidden)\n$(info function-before=$(CAPTURE) status=$(.SHELLSTATUS))\nCAPTURE != /usr/bin/touch forbidden\n$(info assignment-before=$(CAPTURE) status=$(.SHELLSTATUS))\nCAPTURE := $(shell /usr/bin/touch forbidden)\n$(info function-after=$(CAPTURE) status=$(.SHELLSTATUS))\nCAPTURE != /usr/bin/touch forbidden\n$(info assignment-after=$(CAPTURE) status=$(.SHELLSTATUS))\nall:; @:\n"
+      },
+      "stdout": "function-before= status=127\nassignment-before= status=127\nfunction-after= status=127\nassignment-after= status=127\n",
+      "stderr": "make: /usr/bin/touch: Resource temporarily unavailable\nmake: /usr/bin/touch: Resource temporarily unavailable\nMakefile:5: pipe: Too many open files\nMakefile:7: pipe: Too many open files\n",
+      "status": 0
+    },
+    {
+      "id": "recipe-capture-descriptor-exhaustion",
+      "args": [
+        "-rR",
+        "--no-print-directory"
+      ],
+      "nofile": 7,
+      "files": {
+        "Makefile": "all:\n\t$(info recipe-first=$(shell /usr/bin/touch forbidden) status=$(.SHELLSTATUS))\n\t$(info recipe-second=$(shell /usr/bin/touch forbidden) status=$(.SHELLSTATUS))\n\t$(info recipe-third=$(shell /usr/bin/touch forbidden) status=$(.SHELLSTATUS))\n\t$(info recipe-fourth=$(shell /usr/bin/touch forbidden) status=$(.SHELLSTATUS))\n\t@:\n"
+      },
+      "stdout": "recipe-first= status=127\nrecipe-second= status=127\nrecipe-third= status=127\nrecipe-fourth= status=127\n",
+      "stderr": "make: /usr/bin/touch: Resource temporarily unavailable\nmake: /usr/bin/touch: Resource temporarily unavailable\nMakefile:4: pipe: Too many open files\nMakefile:5: pipe: Too many open files\n",
+      "status": 0
     }
   ]
 }

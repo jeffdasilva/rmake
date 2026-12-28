@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-nested-optional-group-touch-query-wait"
+requirement = "includes.remake"
+candidate = "required"
+description = "A nested optional named include waits for its grouped peer across a real .WAIT recipe and retains touch on both worker completions under -q -t."
+provenance = "Original nested include case checked in reset workspaces with two pinned GNU Make 4.4.1 runs."
+args = ["-rR", "--no-print-directory", "-j2", "-q", "-t", "--jobserver-style=pipe", "child.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "read [] [old] [Makefile driver.mk child.mk] [fixed fixed] [anchor]\ntouch peer.mk\ntouch driver.mk\nread [1] [new] [Makefile driver.mk child.mk] [touched touched] [anchor right group:peer.mk driver]\n"
+stderr = ""

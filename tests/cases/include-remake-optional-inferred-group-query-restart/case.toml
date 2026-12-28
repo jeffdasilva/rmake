@@ -1,0 +1,12 @@
+id = "include-remake-optional-inferred-group-query-restart"
+requirement = "includes.remake"
+candidate = "required"
+description = "Query mode rereads both unnamed optional peers after their actual grouped remake runs in parallel."
+provenance = "Original fixture with bounded worker coordination and deterministic remake clocks, checked independently with the pinned GNU Make 4.4.1 reference."
+args = ["-rR", "--no-print-directory", "-j2", "-q"]
+timeout_seconds = 7
+
+[expected]
+exit_code = 1
+stdout = "read []\nread [1]\n"
+stderr = ""

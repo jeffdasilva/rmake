@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "rule-double-parallel-tail-after-write"
+requirement = "rules.explicit"
+candidate = "required"
+description = "The repeated goal reports the first recipe even when a later recipe fails under the FIFO jobserver."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=fifo", "-k", "result", "result", "release"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "make: Nothing to be done for 'release'.\nmake: 'result' is up to date.\n"
+stderr = "make: *** [Makefile:5: result] Error 1\n"

@@ -1,0 +1,31 @@
+id = "debug-recipe-less-ordinary-input-query"
+requirement = "diagnostics.recipe-less-ordinary-input"
+candidate = "required"
+description = "Query reports that work is needed before the ordinary prerequisite recipe runs."
+provenance = "Original rmake fixed-clock fixture checked against pinned GNU Make 4.4.1."
+args = ["-rR", "--no-print-directory", "--debug=v", "-q"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 1
+stdout = '''
+GNU Make 4.4.1
+Built for x86_64-pc-linux-gnu
+Copyright (C) 1988-2023 Free Software Foundation, Inc.
+License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>
+This is free software: you are free to change and redistribute it.
+There is NO WARRANTY, to the extent permitted by law.
+Reading makefiles...
+Reading makefile 'Makefile'...
+Updating makefiles....
+Updating goal targets....
+Considering target file 'all'.
+ Considering target file 'node'.
+  File 'node' does not exist.
+ Finished prerequisites of target file 'node'.
+ Must remake target 'node'.
+ Target file 'node' needs to be remade under -q.
+Finished prerequisites of target file 'all'.
+Giving up on target file 'all'.
+'''
+stderr = ""
