@@ -91,6 +91,14 @@ can run the leaf's recipe in the scope of `y`. A dry run can still expand
 the recipe and perform `file` effects. Touch mode uses the selected name
 and applies timestamps only to the files that need an update.
 
+When two goals inspect a shared missing secondary, a later goal can name
+one of the intermediates directly. For example, let `out` inspect `x` and
+`y`, and let `other` inspect `y` and `z`. If both goals stay current, a
+request for `z` can run the searched leaf's recipe in the scope of `z`
+even when the leaf expanded its prerequisites under `x`. Under `-q`, a
+previous query about `y` leaves the file absent. That absence alone does
+not make an otherwise current consumer expand its remaining recipes.
+
 A secondary expansion can prepare prerequisites under one parent before
 another consumer triggers the recipe. The recipe can inherit the later
 parent's scope while using the saved prerequisites, file-local bindings,
