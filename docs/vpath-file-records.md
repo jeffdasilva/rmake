@@ -188,6 +188,9 @@ can defer secondary expansion until a later edge requests the recipe. If an
 earlier edge already expanded the prerequisites, the recipe inherits the
 later edge's scope while the expanded prerequisites keep their first values.
 Later consumers use that recorded timestamp for their own comparisons.
+A serial touch applies the same search before choosing which targets to
+touch. With `-n`, it prints those decisions and leaves their physical clocks
+unchanged.
 Parallel updates can observe searched clocks while the job queue and
 suspended updates are idle. In an ordinary parallel build, a consumer
 settles the clock of an intermediate secondary after its deferred

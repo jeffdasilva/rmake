@@ -10012,9 +10012,10 @@ impl Engine {
             && self.pending_double_colon.is_empty();
         let serial = self.serial_goal_execution();
         let searched_query = modes.question && !modes.touch && (!modes.dry_run || serial);
+        let searched_touch = serial && modes.touch;
         let searched_secondary = (serial || idle_parallel)
             && self.active_makefile_remake.is_none()
-            && (!modes.active() || searched_query || dry_search)
+            && (!modes.active() || searched_query || dry_search || searched_touch)
             && !self.always_make()
             && self.options.no_rules
             && self.assumptions.is_none()
