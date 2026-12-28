@@ -1,0 +1,12 @@
+id = "include-remake-grouped-query-secondary-scope-before-worker-failure"
+requirement = "includes.remake"
+candidate = "required"
+description = "The grouped named query expands prerequisites in each member scope while the optional worker is running."
+provenance = "Original fixture with fixed clocks, bounded worker coordination, and independent GNU Make 4.4.1 controls."
+args = ["-rR", "--no-print-directory", "-j2", "-k", "-q", "-n", "good.cfg"]
+timeout_seconds = 8
+
+[expected]
+exit_code = 1
+stdout = "reading []\n"
+stderr = ""

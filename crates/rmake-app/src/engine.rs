@@ -7123,18 +7123,22 @@ impl Engine {
                     else {
                         continue;
                     };
-                    // A later grouped read can finish a provisional query.
-                    if *status == Status::Question
-                        && self
+                    if *status == Status::Question {
+                        // A later grouped read can finish a provisional query.
+                        let completed_by_group = self
                             .file_traversals
                             .outcome(self.aliases.resolve(name))
                             .is_some_and(|outcome| {
-                                outcome.database_result == DatabaseResult::ObservedGroup
+                                (outcome.remake_group_peer_updated
+                                    || outcome.database_result == DatabaseResult::ObservedGroup)
                                     && !outcome.fatal
                                     && outcome.terminal_verdict().is_none()
-                            })
-                    {
-                        continue;
+                            });
+                        if completed_by_group {
+                            continue;
+                        }
+                        // The failed pass reports an unresolved required query as a failure.
+                        failed = true;
                     }
                     emit_output(
                         &self.output,
@@ -8405,6 +8409,16 @@ impl Engine {
                             matches!(recipes.as_slice(), [recipe] if !recipe_is_recursive(recipe))
                         });
                 }
+                let named_grouped_query =
+                    !primary && !file.missing && modes.question && !modes.touch;
+                let rule = match rule.double_colon.as_deref() {
+                    Some([branch])
+                        if named_grouped_query && branch.grouped_double_id().is_some() =>
+                    {
+                        branch
+                    }
+                    _ => rule,
+                };
                 if rule.secondary.is_some() && !no_default_recipe {
                     return false;
                 }
@@ -8413,13 +8427,14 @@ impl Engine {
                     .iter()
                     .flat_map(|clauses| clauses.iter())
                     .peekable();
-                // Dry-run and question can simulate the grouped remake without
-                // touching a primary or running a recursive recipe.
+                // A named grouped query can expand its recipe while an
+                // earlier source's worker runs.
                 let group_can_simulate = rule.group.as_ref().is_none_or(|group| {
-                    primary
-                        && !modes.touch
-                        && (modes.dry_run ^ modes.question)
-                        && group.double_id.is_none()
+                    !modes.touch
+                        && ((primary
+                            && (modes.dry_run ^ modes.question)
+                            && group.double_id.is_none())
+                            || (named_grouped_query && rule.implicit_pattern.is_none()))
                         && group.targets.len() == 2
                         && group.targets.iter().any(|target| target == name)
                         && group.targets.iter().any(|peer| {
