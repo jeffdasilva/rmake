@@ -10129,23 +10129,23 @@ impl Engine {
                 .is_some_and(|visit| visit.existing_intermediate == Some(true))
     }
 
-    // -W on a different file changes its clock. Once a local
-    // secondary has a selected rule, it can still use its own clock
-    // and the scope of the parent that requests its recipe.
-    fn unassumed_local_secondary(&self, name: &[u8]) -> bool {
+    // -W on a different file changes its clock. An inferred local
+    // intermediate can still use its own clock and the scope of
+    // the parent that requests its recipe.
+    fn unassumed_local_intermediate(&self, name: &[u8]) -> bool {
         self.options.old_files.is_empty()
             && !self.options.new_files.is_empty()
             && self.no_implicit_search_paths()
             && !self.options.check_symlink_times
             && self.shuffle.preserves_order()
-            && self.secondary_input(name)
+            && self.plain_intermediate_input(name)
     }
 
     fn local_inferred_secondary(&self, name: &[u8]) -> bool {
         self.options.no_rules
             && !self.remaking
             && self.active_makefile_remake.is_none()
-            && (self.local_implicit_context() || self.unassumed_local_secondary(name))
+            && (self.local_implicit_context() || self.unassumed_local_intermediate(name))
             && self.update_queue_is_idle()
             // A command goal is already exempt from cleanup. Its earlier
             // inspection can still select a pattern under another parent.

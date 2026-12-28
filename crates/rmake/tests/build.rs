@@ -3240,6 +3240,51 @@ fn requested_inferred_intermediate_keeps_its_file_and_uses_the_updating_scope() 
         .unwrap()
         .replace(".SECONDARY:", ".INTERMEDIATE:");
     for (flags, present, has_y, status, stdout, events) in [
+        // The first inspection expands the rule under x. With -W on
+        // its input, y supplies the recipe scope and still compares
+        // the untouched leaf's own timestamp.
+        (
+            "-j2 -W seed",
+            true,
+            true,
+            0,
+            "expand leaf.o-X\nrmake: 'leaf.o' is up to date.\n",
+            "leaf=leaf.o Y seed seed\nmid=y Y leaf.o \nmid=x X leaf.o leaf.o\nout x y \nmid=z Z leaf.o leaf.o\nother y z y\n",
+        ),
+        (
+            "-j2 -kq -W seed",
+            true,
+            true,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Y seed seed\n",
+        ),
+        (
+            "-j2 -kq -W unrelated",
+            true,
+            true,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o Z seed seed\n",
+        ),
+        // An assumption on the file itself, or an old parent, still
+        // affects which recipe is needed.
+        (
+            "-j2 -kq -W leaf.o",
+            true,
+            true,
+            1,
+            "expand leaf.o-X\n",
+            "mid=y Y leaf.o leaf.o\nmid=x X leaf.o leaf.o\nmid=z Z leaf.o leaf.o\n",
+        ),
+        (
+            "-j2 -kq -o y -W seed",
+            true,
+            true,
+            1,
+            "expand leaf.o-X\n",
+            "leaf=leaf.o X seed seed\n",
+        ),
         (
             "-j2",
             false,
