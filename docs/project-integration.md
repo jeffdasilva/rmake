@@ -247,6 +247,13 @@ The installed compression tools and shell aliases then check a round trip,
 a literal search, and a comparison. A build no-op preserves the package,
 the original binaries and objects, and an unrelated staged file.
 
+The parallel FIFO profile also builds the upstream `bzip2recover` target, removes
+the executable and relinks it from the retained object. The restored command
+extracts the two compressed streams from the unmodified release `sample2.bz2`.
+The compressor decodes both streams in order and checks their combined bytes
+against `sample2.ref`. A subsequent no-op preserves the build and recovered
+streams.
+
 ### Lua
 
 Both [Lua 5.4.9](https://www.lua.org/ftp/) profiles build through the original

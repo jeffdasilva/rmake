@@ -530,6 +530,61 @@ def recover_missing_output(step, work, files, recovery, command, witness):
     return errors
 
 
+BZIP2_RECOVERY_PROFILE = 'bzip2-1.0.8-parallel-fifo'
+BZIP2_RECOVERED_SAMPLE = {
+    'rec00001sample2.bz2': '55423b99bd0b3874e05e4a1f4f2cdf07d92778da4ad514fae762cac5135b1904',
+    'rec00002sample2.bz2': '20d09f2e0e2b00ee04dd7245260023d1e30454462cb42c0fd82c787ff3bba66a',
+}
+BZIP2_RECOVERY_DIAGNOSTIC = (
+    b'bzip2recover 1.0.8: extracts blocks from damaged .bz2 files.\n'
+    b'./bzip2recover: searching for block boundaries ...\n'
+    b'   block 1 runs from 80 to 544887\n'
+    b'   block 2 runs from 544936 to 589771\n'
+    b'./bzip2recover: splitting into blocks\n'
+    b"   writing block 1 to \x60rec00001sample2.bz2' ...\n"
+    b"   writing block 2 to \x60rec00002sample2.bz2' ...\n"
+    b'./bzip2recover: finished\n'
+)
+
+
+def bzip2_recovery_tool_refresh(step, work, files, command):
+    target = 'bzip2recover'
+    products = (target, target + '.o')
+    originals = ('bzip2', 'libbz2.a', 'sample2.bz2', 'sample2.ref')
+    before = retained_file_metadata(work, (*originals, *(path.name for path in work.glob('*.o'))))
+    target_command = [*command[:-1], target]
+    built = step('bzip2-recovery-tool-build', target_command)
+    added = {f'work/{name}': built.filesystem.get(f'work/{name}', {}) for name in products}
+    if (any(entry.get('type') != 'file' or not base64.b64decode(entry['content']).startswith(b'\x7fELF')
+            for entry in added.values()) or not added[f'work/{target}']['mode'] & 0o111
+            or built.filesystem != files | added or retained_file_metadata(work, before) != before):
+        raise h.HarnessError('building bzip2recover must preserve the compressor and release sample')
+
+    witness = {}
+    recovery = {'output': target, 'preserve': originals}
+    errors = recover_missing_output(step, work, built.filesystem, recovery, target_command, witness)
+    if errors:
+        raise h.HarnessError(errors[0])
+    kept = retained_file_metadata(work, (*before, *products))
+    recovered = step('bzip2-recovery-tool-run', ['./bzip2recover', 'sample2.bz2'], 10)
+    streams = {f'work/{name}': recovered.filesystem.get(f'work/{name}', {})
+               for name in BZIP2_RECOVERED_SAMPLE}
+    if (any(streams[f'work/{name}'].get('sha256') != digest
+            or streams[f'work/{name}'].get('type') != 'file'
+            for name, digest in BZIP2_RECOVERED_SAMPLE.items())
+            or recovered.filesystem != built.filesystem | streams):
+        raise h.HarnessError('bzip2recover must write exactly the two pinned release sample streams')
+    decoded = step('bzip2-recovery-tool-decode', ['./bzip2', '-dc', *BZIP2_RECOVERED_SAMPLE], 10)
+    if not validate_smoke(decoded, (work / 'sample2.ref').read_bytes()) or decoded.filesystem != recovered.filesystem:
+        raise h.HarnessError('both recovered streams must decode to the original release sample')
+    after = kept | retained_file_metadata(work, BZIP2_RECOVERED_SAMPLE)
+    noop = step('bzip2-recovery-tool-noop', [*command, target])
+    if (noop.filesystem != recovered.filesystem or retained_file_metadata(work, after) != after
+            or {name: after[name] for name in before} != before):
+        raise h.HarnessError('bzip2 recovery and the subsequent no-op must retain the build and recovered streams')
+    return {'refresh': witness, 'recovered_streams': BZIP2_RECOVERED_SAMPLE, 'preserved': after}
+
+
 def blocked_install(step, work, files, install_command, retained):
     # zlib installs libraries and metadata first. A file at the empty header
     # directory makes the ignored mkdir and the subsequent copy both fail.
@@ -1804,6 +1859,13 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             'consumer-rebuild-run': CONSUMER_REBUILT,
             'consumer-noop': b'',
         })
+    bzip2_recover = project['id'] == BZIP2_RECOVERY_PROFILE
+    if bzip2_recover:
+        expected_steps += 5
+        expected_stdout.update(dict.fromkeys(
+            ('bzip2-recovery-tool-build', 'recover-missing-output', 'bzip2-recovery-tool-run',
+             'bzip2-recovery-tool-noop'), b''))
+        expected_stderr['bzip2-recovery-tool-run'] = BZIP2_RECOVERY_DIAGNOSTIC
     mixed_patch = project.get('mixed_patch', False)
     drivers = [(binary, ()) for binary in binaries]
     if mixed_patch:
@@ -1814,7 +1876,8 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             drivers.extend([(gnu, (candidate, gnu) * 2), (candidate, (gnu, candidate) * 2)])
         row['submake_probe_sha256'] = h.sha256_file(LUA_SUBMAKE)
     for index, (binary, children) in enumerate(drivers):
-        guard_gnu = (stop_on_unexpected_gnu or install_retry or zlib_consumer or mixed_patch) and index < 2
+        guard_gnu = (stop_on_unexpected_gnu or install_retry or zlib_consumer or mixed_patch
+                     or bzip2_recover) and index < 2
         h.reset_workspace(case, runtime, binary)
         environment = h.clean_environment(runtime, environment_plan)
         command = [str(runtime / 'bin/make'), *project.get('args', plan['args']), project['target']]
@@ -2025,6 +2088,9 @@ def campaign(project, fixture, runtime, binaries, plan, parts, *, stop_on_unexpe
             if renamed_package:
                 run['renamed_package_recovery'] = gnu_make_renamed_package_retry(
                     step, project, runtime / 'work', steps[-1].filesystem, smoke, noop_observation, command)
+            if bzip2_recover:
+                run['recovery_tool_witness'] = bzip2_recovery_tool_refresh(
+                    step, runtime / 'work', smoke.filesystem, command)
         except (h.HarnessError, OSError, ValueError) as error:
             run['errors'].append(str(error))
             if guard_gnu:
