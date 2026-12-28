@@ -2825,13 +2825,26 @@ impl Database {
             let names = if scan {
                 let mut names = Vec::new();
                 let mut size = 0usize;
+                let mut push_name = |name: Vec<u8>, wait_before| {
+                    size = size.saturating_add(name.len() + 1);
+                    if wait_before {
+                        size = size.saturating_add(b".WAIT".len() + 1);
+                        names.push((b".WAIT".to_vec(), true));
+                    }
+                    if size > MAX_OUTPUT {
+                        return Err(ExpandError::ExpansionLimit);
+                    }
+                    names.push((name, false));
+                    Ok(())
+                };
                 let mode = if skip_wait_history {
                     crate::filenames::FilenameMode::Prerequisites
                 } else {
                     crate::filenames::FilenameMode::Rule
                 };
+                let mut pending_wait = false;
                 for event in crate::filenames::sequence_events(bytes, ARCHIVES, mode) {
-                    let (mut name, wait_barrier) = match event {
+                    let mut name = match event {
                         crate::filenames::FilenameEvent::Name {
                             mut name,
                             emit,
@@ -2843,43 +2856,48 @@ impl Database {
                             if !emit {
                                 continue;
                             }
-                            (name, false)
+                            name
                         }
-                        crate::filenames::FilenameEvent::Wait => (b".WAIT".to_vec(), true),
+                        crate::filenames::FilenameEvent::Wait => {
+                            pending_wait = true;
+                            continue;
+                        }
                     };
                     if name.starts_with(b"~") {
                         name = self.rule_tilde(&name, context)?.into_owned();
                     }
                     let glob = name.iter().any(|b| matches!(b, b'*' | b'?' | b'['));
-                    if glob {
-                        let effect = if ARCHIVES && crate::filenames::archive_parts(&name).is_some()
-                        {
-                            FilesystemEffect::ArchiveGlob(&name)
-                        } else {
-                            FilesystemEffect::RuleGlob(&name)
-                        };
-                        let result = context
-                            .perform_filesystem(effect)
-                            .ok_or_else(|| ExpandError::Unsupported(b"rule wildcard".to_vec()))?
-                            .map_err(|error| match error {
-                                FilesystemError::Caller(message) => ExpandError::FileError(message),
-                                FilesystemError::Unlocated(message) => {
-                                    ExpandError::UnlocatedError(message)
-                                }
-                            })?;
-                        for name in result.split(|&b| b == 0).filter(|name| !name.is_empty()) {
-                            size = size.saturating_add(name.len() + 1);
-                            if size > MAX_OUTPUT {
-                                return Err(ExpandError::ExpansionLimit);
+                    if !glob {
+                        push_name(name, std::mem::take(&mut pending_wait))?;
+                        continue;
+                    }
+                    let archive = ARCHIVES && crate::filenames::archive_parts(&name).is_some();
+                    let first_fallback = std::cell::Cell::new((!archive).then_some(0));
+                    let effect = match (archive, pending_wait) {
+                        (true, true) => FilesystemEffect::ArchiveGlobWithFirstFallback {
+                            pattern: &name,
+                            first_fallback: &first_fallback,
+                        },
+                        (true, false) => FilesystemEffect::ArchiveGlob(&name),
+                        (false, _) => FilesystemEffect::RuleGlob(&name),
+                    };
+                    let result = context
+                        .perform_filesystem(effect)
+                        .ok_or_else(|| ExpandError::Unsupported(b"rule wildcard".to_vec()))?
+                        .map_err(|error| match error {
+                            FilesystemError::Caller(message) => ExpandError::FileError(message),
+                            FilesystemError::Unlocated(message) => {
+                                ExpandError::UnlocatedError(message)
                             }
-                            names.push((name.to_vec(), false));
-                        }
-                    } else {
-                        size = size.saturating_add(name.len() + 1);
-                        if size > MAX_OUTPUT {
-                            return Err(ExpandError::ExpansionLimit);
-                        }
-                        names.push((name, wait_barrier));
+                        })?;
+                    for (index, name) in result
+                        .split(|&b| b == 0)
+                        .filter(|name| !name.is_empty())
+                        .enumerate()
+                    {
+                        let wait_before = first_fallback.get() == Some(index)
+                            && std::mem::take(&mut pending_wait);
+                        push_name(name.to_vec(), wait_before)?;
                     }
                 }
                 Some(names)

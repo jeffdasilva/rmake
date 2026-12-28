@@ -16266,7 +16266,7 @@ impl Engine {
         if start == part.len() {
             return Ok(ImplicitFilenames::Expanded(Vec::new()));
         }
-        self.implicit_filename(&part[start..], occurrence.order_only, None)
+        self.implicit_filename(&part[start..], occurrence.order_only, None, None)
     }
 
     fn implicit_filename(
@@ -16274,6 +16274,7 @@ impl Engine {
         name: &[u8],
         order_only: bool,
         directory: Option<&[u8]>,
+        first_fallback: Option<&std::cell::Cell<Option<usize>>>,
     ) -> Result<ImplicitFilenames, ExpandError> {
         let name = rmake_core::filenames::without_dot_prefix(name);
         let name = if name.starts_with(b"~") {
@@ -16324,10 +16325,18 @@ impl Engine {
         if !name.iter().any(|byte| matches!(byte, b'*' | b'?' | b'[')) {
             return Ok(ImplicitFilenames::Single(prerequisite(name)));
         }
-        let effect = if rmake_core::filenames::archive_parts(name).is_some() {
-            rmake_core::diagnostic::FilesystemEffect::ArchiveGlob(name)
-        } else {
-            rmake_core::diagnostic::FilesystemEffect::RuleGlob(name)
+        use rmake_core::diagnostic::FilesystemEffect;
+        let archive = rmake_core::filenames::archive_parts(name).is_some();
+        let effect = match (archive, first_fallback) {
+            (true, Some(first_fallback)) => {
+                first_fallback.set(None);
+                FilesystemEffect::ArchiveGlobWithFirstFallback {
+                    pattern: name,
+                    first_fallback,
+                }
+            }
+            (true, None) => FilesystemEffect::ArchiveGlob(name),
+            (false, _) => FilesystemEffect::RuleGlob(name),
         };
         let bytes = self
             .filesystem
@@ -16366,26 +16375,35 @@ impl Engine {
             (normal.as_ref(), *order_only),
             (order.unwrap_or_default(), true),
         ] {
+            // A barrier belongs to this word and order partition. Matched
+            // archive members leave it pending for the next ordinary name.
+            let mut pending_wait = false;
             for (name, wait_barrier) in rmake_core::filenames::prerequisite_sequence(text) {
                 if wait_barrier {
-                    // A barrier belongs to this partition. It has no filename
-                    // to intern or directory prefix to restore.
-                    result.push(Dependency {
-                        name,
-                        order_only: role,
-                        hidden: false,
-                        literal_wait: false,
-                    });
+                    pending_wait = true;
                     continue;
                 }
-                match self.implicit_filename(&name, role, directory)? {
+                let start = result.len();
+                let first_fallback = pending_wait.then(|| std::cell::Cell::new(Some(0)));
+                match self.implicit_filename(&name, role, directory, first_fallback.as_ref())? {
                     ImplicitFilenames::Single(name) => result.push(name),
                     ImplicitFilenames::Expanded(names) => result.extend(names),
                 }
+                if let Some(index) = first_fallback.and_then(std::cell::Cell::into_inner)
+                    && start + index < result.len()
+                {
+                    result.insert(
+                        start + index,
+                        Dependency {
+                            name: b".WAIT".to_vec(),
+                            order_only: role,
+                            hidden: false,
+                            literal_wait: false,
+                        },
+                    );
+                    pending_wait = false;
+                }
             }
-            // Each secondary-expanded word and its order-only partition
-            // are parsed separately. A marker cannot escape either.
-            Self::trim_implicit_waits(&mut result);
         }
         if order.is_some() {
             *order_only = true;

@@ -291,7 +291,18 @@ impl<O> Wildcard<O> {
     /// Rule declarations keep complete archive-member names, unlike GNU's
     /// non-interned wildcard function. NUL delimiters preserve filename bytes.
     pub fn archive_rule(&mut self, pattern: &[u8]) -> Result<Vec<u8>, FilesystemError> {
+        self.archive_rule_with_first_fallback(pattern, None)
+    }
+
+    pub(crate) fn archive_rule_with_first_fallback(
+        &mut self,
+        pattern: &[u8],
+        first_fallback: Option<&std::cell::Cell<Option<usize>>>,
+    ) -> Result<Vec<u8>, FilesystemError> {
         let Some((path, member)) = rmake_core::filenames::archive_parts(pattern) else {
+            if let Some(first_fallback) = first_fallback {
+                first_fallback.set(Some(0));
+            }
             return Ok(pattern.to_vec());
         };
         let mut paths = if path.iter().any(|b| matches!(b, b'*' | b'?' | b'[')) {
@@ -303,6 +314,7 @@ impl<O> Wildcard<O> {
             paths.push(path.to_vec());
         }
         let mut output = Vec::new();
+        let mut result_count = 0;
         for path in paths {
             let mut names = Vec::new();
             let mut bytes = 0usize;
@@ -327,10 +339,16 @@ impl<O> Wildcard<O> {
                 })?;
             }
             if names.is_empty() {
+                if let Some(first_fallback) = first_fallback
+                    && first_fallback.get().is_none()
+                {
+                    first_fallback.set(Some(result_count));
+                }
                 names.push(member.to_vec());
             } else {
                 names.sort_unstable();
             }
+            result_count += names.len();
             for member in names {
                 if output
                     .len()
