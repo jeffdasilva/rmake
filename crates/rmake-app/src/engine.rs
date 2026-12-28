@@ -11511,10 +11511,10 @@ impl Engine {
             .unwrap_or_default();
         outcome.fatal |= cleanup_fatal || self.interrupt.is_some();
         let mut all_recursive = !job.continuation.flow.has_ordinary();
-        let (completed_permit, continued) = if command_question {
+        let (completed_permit, continued, touch) = if command_question {
             outcome.question_outdated = true;
             failed |= cleanup_fatal;
-            (job.continuation.permit.take(), false)
+            (job.continuation.permit.take(), false, TouchCompletion::None)
         } else if !failed {
             let (execution, permit) =
                 self.continue_recipe(&target, job.continuation, job.phony, job.before, true);
@@ -11526,9 +11526,9 @@ impl Engine {
                 failed = true;
                 outcome.fatal = true;
             }
-            (permit, execution.pending)
+            (permit, execution.pending, execution.touch)
         } else {
-            (job.continuation.permit.take(), false)
+            (job.continuation.permit.take(), false, TouchCompletion::None)
         };
         if let Some(buffer) = output {
             if outcome.fatal && self.interrupt.is_none() {
@@ -11574,6 +11574,13 @@ impl Engine {
                     .is_none_or(|group| group.implicit)
             {
                 outcome.database_result = DatabaseResult::Simulated;
+            } else if touch != TouchCompletion::None
+                && !failed
+                && !self.remaking
+                && self.active_makefile_remake.is_none()
+                && outcome.completion == CompletionTime::AssumeNew
+            {
+                outcome.database_result = DatabaseResult::TouchedTarget;
             }
         }
         // Inspect archive metadata only after the last command exits. A child
@@ -11687,7 +11694,7 @@ impl Engine {
             self.modified(&target)
         };
         outcome.search_after_update = self.update_search_pending(&target, job.phony, all_recursive);
-        if !job.phony && !pending {
+        if !job.phony && !pending && outcome.database_result != DatabaseResult::TouchedTarget {
             self.database_unchecked_times
                 .borrow_mut()
                 .insert(target.clone());
@@ -23384,7 +23391,6 @@ impl Engine {
                     outcome.database_result = DatabaseResult::SimulatedQuery;
                 } else if execution.touch != TouchCompletion::None
                     && !self.remaking
-                    && !self.parallel_graph()
                     && execution.status == Status::Success
                     && outcome.completion == CompletionTime::AssumeNew
                 {
