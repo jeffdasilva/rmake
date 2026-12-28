@@ -181,7 +181,10 @@ name in place. The first nested freshness inspection of a tentative
 `VPATH` secondary compares its searched timestamp and prerequisites
 before an ordinary visit chooses the file's final name and timestamp.
 A serial dry run makes the same choice for automatic variables and later
-consumers without changing the file on disk.
+consumers without changing the file on disk. Comparing the searched clock
+can defer secondary expansion until a later edge requests the recipe. If an
+earlier edge already expanded the prerequisites, the recipe inherits the
+later edge's scope while the expanded prerequisites keep their first values.
 Later consumers use that recorded timestamp for their own comparisons.
 Parallel updates can observe searched clocks while the job queue and
 suspended updates are idle. In an ordinary parallel build, a consumer
