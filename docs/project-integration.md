@@ -139,6 +139,14 @@ The serial [zlib 1.3.2](https://zlib.net/) profile watches `adler32.o`, `libz.a`
 and `minigzip`, then checks a compression/decompression round trip. Both serial
 profiles append an original comment to their watched header to trigger a rebuild.
 
+The serial zlib profile also stages the static archive, headers, manual, and
+pkg-config file in a disposable `DESTDIR`. A directory blocks the final
+`zlib.pc` removal. The upstream uninstall must remove the other four files
+before reporting the obstruction. Removing the blocker and restoring the
+original pkg-config file lets a second uninstall finish in the same stage.
+Reinstall must reproduce the full package while preserving the build and
+an unrelated staged file.
+
 The parallel static zlib profile builds position-independent objects with
 `-O0 -g0 -fPIC`. After the header rebuild and compression check, the runner
 removes only `libz.a` from the disposable build. The next `static` invocation
