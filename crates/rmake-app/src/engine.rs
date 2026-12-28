@@ -7513,7 +7513,7 @@ impl Engine {
             let shared_recipe = if shared_parent.is_some() {
                 SharedRecipe::Waiting
             } else if entered_running
-                && self.parallel_gpath_goal(&goal)
+                && self.ordinary_parallel_goal(&goal)
                 && self
                     .file_traversals
                     .visit(self.aliases.resolve(&goal))
@@ -7639,10 +7639,8 @@ impl Engine {
                     if self.options.question {
                         self.ordinary_queries.record(outcome.first_branch_verdict);
                     }
-                    if !self.pending(&goal.name)
-                        && !self.queued_query_tail(&goal.name)
-                        && (outcome.late_input_failed || self.options.question)
-                    {
+                    let settled = !self.pending(&goal.name) && !self.queued_query_tail(&goal.name);
+                    if settled && (outcome.late_input_failed || self.options.question) {
                         failed |= outcome.failed;
                         self.ordinary_queries.record(outcome.goal_verdict());
                     }
@@ -7656,9 +7654,7 @@ impl Engine {
                     // A goal that settled without running a command still
                     // needs its summary in the final scan. Keep any repeated
                     // goal after that summary in command-line order.
-                    ready_summary |= !self.gpath_dirs.is_empty()
-                        && !goal.started_command
-                        && !self.pending(&goal.name);
+                    ready_summary |= settled && !goal.started_command;
                 } else if self.debug_pass != last_goal_pass
                     && let Some(outcome) = self.shared_recipe_visit(goal, ready_summary)
                 {
@@ -12175,7 +12171,7 @@ impl Engine {
                 && name.len() > request.len()
                 && !reopened_phony
                 && self.ordinary_implicit_update()
-                && (!self.parallel_graph() || self.parallel_gpath_goal(request))
+                && (!self.parallel_graph() || self.parallel_search_goal(request))
                 && !self.special(b".PHONY", &name, false)
                 && self.vpath_searchable(&name)
                 && !self.path_observations.contains_key(&name)
@@ -13629,12 +13625,16 @@ impl Engine {
     }
 
     fn late_goal_merge_owners(&self, from: &[u8], to: &[u8]) -> Option<MergedGoalOwners> {
+        let eligible = if self.parallel_graph() {
+            self.parallel_search_goal(from)
+        } else {
+            self.gpath_match(from, to)
+        };
         // A prior terminal verdict can stop GNU's completion-time search
         // without stopping subsequent goals under keep-going.
         if self.remaking
-            || (self.parallel_graph() && !self.parallel_gpath_goal(from))
+            || !eligible
             || self.ordinary_queries.first_verdict.is_some()
-            || !self.gpath_match(from, to)
             || self.aliases.contains(to)
             || rmake_core::filenames::archive_parts(from).is_some()
             || rmake_core::filenames::archive_parts(to).is_some()
@@ -13678,9 +13678,9 @@ impl Engine {
         {
             return None;
         }
-        // The queued source keeps its success and adopts the new name. The
-        // destination keeps its own update result, including an earlier
-        // successful visit of an existing file without a recipe.
+        // The queued source keeps its success. The destination keeps its
+        // own update result, including an earlier successful visit of an
+        // existing file without a recipe.
         Some(MergedGoalOwners {
             source,
             destination,
@@ -13721,28 +13721,30 @@ impl Engine {
         }
     }
 
-    // An ordinary command-line goal can leave its output under a permanent
-    // search path. Observe the finished recipe at that goal's own position
-    // so later consumers see the chosen name before their next visit.
-    fn parallel_gpath_goal(&self, goal: &[u8]) -> bool {
-        if self.gpath_dirs.is_empty()
-            || !self.parallel_graph()
+    fn ordinary_parallel_goal(&self, goal: &[u8]) -> bool {
+        if !self.parallel_graph()
             || !self.ordinary_implicit_update()
             || self.assumptions.is_some()
-            || !self.vpath_searchable(goal)
             || !self.has_requested_goal_name(goal)
         {
             return false;
         }
         let name = self.aliases.resolve(goal);
         rmake_core::filenames::archive_parts(name).is_none()
-            && self.database.rules.get(name).is_some_and(|r| {
-                r.double_colon.is_none() && r.group.is_none() && r.implicit_pattern.is_none()
+            && self.database.rules.get(name).is_some_and(|rule| {
+                rule.double_colon.is_none()
+                    && rule.group.is_none()
+                    && rule.implicit_pattern.is_none()
             })
             && !self.special(b".PHONY", name, false)
-            && self
-                .implicit_vpath_directories(goal)
-                .any(|directory| self.gpath_dirs.contains(directory))
+    }
+
+    // Observe the completed file at its own position in the goal scan.
+    // A later client may already need the result of a tentative search.
+    fn parallel_search_goal(&self, goal: &[u8]) -> bool {
+        self.vpath_searchable(goal)
+            && self.ordinary_parallel_goal(goal)
+            && self.implicit_vpath_directories(goal).next().is_some()
     }
 
     fn plain_completed_parallel_goal(&self, target: &[u8], outcome: Outcome) -> bool {
@@ -13754,7 +13756,7 @@ impl Engine {
             return false;
         }
         if outcome.search_after_update {
-            return self.parallel_gpath_goal(target);
+            return self.parallel_search_goal(target);
         }
         self.plain_implicit_basename(target)
             && self.plain_implicit_history_allowed()
@@ -13889,7 +13891,11 @@ impl Engine {
                                 outcome.database_result = DatabaseResult::MergedVisitedFile;
                                 retire_visited_source = true;
                             }
-                            self.record_merged_goal_reports(owners, &name);
+                            // A tentative lookup can join an existing file after
+                            // the recipe finishes. The source goal retains its
+                            // original spelling unless GPATH made it permanent.
+                            let reported = if permanent { name.as_slice() } else { target };
+                            self.record_merged_goal_reports(owners, reported);
                         }
                         if unvisited && !outcome.failed {
                             outcome.database_result = DatabaseResult::MergedUnvisitedFile;
@@ -13897,7 +13903,7 @@ impl Engine {
                         self.file_traversals.set_outcome(&name, outcome);
                         // A fresh GPATH rename preserves the current pass's
                         // consideration of the file under its permanent name.
-                        if (!self.parallel_graph() || self.parallel_gpath_goal(target))
+                        if (!self.parallel_graph() || self.parallel_search_goal(target))
                             && self.ordinary_implicit_update()
                             && permanent
                             && !self.aliases.merged(target)
@@ -17899,8 +17905,7 @@ impl Engine {
         let considered = if merged_search
             || (considering_name != target
                 && self.aliases.merged(considering_name)
-                && self.gpath_match(considering_name, target)
-                && self.parallel_gpath_goal(considering_name))
+                && self.parallel_search_goal(considering_name))
         {
             considering_name
         } else {
