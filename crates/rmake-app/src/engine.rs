@@ -21371,6 +21371,17 @@ impl Engine {
                                 child.ran && child.failed && !child.fatal && !child.blocked
                             })
                 });
+            // A named query can also reach the first deferred input of a
+            // missing implicit makefile after a real optional worker fails.
+            let finish_named_query = !self.parallel_makefile_remakes
+                && !self.forced_query_stop
+                && state.depth == 0
+                && state.before.is_none()
+                && state.branch.is_none()
+                && state.group.is_none()
+                && state.rule.implicit_pattern.is_some()
+                && self.makefile_names.contains(target)
+                && state.outcome.ran;
             let finish_optional_pass = self.remaking
                 && self.optional_remake()
                 && (!stopped_remake || own_optional_failure)
@@ -21378,7 +21389,7 @@ impl Engine {
                 && state.outcome.failed
                 && !state.outcome.fatal
                 && (!self.options.keep_going || own_optional_failure)
-                && !self.options.question
+                && (!self.options.question || finish_named_query)
                 && self.graph_abort.is_none()
                 && self.shutdown.get() == Shutdown::Running;
             if finish_optional_pass && !state.optional_tail_deferred {
