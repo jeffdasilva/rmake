@@ -1,0 +1,12 @@
+id = "lazy-record-peer-cycle-repeat-serial-control"
+requirement = "rules.lazy-records"
+candidate = "required"
+description = "Serial peer cycle visits the prerequisite in one pass"
+provenance = "Original rmake fixture with a delayed prerequisite worker and a visible completion marker."
+args = ["-rR", "--no-print-directory", "-j1", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = ""
+stderr = "make: Circular all <- all dependency dropped.\ninput complete\n"

@@ -1,0 +1,12 @@
+id = "lazy-record-peer-cycle-repeat-parallel"
+requirement = "rules.lazy-records"
+candidate = "required"
+description = "Parallel peer cycle repeats after a prerequisite worker completes"
+provenance = "Original rmake fixture with a delayed prerequisite worker and a visible completion marker."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = ""
+stderr = "make: Circular all <- all dependency dropped.\ninput complete\nmake: Circular all <- all dependency dropped.\n"
