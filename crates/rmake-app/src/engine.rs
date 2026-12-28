@@ -9677,12 +9677,15 @@ impl Engine {
             .and_then(|(_, time)| *time))
     }
 
-    fn secondary_input(&self, target: &[u8]) -> bool {
-        (self.special(b".SECONDARY", target, false)
+    fn marked_secondary(&self, target: &[u8]) -> bool {
+        self.special(b".SECONDARY", target, false)
             || (self.intermediate_policy.all_secondary
                 && self.intermediate_policy.read_time_file(target)
-                && !self.special_for_rule(b".NOTINTERMEDIATE", target)))
-            && self.plain_intermediate_input(target)
+                && !self.special_for_rule(b".NOTINTERMEDIATE", target))
+    }
+
+    fn secondary_input(&self, target: &[u8]) -> bool {
+        self.marked_secondary(target) && self.plain_intermediate_input(target)
     }
 
     fn plain_intermediate_input(&self, target: &[u8]) -> bool {
@@ -9712,11 +9715,13 @@ impl Engine {
     }
 
     // With no search path, an explicit recipe settles the input's identity
-    // even when implicit rules are enabled. A forced rebuild still needs
-    // its ordinary update pass.
+    // even when implicit rules are enabled. A forced or assumed update
+    // of a prerequisite still allows this file to retain its own clock.
     fn local_secondary_rule(&self, name: &[u8]) -> bool {
-        self.local_implicit_context()
-            && !self.always_make()
+        self.no_implicit_search_paths()
+            && self.assumed_time(name).is_none()
+            && !self.options.check_symlink_times
+            && self.shuffle.preserves_order()
             && self.has_explicit_recipe(name)
             && !self.special(b".PHONY", name, false)
     }
@@ -9756,8 +9761,8 @@ impl Engine {
             && (!self.has_requested_goal_name(target)
                 || (self.has_explicit_recipe(target)
                     && self.update_queue_is_idle()
-                    && self.assumptions.is_none()
-                    && !self.always_make()
+                    && (self.local_secondary_rule(target)
+                        || (self.assumptions.is_none() && !self.always_make()))
                     && (!self.file_traversals.has_outcome(target)
                         || self.file_traversals.visit(target).is_some_and(|visit| {
                             visit.existing_intermediate == Some(false) && (visit.parent.is_some() || self.local_secondary_rule(target))
@@ -9863,9 +9868,29 @@ impl Engine {
             })
     }
 
+    // The assumed age can answer the first inspection without selecting
+    // the parent that will actually update a shared secondary.
+    fn can_defer_local_secondary(&self, name: &[u8]) -> bool {
+        self.no_implicit_search_paths()
+            && !self.options.check_symlink_times
+            && self.shuffle.preserves_order()
+            && !self.always_make()
+            && self.update_queue_is_idle()
+            && self.active_makefile_remake.is_none()
+            && self.database.rules.get(name).is_some_and(|rule| {
+                rule.double_colon.is_none()
+                    && rule.group.is_none()
+                    && !rule.default_recipe
+                    && (self.marked_secondary(name)
+                        || rule.dependencies.iter().any(|input| {
+                            !input.is_wait_barrier() && self.secondary_input(&input.name)
+                        }))
+            })
+    }
+
     // A separately named goal is still an intermediate during the
-    // query's update pass. Its exemption from cleanup is independent.
-    fn newer_query_intermediate(
+    // update pass. Its exemption from cleanup is independent.
+    fn newer_assumed_intermediate(
         &self,
         name: &[u8],
         comparison: Option<SystemTime>,
@@ -10329,7 +10354,12 @@ impl Engine {
             || (aliased_secondary && !build_named_alias)
             || (self.ignores_file_rules(parent.target)
                 && self.inspect_as_intermediate(target)
-                && !self.special(b".PHONY", target, false));
+                && !self.special(b".PHONY", target, false)
+                // An existing local secondary already observed by a sibling
+                // now gets an ordinary visit, even through an assumed-old edge.
+                && !(self.idle_local_secondary(target)
+                    && self.secondary_input(target)
+                    && self.file_traversals.visit(target).is_some_and(|visit| visit.existing_intermediate == Some(true))));
         // A newer intermediate is sufficient. For an older one, inspect
         // the inputs against this parent's timestamp, not the child's.
         // A simulated touch can leave the original clock on the outcome.
@@ -18137,7 +18167,7 @@ impl Engine {
             let inspected_missing =
                 visit.existing_intermediate.is_none() && self.idle_local_secondary(target);
             if (visit.existing_intermediate != Some(true) && !inspected_missing)
-                || self.always_make()
+                || (self.always_make() && !self.local_secondary_rule(target))
                 || !self.secondary_input(target)
                 || parent.branch.is_some()
                 || !self.marked_intermediate(parent.target)
@@ -18161,10 +18191,9 @@ impl Engine {
                 && !self.remaking
                 && self.active_makefile_remake.is_none()
                 && self.searched_secondary_rule_allowed(target)
-                && self.assumptions.is_none()
                 && !self.options.check_symlink_times
                 && self.shuffle.preserves_order()
-                && (self.secondary_search_route_supported(target)
+                && ((self.assumptions.is_none() && self.secondary_search_route_supported(target))
                     || self.local_secondary_rule(target))
                 && !self.aliases.contains_source_or_destination(target)
                 && matches!(self.path_observations.get(target), Some(Some((_, Some(_)))));
@@ -22542,14 +22571,14 @@ impl Engine {
             };
             return (outcome, false);
         }
-        // A newer -W clock answers the freshness check. Defer the
-        // intermediate's rules so its query verdict can stop that pass
-        // before a later recursive line runs.
+        // A newer -W clock answers the freshness check. Wait for the
+        // update pass to visit the rules and select the recipe scope.
+        // A query can then stop before a later recursive line runs.
         if first
-            && self.options.question
             && !self.remaking
             && !self.forced_query_stop
-            && let Some(time) = self.newer_query_intermediate(dependency, state.comparison)
+            && let Some(time) = self.newer_assumed_intermediate(dependency, state.comparison)
+            && (self.options.question || self.can_defer_local_secondary(dependency))
         {
             if !occurrence.order_only {
                 state.stale = true;
@@ -22567,7 +22596,7 @@ impl Engine {
                     index,
                     // A serial visit settles the file before the next
                     // occurrence. Parallel visits can still be running.
-                    visit: if self.parallel_graph() {
+                    visit: if self.parallel_graph() || !self.options.question {
                         BuildVisit::Ordinary
                     } else {
                         BuildVisit::DeferredQuery
@@ -22738,7 +22767,11 @@ impl Engine {
                             },
                         });
                 }
-                if !occurrence.order_only && (child.time.is_none() || child.time > state.comparison)
+                // A dry run may leave an intermediate absent. Its simulated
+                // completion cannot overtake the newest possible parent.
+                if !occurrence.order_only
+                    && (child.time.is_none() || child.time > state.comparison)
+                    && !self.matches_newest_parent(state.comparison, child)
                 {
                     state.stale = true;
                 }
@@ -23103,6 +23136,15 @@ impl Engine {
         self.always_make() || self.prerequisite_timestamp_stale(name, before, child)
     }
 
+    fn matches_newest_parent(&self, before: Option<SystemTime>, child: Outcome) -> bool {
+        (child.completion == CompletionTime::AssumeNew
+            || (child.completion == CompletionTime::AssumeNewPhony && child.time == before))
+            && self
+                .assumptions
+                .as_ref()
+                .is_some_and(|files| files.is_new_time(before))
+    }
+
     fn prerequisite_timestamp_stale(
         &self,
         name: &[u8],
@@ -23120,7 +23162,7 @@ impl Engine {
             && before.is_some()
             && !self.remaking
             && self.active_makefile_remake.is_none()
-            && self.assumptions.is_none()
+            && (self.assumptions.is_none() || self.local_secondary_rule(name))
             && self.secondary_input(name)
             && self.has_explicit_recipe(name)
             && !self.special(b".PHONY", name, false)
@@ -23137,13 +23179,7 @@ impl Engine {
         if before.is_some() && child.time.is_none() && self.completed_intermediate(name) {
             return false;
         }
-        if (child.completion == CompletionTime::AssumeNew
-            || (child.completion == CompletionTime::AssumeNewPhony && child.time == before))
-            && self
-                .assumptions
-                .as_ref()
-                .is_some_and(|files| files.is_new_time(before))
-        {
+        if self.matches_newest_parent(before, child) {
             // A simulated ordinary update and a phony input retaining
             // its -W clock cannot overtake an explicitly newest parent.
             return false;
