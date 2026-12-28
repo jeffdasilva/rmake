@@ -1708,6 +1708,61 @@ fn nested_vpath_secondary_is_inspected_before_its_first_ordinary_visit() {
 }
 
 #[test]
+fn dry_run_inspects_a_tentative_vpath_secondary_before_updating_consumers() {
+    for (leaf_time, stdout, events) in [
+        (
+            5,
+            ":\n:\n:\n:\n:\n",
+            "leaf=leaf seed seed\nmid=x leaf leaf\nmid=y leaf leaf\nout x y x y\nother y y\n",
+        ),
+        (
+            15,
+            "rmake: 'out' is up to date.\n:\n:\n",
+            "mid=y src/leaf src/leaf\nother y y\n",
+        ),
+    ] {
+        for options in ["-n", "-kn", "-nj1"] {
+            let project = Project::new(
+                b"VPATH = src\n.SECONDARY: x y leaf\n\
+                   out: x y ; @$(file >>events,out $^ $?):\n\
+                   other: y ; @$(file >>events,other $^ $?):\n\
+                   x y: leaf ; @$(file >>events,mid=$@ $^ $?):\n\
+                   leaf: seed ; @$(file >>events,leaf=$@ $^ $?):\n",
+            );
+            fs::create_dir(project.0.join("src")).unwrap();
+            for (name, clock) in [
+                ("out", 20),
+                ("other", 12),
+                ("seed", 10),
+                ("src/leaf", leaf_time),
+            ] {
+                project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+            }
+            let searched_leaf = project.0.join("src/leaf");
+            let observed = fs::metadata(&searched_leaf).unwrap().modified().unwrap();
+
+            let result = project
+                .command()
+                .args([options, "out", "other"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(0), "{result:?}");
+            assert!(result.stderr.is_empty(), "{result:?}");
+            assert_eq!(result.stdout, stdout.as_bytes());
+            assert_eq!(
+                fs::read(project.0.join("events")).unwrap(),
+                events.as_bytes()
+            );
+            assert_eq!(
+                fs::metadata(searched_leaf).unwrap().modified().unwrap(),
+                observed
+            );
+            assert!(!project.0.join("leaf").exists());
+        }
+    }
+}
+
+#[test]
 fn parallel_searched_secondaries_settle_before_their_consumers() {
     for (route, first_clock, leaf, first_goal) in [
         ("VPATH = src\n", 20, "leaf", None),
