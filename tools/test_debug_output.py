@@ -268,8 +268,33 @@ class DebugOutputTests(unittest.TestCase):
 
     def test_static_inventory_and_retained_history_hashes(self):
         models = d.models()
-        self.assertEqual(len(models), 1050)
-        self.assertEqual(len({model.id for model in models}), 1050)
+        model_ids = {model.id for model in models}
+        self.assertEqual(len(models), 1071)
+        self.assertEqual(len(model_ids), 1071)
+        self.assertIn('debug-remake-grouped-touch-continuation-skips-after-owner', model_ids)
+        self.assertIn('debug-remake-grouped-touch-continuation-finishes-before-owner', model_ids)
+        self.assertIn('debug-remake-grouped-dry-touch-continuation-simulates-touch', model_ids)
+        self.assertIn('debug-remake-grouped-wait-reverse-required-worker-failure', model_ids)
+        self.assertIn('debug-remake-grouped-wait-forward-retained-optional-failure', model_ids)
+        self.assertIn('debug-remake-grouped-wait-reverse-chain-resumes-at-consumer', model_ids)
+        self.assertIn('debug-remake-grouped-query-touch-interdependent-cycle-required-report', model_ids)
+        self.assertIn('debug-remake-grouped-touch-interdependent-optional-failure', model_ids)
+        self.assertIn('debug-remake-grouped-dry-touch-interdependent-held-success', model_ids)
+        self.assertIn('debug-remake-grouped-touch-interdependent-cycle-failed-edge', model_ids)
+        self.assertIn('debug-remake-grouped-touch-overlapping-required-failure-owner-first', model_ids)
+        self.assertIn('debug-remake-grouped-touch-overlapping-required-failure-tail-first', model_ids)
+        self.assertIn('debug-remake-grouped-dry-touch-overlapping-success-owner-first', model_ids)
+        self.assertIn('debug-remake-grouped-touch-overlapping-optional-failed-prerequisite', model_ids)
+        self.assertIn('debug-remake-grouped-touch-dependent-tail-prunes-owner', model_ids)
+        self.assertIn('debug-remake-recipe-less-grouped-double-touch-reread', model_ids)
+        self.assertTrue({
+            'debug-remake-nested-optional-group-touch-completion',
+            'debug-remake-nested-optional-group-touch-wait',
+            'debug-remake-nested-required-group-double-dry-touch',
+        }.issubset(model_ids))
+        self.assertEqual({m.id for m in models if m.id.startswith('debug-remake-required-write-before-')},
+                         {'debug-remake-required-write-before-optional-dispatch-stopping',
+                          'debug-remake-required-write-before-optional-dispatch-blocked'})
         self.assertEqual(sum(m.id.startswith('debug-old-file-') for m in models), 10)
         self.assertEqual(sum(m.id.startswith('debug-phony-assumed-') for m in models), 13)
         self.assertEqual(sum(m.id.startswith('debug-newer-query-') for m in models), 11)

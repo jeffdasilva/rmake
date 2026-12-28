@@ -788,6 +788,81 @@ the recipe began. The [restored grouped owner](../tests/cases/include-remake-run
 and [repeated ordinary source](../tests/cases/include-remake-running-source-plain-repeat/Makefile)
 check both restart outcomes during an active write.
 
+A parallel remake can start a grouped recipe through a prerequisite of an
+earlier required include. When a later read names the other member on the
+command line, its touch mode applies as the running recipe finishes. The
+[nested optional query and touch case](../tests/cases/include-remake-nested-optional-group-touch-query-wait/Makefile)
+checks a real child beyond a `.WAIT` barrier, the completed recipe's owner,
+and the timestamps seen after rereading. The
+[required grouped double-colon case](../tests/cases/include-remake-nested-required-group-double-dry-touch/Makefile)
+checks the same completion order with dry-run and touch. Without a recipe on
+the earlier include, the [optional query case](../tests/cases/include-remake-nested-optional-group-touch-query-no-reread/Makefile)
+stays in the original pass. The [verbose models](../tests/debug-output/remake-cache-phase.toml)
+check the member visits across a running `.WAIT` prerequisite and a reaped
+grouped double-colon branch. A loaded unruled include can fall
+[before](../tests/cases/include-remake-group-touch-inert-read-before/Makefile)
+or [after](../tests/cases/include-remake-group-touch-inert-read-after/Makefile)
+the named read. A subsequent unruled read clears the mode before the peer
+finishes. An [additional unread grouped member](../tests/cases/include-remake-group-touch-unread-double-peer/Makefile)
+can share the same prerequisites. With a recipe-less earlier include
+under pure touch, the named grouped double-colon member keeps its physical
+file observation when the owner finishes with a logical touch clock. Its
+completed grouped update can trigger a reread when the peer is
+[rewritten at its original timestamp](../tests/cases/include-remake-recipe-less-grouped-double-touch-peer-current-clock/Makefile)
+or [removed](../tests/cases/include-remake-recipe-less-grouped-double-touch-required-removed/Makefile).
+The [question and touch control](../tests/cases/include-remake-recipe-less-grouped-double-query-touch-third-peer/Makefile)
+stays in the original pass after the grouped recipe changes the named
+file. A [trailing include with a recipe](../tests/cases/include-remake-grouped-touch-dependent-tail-current-clock/Makefile)
+can wait on the grouped owner through a normal or order-only prerequisite.
+Its other prerequisites are local files or phony leaves that run no recipe.
+Once that pass succeeds, pure touch uses the grouped member's completed
+read even at its original timestamp. If the trailing recipe fails, the
+[failing pass](../tests/cases/include-remake-grouped-query-touch-dependent-tail-kept-failure/Makefile)
+compares the peer timestamp sampled at reap with the timestamp from before
+the remakes. A later restoration preserves that comparison. The
+[unchanged sample control](../tests/cases/include-remake-grouped-touch-dependent-tail-failure-current-clock/Makefile)
+also checks a failed optional tail that retimes its own file.
+Trailing includes with ordinary explicit prerequisite graphs can share
+the remake queue with the grouped owner. An
+[independent prerequisite](../tests/cases/include-remake-grouped-touch-overlapping-prerequisite/Makefile)
+can run while the owner is held, and the trailing recipe waits for both.
+[Two trailing sources](../tests/cases/include-remake-grouped-touch-overlapping-trailing-sources/Makefile)
+can also enter the queue together after their common owner finishes.
+A recipe-less phony prerequisite can be declared by `.PHONY` alone.
+The held debug models exercise both completion orders for a failed required
+include under keep-going. When the optional named peer completes first,
+it ends the pass at its original clock. A required worker reaped under the
+retained mode then supplies a logical completion clock, even if its recipe
+leaves every makefile timestamp fixed. A stopped optional include waits for
+its already-running grouped prerequisite before reporting its own failure.
+Ordinary trailing sources can also depend on one another through normal
+or order-only prerequisites. The [reverse-order chain](../tests/cases/include-remake-grouped-touch-interdependent-reverse-same-clock/Makefile)
+reads three files before updating them in dependency order at their
+original clocks. The [kept failure](../tests/cases/include-remake-grouped-query-touch-interdependent-kept-failure/Makefile)
+reports the intermediary that depended on the failed optional read and
+rereads using the grouped peer's earlier sample. Held traces cover an
+optional failure while the owner is still running and a successful
+dependent read after both workers finish. A cycle control preserves the
+single dropped edge and the prerequisite visits before a stopped failure.
+A required read first reached through an optional source reports its
+cached failure with the original prerequisite's consumer when revisited.
+The same trailing-source graph preserves verbose visits across `.WAIT`
+barriers. The resumed prerequisite uses the depth of the consumer that
+reaches it. When a [required include opens the barrier](../tests/cases/include-remake-grouped-query-touch-wait-required-suffix-failure/Makefile)
+and starts a later optional source's recipe, GNU reports the recipe failure.
+If the optional recipe had already started independently, the required
+consumer reports the retained prerequisite failure. Held cases cover both
+orders and a reverse-read chain with multiple barriers.
+The [multi-command include](../tests/cases/include-remake-grouped-touch-overlapping-recipe-continuation/Makefile)
+continues through the worker queue in touch and dry-run/touch passes.
+A blocking reap waits for a completed recipe when an exited child starts
+another command. If the optional named member finishes first, its retained
+mode can skip the remaining commands. Held tests cover both completion
+orders and the simulated touch under dry-run.
+Question-mode passes retain their existing scheduling. GNU can remove an
+unchanged loaded include when query stops a continuation after a real
+child. That continuation behavior and inferred prerequisites remain open.
+
 Extend coverage of expanded source identities and combinations of load limits,
 grouped remakes, build modes and debug output. Tests now cover
 serial and parallel explicit grouped rules that restart after leaving a read peer

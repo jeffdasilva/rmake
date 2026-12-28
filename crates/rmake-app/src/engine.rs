@@ -690,6 +690,10 @@ impl MakefileModes {
         self.question && !self.dry_run && !self.touch
     }
 
+    fn only_touch(self) -> bool {
+        self.touch && !self.dry_run && !self.question
+    }
+
     fn check_update(self, outcome: Outcome) -> bool {
         !self.dry_run
             && !self.question
@@ -722,6 +726,7 @@ struct PendingMakefileRemake<'a> {
     duplicate: bool,
     active: bool,
     initial: Outcome,
+    grouped_touch_peer: Option<&'a [u8]>,
     trace_synthetic_reap: bool,
     optional_visit_settled: bool,
     same_clock_inline_optional_settled: bool,
@@ -1745,6 +1750,7 @@ enum BuildVisit {
     Ordinary,
     InitialGoal,
     NamedRemakeWithoutPoll,
+    RemakeAfterWait,
     GoalPassStart,
     RevisitPrerequisite,
     ObserveArchiveTime,
@@ -2200,6 +2206,7 @@ pub struct Engine {
     shutdown_launch_failure: RefCell<Option<FailedOwner>>,
     remaking: bool,
     parallel_makefile_remakes: bool,
+    grouped_touch_remake_owner: Option<Vec<u8>>,
     defer_stopped_remake_load: bool,
     active_makefile_remake: Option<MakefileRemake>,
     // A child owns its failure policy, but source-open diagnostics follow the
@@ -2811,6 +2818,7 @@ impl Engine {
             shutdown_launch_failure: RefCell::new(None),
             remaking: false,
             parallel_makefile_remakes: false,
+            grouped_touch_remake_owner: None,
             defer_stopped_remake_load: false,
             active_makefile_remake: None,
             remake_error_cursor: None,
@@ -5109,7 +5117,15 @@ impl Engine {
                 && !debug_before_remake.has(Mask::MAKEFILES)
                 && self.job_slots() > 1
                 && self.qualified_unrelated_assumption_dry_handoff(&read_files);
+            let (grouped_touch_peer, grouped_read_before_tail) =
+                if modes.touch && self.job_slots() > 1 {
+                    self.grouped_touch_remake_peer(&read_files, !modes.question)
+                        .map_or((None, None), |(peer, read)| (Some(peer), read))
+                } else {
+                    (None, None)
+                };
             let remakes_can_overlap = !ordinary_mode
+                || grouped_touch_peer.is_some()
                 || ((!debug_before_remake.has(Mask::MAKEFILES)
                     || (final_named_touch && final_named_touch_debug)
                     || named_load_debug
@@ -5149,8 +5165,7 @@ impl Engine {
                                 .and_then(|rule| rule.double_colon.as_deref())
                                 .is_none_or(|branches| branches.len() <= 1))
                 });
-            let serial_touch =
-                self.job_slots() == 1 && modes.touch && !modes.question && !modes.dry_run;
+            let serial_touch = self.job_slots() == 1 && modes.only_touch();
             // An existing unruled primary has no recipe to run in dry-run mode.
             let serial_ordinary_source_clocks = self.job_slots() == 1
                 && modes.active()
@@ -5169,6 +5184,18 @@ impl Engine {
                             ))
                 });
             self.parallel_makefile_remakes = parallel_remakes && !check_primary_before_overlap;
+            self.grouped_touch_remake_owner = grouped_touch_peer
+                .as_ref()
+                .filter(|_| self.parallel_makefile_remakes)
+                .cloned();
+            let grouped_read_before_tail = grouped_read_before_tail
+                .filter(|_| self.parallel_makefile_remakes)
+                .map(|name| (name, self.name_time(name)));
+            let defer_grouped_read = |engine: &Self, name: &[u8]| {
+                grouped_read_before_tail.is_some_and(|(read, _)| {
+                    name == read && engine.completed_grouped_touch_read_time(name).is_some()
+                })
+            };
             let use_required_source_head =
                 parallel_remakes && self.assumptions.is_some() && !modes.active();
             let all_required_sources = use_required_source_head
@@ -5590,6 +5617,7 @@ impl Engine {
                                     duplicate: true,
                                     active: true,
                                     initial: Outcome::default(),
+                                    grouped_touch_peer: None,
                                     trace_synthetic_reap: false,
                                     optional_visit_settled: false,
                                     same_clock_inline_optional_settled: false,
@@ -5671,9 +5699,11 @@ impl Engine {
                             }
                             failed = true;
                             if self.options.keep_going {
-                                failed_remakes
-                                    .entry(name)
-                                    .or_insert((failure.before, failure.refresh_timestamp));
+                                failed_remakes.entry(name).or_insert((
+                                    failure.before,
+                                    failure.refresh_timestamp,
+                                    Status::Failure,
+                                ));
                             }
                         } else if context.is_none() && self.output.debug_mask().has(Mask::VERBOSE) {
                             let source = self.aliases.resolve(name);
@@ -5765,6 +5795,13 @@ impl Engine {
                 let deferred_peer_failure = !optional
                     && !self.options.keep_going
                     && self.cached_optional_group_peer_failure(name);
+                let grouped_touch_peer = grouped_touch_peer
+                    .as_deref()
+                    .filter(|_| self.parallel_makefile_remakes && named_source);
+                // A grouped peer can be waiting on one of its own prerequisites.
+                // Give that visit the next chance to start the shared recipe.
+                let wait_for_group = grouped_touch_peer
+                    .is_some_and(|peer| self.graph_pending(peer) && !self.pending(name));
                 let pending_peer = self.parallel_makefile_remakes && self.pending(name);
                 // A previous source can have remade this prerequisite.
                 // Preserve the owner's settled clock even if a later recipe
@@ -5967,6 +6004,7 @@ impl Engine {
                     None
                 };
                 let build_visit = if optional_assumed_predecessor.is_some()
+                    || (grouped_touch_peer.is_some() && pending_peer)
                     || (mixed_named_overlap
                         && self.parallel_makefile_remakes
                         && named_source
@@ -6018,14 +6056,22 @@ impl Engine {
                     && !pending_peer
                     && !self.file_traversals.has_outcome(self.aliases.resolve(name)))
                 .then_some(self.next_job);
-                let mut result = self.build_recording_initial_time(
-                    name,
-                    None,
-                    0,
-                    initial_time,
-                    build_visit,
-                    track_named_source.then_some(&mut source_started_command),
-                );
+                let mut result = if let Some(peer) = grouped_touch_peer.filter(|_| wait_for_group) {
+                    self.debug_waiting_touch_member(name, peer);
+                    Outcome {
+                        time: self.modified(name),
+                        ..Outcome::default()
+                    }
+                } else {
+                    self.build_recording_initial_time(
+                        name,
+                        None,
+                        0,
+                        initial_time,
+                        build_visit,
+                        track_named_source.then_some(&mut source_started_command),
+                    )
+                };
                 result = source_outcome(self, makefile, result, None).0;
                 let chain_failed = result.failed;
                 // Failed groups use their own peer observations.
@@ -6273,7 +6319,7 @@ impl Engine {
                     stopped = true;
                     break;
                 }
-                if self.parallel_makefile_remakes && self.pending(name) {
+                if self.parallel_makefile_remakes && (wait_for_group || self.pending(name)) {
                     let held_synthetic =
                         if context.trace_initial_synthetic && self.debug_was_considered(name) {
                             self.parallel_jobs.primary.get(name).filter(|job| {
@@ -6379,6 +6425,7 @@ impl Engine {
                         duplicate: false,
                         active: true,
                         initial: result,
+                        grouped_touch_peer,
                         trace_synthetic_reap,
                         optional_visit_settled,
                         same_clock_inline_optional_settled: false,
@@ -6443,7 +6490,9 @@ impl Engine {
                     } else if !remake_question && !optional {
                         // An earlier failure selects the remake error pass,
                         // which also reports required out-of-date sources.
-                        failed_remakes.entry(name).or_insert((before, false));
+                        failed_remakes
+                            .entry(name)
+                            .or_insert((before, false, Status::Question));
                     }
                 }
                 failed |= result.failed && !optional;
@@ -6502,7 +6551,8 @@ impl Engine {
                             .or(failed_source_time)
                             .or(failed_implicit_time)
                             .or(before);
-                        failed_remakes.insert(name, (failed_before, refresh_timestamp));
+                        failed_remakes
+                            .insert(name, (failed_before, refresh_timestamp, Status::Failure));
                     }
                 } else if !result.failed {
                     self.database_unchecked_times
@@ -6526,9 +6576,12 @@ impl Engine {
                             .double_colon_before
                             .get(name)
                             .is_none_or(Option::is_none);
-                    let record_change = !result.question_outdated
+                    let defer_touch_peer = defer_grouped_read(self, name);
+                    let record_change = !defer_touch_peer
+                        && !result.question_outdated
                         && (live_modes.check_update(result) || discovered_source);
-                    let deferred_write = !record_change
+                    let deferred_write = !defer_touch_peer
+                        && !record_change
                         && result.ran_refresh()
                         && !result.question_outdated
                         && visit_modes.check_update(result);
@@ -6664,8 +6717,16 @@ impl Engine {
                     } else {
                         changed |= record_change && physically_changed;
                     }
-                    changed |=
-                        record_change && result.remake_group_peer_updated && !tracked_group_change;
+                    // A named touch peer retains an ordinary group's unchanged clock
+                    // before a source failure selects the failed remake pass.
+                    changed |= record_change
+                        && result.remake_group_peer_updated
+                        && !tracked_group_change
+                        && (!visit_modes.only_touch()
+                            || result.completion != CompletionTime::Refresh
+                            || physically_changed
+                            || failed
+                            || optional_remake_failed);
                     // Use the simulated clock of a loaded required source after
                     // all named declarations have settled at the same physical time.
                     if !changed
@@ -6869,7 +6930,11 @@ impl Engine {
                     || (mixed_named_overlap && final_named_dry)
                 {
                     RemakeWait::LoadPass
-                } else if optional_dependency_load_debug {
+                } else if optional_dependency_load_debug
+                    || (!modes.question && self.grouped_touch_remake_owner.is_some())
+                {
+                    // Starting another command does not end a blocking
+                    // reap of a grouped remake recipe in this pass.
                     RemakeWait::Recipe
                 } else {
                     RemakeWait::Command
@@ -6993,10 +7058,17 @@ impl Engine {
                             if !failed && !optional_remake_failed {
                                 remake_question = true;
                             } else if !remake_question && !remake.file.optional {
-                                failed_remakes.entry(name).or_insert((before, false));
+                                failed_remakes.entry(name).or_insert((
+                                    before,
+                                    false,
+                                    Status::Question,
+                                ));
                             }
                         }
                         optional_remake_failed |= result.failed && remake.file.optional;
+                        let completed_in_other_mode = !remake.modes.active()
+                            && result.ran
+                            && result.completion == CompletionTime::AssumeNew;
                         if result.failed {
                             if !remake.file.optional {
                                 failed = true;
@@ -7005,8 +7077,11 @@ impl Engine {
                                         || self.cached_optional_group_peer_failure(name))
                                 {
                                     let refresh_timestamp = result.ran && !result.blocked;
-                                    failed_remakes.insert(name, (before, refresh_timestamp));
-                                    if terminal_named_dry_reap
+                                    failed_remakes
+                                        .insert(name, (before, refresh_timestamp, Status::Failure));
+                                    if (terminal_named_dry_reap
+                                        || (grouped_read_before_tail.is_some()
+                                            && completed_in_other_mode))
                                         && self.options.keep_going
                                         && refresh_timestamp
                                         && !result.question_outdated
@@ -7024,18 +7099,19 @@ impl Engine {
                             }
                         } else {
                             self.database_unchecked_times.borrow_mut().remove(name);
-                            // A different named source can have supplied the
-                            // mode when this recipe completed. Check the real
-                            // write when revisiting the source in normal mode.
-                            let completed_in_other_mode = !remake.modes.active()
-                                && result.ran
-                                && result.completion == CompletionTime::AssumeNew;
-                            if remake.modes.check_update(result) || completed_in_other_mode {
+                            // A worker can finish under the preceding named
+                            // source's mode. The ordinary revisit accepts its
+                            // logical clock when that read ended the pass.
+                            if !defer_grouped_read(self, name)
+                                && (remake.modes.check_update(result) || completed_in_other_mode)
+                            {
                                 changed |= self.modified(name) != before
                                     || result.remake_group_peer_updated
-                                    || (terminal_named_dry_reap
-                                        && completed_in_other_mode
-                                        && result.database_result == DatabaseResult::Simulated);
+                                    || (completed_in_other_mode
+                                        && (grouped_read_before_tail.is_some()
+                                            || (terminal_named_dry_reap
+                                                && result.database_result
+                                                    == DatabaseResult::Simulated)));
                             }
                         }
                     }
@@ -7059,6 +7135,7 @@ impl Engine {
             self.output.set_debug_mask(debug_before_remake);
             self.remaking = false;
             self.parallel_makefile_remakes = false;
+            self.grouped_touch_remake_owner = None;
             self.serial_remake_peer_times.clear();
             self.simulated_source_changes.clear();
             self.remake_error_cursor = None;
@@ -7111,11 +7188,32 @@ impl Engine {
                         && outcome.remake_failure.is_optional()
                     {
                         failed = true;
-                        failed_remakes.insert(name, (before, outcome.ran && !outcome.blocked));
+                        failed_remakes.insert(
+                            name,
+                            (before, outcome.ran && !outcome.blocked, Status::Failure),
+                        );
                     }
-                    let Some((before, refresh_timestamp)) = failed_remakes.get_mut(name) else {
+                    let Some((before, refresh_timestamp, status)) = failed_remakes.get_mut(name)
+                    else {
                         continue;
                     };
+                    if *status == Status::Question {
+                        // A later grouped read can finish a provisional query.
+                        let completed_by_group = self
+                            .file_traversals
+                            .outcome(self.aliases.resolve(name))
+                            .is_some_and(|outcome| {
+                                (outcome.remake_group_peer_updated
+                                    || outcome.database_result == DatabaseResult::ObservedGroup)
+                                    && !outcome.fatal
+                                    && outcome.terminal_verdict().is_none()
+                            });
+                        if completed_by_group {
+                            continue;
+                        }
+                        // The failed pass reports an unresolved required query as a failure.
+                        failed = true;
+                    }
                     emit_output(
                         &self.output,
                         &self.program,
@@ -7214,8 +7312,17 @@ impl Engine {
             // simulated or touched source in the same settled pass.
             let required_remake_failed =
                 failed && !skipped_required_read && self.options.keep_going;
+            let failed_optional_only = optional_remake_failed && !failed;
             let use_failed_source_clocks =
-                !remake_question && ((optional_remake_failed && !failed) || required_remake_failed);
+                !remake_question && (failed_optional_only || required_remake_failed);
+            if let Some((name, before)) = grouped_read_before_tail
+                && let Some(after) = self.completed_grouped_touch_read_time(name)
+            {
+                // A successful grouped read counts even at its original
+                // timestamp. A later failure compares the completed sample.
+                changed |= (modes.only_touch() && !unsuccessful_remake)
+                    || (use_failed_source_clocks && after != before);
+            }
             if !changed && use_failed_source_clocks {
                 // The failed pass also compares successful source records.
                 // Preserve the group's sample through later physical writes.
@@ -7264,31 +7371,42 @@ impl Engine {
                     !required_remake_failed,
                 );
             }
+            // A named simulation can contribute to a failed pass's clock check.
+            let failed_named_completion = if modes.touch && modes.dry_run {
+                Some(DatabaseResult::SimulatedTouch)
+            } else if modes.touch && modes.question {
+                Some(DatabaseResult::PhysicalTouch)
+            } else if modes.question {
+                Some(DatabaseResult::SimulatedQuery)
+            } else if modes.only_dry_run() {
+                Some(DatabaseResult::Simulated)
+            } else {
+                None
+            };
             if !changed
-                && required_remake_failed
-                && !remake_question
-                && modes.dry_run
-                && !modes.question
-                && !modes.touch
+                && use_failed_source_clocks
+                && let Some(completion) = failed_named_completion
                 && self.assumptions.is_none()
                 && read_files.iter().any(|(source, skip)| {
                     !*skip
-                        && !source.optional
+                        && source.optional == failed_optional_only
                         && !source.missing
                         && source.location.is_some()
-                        && failed_remakes.contains_key(source.name.as_slice())
+                        && (source.optional || failed_remakes.contains_key(source.name.as_slice()))
                         && self
                             .file_traversals
                             .outcome(self.aliases.resolve(&source.name))
                             .is_some_and(|outcome| {
-                                outcome.failed && !outcome.remake_failure.is_optional()
+                                outcome.failed
+                                    && (source.optional || !outcome.remake_failure.is_optional())
                             })
                 })
             {
-                changed = self.settled_named_dry_remake_has_new_clock(
+                changed = self.settled_named_remake_has_new_clock(
                     &read_files,
                     &visited,
                     named_sources.as_ref(),
+                    completion,
                 );
             }
             // A skipped required read suppresses an otherwise successful
@@ -7960,6 +8078,235 @@ impl Engine {
         }
     }
 
+    fn completed_grouped_touch_read_time(&self, name: &[u8]) -> Option<Option<SystemTime>> {
+        self.database_branch_outcomes
+            .get(&(name.to_vec(), 0))
+            .filter(|outcome| {
+                outcome.ran
+                    && outcome.database_result == DatabaseResult::ObservedGroup
+                    && outcome.terminal_verdict().is_none()
+            })
+            .map(|outcome| outcome.time)
+    }
+
+    fn grouped_touch_remake_peer<'files>(
+        &self,
+        read_files: &'files [(Makefile, bool)],
+        allow_continuations: bool,
+    ) -> Option<(Vec<u8>, Option<&'files [u8]>)> {
+        let [(primary, false), includes @ ..] = read_files else {
+            return None;
+        };
+        if self.options.load_limit.is_some()
+            || self.options.check_symlink_times
+            || self.assumptions.is_some()
+            || self.always_make()
+            || !self.no_remake_recipe_fallback()
+            || self.database.has_vpaths()
+            || !self.vpath_dirs.is_empty()
+            || !self.gpath_dirs.is_empty()
+            || primary.location.is_some()
+            || primary.optional
+            || self.database.rules.contains_key(&primary.name)
+            || self.has_requested_goal_name(&primary.name)
+        {
+            return None;
+        }
+        let mut read_names = HashSet::new();
+        if read_files.iter().any(|(file, skip)| {
+            *skip
+                || file.missing
+                || !self.plain_implicit_basename(&file.name)
+                || self.database.loaded_modules.contains_key(&file.name)
+                || !read_names.insert(file.name.as_slice())
+        }) {
+            return None;
+        }
+        // The two updates can be separated by loaded sources with no recipe
+        // or requested mode. Their visits still select the live mode.
+        let mut updates = includes.iter().map(|(file, _)| file).filter(|file| {
+            self.database.rules.contains_key(&file.name) || self.has_requested_goal_name(&file.name)
+        });
+        let source = updates.next()?;
+        let named = updates.next()?;
+        let trailing: Vec<_> = updates
+            .map(|file| file.location.as_ref().map(|_| file.name.as_slice()))
+            .collect::<Option<_>>()?;
+        if source.location.is_none()
+            || source.optional
+            || self.has_requested_goal_name(&source.name)
+            || named.location.is_none()
+            || !self.has_requested_goal_name(&named.name)
+        {
+            return None;
+        }
+        let source_rule = self.database.rules.get(&source.name)?;
+        let [input] = source_rule.dependencies.as_slice() else {
+            return None;
+        };
+        let peer = input.name.as_slice();
+        let single_command =
+            |recipe: &[Recipe]| matches!(recipe, [line] if !recipe_is_recursive(line));
+        if input.hidden
+            || input.order_only
+            || input.is_wait_barrier()
+            || peer == named.name
+            || peer == primary.name
+            || peer == source.name
+            || !self.plain_implicit_basename(peer)
+            || self.special(b".PHONY", peer, false)
+            || source_rule.secondary.is_some()
+            || source_rule.group.is_some()
+            || source_rule.double_colon.is_some()
+            || !source_rule.recipes.as_deref().is_none_or(single_command)
+        {
+            return None;
+        }
+
+        // The unnamed source can start the grouped worker through its peer.
+        // The named read supplies the mode when that worker finishes.
+        let explicit_group = |member: &[u8]| {
+            let head = self.database.rules.get(member)?;
+            let rule = match head.double_colon.as_deref() {
+                Some([branch]) => branch,
+                Some(_) => return None,
+                None => head,
+            };
+            let group = rule.group.as_ref()?;
+            (rule.secondary.is_none()
+                && rule.implicit_pattern.is_none()
+                && rule.recipes.as_deref().is_some_and(single_command)
+                && rule.dependencies.iter().all(|dep| {
+                    dep.is_wait_barrier()
+                        || self.simple_remake_prerequisite(dep, &[])
+                        || (!dep.hidden
+                            && self.plain_implicit_basename(&dep.name)
+                            && self.special(b".PHONY", &dep.name, false)
+                            && self.database.rules.get(&dep.name).is_some_and(|leaf| {
+                                leaf.secondary.is_none()
+                                    && leaf.group.is_none()
+                                    && leaf.double_colon.is_none()
+                                    && leaf.dependencies.is_empty()
+                                    && leaf.recipes.as_deref().is_none_or(single_command)
+                            }))
+                }))
+            .then_some((group, &rule.dependencies))
+        };
+        let (owner_group, owner_inputs) = explicit_group(peer)?;
+        let has_trailing = !trailing.is_empty();
+        if has_trailing
+            && (owner_group.double_id.is_none()
+                || source_rule.recipes.is_some()
+                || !self.parallel_grouped_touch_suffix(
+                    trailing,
+                    peer,
+                    &read_names,
+                    allow_continuations,
+                ))
+        {
+            return None;
+        }
+        let named_name = named.name.as_slice();
+        if !owner_group.targets.iter().any(|target| target == peer)
+            || !owner_group
+                .targets
+                .iter()
+                .any(|target| target == named_name)
+        {
+            return None;
+        }
+        // Additional outputs are safe when they have no read or goal of
+        // their own and share the same declared prerequisites.
+        let mut members = HashSet::new();
+        owner_group
+            .targets
+            .iter()
+            .all(|target| {
+                let member = target.as_slice();
+                members.insert(member)
+                    && (member == peer
+                        || member == named_name
+                        || (!read_names.contains(member)
+                            && !self.has_requested_goal_name(member)
+                            && self.plain_implicit_basename(member)
+                            && !self.special(b".PHONY", member, false)
+                            && !self.database.loaded_modules.contains_key(member)))
+                    && explicit_group(member).is_some_and(|(group, inputs)| {
+                        group.targets == owner_group.targets
+                            && group.double_id == owner_group.double_id
+                            && inputs == owner_inputs
+                    })
+            })
+            .then(|| (peer.to_vec(), has_trailing.then_some(named_name)))
+    }
+
+    fn parallel_grouped_touch_suffix<'a>(
+        &'a self,
+        mut pending: Vec<&'a [u8]>,
+        owner: &[u8],
+        read_names: &HashSet<&[u8]>,
+        allow_continuations: bool,
+    ) -> bool {
+        // These roots use ordinary remake mode. Their explicit local
+        // prerequisites can share the same job queue as the grouped owner.
+        if pending
+            .iter()
+            .any(|source| *source == owner || self.has_requested_goal_name(source))
+        {
+            return false;
+        }
+        let ordinary_sources: HashSet<_> = pending.iter().copied().collect();
+        let mut visited = HashSet::new();
+        while let Some(target) = pending.pop() {
+            if target == owner || !visited.insert(target) {
+                continue;
+            }
+            if !self.plain_implicit_basename(target)
+                || self.database.loaded_modules.contains_key(target)
+            {
+                return false;
+            }
+            let Some(rule) = self.database.rules.get(target) else {
+                if !self.special(b".PHONY", target, false)
+                    && !fs::metadata(os(target)).is_ok_and(|file| file.is_file())
+                {
+                    return false;
+                }
+                continue;
+            };
+            if rule.group.is_some()
+                || rule.double_colon.is_some()
+                || rule.secondary.is_some()
+                || rule.implicit_pattern.is_some()
+                || rule.recipes.as_deref().is_some_and(|lines| {
+                    // A queried continuation can stop an ordinary
+                    // worker and clean up its loaded source. Preserve
+                    // the existing admission for passes with -q.
+                    lines.is_empty()
+                        || (!allow_continuations && lines.len() != 1)
+                        || lines.iter().any(recipe_is_recursive)
+                })
+            {
+                return false;
+            }
+            for input in &rule.dependencies {
+                if input.is_wait_barrier() {
+                    continue;
+                }
+                let input_name = input.name.as_slice();
+                // Suffix roots share ordinary mode. Earlier reads can
+                // select a different mode while a worker is running.
+                if input.hidden
+                    || (read_names.contains(input_name) && !ordinary_sources.contains(input_name))
+                {
+                    return false;
+                }
+                pending.push(input_name);
+            }
+        }
+        true
+    }
+
     fn ordinary_mode_remakes_settle(
         &self,
         read_files: &[(Makefile, bool)],
@@ -8416,6 +8763,16 @@ impl Engine {
                             matches!(recipes.as_slice(), [recipe] if !recipe_is_recursive(recipe))
                         });
                 }
+                let named_grouped_query =
+                    !primary && !file.missing && modes.question && !modes.touch;
+                let rule = match rule.double_colon.as_deref() {
+                    Some([branch])
+                        if named_grouped_query && branch.grouped_double_id().is_some() =>
+                    {
+                        branch
+                    }
+                    _ => rule,
+                };
                 if rule.secondary.is_some() && !no_default_recipe {
                     return false;
                 }
@@ -8424,13 +8781,14 @@ impl Engine {
                     .iter()
                     .flat_map(|clauses| clauses.iter())
                     .peekable();
-                // Dry-run and question can simulate the grouped remake without
-                // touching a primary or running a recursive recipe.
+                // A named grouped query can expand its recipe while an
+                // earlier source's worker runs.
                 let group_can_simulate = rule.group.as_ref().is_none_or(|group| {
-                    primary
-                        && !modes.touch
-                        && (modes.dry_run ^ modes.question)
-                        && group.double_id.is_none()
+                    !modes.touch
+                        && ((primary
+                            && (modes.dry_run ^ modes.question)
+                            && group.double_id.is_none())
+                            || (named_grouped_query && rule.implicit_pattern.is_none()))
                         && group.targets.len() == 2
                         && group.targets.iter().any(|target| target == name)
                         && group.targets.iter().any(|peer| {
@@ -8983,6 +9341,74 @@ impl Engine {
                     .visit(target)
                     .and_then(|visit| visit.quiet_consideration)
                     .is_some_and(|pass| pass.get() == self.debug_pass.wrapping_add(1)))
+    }
+
+    fn debug_pending_grouped_remake_read(&mut self, target: &[u8], depth: usize) {
+        if self.grouped_touch_remake_owner.is_some()
+            && self.makefile_names.contains(target)
+            && self.debug_was_considered(target)
+            && let Some(frame) = self.pending_rules.get(target)
+            && frame.last_debug_pass == self.debug_pass
+        {
+            // A source and its dependent can both reach this pending
+            // include in the same remake pass.
+            self.debug_cached_prerequisite_visit(target, depth, frame.outcome);
+        }
+    }
+
+    fn debug_waiting_touch_member(&mut self, member: &[u8], owner: &[u8]) {
+        use crate::debug::{Event, Mask, emit};
+
+        if !self.output.debug_mask().has(Mask::VERBOSE) {
+            return;
+        }
+        self.debug_consider(member, member, 1);
+        if self.parallel_jobs.contains_key(owner) {
+            emit(&self.output, Event::StillUpdating(member, 1));
+            return;
+        }
+        if let Some(group) = self
+            .pending_rules
+            .get(owner)
+            .and_then(|state| state.group.as_deref())
+        {
+            // This layout shares the same already-visited inputs. Each peer
+            // scan stops at its next barrier once a running input is observed.
+            let mut running = false;
+            let peers = group
+                .run
+                .members
+                .iter()
+                .rev()
+                .map(|(name, _, _)| name.as_slice());
+            for target in std::iter::once(member).chain(peers) {
+                let inputs = &group.recipe_rule.dependencies;
+                let order = self.shuffle.order(target, inputs.len());
+                for index in 0..inputs.len() {
+                    let dependency = &inputs[order.get(index).copied().unwrap_or(index)];
+                    if dependency.is_wait_barrier() {
+                        if running {
+                            break;
+                        }
+                    } else {
+                        let pending = self.pending(&dependency.name);
+                        let seen = self.debug_considered.get_or_insert_default();
+                        if seen.insert(dependency.name.clone()) {
+                            emit(&self.output, Event::Considering(&dependency.name, 2));
+                            if pending {
+                                emit(&self.output, Event::StillUpdating(&dependency.name, 2));
+                            } else if self.file_traversals.has_outcome(&dependency.name) {
+                                emit(&self.output, Event::Already(&dependency.name, 2));
+                            }
+                        } else {
+                            emit(&self.output, Event::Pruning(&dependency.name, 2));
+                        }
+                        running |= pending;
+                    }
+                }
+            }
+        }
+        emit(&self.output, Event::PrerequisitesRunning(member, 1));
     }
 
     fn debug_cached_prerequisite_visit(&mut self, target: &[u8], depth: usize, outcome: Outcome) {
@@ -11242,7 +11668,11 @@ impl Engine {
             }
             self.graph_epoch = self.graph_epoch.wrapping_add(1);
             let pass_epoch = self.graph_epoch;
-            for request in requests.iter_mut().filter(|request| request.active) {
+            let mut active_requests = requests
+                .iter_mut()
+                .filter(|request| request.active)
+                .peekable();
+            while let Some(request) = active_requests.next() {
                 let name = request.file.name.as_slice();
                 if request.duplicate
                     && request.file.optional
@@ -11256,13 +11686,25 @@ impl Engine {
                 }
                 self.set_makefile_modes(request.modes);
                 self.remake_error_cursor = request.context.open_error.clone();
-                let needs_visit = if request.duplicate {
-                    !request.file.optional
-                        && !self.pending(name)
-                        && self.has_optional_remake_failure(name)
-                } else {
-                    self.graph_pending(name)
-                };
+                if let Some(peer) = request
+                    .grouped_touch_peer
+                    .filter(|peer| self.pending(peer) && !self.pending(name))
+                {
+                    self.debug_waiting_touch_member(name, peer);
+                    continue;
+                }
+                let revisit_group_member = request.grouped_touch_peer.take().is_some()
+                    && !self.file_traversals.has_outcome(name)
+                    && !self.pending(name);
+                // A required read can have started as a prerequisite
+                // of an optional source and finished under its policy.
+                let retained_optional_failure = (request.duplicate
+                    || self.grouped_touch_remake_owner.is_some())
+                    && !request.file.optional
+                    && !self.pending(name)
+                    && self.has_optional_remake_failure(name);
+                let needs_visit = retained_optional_failure
+                    || (!request.duplicate && (revisit_group_member || self.graph_pending(name)));
                 if needs_visit {
                     request.initial =
                         self.with_makefile_remake(Some(request.context.clone()), |engine| {
@@ -11407,23 +11849,28 @@ impl Engine {
                 }
                 question_or_failure |=
                     !request.active && (outcome.failed || outcome.question_outdated);
-                // A named mode can give a successful child an assumed-new
-                // timestamp. It ends the pass while the status is still open.
+                // An observed grouped member can close an optional read at
+                // its original clock. The next reap uses this read's mode.
+                let completed_touch_peer = !question_or_failure
+                    && request.modes.touch
+                    && self.grouped_touch_remake_owner.is_some()
+                    && self.completed_grouped_touch_read_time(name).is_some();
                 if !request.active
                     && request.file.optional
                     && !outcome.failed
                     && !outcome.question_outdated
-                    && match outcome.completion {
-                        CompletionTime::AssumeNew => !question_or_failure,
-                        CompletionTime::Refresh | CompletionTime::ArchiveUnknown => {
-                            outcome.time != visited[name].0
-                        }
-                        _ => false,
-                    }
+                    && (completed_touch_peer
+                        || match outcome.completion {
+                            CompletionTime::AssumeNew => !question_or_failure,
+                            CompletionTime::Refresh | CompletionTime::ArchiveUnknown => {
+                                outcome.time != visited[name].0
+                            }
+                            _ => false,
+                        })
                 {
                     // An updated optional root ends this pass. Remaining roots
                     // are revisited after the next child event.
-                    incomplete_debug_pass = true;
+                    incomplete_debug_pass = active_requests.peek().is_some();
                     continue 'passes;
                 }
             }
@@ -17972,7 +18419,10 @@ impl Engine {
         if cached_wait {
             self.observe_interrupt();
         }
-        if visit == BuildVisit::NamedRemakeWithoutPoll {
+        // The grouped remake keeps its running prerequisites visible
+        // through the later source visits. Reap at the next pass boundary.
+        if visit == BuildVisit::NamedRemakeWithoutPoll || self.grouped_touch_remake_owner.is_some()
+        {
             self.observe_interrupt();
         } else if !cached_wait || self.shutdown.get() != Shutdown::Running {
             self.poll_jobs();
@@ -18144,7 +18594,9 @@ impl Engine {
             {
                 traced_optional_failure = true;
             }
-            let cached_remake_parent = if (!self.remaking || !self.parallel_makefile_remakes)
+            let cached_remake_parent = if (!self.remaking
+                || !self.parallel_makefile_remakes
+                || self.grouped_touch_remake_owner.is_some())
                 && parent.is_none()
                 && self
                     .file_traversals
@@ -18160,7 +18612,8 @@ impl Engine {
             };
             if !traced_optional_failure
                 && self.remaking
-                && ((self.parallel_makefile_remakes && parent.is_none())
+                && (visit == BuildVisit::RemakeAfterWait
+                    || (self.parallel_makefile_remakes && parent.is_none())
                     || (!self.parallel_makefile_remakes
                         && self.options.keep_going
                         && parent.is_some())
@@ -18172,10 +18625,14 @@ impl Engine {
             {
                 use crate::debug::{Event, emit};
 
-                emit(
-                    &self.output,
-                    Event::Considering(considering_name, depth + 1),
-                );
+                if visit == BuildVisit::RemakeAfterWait {
+                    self.debug_consider(target, considering_name, depth + 1);
+                } else {
+                    emit(
+                        &self.output,
+                        Event::Considering(considering_name, depth + 1),
+                    );
+                }
                 emit(&self.output, Event::RecentlyFailed(target, depth + 1));
                 traced_optional_failure = true;
             }
@@ -18201,12 +18658,20 @@ impl Engine {
                 .outcome(owner)
                 .copied()
                 .unwrap_or_default();
-            if !self.remaking
-                && !traced_optional_failure
+            if !traced_optional_failure
                 && self.output.debug_mask().has(crate::debug::Mask::VERBOSE)
-                && self.ordinary_group_recipe_pending(owner)
+                && if self.remaking {
+                    visit == BuildVisit::NamedRemakeWithoutPoll
+                        && self.parallel_jobs.contains_key(owner)
+                } else {
+                    self.ordinary_group_recipe_pending(owner)
+                }
             {
-                self.debug_cached_prerequisite_visit(target, depth, outcome);
+                self.debug_cached_prerequisite_visit(
+                    target,
+                    depth + usize::from(self.remaking),
+                    outcome,
+                );
             }
             outcome.time = self.modified(target);
             return outcome;
@@ -18248,6 +18713,17 @@ impl Engine {
                 state.depth = depth;
                 state.combined.debug_reentered_double_colon = true;
             }
+            // The running or completed command still belongs to this chain
+            // until its branch result is folded into the file outcome.
+            let touch_owner_visit = if self.grouped_touch_remake_owner.as_deref() == Some(target)
+                && state.awaiting_recipe
+            {
+                let running = self.parallel_jobs.contains_key(target);
+                (!running || visit != BuildVisit::RevisitPrerequisite)
+                    .then_some((state.combined, running))
+            } else {
+                None
+            };
             // The initial scan already visited this chain through another
             // goal. The first consumer owns any remaining declarations.
             if shared_goal && state.awaiting_recipe {
@@ -18262,6 +18738,26 @@ impl Engine {
                     return outcome;
                 }
             }
+            if let Some((outcome, running)) = touch_owner_visit {
+                use crate::debug::{Event, emit};
+
+                let debug_depth = depth + 1;
+                if self.debug_was_considered(target) {
+                    emit(&self.output, Event::Pruning(target, debug_depth));
+                } else {
+                    self.debug_consider(target, considering_name, debug_depth);
+                    emit(
+                        &self.output,
+                        if running {
+                            Event::StillUpdating(target, debug_depth)
+                        } else if outcome.failed || outcome.question_outdated {
+                            Event::RecentlyFailed(target, debug_depth)
+                        } else {
+                            Event::Already(target, debug_depth)
+                        },
+                    );
+                }
+            }
             return self.resume_double_colon(target);
         }
         if shared_goal
@@ -18274,7 +18770,13 @@ impl Engine {
             return outcome;
         }
         if self.pending_rules.contains_key(target) {
-            return self.resume_rule(target);
+            if depth == 0 {
+                self.debug_pending_grouped_remake_read(target, 1);
+            }
+            let remake_read = (self.grouped_touch_remake_owner.is_some()
+                && self.makefile_names.contains(target))
+            .then_some((depth, visit));
+            return self.resume_rule(target, remake_read);
         }
         if let Some(mut outcome) = self.file_traversals.outcome(target).copied() {
             if let Some(parent) = parent {
@@ -18334,6 +18836,13 @@ impl Engine {
                         emit(&self.output, Event::RecentlyFailed(target, debug_depth));
                     } else if visit == BuildVisit::PrerequisiteAfterRecipe
                         || outcome.debug_serial_group_peer
+                        || (parent.is_some()
+                            && self
+                                .grouped_touch_remake_owner
+                                .as_deref()
+                                .is_some_and(|owner| {
+                                    owner == target || self.makefile_names.contains(target)
+                                }))
                         || (!self.remaking && !outcome.fatal && !outcome.question_outdated)
                     {
                         // An ordinary visit introduces cached remake results
@@ -20037,8 +20546,11 @@ impl Engine {
         {
             return None;
         }
-        let required_before = Self::regular_remake_clock(required)?;
-        let required_identity = self.parallel_jobs.primary.get(required)?.identity;
+        Self::regular_remake_clock(required)?;
+        let required_job = self.parallel_jobs.primary.get(required)?;
+        // The required worker can write the file before its sibling starts.
+        let required_before = required_job.before?;
+        let required_identity = required_job.identity;
         let branches = &self.pending_double_colon.get(required)?.branches;
         let no_required_tail_remains = branches.is_empty();
         let only_synthetic_tail_remains =
@@ -20632,14 +21144,15 @@ impl Engine {
         .then_some(branches.len())
     }
 
-    fn settled_named_dry_remake_has_new_clock(
+    fn settled_named_remake_has_new_clock(
         &self,
         read_files: &[(Makefile, bool)],
         visited: &MakefileVisits<'_>,
         named_sources: Option<&HashSet<&[u8]>>,
+        completion: DatabaseResult,
     ) -> bool {
-        // A failed remake pass compares the logical clock of each successful
-        // read source, including a named source that completed in dry-run.
+        // A failed remake pass compares the clocks of successful read sources,
+        // including named sources that completed without running a recipe.
         read_files.iter().any(|(source, skip)| {
             let name = source.name.as_slice();
             let target = self.aliases.resolve(name);
@@ -20654,27 +21167,74 @@ impl Engine {
                     rmake_core::filenames::without_dot_prefix(name),
                     named_sources,
                 )
-                && self.file_traversals.outcome(target).is_some_and(|outcome| {
-                    outcome.terminal_verdict().is_none()
-                        && !outcome.fatal
-                        && outcome.time == Some(before)
-                        && outcome.completion == CompletionTime::AssumeNew
-                        && outcome.database_result == DatabaseResult::Simulated
-                })
-                && self.database.rules.get(target).is_some_and(|rule| {
-                    let rule = match rule.double_colon.as_deref() {
-                        None => rule,
-                        Some([branch]) => branch,
+                && self.database.rules.get(target).is_some_and(|entry| {
+                    let (rule, single_declaration) = match entry.double_colon.as_deref() {
+                        None => (entry, false),
+                        Some([branch]) => (branch, true),
                         Some(_) => return false,
                     };
-                    rule.group.is_none()
+                    (rule.group.is_none()
+                        || (matches!(
+                            completion,
+                            DatabaseResult::PhysicalTouch | DatabaseResult::SimulatedTouch
+                        ) && self.explicit_touch_remake_group(
+                            target,
+                            rule,
+                            completion == DatabaseResult::PhysicalTouch,
+                        )))
                         && rule.implicit_pattern.is_none()
                         && !rule.default_recipe
                         && rule.recipes.as_ref().is_some_and(|recipes| {
                             recipes.iter().all(|recipe| !recipe_is_recursive(recipe))
                         })
+                        && self.file_traversals.outcome(target).is_some_and(|outcome| {
+                            let recorded_clock = outcome.time == Some(before)
+                                && outcome.completion == CompletionTime::AssumeNew
+                                && (outcome.database_result == completion
+                                    // The named head can retain its clock after touch.
+                                    || (single_declaration
+                                        && matches!(
+                                            completion,
+                                            DatabaseResult::PhysicalTouch
+                                                | DatabaseResult::SimulatedTouch
+                                        )
+                                        && self
+                                            .database_branch_outcomes
+                                            .get(&(target.to_vec(), 0))
+                                            .is_some_and(|branch| {
+                                                branch.completion == CompletionTime::AssumeNew
+                                                    && branch.database_result == completion
+                                            })));
+                            // Visiting another read member can settle the real touch.
+                            let observed_group_touch = completion == DatabaseResult::PhysicalTouch
+                                && rule.group.is_some()
+                                && !self.explicit_touch_remake_group(target, rule, false)
+                                && ((outcome.ran
+                                    && outcome.completion == CompletionTime::Refresh
+                                    && outcome.time.is_some_and(|after| after != before))
+                                    || (single_declaration
+                                        && self
+                                            .settled_grouped_double_peer_time(target)
+                                            .is_some_and(|after| after != before)));
+                            outcome.terminal_verdict().is_none()
+                                && !outcome.fatal
+                                && (recorded_clock || observed_group_touch)
+                        })
                 })
         })
+    }
+
+    fn explicit_touch_remake_group(&self, target: &[u8], rule: &Rule, physical: bool) -> bool {
+        // A physical touch supplies a clock even with another read member.
+        self.assumptions.is_none()
+            && rule.group.as_ref().is_some_and(|group| {
+                group.implicit_identity.is_none()
+                    && (physical
+                        || group.targets.iter().all(|peer| {
+                            peer == target
+                                || !self.makefile_names.contains(self.aliases.resolve(peer))
+                        }))
+            })
     }
 
     fn failed_remake_has_updated_assumed_source(
@@ -20868,7 +21428,7 @@ impl Engine {
         loop {
             if let Some(ordinal) = state.active {
                 if self.pending_rules.contains_key(target) {
-                    self.resume_rule(target);
+                    self.resume_rule(target, None);
                 }
                 let recipe_waiting = self.parallel_jobs.contains_key(target);
                 if self.pending_rules.contains_key(target) || recipe_waiting {
@@ -21191,11 +21751,38 @@ impl Engine {
             }
             if let Some(id) = branch.grouped_double_id() {
                 if let Some(mut result) = self.completed_group_branches.get(&id).copied() {
+                    let touch_member_visit =
+                        self.grouped_touch_remake_owner.is_some() && state.depth == 0;
+                    if touch_member_visit
+                        && MakefileModes::from_options(&self.options).only_touch()
+                        && result.completion == CompletionTime::AssumeNew
+                        && result.ran
+                        && self
+                            .grouped_touch_remake_owner
+                            .as_deref()
+                            .and_then(|owner| self.file_traversals.visit(owner))
+                            .and_then(|visit| visit.parent.as_ref())
+                            .and_then(|parent| self.database.rules.get(&parent.target))
+                            .is_some_and(|source| source.recipes.is_none())
+                        && let Some(peer) = self
+                            .database_branch_outcomes
+                            .get(&(target.to_vec(), ordinal))
+                        && peer.database_result == DatabaseResult::ObservedGroup
+                        && peer.terminal_verdict().is_none()
+                    {
+                        // The owner's touch clock is logical. Its read peer
+                        // completed through the real grouped recipe and carries
+                        // its own physical observation, even at the old time.
+                        result = *peer;
+                        result.completion = CompletionTime::Refresh;
+                    }
                     // Commands executed for a previous goal must not suppress
                     // this goal's up-to-date diagnostic.
                     result.ran = false;
                     self.mark_remade_group_peer(target, state.phony, &mut result);
-                    if serial_remake_root && result.remake_group_peer_updated {
+                    if (serial_remake_root && result.remake_group_peer_updated)
+                        || touch_member_visit
+                    {
                         use crate::debug::{Event, emit};
 
                         // The root announced the first declaration; later
@@ -21204,7 +21791,14 @@ impl Engine {
                         if ordinal != 0 {
                             emit(&self.output, Event::Considering(target, depth));
                         }
-                        emit(&self.output, Event::Already(target, depth));
+                        emit(
+                            &self.output,
+                            if touch_member_visit && (result.failed || result.question_outdated) {
+                                Event::RecentlyFailed(target, depth)
+                            } else {
+                                Event::Already(target, depth)
+                            },
+                        );
                     }
                     state.combined.retain_branch_verdict(result);
                     merge_child(&mut state.combined, result);
@@ -21821,7 +22415,7 @@ impl Engine {
             return self.finish_rule(target, state);
         }
         self.pending_rules.insert(target.to_vec(), state);
-        let outcome = self.resume_rule(target);
+        let outcome = self.resume_rule(target, None);
         if self.parallel_graph() {
             outcome
         } else {
@@ -21836,7 +22430,7 @@ impl Engine {
     /// Advance every currently reachable branch until a local barrier or its
     /// unfinished prerequisites require a yield. A suspended node is not on the
     /// DFS ancestry stack: shared pending prerequisites are not circular edges.
-    fn resume_rule(&mut self, target: &[u8]) -> Outcome {
+    fn resume_rule(&mut self, target: &[u8], remake_read: Option<(usize, BuildVisit)>) -> Outcome {
         // Shared subgraphs can be reached through many parents in one pass.
         // Reconsider a blocked frame only after a completion or a new outer
         // pass, never once per incoming edge (which can grow exponentially).
@@ -21845,10 +22439,21 @@ impl Engine {
         {
             return state.outcome;
         }
-        let state = self
+        let mut state = self
             .pending_rules
             .remove(target)
             .expect("pending rule frame");
+        if let Some((depth, visit)) = remake_read
+            && state.group.is_none()
+            && state.branch.is_none()
+        {
+            // Opening a dependency barrier can let another source resume
+            // this read and start its recipe before the root visit.
+            state.depth = depth;
+            if visit == BuildVisit::RemakeAfterWait && !state.stopped {
+                state.remake = self.active_makefile_remake.clone();
+            }
+        }
         self.with_makefile_remake(state.remake.clone(), |engine| {
             engine.resume_rule_state(target, state)
         })
@@ -21939,8 +22544,9 @@ impl Engine {
             .map(|group| std::mem::take(&mut group.wait_frontiers))
             .unwrap_or_default();
         let mut group_frontier = !previous_frontiers.is_empty();
+        let touch_remake_group = self.grouped_touch_remake_owner.as_deref() == Some(target);
         let mut scan_group = group_frontier
-            || (!self.remaking
+            || ((!self.remaking || touch_remake_group)
                 && self.parallel_graph()
                 && state
                     .group
@@ -21951,7 +22557,8 @@ impl Engine {
         let mut question_in_scan = !group_frontier && state.outcome.question_outdated;
         let previous_query_skips = if group_frontier {
             state.next = 0;
-            state.replay_cached_after_recipe |= replay_debug && !self.remaking;
+            state.replay_cached_after_recipe |=
+                replay_debug && (!self.remaking || touch_remake_group);
             // A restarted scan reaches its query verdict in traversal order.
             // An earlier barrier can now admit prerequisites it skipped before.
             state
@@ -22021,7 +22628,7 @@ impl Engine {
                         .any(|dep| dep.is_wait_barrier())
                 {
                     group.frontiers_enabled = true;
-                    scan_group |= !self.remaking && self.parallel_graph();
+                    scan_group |= (!self.remaking || touch_remake_group) && self.parallel_graph();
                 }
                 group.peer_segments.push(GroupSegment {
                     start: state.rule.dependencies.len(),
@@ -22264,10 +22871,12 @@ impl Engine {
                 if self.remaking
                     && resume_visit == PrerequisiteVisit::DebugReplay
                     && child.failed
-                    && self.remake_stopped()
+                    && (self.remake_stopped()
+                        || (self.grouped_touch_remake_owner.is_some()
+                            && self.graph_abort.is_some()))
                 {
-                    // A stopped optional parent reports through its first
-                    // failed child while later frames still settle internally.
+                    // A stopped remake reports through its first failed
+                    // child while later frames still settle internally.
                     resume_visit = PrerequisiteVisit::Resume;
                 }
             }
@@ -23089,20 +23698,30 @@ impl Engine {
                         .get(resolved)
                         .is_some_and(|pending| same_root(pending.remake.as_ref()))
             });
+            // A failed optional input can leave another prerequisite's
+            // grouped worker running. Finish this source after that worker.
+            let shared_touch_owner = self.grouped_touch_remake_owner.as_deref() == Some(resolved)
+                && self.optional_remake()
+                && self.graph_abort.is_none();
+            let pending = shared_touch_owner && self.pending(resolved);
             let outcome = if owns_frame {
                 self.build(dependency, Some(parent), state.depth + 1)
             } else {
-                let outcome = self
-                    .file_traversals
-                    .outcome(resolved)
-                    .copied()
-                    .unwrap_or_default();
-                if self.remaking && outcome.failed && visit == PrerequisiteVisit::DebugReplay {
+                let cached = self.file_traversals.outcome(resolved).copied();
+                let outcome = cached.unwrap_or_default();
+                if self.remaking
+                    && visit == PrerequisiteVisit::DebugReplay
+                    && (outcome.failed
+                        || shared_touch_owner
+                        || (self.grouped_touch_remake_owner.is_some() && cached.is_some()))
+                {
+                    // Replay settled prerequisites before the failed edge
+                    // that stops this optional source.
                     self.debug_cached_prerequisite_visit(dependency, state.depth + 2, outcome);
                 }
                 outcome
             };
-            return (outcome, false);
+            return (outcome, pending);
         }
         // A newer -W clock answers the freshness check. Wait for the
         // update pass to visit the rules and select the recipe scope.
@@ -23313,6 +23932,9 @@ impl Engine {
             }
             (child, pending)
         } else {
+            if first || visit == PrerequisiteVisit::DebugReplay {
+                self.debug_pending_grouped_remake_read(dependency, state.depth + 2);
+            }
             // Only the edge that actually saw an update can report the
             // changed timestamp independently of the final freshness test.
             let cached = self.file_traversals.outcome(dependency);
@@ -23400,6 +24022,15 @@ impl Engine {
                     || (visit == PrerequisiteVisit::DebugReplay && unknown_archive && self.remaking)
                 {
                     BuildVisit::PrerequisiteAfterRecipe
+                } else if first
+                    && self.grouped_touch_remake_owner.is_some()
+                    && self.makefile_names.contains(dependency)
+                    && (0..state.next.saturating_sub(1)).any(|position| {
+                        let input = state.order.get(position).copied().unwrap_or(position);
+                        state.rule.dependencies[input].is_wait_barrier()
+                    })
+                {
+                    BuildVisit::RemakeAfterWait
                 } else if visit == PrerequisiteVisit::Resume
                     && unknown_archive
                     && !self.pending(dependency)
@@ -23410,7 +24041,11 @@ impl Engine {
                 } else if !first
                     && !unknown_archive
                     && state.branch.is_none()
-                    && state.visited_prerequisites()
+                    && (if self.grouped_touch_remake_owner.as_deref() == Some(dependency) {
+                        visit == PrerequisiteVisit::Resume
+                    } else {
+                        state.visited_prerequisites()
+                    })
                 {
                     BuildVisit::RevisitPrerequisite
                 } else {
@@ -23426,6 +24061,7 @@ impl Engine {
                 )
             } else {
                 let outcome = cached.copied();
+                let mut traced_failure = false;
                 // A suspended required frame can first see a shared child's
                 // failed completion here, without entering the builder again.
                 if self.parallel_makefile_remakes
@@ -23436,10 +24072,23 @@ impl Engine {
                         outcome.filter(|outcome| outcome.failed && !outcome.fatal)
                     && let Some(cause) = self.optional_remake_failures.remove(dependency)
                 {
+                    if self.grouped_touch_remake_owner.is_some()
+                        && self.makefile_names.contains(dependency)
+                        && visit == PrerequisiteVisit::DebugReplay
+                    {
+                        let depth = state.depth + 2;
+                        self.debug_consider(dependency, dependency, depth);
+                        crate::debug::emit(
+                            &self.output,
+                            crate::debug::Event::RecentlyFailed(dependency, depth),
+                        );
+                        traced_failure = true;
+                    }
                     self.show_retained_optional_failure(dependency, Some(parent.target), cause);
                     self.record_graph_failure(outcome);
                 }
-                if visit == PrerequisiteVisit::DebugReplay
+                if !traced_failure
+                    && visit == PrerequisiteVisit::DebugReplay
                     && let Some(outcome) = outcome.or_else(|| {
                         // A running peer has no cached outcome until its owner finishes.
                         (!self.remaking && self.ordinary_group_peer_pending(dependency))
@@ -24527,15 +25176,20 @@ impl Engine {
                     outcome.database_result = DatabaseResult::TouchedTarget;
                 } else if execution.touch != TouchCompletion::None
                     && self.remaking
-                    && !self.parallel_makefile_remakes
                     && !execution.pending
-                    && rule.grouped_targets().is_none()
                     && execution.status == Status::Success
                     && outcome.completion == CompletionTime::AssumeNew
-                    && let Some(ordinal) = branch
-                    && self
-                        .assumed_new_makefile_branches(target, false)
-                        .is_some_and(|(_, ordinals)| ordinals.contains(&ordinal))
+                    && (((self.options.dry_run || self.options.question)
+                        && self.makefile_names.contains(target)
+                        && self.has_requested_goal_name(target)
+                        && (rule.group.is_none()
+                            || self.explicit_touch_remake_group(target, &rule, false)))
+                        || (rule.group.is_none()
+                            && !self.parallel_makefile_remakes
+                            && branch.is_some_and(|ordinal| {
+                                self.assumed_new_makefile_branches(target, false)
+                                    .is_some_and(|(_, ordinals)| ordinals.contains(&ordinal))
+                            })))
                 {
                     outcome.database_result = match execution.touch {
                         TouchCompletion::None => DatabaseResult::Outcome,
@@ -24883,7 +25537,20 @@ impl Engine {
             outcome.question_outdated && outcome.completion == CompletionTime::Preserve;
         if let Some((id, owner_branch)) = group.double_colon {
             self.active_group_branches.remove(&id);
-            if !(group.ordinary && unstarted_query) {
+            let ordinary_read_peer = unstarted_query
+                && self.remaking
+                && self
+                    .database
+                    .rules
+                    .get(target)
+                    .and_then(|rule| rule.double_colon.as_ref())
+                    .is_some_and(|branches| branches.len() == 1)
+                && group.members.iter().any(|(peer, _, _)| {
+                    peer != target
+                        && self.makefile_names.contains(peer)
+                        && !self.has_requested_goal_name(peer)
+                });
+            if !(unstarted_query && (group.ordinary || ordinary_read_peer)) {
                 self.completed_group_branches.insert(id, cached);
             }
             let database_requested = self.output.database_requested();
@@ -24949,6 +25616,24 @@ impl Engine {
                     } else {
                         self.observed_modified(&peer, false, false)
                     };
+                    if self.remaking
+                        && !owner
+                        && branches.len() == 1
+                        && self.makefile_names.contains(&peer)
+                        && self.has_requested_goal_name(&peer)
+                        && !self.has_requested_goal_name(target)
+                        && outcome.ran
+                        && !outcome.failed
+                        && outcome.completion == CompletionTime::Refresh
+                        && self.file_traversals.outcome(&peer).is_some_and(|prior| {
+                            prior.question_outdated && !prior.failed && !prior.fatal
+                        })
+                    {
+                        // The ordinary read replaces the query of its named peer.
+                        let mut settled = completed;
+                        settled.ran = false;
+                        self.file_traversals.set_outcome(&peer, settled);
+                    }
                     // A failed group can still sample a changed single read peer.
                     // Keep that observation without changing owner refresh policy.
                     if self.remaking

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "include-remake-grouped-touch-interdependent-reverse-same-clock"
+requirement = "includes.remake"
+candidate = "required"
+description = "Three trailing includes are read in reverse dependency order. Their recipes follow the prerequisites and a successful touch-mode pass rereads the same-clock grouped peer."
+provenance = "Original interdependent include remake checked with two pinned GNU Make 4.4.1 runs in reset workspaces."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=pipe", "-S", "-t", "child.mk", "all"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 0
+stdout = "pass [] value [old] done []\npass [1] value [old] done [owner.done tail1.done tail2.done tail3.done]\nmake: Nothing to be done for 'child.mk'.\nmake: Nothing to be done for 'all'.\n"
+stderr = ""
