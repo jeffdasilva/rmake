@@ -14751,8 +14751,7 @@ impl Engine {
         if self.single_global_vpath_route() {
             return true;
         }
-        if self.gpath_dirs.len() > 1
-            || (!self.vpath_dirs.is_empty() && !self.gpath_dirs.is_empty())
+        if (!self.vpath_dirs.is_empty() && !self.gpath_dirs.is_empty())
             || !self
                 .vpath_dirs
                 .iter()

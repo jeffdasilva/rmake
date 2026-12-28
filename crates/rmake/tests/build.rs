@@ -2526,22 +2526,24 @@ fn an_explicit_secondary_uses_the_first_matching_selective_vpath_directory() {
 
 #[test]
 fn an_explicit_secondary_retains_the_selected_ordered_search_path() {
+    let fallback = (
+        15,
+        None,
+        "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
+        "mid=y Y src/leaf.o src/leaf.o\nother y \n",
+    );
+    let first_match = (
+        5,
+        Some(26),
+        "expand alt/leaf.o-X\n",
+        "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
+    );
     for search in ["vpath %.o alt src", "vpath %.o alt\nvpath %.o src"] {
-        for (retained, source_clock, alternate_clock, stdout, events) in [
-            (
-                "src",
-                15,
-                None,
-                "expand src/leaf.o-X\nrmake: 'out' is up to date.\n",
-                "mid=y Y src/leaf.o src/leaf.o\nother y \n",
-            ),
-            (
-                "alt",
-                5,
-                Some(26),
-                "expand alt/leaf.o-X\n",
-                "mid=x X alt/leaf.o alt/leaf.o\nmid=y Y alt/leaf.o alt/leaf.o\nout x y \nother y \n",
-            ),
+        for (retained, (source_clock, alternate_clock, stdout, events)) in [
+            ("src", fallback),
+            ("alt", first_match),
+            ("src alt", first_match),
+            ("alt src", fallback),
         ] {
             let source = format!(
                 "{search}\nGPATH = {retained}\n.SECONDARY: x y leaf.o\n.SECONDEXPANSION:\n\
