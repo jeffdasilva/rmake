@@ -1,0 +1,11 @@
+id = "intermediate-remake-cleanup-touch-include"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "Touch mode still cleans up a file created while remaking a required include."
+provenance = "Original remake fixture checked against GNU Make 4.4.1. The filesystem comparison distinguishes actual removal from a printed dry-run command."
+args = ["-rR", "--no-print-directory", "-t", "all"]
+
+[expected]
+exit_code = 2
+stdout = "rm stamp\n"
+stderr = "Makefile:1: aux.mk: No such file or directory\nmake: *** [Makefile:4: aux.mk] Error 1\n"

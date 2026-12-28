@@ -1,0 +1,11 @@
+id = "intermediate-remake-cleanup-dry-no-output"
+requirement = "rules.intermediate-policy"
+candidate = "required"
+description = "A failed remake omits a dry-run removal when its real intermediate recipe wrote no file."
+provenance = "Original remake fixture checked against GNU Make 4.4.1. The filesystem comparison distinguishes actual removal from a printed dry-run command."
+args = ["-rR", "--no-print-directory", "-n", "all"]
+
+[expected]
+exit_code = 2
+stdout = ""
+stderr = "make: *** [Makefile:3: Makefile] Error 1\n"
