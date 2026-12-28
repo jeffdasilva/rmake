@@ -10010,9 +10010,11 @@ impl Engine {
             && self.parallel_jobs.is_empty()
             && self.pending_rules.is_empty()
             && self.pending_double_colon.is_empty();
-        let searched_secondary = (self.serial_goal_execution() || idle_parallel)
+        let serial = self.serial_goal_execution();
+        let searched_query = modes.question && !modes.touch && (!modes.dry_run || serial);
+        let searched_secondary = (serial || idle_parallel)
             && self.active_makefile_remake.is_none()
-            && (!modes.active() || modes.only_question() || dry_search)
+            && (!modes.active() || searched_query || dry_search)
             && !self.always_make()
             && self.options.no_rules
             && self.assumptions.is_none()
@@ -17828,20 +17830,19 @@ impl Engine {
         // earlier inspection already expanded this file's prerequisites.
         let rebind_variables = parent.is_some_and(|parent| {
             let modes = MakefileModes::from_options(&self.options);
-            let tentative_scope =
-                (!modes.active() || modes.only_dry_run() || modes.only_question())
-                    && !self.remaking
-                    && self.active_makefile_remake.is_none()
-                    && self.options.no_rules
-                    && self.assumptions.is_none()
-                    && !self.options.check_symlink_times
-                    && self.shuffle.preserves_order()
-                    && self.gpath_dirs.is_empty()
-                    && self.single_global_vpath_route()
-                    && matches!(
-                        self.path_observations.get(target),
-                        Some(Some((Some(_), Some(_))))
-                    );
+            let tentative_scope = !modes.touch
+                && !self.remaking
+                && self.active_makefile_remake.is_none()
+                && self.options.no_rules
+                && self.assumptions.is_none()
+                && !self.options.check_symlink_times
+                && self.shuffle.preserves_order()
+                && self.gpath_dirs.is_empty()
+                && self.single_global_vpath_route()
+                && matches!(
+                    self.path_observations.get(target),
+                    Some(Some((Some(_), Some(_))))
+                );
             ((self.ordinary_implicit_update() && self.local_implicit_history_allowed())
                 || tentative_scope)
                 && !self.parallel_graph()

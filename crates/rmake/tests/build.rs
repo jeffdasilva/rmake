@@ -1772,6 +1772,8 @@ fn serial_vpath_secondary_prerequisites_and_recipes_bind_at_their_own_visits() {
             "leaf=leaf Y seed seed\nmid=x X leaf leaf\nmid=y Y leaf leaf\nout x y \n",
         ),
         (&["-q"][..], 1, "", "leaf=leaf Y seed seed\n"),
+        (&["-qn"][..], 1, "", "leaf=leaf Y seed seed\n"),
+        (&["-nq"][..], 1, "", "leaf=leaf Y seed seed\n"),
         (
             &["-n"][..],
             0,
@@ -1805,6 +1807,40 @@ fn serial_vpath_secondary_prerequisites_and_recipes_bind_at_their_own_visits() {
                 events.as_bytes()
             );
         }
+    }
+}
+
+#[test]
+fn combining_query_and_dry_run_preserves_a_later_gpath_consumer() {
+    for flags in ["-q", "-nq", "-qn"] {
+        let project = Project::new(
+            b"VPATH = src\nGPATH = src\n.SECONDARY: x y leaf\n\
+               out: x y ; @$(file >>events,out $^ $?):\n\
+               other: y ; @$(file >>events,other $^ $?):\n\
+               x y: leaf ; @$(file >>events,mid=$@ $^ $?):\n\
+               leaf: seed ; @$(file >>events,leaf=$@ $^ $?):\n",
+        );
+        fs::create_dir(project.0.join("src")).unwrap();
+        for (name, clock) in [("out", 20), ("other", 12), ("seed", 10), ("src/leaf", 15)] {
+            project.file(name, name.as_bytes(), 1_600_000_000 + clock, 0);
+        }
+        let leaf = project.0.join("src/leaf");
+        let clock = fs::metadata(&leaf).unwrap().modified().unwrap();
+        let outcome = project
+            .command()
+            .args([flags, "out", "other"])
+            .output()
+            .unwrap();
+
+        assert_eq!(outcome.status.code(), Some(1), "{outcome:?}");
+        assert!(outcome.stdout.is_empty(), "{outcome:?}");
+        assert!(outcome.stderr.is_empty(), "{outcome:?}");
+        assert_eq!(
+            fs::read(project.0.join("events")).unwrap(),
+            b"mid=y src/leaf src/leaf\n"
+        );
+        assert_eq!(fs::metadata(leaf).unwrap().modified().unwrap(), clock);
+        assert!(!project.0.join("leaf").exists());
     }
 }
 
