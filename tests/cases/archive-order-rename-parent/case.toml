@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 Jeff DaSilva
+id = "archive-order-rename-parent"
+requirement = "archives.observation-order"
+candidate = "required"
+description = "A client starts the archive update and the second recipe already sees the permanent name before failing."
+provenance = "Original fixture checked against two pinned GNU Make 4.4.1 observations."
+args = ["-rR", "--no-print-directory", "-j2", "--jobserver-style=fifo", "-k", "client", "lib.a", "release"]
+timeout_seconds = 5
+
+[expected]
+exit_code = 2
+stdout = "make: Nothing to be done for 'release'.\nmake: 'stage/lib.a' is up to date.\n"
+stderr = "make: *** [Makefile:7: stage/lib.a] Error 1\nmake: Target 'client' not remade because of errors.\n"
