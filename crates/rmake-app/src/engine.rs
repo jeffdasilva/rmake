@@ -549,6 +549,8 @@ struct Outcome {
     debug_serial_group_peer: bool,
     debug_reentered_double_colon: bool,
     replayed_double_colon_goal_failure: bool,
+    // An input record took over the completed first declaration.
+    repeated_input_merge: bool,
 }
 
 impl Outcome {
@@ -1806,6 +1808,11 @@ struct SyntheticDoubleColonTail {
 }
 
 impl DoubleColonState {
+    fn merge_with_input(&mut self) {
+        self.branches.clear();
+        self.combined.repeated_input_merge = true;
+    }
+
     fn single_active_branch(&self) -> bool {
         self.active.is_none_or(|ordinal| ordinal == 0) && self.branches.is_empty()
     }
@@ -7664,6 +7671,20 @@ impl Engine {
                         self.ordinary_queries.record(outcome.first_branch_verdict);
                     }
                     let settled = !self.pending(&goal.name) && !self.queued_query_tail(&goal.name);
+                    // The merged input has no later declaration to wait for.
+                    // Report it at the repeat, before an earlier consumer
+                    // resumes its own recipe or reports that it is current.
+                    if settled
+                        && self.debug_pass != last_goal_pass
+                        && visit == BuildVisit::RepeatedDeclarations
+                        && outcome.repeated_input_merge
+                        && !outcome.failed
+                        && !outcome.fatal
+                    {
+                        let observed = self.observe_updated(&goal.name, outcome);
+                        self.report_goal(&goal.name, false, observed, true);
+                        goal.shared_recipe = SharedRecipe::Reported;
+                    }
                     if settled && (outcome.late_input_failed || self.options.question) {
                         failed |= outcome.failed;
                         self.ordinary_queries.record(outcome.goal_verdict());
@@ -17788,7 +17809,7 @@ impl Engine {
                     }
                     ParallelHeadSearch::MergeWithInput => {
                         if let Some(chain) = self.pending_double_colon.get_mut(target) {
-                            chain.branches.clear();
+                            chain.merge_with_input();
                         }
                     }
                 }
@@ -20461,7 +20482,7 @@ impl Engine {
                         // A parent checks the completed prerequisite before
                         // the next declaration. An unvisited input record
                         // takes ownership without inheriting that tail.
-                        ParallelHeadSearch::MergeWithInput => state.branches.clear(),
+                        ParallelHeadSearch::MergeWithInput => state.merge_with_input(),
                         // A direct goal starts the next declaration first,
                         // then adopts the permanent name before a running
                         // command can report its result.
