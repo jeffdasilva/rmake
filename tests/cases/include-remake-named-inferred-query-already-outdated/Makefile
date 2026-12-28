@@ -1,0 +1,11 @@
+$(shell touch -d @1600000001 x.source)
+.DEFAULT_GOAL := all
+.PHONY: all
+$(info read [$(MAKE_RESTARTS)])
+include x.config
+%.config: %.mid .WAIT partner
+	@cp $< $@
+%.mid: %.source
+	@$(file >started,ready)cp $< $@
+partner: ; @:
+all: ; @:
