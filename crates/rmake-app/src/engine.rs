@@ -9980,7 +9980,7 @@ impl Engine {
         let inspected_permanent = existing
             && !self.gpath_dirs.is_empty()
             && self.serial_goal_execution()
-            && self.options.no_rules
+            && self.searched_secondary_rule_allowed(target)
             && self.single_global_vpath_route()
             && self.aliases.contains_source_or_destination(target)
             && self.secondary_input(target)
