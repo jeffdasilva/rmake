@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -367,6 +368,87 @@ class DeveloperFlowToolchainTests(unittest.TestCase):
                     subject.observe(developer_flows.LOCK_RETRY, self.binary)
                 self.assertEqual((lock.read_bytes(), lock.stat().st_mtime_ns), before)
                 self.assertFalse(subject.explicit_target.exists())
+
+    def test_selfhost_runs_each_mixed_role_and_jobserver_with_a_distinct_report(self):
+        recipes = (developer_flows.ROOT / "Makefile").read_text().split("test-selfhost: build\n", 1)[1]
+        commands = [line.split()[-3:] for line in recipes.splitlines() if "DEVELOPER_FLOW_CASE=build-mixed-" in line]
+        expected = {f"build-mixed-{role}-{style}-retry": (role, style)
+                    for role in ("parent", "child") for style in ("pipe", "fifo")}
+        self.assertEqual(developer_flows.MIXED_RETRIES, expected)
+        self.assertCountEqual(commands, [
+            [f"DEVELOPER_FLOW_CASE={case}",
+             f"DEVELOPER_FLOW_REPORT=artifacts/developer-flows/selfhost-mixed-{role}-{style}.json",
+             "test-developer-flows"] for case, (role, style) in expected.items()])
+
+    def test_mixed_build_requires_shared_jobserver_and_command_line_handoff(self):
+        self.installed_tools(X86)
+        subject = self.subject(X86)
+        child = self.root / "candidate"
+        prefix = "/opt/SDK two/include"
+        fifo = subject.tmp / "GMfifo123"
+
+        def check(style="pipe", *, parent_changes=None, child_changes=None):
+            auth = f"fifo:{fifo}" if style == "fifo" else "3,4"
+            header = f" -j2 -Orecurse --jobserver-auth={auth} --no-print-directory -- "
+            include = r"RMAKE_INCLUDEDIR=/opt/SDK\ two/include"
+            make = "MAKE=../submake/make"
+            common = {"auth": auth, "device": 1, "inode": 1234}
+            parent = {**common, "pid": 123, "engine": str(self.binary), "includedir": None,
+                      "flags": f"{header}{include} {make}", **(parent_changes or {})}
+            nested = {**common, "pid": 456, "engine": str(child), "includedir": prefix,
+                      "flags": f"{header}{make} {include}", **(child_changes or {})}
+            for level, data in enumerate((parent, nested), 1):
+                (subject.root / f"mixed-wire-{level}.json").write_text(json.dumps(data))
+            result = subject.check_mixed_wire(self.binary, child, style, prefix)
+            self.assertEqual(result, {"parent": parent, "child": nested})
+
+        check()
+        check("fifo")
+        error = developer_flows.h.HarnessError
+        for field, changed, message in (("engine", str(self.binary), "wrong make executable"),
+                                        ("includedir", None, "include directory"),
+                                        ("flags", " -j2", "override order"),
+                                        ("pid", 123, "same process"),
+                                        ("auth", "5,6", "share its jobserver"),
+                                        ("device", 2, "share its jobserver"),
+                                        ("inode", 1235, "share its jobserver")):
+            with self.subTest(field=field), self.assertRaisesRegex(error, message):
+                check(child_changes={field: changed})
+        with self.assertRaisesRegex(error, "include directory"):
+            check(parent_changes={"includedir": prefix})
+        with self.assertRaisesRegex(error, "FIFO"):
+            check("fifo", parent_changes={"pid": 124})
+        os.mkfifo(fifo)
+        with self.assertRaisesRegex(error, "FIFO"):
+            check("fifo")
+
+    def test_mixed_probe_requires_live_read_and_write_ends_of_one_pipe(self):
+        work = self.root / "work"
+        work.mkdir()
+        witness = self.root / "mixed-wire-1.json"
+
+        def probe(first, second):
+            flags = f" -j2 --jobserver-auth={first},{second}"
+            return subprocess.run([sys.executable, developer_flows.FIXTURE / "mixed-wire.py"],
+                                  cwd=work, capture_output=True, pass_fds=(first, second), timeout=5,
+                                  env={"MAKELEVEL": "1", "MAKEFLAGS": flags}, check=False)
+
+        reader, writer = os.pipe()
+        unrelated, other = os.pipe()
+        for fd in (reader, writer, unrelated, other):
+            self.addCleanup(os.close, fd)
+        for pair in ((writer, reader), (reader, other), (unrelated, writer)):
+            with self.subTest(pair=pair):
+                result = probe(*pair)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"invalid jobserver pipe endpoints", result.stderr)
+                self.assertFalse(witness.exists())
+        result = probe(reader, writer)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads(witness.read_bytes())
+        self.assertEqual(record["inode"], os.fstat(reader).st_ino)
+        self.assertEqual(record["device"], os.fstat(reader).st_dev)
+        self.assertEqual(record["pid"], os.getpid())
 
     def compile_retry(self, fault=None):
         regular, smoke = self.include_build()
